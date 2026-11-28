@@ -17,7 +17,7 @@
 - **Graph**: análise de relacionamentos em Neo4j 5 (chamadas, e-mails, mensagens, redes wireless). O banco roda **out-of-process** (JVM filha do módulo [`iped-graph-server`](../iped-graph-server/CLAUDE.md)) e é acessado via Bolt (§23).
 - **Extensibilidade**: scripts JavaScript (Nashorn) e Python (Jep) para tarefas customizadas.
 
-Versão: `4.4.0-SNAPSHOT`. Java 21+. Lucene 9.2.0, Tika 2.4.0, Sleuthkit 4.12.0.p1.
+Versão: `4.4.0-SNAPSHOT`. Java 21+. Lucene 9.2.0, Tika 2.4.0, Sleuthkit 4.15.0.p3.
 
 ## 2. Estrutura de pacotes
 
@@ -47,7 +47,6 @@ iped/engine/
 ├── webapi/       # Jersey REST: Root, Sources, Docs, Content, Text, Thumbnail, Search, Bookmarks, Categories, Selection
 ├── preview/      # PreviewRepositoryManager, PreviewRepository (previews em H2 `previews.mv.db`)
 ├── localization/ # Messages, CategoryLocalization
-├── log/          # PackageRegexpFilter (filtro Log4j2 por regex do nome do logger)
 ├── hashdb/       # HashDBTool (CLI: import NSRL/ProjectVic/CSV), HashDB, HashDBDataSource (SQLite), PhotoDna*
 ├── tika/         # HtmlEncodingDetector, Icu4jEncodingDetector, SyncMetadata, EmptyEmbeddedDocumentExtractor
 └── util/         # Util, UIPropertyListenerProvider, ...
@@ -173,11 +172,11 @@ public class MyTaskConfig extends AbstractTaskPropertiesConfig {
 ```
 Fora de `iped.engine.config`, estenda `AbstractTaskConfig<T>` (implementando `processTaskConfig`, `getConfiguration`, `setConfiguration` — ex.: `GraphTaskConfig`, `CarverTaskConfig`) ou use o genérico `DefaultTaskPropertiesConfig(enableProp, configFile)` (como os scripts Python). Task só com flag liga/desliga registra `new EnableTaskProperty("enableX")` (ex.: `DIETask`, `QRCodeTask`).
 
-### Configurações relevantes (~40 Configurables concretos; 47 arquivos em `iped/engine/config/`)
+### Configurações relevantes (~40 Configurables concretos; 48 arquivos em `iped/engine/config/`)
 - **Pipeline/Engine**: `Configuration` (não é Configurable: `appRoot`, `configPath`, `loadConfigurables`), `LocalConfig`, `AnalysisConfig`, `ProcessingPriorityConfig`, `TaskInstallerConfig`, `PluginConfig`.
 - **I/O & Sleuthkit**: `FileSystemConfig` (`numImageReaders`, `robustImageReading`, `addUnallocated`, ...).
 - **Tasks**: `HashTaskConfig`, `IndexTaskConfig`, `ParsingTaskConfig`, `SignatureConfig`, `CategoryConfig`, `CategoryToExpandConfig`, `OCRConfig`, `RegexTaskConfig`, `AudioTranscriptConfig`, `ImageThumbTaskConfig`, `VideoThumbsConfig`, `DocThumbTaskConfig`, `MakePreviewConfig`, `HtmlReportTaskConfig`, `PhotoDNAConfig`, `PhotoDNALookupConfig`, `MinIOConfig`, `ElasticSearchTaskConfig`, `HashDBLookupConfig`, `TempFileTaskConfig`, `SplitLargeBinaryConfig`, `ExportByCategoriesConfig`, `ExportByKeywordsConfig`, `YaraConfig`; fora de `config/`: `CarverTaskConfig` (`task.carver`), `AppIDsConfig` (`task.jumplist`), `GraphTaskConfig` (`graph`).
-- **UI**: `LocaleConfig`, `SplashScreenConfig`.
+- **UI**: `LocaleConfig`, `SplashScreenConfig`, `BFACClientConfig` (`conf/BFACConfig.txt`: `enableBFACClient`, default `true`, `baseUrl`, `maxConcurrentUploads`; lido pelo menu da UI Swing e pelo módulo [`iped-bfac`](../iped-bfac/CLAUDE.md)).
 - **AI**: `AIFiltersConfig`, `RemoteImageClassifierConfig`, `NamedEntityTaskConfig` (`NamedEntityRecognitionConfig.txt`). `FaceRecognitionConfig`/`AgeEstimationConfig` só guardam a constante `enableParam`; os `.txt` de face/idade/CSAM são lidos pelos scripts Python.
 
 Arquivos físicos vivem em `iped-app/resources/config/conf/` e `profiles/{forensic,pedo,triage,fastmode,blind}/conf/`.
@@ -290,16 +289,17 @@ Veja exemplos: `ExampleScriptTask.js`, `PythonScriptTask.py`, `AgeEstimationTask
 |---|---|---|
 | `org.apache.lucene:lucene-*` (core, analysis-common, backward-codecs, highlighter, queryparser, misc, join) | 9.2.0 | Indexação + busca |
 | `org.apache.tika:tika-*` (parser-nlp-module, langdetect-optimaize; `tika-core` 2.4.0-p1 vem de `iped-api`/`iped-parsers-impl`) | 2.4.0(-p1) | Detecção + parsing |
-| `org.sleuthkit:sleuthkit` | 4.12.0.p1 | Imagens forenses |
+| `org.sleuthkit:sleuthkit` | 4.15.0.p3 (`${sleuthkit.version}`) | Imagens forenses |
 | `org.apache.pdfbox:pdfbox(+tools+xmpbox)`, `jbig2-imageio` | 2.0.27 / 3.0.4 | PDF |
-| `org.xerial:sqlite-jdbc` | 3.41.2.2 | SQLite |
+| `org.xerial:sqlite-jdbc` | 3.51.3.0 (`${xerial.sqlite.version}`) | SQLite |
 | `postgresql:postgresql` | 9.1-901-1.jdbc4 | Driver JDBC do suporte PostgreSQL do `SleuthkitCase` (o jar do Sleuthkit referencia `jdbc:postgresql`; sem uso direto em `iped-engine/src`) |
 | `org.neo4j:neo4j-graphdb-api` + `org.neo4j.driver:neo4j-java-driver` | 5.26.0 | Graph (engine full Neo4j 5 isolado no módulo [`iped-graph-server`](../iped-graph-server/CLAUDE.md) → `lib/neo4j/`, acessado **out-of-process via Bolt**; o engine só carrega a API + o driver — §23) |
 | `net.java.dev.jna:jna` | 5.14.0 | Bindings da `libyara-x-capi` (`YaraEngine`; mesma versão do `iped-parsers-impl`) |
 | `org.glassfish.jersey.containers:jersey-container-grizzly2-servlet` + jersey-hk2 | 2.41 | Web API |
 | `io.swagger:swagger-jersey2-jaxrs` | 1.6.10 | Swagger |
 | `org.glassfish.jersey.media:jersey-media-json-jackson` | 2.41 | JSON |
-| `io.minio:minio` | 8.3.8 | Object storage |
+| `io.minio:minio` | 8.6.0 | Object storage (o `bcprov-jdk18on` transitivo é excluído: o fork fica na linha BouncyCastle `jdk15on`, decisão da 003) |
+| `com.squareup.okhttp3:okhttp` | 4.12.1 | HTTP do MinIO (declarado explicitamente pelo upstream; o minio 8.6.0 pede 5.1.0) |
 | `org.opensearch.client:opensearch-rest-high-level-client` | 2.1.0 | ES/OpenSearch |
 | `com.alphacephei:vosk` | 0.3.32 | Speech offline |
 | `com.microsoft.cognitiveservices.speech:client-sdk` | 1.19.0 (provided) | Azure speech |
@@ -312,11 +312,12 @@ Veja exemplos: `ExampleScriptTask.js`, `PythonScriptTask.py`, `AgeEstimationTask
 | `org.apache.commons:commons-compress` | 1.27.1 | ZIP, RAR, 7z, tar (#1068) |
 | `com.googlecode.libphonenumber:libphonenumber` | 8.9.14 | Validação de telefone |
 | `com.github.luben:zstd-jni` | 1.5.6-9 | Compressão Zstd |
-| `com.mchange:c3p0`, `mchange-commons-java` | 0.9.5.5 / 0.2.20 | JDBC pool usado pelo `SleuthkitCase` (o POM do jar do Sleuthkit não declara deps; sem uso direto no engine) |
+| `com.mchange:c3p0` (+ `mchange-commons-java` transitivo) | 0.15.1 / 0.7.1 | JDBC pool usado pelo `SleuthkitCase` (o POM do jar do Sleuthkit não declara deps; sem uso direto no engine) |
 | `com.zaxxer:SparseBitSet` | 1.1 | Bitsets esparsos |
 | `org.apache.httpcomponents:httpmime` | 4.5.13 | HTTP MIME |
 | `com.github.oshi:oshi-core-java11` | 6.2.2 | Info de sistema |
 | `com.google.zxing:core+javase` | 3.5.1 / 3.5.0 | QR code |
+| `org.bytedeco:ffmpeg` (+ nativos `windows-x86_64`/`linux-x86_64`; traz `javacpp` 1.5.14) | 8.1.2-1.5.14 (`${javacpp.ffmpeg.version}`) | Executáveis FFmpeg/FFprobe embarcados (extraídos pelo `Loader` do JavaCPP) para o `VideoThumbsMaker` (`VideoThumbTask`): fallback quando o MPlayer não gera thumbs e leitura da duração/info do vídeo |
 | `br.dpf:photodna-api` | 1.0 | PhotoDNA (restrito) |
 | `iped:iped-ahocorasick` | 1.1 | Aho-Corasick |
 | `iped:iped-parsers-impl`, `iped-carvers-{api,impl}`, `iped-viewers-{api,impl}`, `iped-utils`, `iped-api` | `${project.version}` | Internas |
@@ -556,7 +557,7 @@ A GUI Eclipse RCP (features 004/005) usa este módulo de duas formas:
 - **in-process** para **análise** (sessão de caso, busca Lucene, bookmarks, árvore TSK via SQLite). O engine roda dentro do bundle wrapper OSGi `iped.rcp.libs`, que junta engine + `iped-app` + todas as deps num único class space e faz `Export-Package: iped.*`;
 - **out-of-process** para **processamento** (`ProcessingLaunchService` → `java -jar iped.jar <args do Bootstrap>`).
 
-O código de produção da RCP importa **48 classes** deste módulo, além de `data.ItemId`, usado por nome qualificado:
+O código de produção da RCP importa **49 classes** deste módulo, além de `data.ItemId`, usado por nome qualificado:
 
 | Pacote | Classes consumidas pela RCP |
 |---|---|
@@ -565,7 +566,7 @@ O código de produção da RCP importa **48 classes** deste módulo, além de `d
 | `task` | `index.IndexItem` (nomes de campo), `HashTask.HASH`, `jumplist.JumpListTask`, `regex.RegexTask`, `ThumbTask`/`ImageThumbTask`/`video.VideoThumbTask` (a galeria **instancia** `ImageThumbTask` + `init(ConfigurationManager.get())`), `ParsingTask` (extração de texto do viewer), `AbstractTask`/`ExportFileTask`/`carver.BaseCarveTask` (estatísticas da janela de progresso) |
 | `core` | `Worker` (+ `STATE`), `Statistics` (janela de progresso), `EvidenceStatus` (detecta caso ainda em processamento → modo near-live) |
 | `config` | `Configuration`, `ConfigurationManager`, `AIFiltersConfig`, `ImageThumbTaskConfig` |
-| outros | `preview.{PreviewRepositoryManager,PreviewKey,PreviewConstants}`, `localization.{Messages,CategoryLocalization}`, `lucene.DocValuesUtil`, `io.ParsingReader`, `util.{Util,UIPropertyListenerProvider}`, `Version` |
+| outros | `preview.{PreviewRepositoryManager,PreviewKey,PreviewConstants}`, `localization.{Messages,CategoryLocalization}`, `lucene.DocValuesUtil`, `io.ParsingReader`, `util.{Util,UIPropertyListenerProvider,TikaInitializer}`, `Version` |
 
 Regras:
 - Esses tipos são **API de fato** da GUI nova. Renomear ou mudar assinatura quebra o build Tycho do `iped-rcp`, que consome o engine do `.m2`. Depois de mudanças aqui, rode `mvn install` + `mvn -f iped-rcp/pom.xml clean verify`. A janela de progresso SWT lê campos/estáticos de `Worker`, `Statistics`, `BaseCarveTask`, `ExportFileTask` e `ParsingTask`, assim como o `ProgressFrame`, e quebra em **runtime**.
@@ -573,7 +574,9 @@ Regras:
   - o construtor do `IPEDSource` chama `Configuration.getInstance().loadConfigurables(<caso>/iped, true)`;
   - `PreviewRepositoryManager` é process-global;
   - `CategoryLocalization.getInstance()` e `Statistics.get()` são singletons;
-  - `SleuthkitReader.sleuthCase` é estático.
+  - `SleuthkitReader.sleuthCase` é estático;
+  - `TikaManager` (`iped-api`) guarda o `TikaConfig` num estático process-global (desde o #2550): parsers (`StandardParser`), viewers e `MediaTypes` lançam `IllegalStateException` até `TikaInitializer.init(ConfigurationManager.get())` rodar depois de carregar os configurables (o `CaseSessionService.initializeTika()` faz isso; chamadas seguintes são no-op);
+  - `SleuthkitInputStreamFactory.sleuthkitCaseMap` (estático, `ConcurrentHashMap<Path,SleuthkitCase>`, #2229) cacheia um `SleuthkitCase` por caminho normalizado do DB: reabrir o caso no mesmo processo (ciclo near-live, File ▸ Open Case) reusa a mesma instância, e `IPEDSource.close()` não a fecha.
 
   Não transforme nada disso em estado por instância sem rever `iped.rcp.core.session.CaseSessionService`, que reabre o source a cada ciclo near-live.
 - **Toques do branch 004 no engine**:
