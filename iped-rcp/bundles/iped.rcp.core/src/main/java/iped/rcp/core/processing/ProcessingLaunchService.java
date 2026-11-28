@@ -4,10 +4,16 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 import org.osgi.service.component.annotations.Component;
 import org.slf4j.Logger;
@@ -39,8 +45,24 @@ public class ProcessingLaunchService {
     private static final String OSGI_INSTALL_AREA_PROP = "osgi.install.area";
     private static final String IPED_JAR = "iped.jar";
 
+    /**
+     * Default log folder and file naming of the processing JVM
+     * ({@code iped.app.config.LogConfiguration}: {@code <root>/log/IPED-<date>.log},
+     * or {@code java.io.tmpdir} when that folder is not writable).
+     */
+    private static final String LOG_DIR = "log";
+    private static final String LOG_PREFIX = "IPED-";
+    private static final String LOG_SUFFIX = ".log";
+    private static final String LOG_FILE_ARG = "-log";
+
+    /** File-time granularity margin when matching a log file to a launch. */
+    private static final long LOG_TIME_MARGIN_SECONDS = 2;
+
     /** Output folders with an active job — the FR-024 same-output conflict guard. */
     private final Set<Path> activeOutputs = ConcurrentHashMap.newKeySet();
+
+    /** Jobs started by this service whose subprocess is still running, by output folder. */
+    private final Map<Path, ProcessingJobHandle> runningJobs = new ConcurrentHashMap<>();
 
     /**
      * Validates {@code request}, resolves the install layout and spawns the
@@ -85,7 +107,11 @@ public class ProcessingLaunchService {
             Process process = pb.start();
             ProcessingJobHandle handle = new ProcessingJobHandle(request.outputDir(), request.caseDir(), command,
                     process);
-            process.onExit().whenComplete((p, t) -> activeOutputs.remove(outputKey));
+            runningJobs.put(outputKey, handle);
+            process.onExit().whenComplete((p, t) -> {
+                runningJobs.remove(outputKey, handle);
+                activeOutputs.remove(outputKey);
+            });
             return handle;
         } catch (IOException e) {
             activeOutputs.remove(outputKey);
@@ -97,6 +123,74 @@ public class ProcessingLaunchService {
     public void cancel(ProcessingJobHandle handle) {
         if (handle != null) {
             handle.cancel();
+        }
+    }
+
+    /**
+     * @return a snapshot of the jobs launched by this service whose subprocess
+     *         is still running (the state behind the FR-024 conflict guard)
+     */
+    public List<ProcessingJobHandle> runningJobs() {
+        return List.copyOf(runningJobs.values());
+    }
+
+    /**
+     * Best-effort location of the log written by the processing run of
+     * {@code handle}, to point the user to it when the run fails: the explicit
+     * {@code -log} file when one was passed; otherwise the newest
+     * {@code IPED-*.log} written since the launch in the default log folder of
+     * the processing JVM ({@code <root>/log}, falling back to
+     * {@code java.io.tmpdir} like {@code LogConfiguration}); otherwise the
+     * {@code <root>/log} folder itself.
+     *
+     * @return the log file or folder, or {@code null} when the install root
+     *         cannot be resolved and no matching log was found
+     */
+    public Path processingLog(ProcessingJobHandle handle) {
+        List<String> command = handle.commandLine();
+        int logArg = command.indexOf(LOG_FILE_ARG);
+        if (logArg >= 0 && logArg + 1 < command.size()) {
+            return Path.of(command.get(logArg + 1));
+        }
+        Path root = resolveInstallRoot();
+        Path logDir = root == null ? null : root.resolve(LOG_DIR);
+        Optional<Path> log = logDir == null ? Optional.empty() : newestLogSince(logDir, handle.startedAt());
+        if (log.isEmpty()) {
+            log = newestLogSince(Path.of(System.getProperty("java.io.tmpdir")), handle.startedAt());
+        }
+        return log.orElse(logDir);
+    }
+
+    /**
+     * @return the most recently modified {@code IPED-*.log} of {@code dir}
+     *         modified at or after {@code since} (minus a small file-time
+     *         margin). Pure apart from reading the folder — testable.
+     */
+    static Optional<Path> newestLogSince(Path dir, Instant since) {
+        if (!Files.isDirectory(dir)) {
+            return Optional.empty();
+        }
+        FileTime threshold = FileTime.from(since.minusSeconds(LOG_TIME_MARGIN_SECONDS));
+        try (Stream<Path> files = Files.list(dir)) {
+            return files.filter(ProcessingLaunchService::isLogFileName).filter(Files::isRegularFile)
+                    .filter(p -> lastModified(p).compareTo(threshold) >= 0)
+                    .max(Comparator.comparing(ProcessingLaunchService::lastModified));
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Could not list processing logs in {}", dir, e);
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isLogFileName(Path path) {
+        Path name = path.getFileName();
+        return name != null && name.toString().startsWith(LOG_PREFIX) && name.toString().endsWith(LOG_SUFFIX);
+    }
+
+    private static FileTime lastModified(Path path) {
+        try {
+            return Files.getLastModifiedTime(path);
+        } catch (IOException e) {
+            return FileTime.fromMillis(0);
         }
     }
 

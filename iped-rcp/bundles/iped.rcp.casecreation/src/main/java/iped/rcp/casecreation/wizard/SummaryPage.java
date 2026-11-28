@@ -36,6 +36,7 @@ class SummaryPage extends WizardPage {
         c.setLayout(new GridLayout(1, false));
         preview = new Text(c, SWT.BORDER | SWT.MULTI | SWT.READ_ONLY | SWT.WRAP | SWT.V_SCROLL);
         preview.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+        preview.setData(NewCaseWizard.SWTBOT_KEY, NewCaseWizard.SUMMARY_WIDGET_ID);
         setControl(c);
         setPageComplete(true);
     }

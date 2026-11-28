@@ -104,6 +104,17 @@ public class CaseSessionService implements ICaseSessionManager {
 
             appendCaseLibsToJavaClassPath(caseDirs);
 
+            // Probe the processing status BEFORE loading the index: when the
+            // processing finishes while a (possibly empty) commit is being
+            // loaded, the session must still start in near-live mode, so the
+            // commit monitor's completion check runs the final reload. Probing
+            // after the load would read "finished" and freeze the stale
+            // snapshot (case opened right after the New Case wizard, FR-011).
+            boolean interactive = false;
+            for (File caseDir : caseDirs) {
+                interactive |= isStillProcessing(caseDir);
+            }
+
             source = openMultiSource(caseDirs);
             try {
                 // Same post-open validation as the current UI: fail fast if
@@ -116,14 +127,12 @@ public class CaseSessionService implements ICaseSessionManager {
 
             List<Path> resolvedPaths = new ArrayList<>();
             List<Path> readOnlyPaths = new ArrayList<>();
-            boolean interactive = false;
             for (IPEDSource atomic : source.getAtomicSources()) {
                 Path caseDir = atomic.getCaseDir().toPath();
                 resolvedPaths.add(caseDir);
                 if (!isBookmarkAreaWritable(atomic)) {
                     readOnlyPaths.add(caseDir);
                 }
-                interactive |= isStillProcessing(atomic.getCaseDir());
             }
             if (!readOnlyPaths.isEmpty()) {
                 LOGGER.warn("Read-only media detected, bookmark writes will be disabled for: {}", readOnlyPaths);

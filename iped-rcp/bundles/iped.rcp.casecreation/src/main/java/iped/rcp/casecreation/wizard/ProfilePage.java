@@ -48,6 +48,7 @@ class ProfilePage extends WizardPage {
         new Label(c, SWT.NONE).setText(Messages.getString("NewCaseWizard.profile.label"));
         combo = new Combo(c, SWT.READ_ONLY);
         combo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        combo.setData(NewCaseWizard.SWTBOT_KEY, NewCaseWizard.PROFILE_WIDGET_ID);
         combo.addListener(SWT.Selection, e -> validate());
 
         Button manage = new Button(c, SWT.PUSH);

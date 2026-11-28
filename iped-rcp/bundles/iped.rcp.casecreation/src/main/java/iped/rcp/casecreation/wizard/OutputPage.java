@@ -1,5 +1,6 @@
 package iped.rcp.casecreation.wizard;
 
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 
 import org.eclipse.jface.wizard.WizardPage;
@@ -17,9 +18,12 @@ import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.processing.ProcessingMode;
 
 /**
- * Wizard page 2 — output folder and processing mode (FR-005/FR-009). Deeper
- * checks (writable, not inside a source, mode/case consistency) run at finish
- * via {@code BootstrapCommandBuilder.validate}.
+ * Wizard page 2 — output folder and processing mode (FR-005/FR-009). The
+ * folder can be picked with the native dialog or typed/pasted; it must be an
+ * absolute path (processing runs in another working directory, so a relative
+ * path would not denote the folder the user sees). Deeper checks (writable,
+ * not inside a source, mode/case consistency) run at finish via
+ * {@code BootstrapCommandBuilder.validate}.
  */
 class OutputPage extends WizardPage {
 
@@ -40,6 +44,7 @@ class OutputPage extends WizardPage {
         new Label(c, SWT.NONE).setText(Messages.getString("NewCaseWizard.output.label"));
         outputText = new Text(c, SWT.BORDER | SWT.SINGLE);
         outputText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        outputText.setData(NewCaseWizard.SWTBOT_KEY, NewCaseWizard.OUTPUT_PATH_WIDGET_ID);
         outputText.addModifyListener(e -> validate());
 
         Button browse = new Button(c, SWT.PUSH);
@@ -59,6 +64,7 @@ class OutputPage extends WizardPage {
                 Messages.getString("NewCaseWizard.output.mode.continue"),
                 Messages.getString("NewCaseWizard.output.mode.restart"));
         modeCombo.select(0);
+        modeCombo.setData(NewCaseWizard.SWTBOT_KEY, NewCaseWizard.OUTPUT_MODE_WIDGET_ID);
         GridData modeData = new GridData(SWT.FILL, SWT.CENTER, true, false);
         modeData.horizontalSpan = 2;
         modeCombo.setLayoutData(modeData);
@@ -68,12 +74,31 @@ class OutputPage extends WizardPage {
     }
 
     private void validate() {
-        setPageComplete(!outputText.getText().isBlank());
+        String text = outputText.getText().trim();
+        String error = null;
+        if (!text.isEmpty()) {
+            try {
+                if (!Path.of(text).isAbsolute()) {
+                    error = Messages.getString("NewCaseWizard.output.notAbsolute", (Object) text);
+                }
+            } catch (InvalidPathException e) {
+                error = Messages.getString("NewCaseWizard.sources.invalid", (Object) text);
+            }
+        }
+        setErrorMessage(error);
+        setPageComplete(!text.isEmpty() && error == null);
     }
 
     Path getOutputDir() {
         String text = outputText.getText().trim();
-        return text.isEmpty() ? null : Path.of(text);
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return Path.of(text);
+        } catch (InvalidPathException e) {
+            return null;
+        }
     }
 
     ProcessingMode getMode() {

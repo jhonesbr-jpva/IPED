@@ -8,6 +8,7 @@ Bundle-RequiredExecutionEnvironment: JavaSE-21
 Automatic-Module-Name: iped.rcp.tests.swtbot
 Require-Bundle: org.eclipse.swtbot.swt.finder,
  org.eclipse.swt,
+ org.eclipse.jface,
  org.junit,
  org.eclipse.nebula.widgets.gallery,
  org.eclipse.core.runtime,
