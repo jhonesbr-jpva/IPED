@@ -72,6 +72,21 @@
             	<enabled>true</enabled>
         	</snapshots>
     	</repository>
+        <!-- Fork-only fallback: the embedded Java 21 runtime (java:jre:21.0.11:zip, unpacked by
+             the unpack-jre execution of iped-app) was published only to the raw files of the
+             iped-maven git tree, which is frozen and not mirrored by the package registry above.
+             Releases only, so SNAPSHOT metadata lookups never reach it. Drop this entry once
+             java:jre:21.0.11 is published to the registry. -->
+        <repository>
+            <id>mvn-repo-raw</id>
+            <url>https://gitlab.com/iped-project/iped-maven/raw/master</url>
+            <releases>
+                <enabled>true</enabled>
+            </releases>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
         <repository>
             <id>jitpack.io</id>
             <url>https://jitpack.io</url>
