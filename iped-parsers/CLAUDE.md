@@ -59,7 +59,7 @@ iped/parsers/
 
 Recursos em `src/main/resources/`:
 - `META-INF/services/org.apache.tika.detect.Detector` — registro SPI dos detectores customizados (`SQLiteContainerDetector`, `PListDetector`, `MP4Detector`).
-- `iped/parsers/{common,whatsapp,telegram,discord,threema,vcard}/` — templates HTML, CSS, JS e imagens (avatares, ícones) usados para gerar relatórios.
+- `iped/parsers/{common,discord,threema,util,vcard,whatsapp}/` — templates HTML, CSS, JS e imagens (avatares, ícones) usados para gerar relatórios. Os recursos de chat compartilhados por WhatsApp, Telegram e Discord ficam em `iped/parsers/util/` (`chat-html-template.txt`, `css/chat.css`, `css/tooltip.css`, `js/chat.js`, `img/*`) e são lidos pelo helper `iped.parsers.util.ChatUtil` (ex-`whatsapp/Util`); `whatsapp/` guarda só o `wa_decrypt.py`.
 - `nativelibs/libesedb/{x86,x64}/` — DLLs do libesedb usadas por `EdgeWebCacheParser` e `Win10MailParser` (via `EsedbManager`).
 - `AllowedRawMailHeaders.txt` — whitelist de headers de email (lida por `MetadataUtil`).
 
@@ -122,7 +122,7 @@ Os parsers SQLite (`ChromeSqliteParser`, `FirefoxSqliteParser`, `SafariSqlitePar
 - `IndexDatParser` → IE legacy.
 
 ### Comunicação
-- `WhatsAppParser` — `msgstore.db`/`wa.db` (Android) e `ChatStorage.sqlite` (iOS); `ExtractorAndroid`, `ExtractorIOS`, `Message`, `Chat`, `WAContact`. Suporta decriptação. Renderiza HTML com `wachat-html-template.txt` + CSS/JS.
+- `WhatsAppParser` — `msgstore.db`/`wa.db` (Android) e `ChatStorage.sqlite` (iOS); `ExtractorAndroid`, `ExtractorIOS`, `Message`, `Chat`, `WAContact`. Suporta decriptação. Renderiza HTML com `util/chat-html-template.txt` + `util/css/chat.css` e `util/js/chat.js` (via `ChatUtil`).
 - `TelegramParser` — `cache4.db` (Android; objetos decodificados via `telegram-decoder-api`, com a impl `telegramdecoder.DecoderTelegram` carregada por reflexão do plugin) e banco Postbox do iOS (`PostBoxCoding`).
 - `SkypeParser` — `main.db` (Skype clássico) e `s4l-*.db` (Skype v8+, `SkypeSqliteV12`), ambos SQLite.
 - `DiscordParser` — JSON + cache binário (gzip/brotli/base64).
@@ -169,16 +169,17 @@ Base: `SQLite3DBParser` → `AbstractDBParser`.
 |---|---|---|
 | `tika-core`, `tika-parsers-standard-package` | 2.4.0-p1 (`${tika.core.version}` / fixo) | Framework de parsing |
 | `tika-parser-sqlite3-module` | 2.4.0 (`${tika.version}`) | SQLite via Tika |
-| `sqlite-jdbc` | 3.41.2.2 | SQLite JDBC driver |
+| `sqlite-jdbc` | 3.51.3.0 (`${xerial.sqlite.version}`) | SQLite JDBC driver |
 | `java-libpst` | 0.9.5-20210209-p1 | Outlook PST |
 | `bencode` | 1.4.1 | BitTorrent / .torrent |
 | `sevenzipjbinding(-all-platforms)` | 16.02-2.01 | RAR, 7Z |
 | `icepdf-core` | 7.0.0 | Extração alternativa de texto PDF (`PDFTextParser`, `@Field useIcePDF`) e render em `PDFToImage` (core PDF é PDFBox, via Tika) |
 | `isoparser` | 1.9.41.6 | MP4 atoms |
-| `libfqlite` | 1.57.05 | SQLite undelete |
+| `libfqlite` | 1.57.09 | SQLite undelete (traz `antlr4-runtime` 4.13.2) |
 | `png-reader` | jdk11+28-p1 | Leitor PNG patchado do JDK 11 (`com.sun.imageio.plugins.png2`, registrado via SPI do ImageIO à frente do leitor do JDK). No Java 17+ exige `--add-exports java.desktop/com.sun.imageio.plugins.common` e `java.desktop/sun.awt.image` (`Bootstrap.getCustomJVMArgs()` em runtime; surefire nos testes — ver §8) |
 | `dd-plist` | 1.26 | Apple Plist |
-| `telegram-decoder-api` / `-impl` | 1.0.14 | Telegram decode (`-impl` só `test` aqui; em runtime vem como plugin em `plugins/`) |
+| `metadata-extractor` (`com.drewnoakes`) | 2.20.0 | Metadados de imagem/vídeo (EXIF, XMP...): dependência direta, excluída do `tika-parsers-standard-package` para que os parsers de imagem do Tika e as classes que a usam direto (`MP4Detector`, `whatsapp.LinkExtractor`) rodem na 2.20 |
+| `telegram-decoder-api` / `-impl` | 1.0.16 (`${telegram.version}`) | Telegram decode (`-impl` só `test` aqui; em runtime vem como plugin em `plugins/`) |
 | `java-dbx` (test) | 1.1-p6 | Impl do DBX (Outlook Express); em runtime vem como plugin e é carregada por reflexão pelo `OutlookDBXParser` |
 | `RagingMoose` | commit `c92dba1` | Descompressão LZFSE (`LZFSEParser`) |
 | `jna` | 5.14.0 | Native libs (libesedb) — atualizado de 5.7.0 na migração Java 21 |
@@ -268,7 +269,7 @@ Fork patched do `javadbf` (pacote `com.linuxense.javadbf`, 7 classes; artefato `
 Classes deste módulo importadas diretamente pela GUI RCP (features 004/005):
 - `iped.rcp.viewers.part.TextExtraction` — `new StandardParser()` + `MetadataUtil.clone(...)` para extrair o texto exibido no viewer de texto/hits.
 - `iped.rcp.views.gallery.GalleryThumbProvider` — `MetadataUtil.isImageType/isImageSequence/isVideoType`.
-- `iped.rcp.views.RelatedItemsQueries` — constantes `KnownMetParser.EMULE_MIME_TYPE`, `AresParser.ARES_MIME_TYPE`, `ShareazaLibraryDatParser.LIBRARY_DAT_MIME_TYPE` para escolher o campo de hash (eDonkey/SHA-1/MD5) da consulta de `ExtraProperties.SHARED_HASHES` (itens relacionados P2P).
+- `iped.rcp.views.RelatedItemsQueries` — `KnownMetParser.isKnownMetMimeType(...)` (aceita `application/x-emule-known-met` e o legado `application/x-emule` de casos processados antes do #2424) e as constantes `AresParser.ARES_MIME_TYPE`, `ShareazaLibraryDatParser.LIBRARY_DAT_MIME_TYPE` para escolher o campo de hash (eDonkey/SHA-1/MD5) da consulta de `ExtraProperties.SHARED_HASHES` (itens relacionados P2P).
 - `iped.rcp.progress.ProgressWindow` — lê o contador estático `StandardParser.parsingErrors` (estatísticas de progresso).
 
 Os bundles OSGi (`iped.rcp.views`, `iped.rcp.viewers`) só alcançam este módulo via o wrapper `iped.rcp.libs` (`Require-Bundle`; Felix `maven-bundle-plugin` com `Embed-Dependency`/`Embed-Transitive` da árvore do `iped-engine` e `Export-Package: iped.*;x-internal:=true` — ver [`iped-rcp/bundles/iped.rcp.libs/pom.xml`](../iped-rcp/bundles/iped.rcp.libs/pom.xml)); o `iped.rcp.progress` é um jar comum compilado contra `iped-engine` (`provided`) que roda no classpath da JVM de processamento. Renomear/mudar assinatura dessas classes ou constantes quebra também o build da GUI RCP.
