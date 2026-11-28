@@ -184,6 +184,10 @@ Lottie-player
 - Site: https://github.com/LottieFiles/lottie-player/blob/master/LICENSE
 - License: licenses/LOTTIE-PLAYER.txt
 
+wa-crypt-tools
+- Site: https://github.com/ElDavoo/wa-crypt-tools
+- License: GNU GPL v.3
+
 YARA-X 1.x
 - Site: https://github.com/VirusTotal/yara-x
 - License: licenses/YARA-X.txt

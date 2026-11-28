@@ -6,5 +6,6 @@ nbactions.xml
 /.project
 .pydevproject
 /.idea/
+.sdkmanrc
 tools/yara-x/win64/yara_x_capi.dll
 /build-java21.log
