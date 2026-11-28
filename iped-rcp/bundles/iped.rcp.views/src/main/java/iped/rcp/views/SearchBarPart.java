@@ -99,7 +99,7 @@ public class SearchBarPart {
                         runButton.setEnabled(true);
                         MessageDialog.openError(runButton.getShell(),
                                 Messages.getString("UISearcher.Error.Title"),
-                                Messages.getString("UISearcher.Error.Msg") + e.getMessage());
+                                Messages.getString("UISearcher.Error.Msg") + " " + e.getMessage());
                     }
                 });
                 return Status.CANCEL_STATUS;

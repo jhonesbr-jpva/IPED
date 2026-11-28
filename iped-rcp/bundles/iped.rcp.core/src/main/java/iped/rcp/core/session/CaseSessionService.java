@@ -23,11 +23,13 @@ import org.slf4j.LoggerFactory;
 
 import iped.data.IIPEDSource;
 import iped.engine.config.Configuration;
+import iped.engine.config.ConfigurationManager;
 import iped.engine.core.EvidenceStatus;
 import iped.engine.data.Bookmarks;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
 import iped.engine.preview.PreviewRepositoryManager;
+import iped.engine.util.TikaInitializer;
 import iped.rcp.api.ICaseSessionService;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.IUiEventPublisher;
@@ -113,6 +115,7 @@ public class CaseSessionService implements ICaseSessionManager {
                 throw new CaseOpenException("Evidence image check failed: " + e.getMessage(), e);
             }
             configurePreviewRepositories(source);
+            initializeTika();
 
             List<Path> resolvedPaths = new ArrayList<>();
             List<Path> readOnlyPaths = new ArrayList<>();
@@ -467,6 +470,25 @@ public class CaseSessionService implements ICaseSessionManager {
                 // this JVM (close/open cycles, test harness) is legitimate
                 LOGGER.debug("Preview repository already configured for {}", atomic.getCaseDir());
             }
+        }
+    }
+
+    /**
+     * Sets up the process-global Tika state after the case configurables were
+     * loaded by the {@link IPEDSource} constructor, as the legacy
+     * {@code UICaseDataLoader} does: custom signatures, parsing options and the
+     * shared {@code TikaConfig} of {@code TikaManager}. Since sepinf-inc/IPED#2550
+     * the parsers ({@code StandardParser}), the viewers and the media type lookups
+     * ({@code MediaTypes}) throw {@link IllegalStateException} until it is done.
+     * It runs once per process (later calls are no-ops). A failure is not fatal:
+     * the case still opens, only parsing-based features (text, previews) degrade.
+     */
+    private void initializeTika() {
+        try {
+            TikaInitializer.init(ConfigurationManager.get());
+        } catch (RuntimeException e) {
+            LOGGER.error("Error initializing Tika (custom signatures, parsing options); "
+                    + "text extraction and previews may not work", e);
         }
     }
 

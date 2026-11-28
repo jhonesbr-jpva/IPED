@@ -28,6 +28,13 @@ public class AboutDialog extends Dialog {
 
     private static final String IPED_URL = "https://github.com/sepinf-inc/IPED";
 
+    /**
+     * Full product name shown under the short name. It used to come from
+     * {@code Version.APP_NAME_PREFIX}, which upstream made private and shortened
+     * to "IPED" (sepinf-inc/IPED#3072).
+     */
+    static final String PRODUCT_FULL_NAME = "Indexador e Processador de Evid\u00eancias Digitais";
+
     public AboutDialog(Shell parentShell) {
         super(parentShell);
     }
@@ -61,7 +68,7 @@ public class AboutDialog extends Dialog {
         title.setFont(titleFont);
         title.addDisposeListener(e -> titleFont.dispose());
 
-        new Label(content, SWT.NONE).setText(Version.APP_NAME_PREFIX);
+        new Label(content, SWT.NONE).setText(PRODUCT_FULL_NAME);
         new Label(content, SWT.NONE).setText(Messages.getString("RcpAbout.versionLabel") + " " + Version.APP_VERSION);
 
         Label spacer = new Label(content, SWT.NONE);
