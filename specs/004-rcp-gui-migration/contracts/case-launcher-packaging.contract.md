@@ -59,12 +59,25 @@ iped-<ver>/
 
 ## Aposentadorias no cut-over (FR-023)
 
-| Artefato | Destino |
-|---|---|
-| `lib/iped-search-app.jar` (`BootstrapUI`/`AppMain`) | Removido do release e do `pom.xml`. |
-| `iped-app/src/main/java/iped/app/ui/**`, `graph/**`, `timelinegraph/**` | Removidos do repositório no release de cut-over. |
-| DockingFrames, Kharon*, jfreechartextensions*, jcalendar | Removidos das dependências (*permanecem apenas se ainda bridgeados — ver research R4; remoção total é meta pós-cut-over). |
-| Splash/`StartUpControl` (JVM pai↔filha) | Substituído pelo splash nativo do launcher equinox. |
+Semântica do FR-023: a partir do release de cut-over a UI antiga **deixa de ser
+distribuída** (nenhum entry point Swing/AWT no release nem no caso) e **deixa de
+ser mantida como UI** (sem features nem correções de UI). O código de
+`iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}` que os bridges do
+mapa, do grafo e da timeline ainda usam sobrevive **apenas como biblioteca
+interna dos bridges** (embutido no `iped.rcp.libs`, sem `Main-Class`) até as
+tarefas pós-cut-over. Etapas em [tasks.md](../tasks.md): cut-over de
+distribuição (T059), poda no mesmo release (T101) e pós-cut-over (T102 → T103).
+
+| Artefato | Etapa | Destino |
+|---|---|---|
+| `lib/iped-search-app.jar` (`BootstrapUI`/`AppMain`, execution `create-search-jar`) | Cut-over de distribuição (T059) | Removido do release, do caso e do `pom.xml`. Os consumidores não-UI do jar (relatório gerado pela UI — `Bootstrap` com `-Diped.ui.report`; checagem de versão do `--append`; `ReportWizard` da RCP) passam a um jar portador de classpath sem UI, com fallback para `iped-search-app.jar` em casos de releases anteriores. |
+| Perfil `-P rcp` (reactor `iped-rcp`, cópia do produto para `ui/`, shim `IPED-SearchApp`) | Cut-over de distribuição (T059) | Vira parte do build default: o release só contém a GUI RCP. |
+| `ProgressFrame` (fallback Swing da janela de progresso) | Cut-over de distribuição (T059) | Removido. Sem a janela SWT implantada em `ui/progress/` (empacotada no T098), o processamento usa o console com aviso. |
+| Splash/`StartUpControl` (JVM pai↔filha; `SplashScreen-Image` do `iped.jar`) | Cut-over de distribuição (T059) | Substituído pelo splash nativo do launcher equinox (análise) e pela janela SWT aberta cedo (processamento, T041). |
+| `iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}/**` fora do fecho transitivo do que os bridges e o processamento usam | Poda (T101, mesmo release) | Removido do repositório; listas medidas com `jdeps` e registradas. |
+| O restante desses pacotes (o fecho — hoje quase tudo, porque o código bridgeado chama `App.get()`) + `iped-app/src/main/java/iped/app/metadata/**` | Pós-cut-over (T102 → T103) | Biblioteca interna dos bridges até as views bridgeadas serem desacopladas do singleton `App` (costuras no estilo `IpedChartsPanel.GUIHost`, T102); depois, removido (T103). |
+| DockingFrames | Pós-cut-over (T103) | Removido das dependências depois que `ResultSetViewer.setDockableContainer` (`iped-viewers-api`), `MapViewer` (`iped-geo`) e `IpedChartsPanel` deixarem de exigir `DefaultSingleCDockable` (T102; toque fora da camada de apresentação, com justificativa FR-028). |
+| Kharon, jfreechartextensions, jcalendar | Enquanto o grafo e a timeline forem bridgeados | Permanecem (o jcalendar é usado pelo `IntervalDefinitionDialog` da timeline bridgeada). Remoção só com reescrita nativa das views (research R4). |
 
 ## Critérios de aceitação do contrato
 

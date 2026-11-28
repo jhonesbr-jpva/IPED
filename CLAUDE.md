@@ -319,10 +319,13 @@ A árvore de releases está em `ReleaseNotes.txt` (180 KB) — referência detal
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-[specs/005-case-creation-wizard/plan.md](specs/005-case-creation-wizard/plan.md)
-(feature ativa: criação/abertura de casos na GUI RCP — menu Open/New Case,
-wizard de Novo Caso que lança o `Bootstrap` out-of-process, e editor de perfis
-completo; estende a feature 004. Ver também research.md, data-model.md,
-contracts/ e quickstart.md no mesmo diretório).
-Plano anterior (base): [specs/004-rcp-gui-migration/plan.md](specs/004-rcp-gui-migration/plan.md).
+[specs/004-rcp-gui-migration/plan.md](specs/004-rcp-gui-migration/plan.md)
+(feature ativa: migração da GUI do IPED para Eclipse RCP, na fase 9 — lacunas
+de paridade da revisão de 2026-11-28, merge do upstream com re-baseline
+controlado do inventário, gates T056–T058, cut-over de distribuição T059 e
+validação final. Ver também research.md, data-model.md, contracts/,
+parity-inventory.md, quickstart.md e tasks.md no mesmo diretório).
+Extensão já mesclada na 004: [specs/005-case-creation-wizard/](specs/005-case-creation-wizard/)
+(criação/abertura de casos na GUI RCP — menu File com New/Open Case, wizard
+que lança o `Bootstrap` out-of-process e editor de perfis).
 <!-- SPECKIT END -->

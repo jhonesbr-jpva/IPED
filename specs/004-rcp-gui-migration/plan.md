@@ -144,8 +144,11 @@ ThirdParty.txt, licenses/                  # EPL-2.0 (Platform, Nebula)
 consumindo o restante do projeto como binário. Os únicos arquivos existentes
 modificados são os listados acima; `iped-app/ui`, `graph/` e `timelinegraph/`
 permanecem no repositório até o cut-over (referência do inventário de paridade
-e fonte das lógicas a portar), sendo removidos no release de cut-over junto
-com `BootstrapUI`/`AppMain`/DockingFrames.
+e fonte das lógicas a portar). No release de cut-over saem `BootstrapUI`/
+`AppMain`/`iped-search-app.jar` (T059) e o que estiver fora do fecho usado
+pelos bridges (T101); o restante, que os bridges do mapa/grafo/timeline ainda
+usam, e o DockingFrames saem pós-cut-over (T102 → T103) — ver Complexity
+Tracking.
 
 ## Complexity Tracking
 
@@ -155,4 +158,4 @@ com `BootstrapUI`/`AppMain`/DockingFrames.
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
 | `Manager.prepareOutputFolder` (engine, núcleo) passa a copiar `ui/` (produto RCP) para `<caso>/iped/` | Manter o modelo de caso autocontido (caso carrega a UI com que foi processado — Clarifications 003/004) | Copiar a UI por script externo pós-processamento quebraria a atomicidade do empacotamento do caso e o contrato do launcher na raiz do caso (`b8b15735a`) |
-| Aposentadoria de `BootstrapUI`/`AppMain` + remoção de `iped-app/ui`, `graph/`, `timelinegraph/` no cut-over | FR-023 exige que a UI antiga deixe de ser distribuída e mantida no release de cut-over | Manter as duas UIs indefinidamente dobraria o custo de manutenção e contraria a decisão de cut-over total registrada nas Clarifications |
+| Cut-over de distribuição (T059): `BootstrapUI`/`AppMain`/`lib/iped-search-app.jar`, `ProgressFrame` e splash Swing aposentados, `-P rcp` vira o build default e os consumidores não-UI do jar (`Bootstrap` no modo relatório, checagem do `--append` em `CmdLineArgsImpl`) passam a outro portador de classpath; no mesmo release, poda de `iped-app/ui`, `graph/`, `timelinegraph/` ao fecho usado pelos bridges (T101); restante da UI Swing e DockingFrames removidos pós-cut-over (T102 → T103) | FR-023 exige que a UI antiga deixe de ser distribuída e mantida no release de cut-over; as views bridgeadas (mapa/grafo/timeline — FR-012, sem reescrita por FR-028/R4) ainda dependem do singleton `App` e de classes de `iped.app.ui`, então esse código só sai depois de desacoplado e, até lá, sobrevive só como biblioteca interna dos bridges | Manter as duas UIs indefinidamente dobraria o custo de manutenção e contraria a decisão de cut-over total registrada nas Clarifications; apagar `ui/**`, `graph/**` e `timelinegraph/**` inteiros no cut-over quebraria os bridges (o RCP importa `App`, `AppGraphAnalytics` e `IpedChartsPanel`) ou forçaria reescrever as views agora |
