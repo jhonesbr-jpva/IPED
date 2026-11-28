@@ -37,6 +37,7 @@ IPED/
 ├── iped-geo/         → docs em [iped-geo/CLAUDE.md](iped-geo/CLAUDE.md)
 ├── iped-engine/      → docs em [iped-engine/CLAUDE.md](iped-engine/CLAUDE.md)
 ├── iped-graph-server/ → docs em [iped-graph-server/CLAUDE.md](iped-graph-server/CLAUDE.md)  # Neo4j 5 out-of-process (Bolt) → lib/neo4j/
+├── iped-bfac/        → docs em [iped-bfac/CLAUDE.md](iped-bfac/CLAUDE.md)  # cliente BFAC (envio de hashes/arquivos ao backend BFAC; upstream)
 ├── iped-app/         → docs em [iped-app/CLAUDE.md](iped-app/CLAUDE.md)  # binário final + UI Swing legada
 │   ├── src/main/java/iped/app/{bootstrap,config,processing,ui,graph,timelinegraph,metadata}
 │   └── resources/{config,scripts,localization,plugins,rcp,root,checkstyle}
@@ -185,6 +186,7 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 | `iped-geo` | Georreferenciamento e visualização cartográfica (Leaflet/Google Maps em JavaFX WebView, parsing KML/GPX). | [iped-geo/CLAUDE.md](iped-geo/CLAUDE.md) |
 | `iped-engine` | **Core**: orquestração, workers, indexação, busca, Sleuthkit out-of-process, configs, Web API, graph (Neo4j via Bolt), scripting, YARA-X. | [iped-engine/CLAUDE.md](iped-engine/CLAUDE.md) |
 | `iped-graph-server` | Neo4j 5 embarcado **out-of-process**: `GraphServer` (Bolt) + `GraphPostImport`, empacotados como zip `neo4j` → `lib/neo4j/`. Isola o stack Neo4j (antlr 4.13) do classpath do engine. | [iped-graph-server/CLAUDE.md](iped-graph-server/CLAUDE.md) |
+| `iped-bfac` | Integração com o BFAC (Banco Federal de Arquivos Conhecidos), vinda do upstream: diálogo Swing `BfacDialog` aberto pelo item `MenuClass.OpenBfacClient` da UI legada (login, escolha de bookmarks, envio de hashes e upload de arquivos). Config `conf/BFACConfig.txt` via `iped.engine.config.BFACClientConfig` (`enableBFACClient`, default `true`); catálogos `iped-bfac-messages*`; httpclient5 5.6.3 e gson 2.13.1. A GUI RCP ainda não tem cliente BFAC. | [iped-bfac/CLAUDE.md](iped-bfac/CLAUDE.md) |
 | `iped-app` | Empacotamento final + UI Swing principal: `Bootstrap`/`BootstrapUI`, `App` (JFrame singleton), gallery, bookmarks, filtros, AppGraphAnalytics (Neo4j+Kharon), timeline (JFreeChart), recursos de release. | [iped-app/CLAUDE.md](iped-app/CLAUDE.md) |
 | `iped-rcp` | **Nova GUI** Eclipse RCP (e4/SWT, reactor Tycho, `-P rcp`): sessão de caso, parts SWT nativos, viewers/mapa/grafo/timeline legados via `SWT_AWT`, wizard de Novo Caso + editor de perfis, janela de progresso SWT, API de extensão provisória `iped.rcp.api`. | [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) |
 
@@ -204,6 +206,7 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 | Categorias | `CategoriesConfig.json`, `CategoriesToExpand.txt`, `CategoriesToExport.txt` |
 | Regras YARA (catálogo + limites) | `iped-app/resources/config/conf/YaraConfig.txt` (único; os overrides por profile foram removidos e `enableYara` fica só no `IPEDConfig.txt` raiz, default `false`). Engine nativa em `tools/yara-x/<os>/`. ⚠️ A DLL Windows (`tools/yara-x/win64/yara_x_capi.dll`) está no `.gitignore` e precisa ser obtida à parte (ver `tools/yara-x/README.md`); sem ela a `YaraScanTask` se desabilita. Ver `specs/001-yara-rules-engine/` e `iped-engine/CLAUDE.md` §22. |
 | Layout/menus da GUI RCP | `iped-rcp/bundles/iped.rcp.app/Application.e4xmi` (+ bump de `WorkspaceLocationResolver.LAYOUT_VERSION`) |
+| Cliente BFAC (liga/desliga, URL do backend, uploads paralelos) | `iped-app/resources/config/conf/BFACConfig.txt` |
 
 ## 10. Onde editar código
 
@@ -222,6 +225,7 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 | UI principal Swing legada (gallery, filtros, bookmarks, timeline) | `iped-app` (até o cut-over T059; testar também na RCP se tocar `graph/`/`timelinegraph/`) |
 | Nova GUI RCP (parts SWT, sessão, busca/filtros/bookmarks da UI, wizard, perfis) | `iped-rcp/bundles/iped.rcp.{core,views,viewers,specialized,casecreation,app}` — leia antes [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.2 (acoplamento com a engine) |
 | Processo do Neo4j (servidor Bolt, pós-import) | `iped-graph-server` (lado servidor) + `iped-engine/.../graph/` (`Neo4jChildLauncher`, `GraphServiceImpl`) |
+| Integração BFAC (envio de hashes/arquivos ao backend BFAC) | `iped-bfac` (diálogo, cliente HTTP, serviço de envio) + `iped-engine/.../config/BFACClientConfig` + item de menu em `iped-app` (`MenuClass`/`MenuListener`) — ver [iped-bfac/CLAUDE.md](iped-bfac/CLAUDE.md) |
 
 ## 11. Padrões de design recorrentes
 
