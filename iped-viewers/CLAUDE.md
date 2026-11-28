@@ -7,27 +7,31 @@
 Um *viewer* é uma estratégia de renderização para um conjunto de MIME types. O módulo:
 
 - Define a **interface base** (`AbstractViewer`) e API (`iped-viewers-api`).
-- Implementa **viewers concretos** (`iped-viewers-impl`) em Swing + JavaFX (`JFXPanel` para HTML/áudio).
+- Implementa **viewers concretos** (`iped-viewers-impl`) em Swing + JavaFX (`JFXPanel` para HTML/áudio/metadados). Nenhuma classe do módulo referencia `iped.app.*`/`App.get()` (nem `iped.engine.*`): o acoplamento com a UI Swing fica nos adaptadores do host (§4, §4.1).
 - Oferece o **`MultiViewer`** — um Composite/CardLayout que escolhe automaticamente o viewer apropriado a partir do MIME type.
 - Integra com a busca textual (highlight de termos) e com `iped-parsers` (`AttachmentSearcher` para anexos referenciados em chats).
 
 Empacotamento: dois sub-módulos.
-- [`iped-viewers-api/`](iped-viewers-api) — contratos (~10 classes públicas).
-- [`iped-viewers-impl/`](iped-viewers-impl) — implementações (~20 viewers).
+- [`iped-viewers-api/`](iped-viewers-api) — contratos (28 tipos públicos: 25 em `iped.viewers.api` + `api.events`, `bookmarks`, `search`).
+- [`iped-viewers-impl/`](iped-viewers-impl) — implementações (17 classes de viewer em `iped.viewers`, + `components/`, `search/`, `util/`, `localization/`).
 
 ## 2. API — `AbstractViewer`
 
 ```java
 public abstract class AbstractViewer {
+    // construtores: (), (LayoutManager), (Window owner), (Window owner, LayoutManager)
     public abstract String getName();
     public abstract boolean isSupportedType(String contentType);
+    public boolean isSupportedType(String contentType, boolean testParentTypes); // sobe pelos pais (MediaTypes.getParentType)
     public abstract void init();                                      // fora EDT
     public abstract void dispose();                                   // EDT
+    public void loadFile(IStreamSource content, String contentType, Set<String> highlightTerms); // o que os hosts chamam; default delega ↓
     public abstract void loadFile(IStreamSource content, Set<String> highlightTerms);
     public abstract void scrollToNextHit(boolean forward);
+    public void scrollToNextHit(boolean forward, boolean wrap, HitsUpdater hits); // ⚠️ default chama a si mesmo (recursão infinita) — só HtmlViewer sobrescreve
 
     public int getHitsSupported();                                    // -1 não suporta, 0 controle externo, 1 interno
-    public int getToolbarSupported();
+    public int getToolbarSupported();                                 // -1 nunca, 0 sem toolbar agora, 1 tem toolbar
     public boolean isSearchSupported();
     public void searchInViewer(String term, HitsUpdater hits);
     public void copyScreen();
@@ -40,85 +44,101 @@ public abstract class AbstractViewer {
 **Ciclo de vida**:
 1. Construtor (UI mínima).
 2. `init()` em background — pode carregar libs pesadas (LibreOffice daemon, JAI).
-3. `loadFile()` na EDT (chamador encapsula em `CancelableWorker`).
+3. `loadFile()` — **sem thread garantida**: o `iped-app` chama de dentro do `FileProcessor.doInBackground()` (`CancelableWorker`, **fora** da EDT); a GUI RCP chama **na** EDT (§4.1). O viewer faz o I/O onde for chamado e marshala a UI (`SwingUtilities.invokeLater` / `Platform.runLater`).
 4. `scrollToNextHit()` na EDT.
 5. `dispose()` na EDT — liberar recursos nativos.
 
 Convenção: `loadFile(null, ...)` significa **limpar a visualização**.
 
 Outros contratos importantes em `iped-viewers-api`:
-- `CancelableWorker<T,V>` — extensão de `SwingWorker` com cancelamento.
-- `GUIProvider` — fornece recursos GUI (janelas, locale, fontes).
-- `IItemRef` — referência fraca a item da evidência.
-- `IMiniaturizable` — viewer que gera thumbnails.
-- `AttachmentSearcher` — resolve anexos mencionados em chats/e-mails.
-- `ResultSetViewer` / `ResultSetViewerConfiguration` — abas dockable que processam o conjunto de resultados de busca (ex.: `MapViewer` em `iped-geo`).
-- `iped.viewers.api.search.HitsUpdater` — callback para atualizar contador de hits.
-- `iped.viewers.bookmarks.IBookmarksController` — controle de bookmarks pela UI.
+- `CancelableWorker<T,V>` — extensão de `SwingWorker` com cancelamento (`doCancel`).
+- `GUIProvider` — recursos GUI do host: `createFileDialog(title, mode)`, `getColumnsManager()` (`IColumnsManager.getLoadedCols()`), `getSelectedBookmarks()`/`getSelectedCategories()`.
+- `IMultiSearchResultProvider` — resultado ativo + `JTable` de resultados, ordenação, `IIPEDSource` e `createNewSearch(...)` (implementado pelo `App`; consumido pelo `iped-geo`).
+- `IItemRef` — objeto que referencia um item (`getItemRef()`/`getItemRefId()`); hoje, os filtros de similaridade do `App`.
+- `IMiniaturizable` — fornece miniatura (`getThumb()`); usado pelos filtros de similaridade no `FiltersPanel`, não por viewers.
+- `AttachmentSearcher` — resolve anexos mencionados em chats/e-mails por query Lucene (impl. no host: `AttachmentSearcherImpl` no iped-app, `RcpAttachmentSearcher` na RCP).
+- `ResultSetViewer` / `ResultSetViewerConfiguration` — abas dockable que processam o conjunto de resultados de busca (ex.: `MapViewer` em `iped-geo`); listadas em `conf/ResultSetViewersConf.xml` (`XMLResultSetViewerConfiguration` no iped-app) e presas a DockingFrames por `setDockableContainer(DefaultSingleCDockable)`.
+- API de filtros — `IFilter`, `IQueryFilter`, `IResultSetFilter`, `IBitmapFilter`, `IMutableFilter`, `IQuantifiableFilter`, `IFilterer`/`IQueryFilterer`/`IResultSetFilterer`, `IFilterChangeListener`, `ClearFilterListener` (implementada no `iped-app` e em `iped.rcp.core.filters`).
+- `ITextParser`/`IProgressMonitor`/`IFileProcessor` (parser de texto e `FileProcessor` do host), `events.RowSorterTableDataChange` (`TableModelEvent` com sort keys), `Messages` (bundle `iped-desktop-messages`).
+- `iped.viewers.search.HitsUpdater` — callback para atualizar contador de hits.
+- `iped.viewers.bookmarks.IBookmarksController` — registro estático (`registerBookmarksController`/`get()`) que só expõe `set/isMultiSetting`; o host precisa registrar um (o `MapViewer` chama `get()` sem null-check).
 
 ## 3. Viewers concretos (`iped-viewers-impl`)
 
 | Viewer | MIME types | Tecnologia | Observações |
 |---|---|---|---|
-| [`HexViewerPlus`](iped-viewers-impl/src/main/java/iped/viewers/HexViewerPlus.java) | qualquer (fallback) | DeltaHex 0.1.3-p3 (Swing) | Editor hex/ASCII; lazy loading para arquivos grandes. |
-| [`ATextViewer`](iped-viewers-impl/src/main/java/iped/viewers/ATextViewer.java) | `text/*` | JTable monoespacial | Limite: 100.000 linhas / 100 chars por linha (`MAX_LINES`, `MAX_LINE_SIZE`). |
-| [`HtmlViewer`](iped-viewers-impl/src/main/java/iped/viewers/HtmlViewer.java) | `text/html`, `application/xhtml+xml`, `text/asp` | JavaFX `WebView` em `JFXPanel` | Limite 10 MB. Highlight via JS injection. |
-| `HtmlLinkViewer` | custom `application/x-preview-with-links` | extends `HtmlViewer` | Bridge JS-Java (`window.app`) para abrir anexos do caso via `AttachmentSearcher`. |
+| [`HexViewerPlus`](iped-viewers-impl/src/main/java/iped/viewers/HexViewerPlus.java) | qualquer (fallback) | DeltaHex 0.1.3-p3 (Swing) | Hex/ASCII **somente leitura**; lazy loading (`ByteArraySeekData`, cache FIFO). Busca injetada via `HexViewerPlus.HexSearcher` (`HexSearcherImpl` no iped-app, `RcpHexSearcher` na RCP). |
+| [`ATextViewer`](iped-viewers-impl/src/main/java/iped/viewers/ATextViewer.java) | qualquer (texto extraído) | JTable monoespacial | **Abstrato** — o concreto é `iped.app.ui.viewers.TextViewer` (iped-app, via `TextParser`). Limite: 100.000 linhas / 100 chars por linha (`MAX_LINES`, `MAX_LINE_SIZE`). |
+| [`HtmlViewer`](iped-viewers-impl/src/main/java/iped/viewers/HtmlViewer.java) | `text/html`, `application/xhtml+xml`, `text/asp`, `text/aspdotnet` | JavaFX `WebView` em `JFXPanel` | Limite 10 MB (`MAX_SIZE`). Highlight via JS injection. JavaScript desligado (`enableJavascript=false`). |
+| `HtmlLinkViewer` | chats WhatsApp/Telegram/Threema/Skype/Discord, Win10 Mail, Shareaza, `application/x-ufed-html-report`, `application/x-preview-with-links` | extends `HtmlViewer` | Bridge JS-Java (`window.app` = `AttachmentHandler`, §6) para abrir/marcar anexos do caso via `AttachmentSearcher`. Sem limite de tamanho. |
 | `EmailViewer` | `message/rfc822`, `message/x-emlx` | mime4j + `HtmlLinkViewer` | Parsing MIME + integração com anexos. |
 | `MsgViewer` | `application/vnd.ms-outlook` (`MediaTypes.OUTLOOK_MSG`) | POI HSMF + RTF→HTML | Converte RTF, extrai anexos. |
-| `AudioViewer` | `audio/*` | JavaFX MediaView (HTML `<audio>`) | Mostra duração + transcrição (`ExtraProperties.TRANSCRIPT_ATTR`). |
-| [`IcePDFViewer`](iped-viewers-impl/src/main/java/iped/viewers/IcePDFViewer.java) | `application/pdf` | IcePDF 7.0.0 | Suporta formulários/anotações; busca integrada (`DocumentSearchController`). |
-| `PDFBoxViewer` | `application/pdf` (alternativa) | PDFBox 2.0.27 + Graphics2D | Mais leve. CMYK puro Java. |
-| `ImageViewer` | `image/*` | ImageIO + TwelveMonkeys + JAI + `ExternalImageConverter` | Zoom, rotação, brilho, blur, grayscale, detecção de face (externo). |
-| `TiffViewer` | `image/tiff` | TwelveMonkeys imageio-tiff | Navegação multi-página + orientação. |
-| `LibreOfficeViewer` | DOCX/XLSX/PPT/ODF/RTF | LibreOffice UNO + NOA-Libre | Daemon LO out-of-process, busca via `XSearchable`, profile em `~/.iped/libreoffice6/profile`. |
-| `MetadataViewer` | qualquer (abas) | JavaFX TabPane + 3× `HtmlViewer` | Basic / Advanced / Custom Properties. |
-| `CADViewer` | DWG | Ferramenta externa CaffViewer | Apenas botão "Open External Viewer". |
+| `AudioViewer` | `audio/*` | HTML gerado num `HtmlLinkViewer` interno (`WebView`) | Mostra duração, confiança e transcrição (`ExtraProperties.TRANSCRIPT_ATTR`). Sem player embutido: o botão play chama `app.open('hash:…')` (abre externamente). |
+| [`IcePDFViewer`](iped-viewers-impl/src/main/java/iped/viewers/IcePDFViewer.java) | `application/pdf` | IcePDF 7.0.0 | Highlight de termos via `DocumentSearchController`; callback de anotações/links (`MyAnnotationCallback`); toolbars de anotação/busca ocultas. |
+| `PDFBoxViewer` | `application/pdf` (alternativa) | PDFBox 2.0.27 + Graphics2D | Mais leve. CMYK puro Java. **Não registrado** por nenhum host. |
+| `ImageViewer` | `image/*` | ImageIO + TwelveMonkeys + JAI + `ExternalImageConverter` | Zoom, rotação, brilho, blur, grayscale, destaque de faces/idade a partir de `ExtraProperties.FACE_LOCATIONS`/`FACE_AGE_LABELS` (calculados no processamento). |
+| `TiffViewer` | `image/tiff` | TwelveMonkeys imageio-tiff | `extends ImageViewer` (registrado depois dele → vence p/ `image/tiff`, §4). Navegação multi-página + orientação. |
+| `LibreOfficeViewer` | DOCX/XLSX/PPT/ODF/RTF | LibreOffice UNO + NOA-Libre | Daemon LO out-of-process, busca via `XSearchable`, profile em `$SYSUSERCONFIG/.iped/libreoffice6/profile-<usuário>`. Adicionado assíncrono, por último. |
+| `MetadataViewer` | qualquer (abas) | JavaFX TabPane + 3× `HtmlViewer` | Abas Basic Properties / Advanced Properties / Metadata. **Abstrato** (`isNumeric(field)`; `isFixed()` opcional). |
+| `CADViewer` | DWG (`application/acad`, `image/vnd.dwg`, …) | Ferramenta externa CaffViewer | Apenas botão "Open External Viewer". |
 | `ReferencedFileViewer` | MIME types customizados de parsers (`WhatsAppParser.WHATSAPP_ATTACHMENT`, `TelegramParser.TELEGRAM_ATTACHMENT`, etc.) | `AttachmentSearcher` + `MultiViewer` | Resolve referência → delega para viewer apropriado. |
-| `MultiViewer` | composite | Swing `CardLayout` | **É o seletor que orquestra todos os outros**. |
-| `NoJavaFXViewer` | mesmas do HtmlViewer | JLabel fallback | Quando JavaFX indisponível (headless, falta de display). |
+| `MultiViewer` | composite | Swing `CardLayout` + `SearchPanel` | **É o seletor que orquestra os viewers de formato** (§4). |
+| `NoJavaFXViewer` | mesmas do HtmlViewer (+ e-mail) | JLabel fallback | Mensagem "visualização não suportada". **Não registrado** por nenhum host — não há fallback automático sem JavaFX. |
 
 ## 4. Como o IPED escolhe um viewer
 
-`MultiViewer.getSupportedViewer(contentType)` itera sobre `viewerList` e seleciona o **último** que retorna `isSupportedType(contentType, true) == true`. A ordem de registro define prioridade: viewers especializados primeiro, viewers genéricos (Hex, Metadata) por último (fallback).
+`MultiViewer.getSupportedViewer(contentType)` (privado) itera sobre `viewerList` e seleciona o **último** que retorna `isSupportedType(contentType, true) == true`. Logo, **o registrado por último vence**: genéricos primeiro, especializados depois (ex.: `TiffViewer` depois do `ImageViewer`, que aceita qualquer `image*`; o `LibreOfficeViewer`, adicionado assíncrono ao fim, vence tipos sobrepostos como `image/x-pcx`). `ViewerController.getBestViewer` aplica a mesma regra aos viewers de topo (`HexViewerPlus` primeiro, `MultiViewer` por último; o `MetadataViewer` só é escolhido para `isMetadataEntry`).
 
-Registro é feito **em código** no `iped-app` (não há SPI). Veja `iped/app/ui/App.java` e `iped/app/ui/ViewerController.java`.
+Registro é feito **em código** (não há SPI), no construtor de [`ViewerController`](../iped-app/src/main/java/iped/app/ui/ViewerController.java) (iped-app): 4 viewers de topo, cada um no seu dock — `HexViewerPlus(App.get(), new HexSearcherImpl())`, `TextViewer`, `MetadataViewer` (anônimo) e `MultiViewer` — e, dentro do `MultiViewer`: `ImageViewer`, `CADViewer`, `HtmlViewer`, `EmailViewer`, `MsgViewer`, `HtmlLinkViewer`, `IcePDFViewer`, `TiffViewer`, `AudioViewer`, `ReferencedFileViewer` (+ `LibreOfficeViewer`, se o LO for encontrado). Na GUI RCP, ver §4.1.
 
-Fluxo de carregamento:
+Fluxo de carregamento (UI Swing legada):
 ```
-User seleciona item → FileProcessor obtém MIME type
-   → MultiViewer.loadFile(content, contentType, terms)
-   → CardLayout switcha para o viewer escolhido
-   → viewer.loadFile(content, terms) [via CancelableWorker]
+User seleciona item → FileProcessor (CancelableWorker; doInBackground, fora da EDT) monta item + viewItem + MIME
+   → ViewerController.loadFile(item, viewItem, contentType, highlightTerms)
+   → cada viewer de topo visível: viewer.loadFile(...)   (os demais recebem loadFile(null))
+        └─ MultiViewer recebe o viewItem + tipo detectado por Tika → getSupportedViewer
+           → CardLayout.show (invokeLater) → viewer.loadFile(content, contentType, terms)
 ```
+
+### 4.1 Hospedagem na nova GUI RCP (`iped-rcp`)
+
+O bundle [`iped.rcp.viewers`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers) hospeda estes viewers **sem reescrevê-los** (FR-028):
+- [`bridge/SwtAwtBridgeHost`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers/bridge/SwtAwtBridgeHost.java): **um** `Composite` `SWT_AWT` por part, criado uma vez e nunca reparentado (`Frame > Panel > JRootPane`). A base [`part/AbstractBridgedViewerPart`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers/part/AbstractBridgedViewerPart.java) cria o viewer na EDT, roda `init()` numa thread própria e só chama `loadFile` — **na EDT** — quando o part é a aba visível (render lazy por visibilidade), sempre com o próprio item e seu MIME (sem o `viewItem`/tipo Tika do `ViewerController`).
+- Quatro parts de topo, como os docks do `ViewerController`: `PreviewViewerPart` — `MultiViewer` com **só** `ImageViewer`, `TiffViewer`, `HtmlViewer`, `EmailViewer` (`RcpAttachmentSearcher`) e `IcePDFViewer` (CAD, Msg, HtmlLink, Audio, ReferencedFile e LibreOffice ainda não registrados); `TextViewerPart` — `RcpTextViewer` (`AbstractViewer` próprio: `JTextArea` + realce dos termos), porque `TextViewer`/`TextParser` do iped-app dependem de `App.get()`; `MetadataViewerPart` — `MetadataViewer` (`isNumeric` via `IndexItem`); `HexViewerPart` — `HexViewerPlus(bridge.getFrame(), new RcpHexSearcher())`, porte App-free do `HexSearcherImpl` (que usa `App.get()`).
+- Outros usos da API na RCP: filtros (`IFilter`/`IQueryFilter`/`IResultSetFilter` em `iped.rcp.core.filters` e `FiltersPanelPart`), `iped.viewers.util.ImageMetadataUtil` (`GalleryThumbProvider`) e, no bundle `iped.rcp.specialized`, `GUIProvider`/`IMultiSearchResultProvider`/`IColumnsManager`/`IBookmarksController` (ver [iped-geo/CLAUDE.md](../iped-geo/CLAUDE.md) §4.1).
+- ⚠️ A RCP só enxerga este módulo pelo wrapper `iped.rcp.libs` (embute o `iped-engine` e sua árvore, que inclui `iped-viewers-*`; `Export-Package: iped.*;x-internal:=true` + `org.exbin.deltahex.*`, que aparece na assinatura de `HexViewerPlus.HexSearcher`). Mudança de assinatura pública aqui quebra o build RCP → rode também `mvn -f iped-rcp/pom.xml clean verify`. Ver [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4 e §8.
 
 ## 5. Threading
 
 - **EDT do Swing**: toda manipulação de componente Swing deve estar lá.
-- `init()`: **fora** da EDT. `loadFile`, `dispose`, `scrollToNextHit`: **na** EDT.
-- O chamador (`iped-app`) encapsula `loadFile` em `CancelableWorker`:
+- `init()`: **fora** da EDT (o `ViewerController` usa uma thread própria). `dispose`, `scrollToNextHit`: **na** EDT.
+- `loadFile`: **thread do chamador** — o `iped-app` chama fora da EDT, a GUI RCP na EDT. O viewer faz o I/O ali e marshala a UI: `ImageViewer.updatePanel` → `SwingUtilities.invokeLater`; `HtmlViewer`/`MetadataViewer`/`AudioViewer` → `Platform.runLater`; `IcePDFViewer` abre o documento numa thread própria; o `MultiViewer` troca o card via `invokeLater`.
+- O chamador legado é o `FileProcessor extends CancelableWorker<Void, Void>` (iped-app):
   ```java
-  new CancelableWorker<Void,Void>() {
-      protected Void doInBackground() { /* I/O pesado */ return null; }
-      protected void done() { viewer.loadFile(content, terms); }
-  }.execute();
+  protected Void doInBackground() {   // fora da EDT
+      ... // resolve item/viewItem/MIME, abre a evidência
+      App.get().getViewerController().loadFile(item, viewItem, contentType, highlights);
+      return null;
+  }
   ```
-- **JavaFX** tem sua própria EDT. Tudo dentro de `JFXPanel` deve usar `Platform.runLater(...)`. Defina `Platform.setImplicitExit(false)` para não fechar a JVM ao destruir o último `Stage`.
-- **LibreOfficeViewer** sincroniza com seu daemon UNO via `synchronized(lock)`.
-- Use `HitsUpdater` para atualizar contador de hits sempre na EDT.
+- **JavaFX** tem sua própria thread. Tudo dentro de `JFXPanel` deve usar `Platform.runLater(...)`. `Platform.setImplicitExit(false)` (não encerrar o toolkit ao fechar a última janela FX) hoje é chamado **só** no construtor do `HtmlViewer` — e vale para o processo inteiro.
+- **LibreOfficeViewer** serializa o (re)start do LO via `synchronized (startLOLock)` e tem um monitor de bloqueio da EDT (`monitorEventThreadBlocking`) que reinicia o LO.
+- `HitsUpdater.updateHits` atualiza o `SearchPanel` (Swing) do `MultiViewer`; atenção: o `HtmlViewer` o invoca da thread JavaFX e o `SearchPanel.setHits` não marshala para a EDT.
 
-## 6. Bridge JavaScript ↔ Java (HtmlLinkViewer)
+## 6. Bridge JavaScript ↔ Java (HtmlViewer e subclasses)
 
-Após carregar o HTML no `WebEngine`, o viewer injeta um objeto Java acessível em `window.app`:
+Com JavaScript habilitado (`enableJavascript`: `false` no `HtmlViewer`; `true` em `HtmlLinkViewer`, `EmailViewer` e `MsgViewer`), `HtmlViewer.addJavascriptListener` injeta o `fileHandler` do viewer em `window.app`:
 ```java
 JSObject window = (JSObject) webEngine.executeScript("window");
-window.setMember("app", new JsFileHandler());
+window.setMember("app", fileHandler);
 ```
-HTML usa:
+`fileHandler` é um `HtmlViewer.FileHandler` (`openExternal()`), trocado pelas subclasses: `HtmlLinkViewer.AttachmentHandler` (`open(luceneQuery)`, `check(luceneQuery, checked)`, `isChecked(hash)` — resolvidos via `AttachmentSearcher`), `EmailViewer.AttachmentOpen` (`open(external, item)`) e `MsgViewer.AttachmentOpen` (`open(attNum)`).
+HTML (relatórios de chat dos parsers, `AudioViewer`) usa:
 ```html
-<a href="javascript:app.openFile(hash)">Anexo</a>
+<a onclick="app.open('hash:<md5>')">Anexo</a>
+<input type="checkbox" class="check" name="<hash>" onclick="app.check('hash:<hash>', this.checked)">
 ```
-Esse padrão é base do `EmailViewer`, `MsgViewer` e `AudioViewer` (player HTML5 `<audio>`).
+O `HtmlLinkViewer` também implementa `SelectionListener` e mantém esses checkboxes (`class="check"`) sincronizados com os itens marcados do caso. Esse padrão é base do `EmailViewer`, `MsgViewer` e `AudioViewer` (botão play = `app.open('hash:…')`; não há `<audio>` embutido).
 
 ## 7. Dependências principais
 
@@ -126,23 +146,35 @@ Esse padrão é base do `EmailViewer`, `MsgViewer` e `AudioViewer` (player HTML5
 <!-- API -->
 <dependency> <groupId>org.dockingframes</groupId>  <artifactId>docking-frames-common</artifactId> <version>1.1.2</version> </dependency>
 <dependency> <groupId>org.roaringbitmap</groupId>  <artifactId>RoaringBitmap</artifactId>         <version>0.9.39</version></dependency>
+<dependency> <groupId>iped</groupId>               <artifactId>iped-api</artifactId>              <version>${project.version}</version></dependency>
 
 <!-- Impl -->
+<dependency> <groupId>iped</groupId>                        <artifactId>iped-viewers-api, iped-parsers-impl</artifactId> <version>${project.version}</version></dependency>
+<dependency> <groupId>org.exbin.deltahex</groupId>          <artifactId>deltahex-{core,delta}</artifactId> <version>0.1.3</version></dependency>
 <dependency> <groupId>org.exbin.deltahex</groupId>          <artifactId>deltahex-swing</artifactId> <version>0.1.3-p3</version></dependency>
+<dependency> <groupId>org.exbin.deltahex</groupId>          <artifactId>deltahex-highlight-swing</artifactId> <version>0.1.3-p2</version></dependency>
+<dependency> <groupId>org.exbin.utils</groupId>             <artifactId>exbin-binary_data</artifactId> <version>0.1.3</version></dependency>
 <dependency> <groupId>com.github.pcorless.icepdf</groupId>  <artifactId>icepdf-viewer</artifactId>   <version>7.0.0</version>   </dependency>
 <dependency> <groupId>com.twelvemonkeys.imageio</groupId>   <artifactId>imageio-{psd,webp,tiff,bmp}</artifactId> <version>3.10.1</version></dependency>
 <dependency> <groupId>org.libreoffice</groupId>             <artifactId>libreoffice</artifactId>     <version>7.2.2</version>   </dependency>
 <dependency> <groupId>org.libreoffice</groupId>             <artifactId>officebean</artifactId>      <version>7.2.2</version>   </dependency>
 <dependency> <groupId>libre-office</groupId>                <artifactId>noa-libre</artifactId>       <version>3.0-20190212</version></dependency>
 <dependency> <groupId>com.github.bbottema</groupId>         <artifactId>rtf-to-html</artifactId>     <version>1.0.1</version>   </dependency>
-<dependency> <groupId>org.apache.lucene</groupId>           <artifactId>lucene-highlighter</artifactId> <version>9.2.0</version></dependency>
+<dependency> <groupId>org.apache.lucene</groupId>           <artifactId>lucene-{core,highlighter,analysis-common}</artifactId> <version>9.2.0</version></dependency>
+<!-- sem uso direto no código do módulo: exigidas em runtime pela NOA-Libre (LibreOfficeViewer);
+     na RCP o swt-4.527.jar vai embutido no iped.rcp.libs, ao lado do SWT da plataforma -->
+<dependency> <groupId>org.eclipse</groupId>                 <artifactId>swt</artifactId>             <version>4.527</version>   </dependency>
+<dependency> <groupId>com.ice</groupId>                     <artifactId>registry</artifactId>        <version>3.1.3</version>   </dependency>
 ```
+
+Versões `1.1.2`, `7.0.0`, `3.10.1`, `7.2.2` e `9.2.0` vêm das propriedades `dockingframes.version`, `icepdf.version`, `twelvemonkeys.version`, `libreoffice.version` e `lucene.version` do [pom raiz](../pom.xml). JavaFX não é dependência Maven (não há `org.openjfx`): vem do JDK (Liberica Full 21).
 
 ## 8. Dependências nativas
 
-- **LibreOffice**: precisa instalado **ou** o zip distribuído em `tools/libreoffice.zip`. `LibreOfficeFinder` detecta. Profile customizado em `$SYSUSERCONFIG/.iped/libreoffice6/profile`.
-- **JavaFX**: necessário para `HtmlViewer`, `AudioViewer`, `MetadataViewer`. Em ambientes headless ou sem display, `NoJavaFXViewer` substitui.
-- **CaffViewer** (CAD): externo, em `tools/caffviewer/caffviewer.jar`.
+- **LibreOffice**: `LibreOfficeFinder` (ou `-DlibreOfficePath`). Windows: extrai o `tools/libreoffice.zip` do release para `~/.iped/libreoffice6` (ou `~/AppData/Local/iped/libreoffice6`); Linux/macOS: usa o LO instalado (detectado pela NOA). Profile customizado em `$SYSUSERCONFIG/.iped/libreoffice6/profile-<usuário>`; libs nativas da NOA em `lib/nativeview`.
+- **JavaFX**: necessário para `HtmlViewer` (+ `HtmlLinkViewer`/`EmailViewer`/`MsgViewer`), `AudioViewer`, `MetadataViewer`. O `NoJavaFXViewer` existe, mas nenhum host o registra — sem JavaFX/display não há fallback automático.
+- **CaffViewer** (CAD): externo, em `tools/caffviewer/caffviewer.jar` (lançado com `java -jar`).
+- **Flags de JVM (Java 21)**: o leitor PNG patchado (`png-reader`, pacote `com.sun.imageio.plugins.png2`, via `iped-parsers-impl`) exige `--add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED` e `--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED` — sem elas o `ImageIO.read` de PNG (ícones de toolbar via `IconUtil`, `ImageViewer`/`TiffViewer`) falha com `IllegalAccessError`. O bloqueio de rede dos viewers HTML (§11) exige `-Djava.security.manager=allow`. Ambos já vão em `Bootstrap.getCustomJVMArgs()` e nos `vmArgs` do `iped-ui.product`.
 
 ## 9. Como criar um novo viewer
 
@@ -176,7 +208,7 @@ public class MyCustomViewer extends AbstractViewer {
 }
 ```
 
-Registro no `iped-app`:
+Registro: no construtor do `ViewerController` (iped-app) e, na GUI RCP, em `PreviewViewerPart.buildViewer` — lembre que o **último** registrado que aceita o tipo vence (§4):
 ```java
 multiViewer.addViewer(new MyCustomViewer());
 ```
@@ -185,7 +217,7 @@ multiViewer.addViewer(new MyCustomViewer());
 
 ## 10. Convenções
 
-- Localização: `iped.viewers.localization.Messages.getString("MyViewer.Label")` (bundle em `localization/`).
+- Localização: `iped.viewers.localization.Messages.getString("MyViewer.Label")` (bundle externo `iped-viewer-messages*.properties` em `iped-app/resources/localization/`, carregado via `iped.localization.Messages.getExternalBundle`).
 - Logging: SLF4J. Sem `System.out`.
 - Charset: sempre explícito.
 - Não armazenar referência a `IStreamSource` além do escopo do `loadFile`; chamar `getTempFile()` apenas se necessário.
@@ -193,7 +225,7 @@ multiViewer.addViewer(new MyCustomViewer());
 
 ## 11. Limitações conhecidas
 
-- `HtmlViewer`: requer display, máx 10 MB, JS sandbox restritivo.
+- `HtmlViewer`: requer display; máx 10 MB (o `HtmlLinkViewer` não tem limite); JavaScript desligado (só as subclasses o ligam); acesso à rede bloqueado por `iped.viewers.util.DefaultPolicy` + `SecurityManager`, instalados em `iped.engine.config.Configuration.loadConfigurables` (exceção: host do MinIO). Exige `-Djava.security.manager=allow` no Java 21; o SecurityManager deixa de existir no Java 24+ (JEP 486).
 - `LibreOfficeViewer`: memory leak; restart periódico. Hangs em arquivos enormes. DDE no Windows pode interferir.
 - `IcePDFViewer`: pode crashar com PDFs malformados. Sem suporte a formulários interativos.
 - `ImageViewer`: dimensão máxima 2400×2400; blur até 512×512.
@@ -201,10 +233,12 @@ multiViewer.addViewer(new MyCustomViewer());
 
 ## 12. Checklist de PR
 
-- [ ] `init`/`dispose`/`loadFile` respeitam o ciclo de vida (EDT).
+- [ ] `init` fora da EDT; `dispose` na EDT; `loadFile` funciona chamado fora **ou** dentro da EDT (marshala a UI).
+- [ ] Se `isSearchSupported()` retorna `true`, sobrescreveu `scrollToNextHit(forward, wrap, hitsUpdater)` (o default é recursivo).
 - [ ] `isSupportedType(null)` não quebra.
 - [ ] `loadFile(null, ...)` limpa a UI.
 - [ ] Recursos liberados em `dispose()` (incluindo threads, temp files, daemons).
 - [ ] Locale aplicado via `Messages`.
 - [ ] Sem dependência implícita de JavaFX se não for necessário (ou fallback definido).
-- [ ] Testou abrir item, navegar entre itens, fechar a aba do dockable, reabrir.
+- [ ] Testou abrir item, navegar entre itens, fechar a aba do dockable, reabrir — na UI Swing e na GUI RCP (`iped-ui`).
+- [ ] Mudou API pública (`iped-viewers-api`, construtores, `HexViewerPlus.HexSearcher`)? Rodou também `mvn -f iped-rcp/pom.xml clean verify` (§4.1).

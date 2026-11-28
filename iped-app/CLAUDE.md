@@ -1,6 +1,8 @@
 # Módulo `iped-app`
 
 > **Empacotador final + UI Swing principal do IPED.** É aqui que tudo se junta: orquestração de bootstrap (JVM filha + classpath dinâmico), entry points (CLI de processamento e UI de análise), o `JFrame` principal (`App`), visualizações especializadas (graph Neo4j, timeline JFreeChart) e o pipeline Maven que monta o release com JRE, ferramentas externas, modelos AI e configs.
+>
+> **Neste branch (004)** a UI Swing convive com a nova GUI **Eclipse RCP** ([`iped-rcp/`](../iped-rcp/CLAUDE.md)), que embute as classes deste módulo e hospeda `graph/`/`timelinegraph/` via bridge. Até o cut-over (T059) o build default continua entregando a UI Swing, e a RCP entra com `-P rcp` (ver §5.1).
 
 > Mudanças aqui afetam o produto **final** que o usuário roda. UI e ergonomia importam tanto quanto a corretude. Trate como camada de apresentação acoplada ao engine.
 
@@ -12,7 +14,8 @@
   - `iped.app.bootstrap.BootstrapUI` — disparador da UI de análise de caso pronto.
   - `iped.app.processing.Main` — processo filho do `Bootstrap`; orquestra ingestão + Manager (engine).
   - `iped.app.ui.AppMain` — processo filho do `BootstrapUI`; sobe a UI Swing.
-- **Implementar a UI Swing principal** (`App.java`, ~2500 linhas) com tabela de resultados, gallery, árvores (filesystem/categorias/bookmarks/IA), painéis (metadata, filtros, evidência), aba de viewers, busca por imagem/face similar, exportação, relatórios.
+  - *(perfil `-P rcp`)* `iped.app.bootstrap.SearchAppLauncher` — shim JDK-only empacotado em `lib/iped-searchapp-launcher.jar` e embrulhado pelo `IPED-SearchApp.exe` da raiz do caso: executa `<caso>/iped/ui/iped-ui.exe -vm <caso>/iped/jre/bin <caso>` e sai (feature 004, T054). Ver §5.1.
+- **Implementar a UI Swing principal** (`App.java`, ~2200 linhas) com tabela de resultados, gallery, árvores (filesystem/categorias/bookmarks/IA), painéis (metadata, filtros, evidência), aba de viewers, busca por imagem/face similar, exportação, relatórios.
 - **Hospedar visualizações dockáveis** (DockingFrames): mapa (de `iped-geo`), grafo Neo4j (`graph/`), timeline (`timelinegraph/`), filtros AI, viewers do `iped-viewers`.
 
 Versão `4.4.0-SNAPSHOT`. Java 21 + JavaFX. Empacotamento: `jar`. Main-class no `META-INF/MANIFEST.MF`: `iped.app.bootstrap.Bootstrap`.
@@ -32,18 +35,19 @@ iped-app/
 │   │   ├── tasks/                       # *.js, *.py (PythonScriptTask, CSAMDetectorTask, ...)
 │   │   ├── parsers/                     # PythonParserExample.py, RegistryParser plugin
 │   │   └── regex_validators/
-│   ├── localization/                    # iped-app.properties + locales (pt_BR, es_AR, de_DE, fr_FR, it_IT)
+│   ├── localization/                    # 10 bundles iped-{desktop,engine,parsers,viewer,geo,utils}-messages, iped-{categories,filters,properties,ai-filters} + locales (pt_BR, es_AR, de_DE, fr_FR, it_IT)
 │   ├── plugins/                         # vazio por padrão (drop-in)
-│   ├── root/                            # bin/, help/, htmlreport/, iped.bat (fallback), iped.ico (os .exe são gerados no build via launch4j)
+│   ├── rcp/bin/                         # IPED-SearchApp.sh — shim Linux da GUI RCP (copiado p/ release/bin só com -P rcp)
+│   ├── root/                            # help/, htmlreport/, iped.bat (fallback), iped.ico — os .exe (iped.exe, bin/IPED-SearchApp.exe) são GERADOS no build via launch4j (perfil windows-launchers)
 │   └── checkstyle/                      # apenas para o build, não distribuído
 └── src/main/java/iped/app/
-    ├── bootstrap/                       # Bootstrap, BootstrapUI
+    ├── bootstrap/                       # Bootstrap, BootstrapUI, SearchAppLauncher (shim RCP)
     ├── config/                          # LogConfiguration, XMLResultSetViewerConfiguration
-    ├── processing/                      # Main (entry), CmdLineArgsImpl, ui/ProgressFrame, ui/ProgressConsole
+    ├── processing/                      # Main (entry), CmdLineArgsImpl, ui/ProgressFrame, ui/ProgressConsole, ui/ProgressUiChooser, ui/SwtProgressBridge
     ├── metadata/                        # MetadataSearch, ValueCount, RangeCount, MoneyCount, LookupOrd
     ├── graph/                           # AppGraphAnalytics (Neo4j+Kharon) + renderers/
     ├── timelinegraph/                   # IpedChartsPanel, IpedXYPlot, eixos, swingworkers, cache
-    └── ui/                              # App + ~150 classes Swing
+    └── ui/                              # App + ~135 classes Swing (incl. subpacotes)
         ├── ai/                          # filtros de IA (nudity/CSAM)
         ├── bookmarks/                   # ícones/cell renderers
         ├── columns/                     # ColumnsManager + UI
@@ -76,10 +80,13 @@ Lança uma **JVM filha** com classpath e flags montados dinamicamente. Responsab
    - `pluginConfig.getTskJarFile()` — JAR do Sleuthkit.
    - `pluginConfig.getPluginFolder() + "/*"` — todos os JARs em `plugins/`.
    - JARs do UNO (LibreOffice) via `LibreOfficeFinder` + `UNOLibFinder.addUNOJars(...)`.
-5. **Flags JVM fixas** (sempre passadas):
+5. **Flags JVM fixas** (sempre passadas; `Bootstrap.getCustomJVMArgs()`):
    ```
    -XX:+IgnoreUnrecognizedVMOptions
    -XX:+HeapDumpOnOutOfMemoryError
+   -Djava.security.manager=allow          # o engine instala SecurityManager (Java 21; aborta no Java 24+/JEP 486)
+   --add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED   # png-reader patchado
+   --add-exports=java.desktop/sun.awt.image=ALL-UNNAMED
    --add-opens=java.base/java.util=ALL-UNNAMED
    --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
    --add-opens=java.base/java.lang=ALL-UNNAMED
@@ -118,24 +125,25 @@ Roda na JVM filha. Orquestra o **processamento de caso**:
 3. `LogConfiguration` redireciona logs para `IPED-Processing.log` no caso.
 4. `Manager` (engine) é instanciado e executado.
 5. UI de progresso — seleção em `ProgressUiChooser` (feature 004, US4/T039):
-   - Janela **SWT standalone** (`iped.rcp.progress.ProgressWindow`, módulo do reactor RCP) quando os jars estão implantados (descoberta via `SwtProgressBridge`: classpath → `-Diped.progress.ui.dir`/env `IPED_PROGRESS_UI_DIR` → `<root>/ui/progress`). O build padrão NÃO depende de SWT (carga reflexiva via URLClassLoader).
+   - Janela **SWT standalone** (`iped.rcp.progress.ProgressWindow`, módulo do reactor RCP) quando os jars estão implantados (descoberta via `SwtProgressBridge`: classpath → `-Diped.progress.ui.dir`/env `IPED_PROGRESS_UI_DIR` → `<root>/ui/progress`). O build padrão NÃO depende de SWT (carga reflexiva via URLClassLoader). ⚠️ **Lacuna**: nenhum passo de build popula `<root>/ui/progress/` (a T052 copia só o produto p2 para `ui/`), então num release `-P rcp` a janela SWT só aparece com `IPED_PROGRESS_UI_DIR`/`-Diped.progress.ui.dir` apontando para uma pasta com `iped.rcp.progress-*.jar` + o jar SWT da plataforma. Sem isso, cai no `ProgressFrame`.
    - `ProgressFrame` (Swing) — fallback quando a janela SWT não está implantada (até o cut-over T059).
    - `ProgressConsole` (texto) quando `--nogui` (inalterado) ou sem display (fallback automático, contrato progress-ui-events).
 6. Eventos atualizam UI via `UIPropertyListenerProvider` (event bus, publicador inalterado — consumidor SWT registra-se como listener não-UI e marshala com `Display.asyncExec`).
 
 Construtores adicionais para integração com **ASAP** (sistema de gerenciamento de casos da PF): recebem `List<File> reports`, `output`, `configPath`, `logFile`, `keywordList` direto.
 
-Argumentos CLI principais (em `CmdLineArgsImpl`):
-- `-d /path/to/source` — fonte de dados (repetível).
-- `-o /path/to/case` — pasta de saída.
-- `-l keywords.txt` — lista inicial de palavras-chave.
-- `-profile {forensic|pedo|triage|fastmode|blind}` — perfil.
-- `-nogui` — sem UI Swing.
-- `-nologfile` — sem arquivo de log.
-- `-ocr {category}` — OCR seletivo.
-- `-asap report.xml` — modo ASAP.
-- `-tz America/Sao_Paulo` — timezone das datas FAT.
-- `-remove evidenceName` / `--append` / `--continue` / `--restart`.
+Argumentos CLI principais (em `CmdLineArgsImpl`, JCommander):
+- `-d`/`-data /path/to/source` — fonte de dados (repetível; `-dname` dá nome de exibição).
+- `-o`/`-output /path/to/case` — pasta de saída.
+- `-l`/`-keywordlist keywords.txt` — lista inicial de palavras-chave.
+- `-profile {forensic|pedo|triage|fastmode|blind|<perfil de usuário>}` — perfil.
+- `--nogui` — sem janela de progresso (console). **Nunca** é passado pelo wizard RCP (FR-008).
+- `--nologfile` — log na saída padrão.
+- `-ocr {category|bookmark}` — OCR seletivo; `-nocontent` — não exporta conteúdo de uma categoria/bookmark no relatório.
+- `-asap file.asap` — modo ASAP.
+- `-tz`/`-timezone GMT-3` — timezone das datas FAT; `-b` (block size), `-p` (senha de imagem/volume).
+- `-remove evidenceName` / `--append` / `--continue` / `--restart`; também `--portable`, `--addowner`, `--nopstattachs`, `--downloadInternetData`, `-splash`, `-X` (opções extras de módulo).
+- `--yara-only` — reaplica só o YARA-X sobre caso pronto (requer `-d`+`-o`, implica `--continue`; ver `iped-engine/CLAUDE.md` §22).
 
 ### 3.4 `AppMain` ([`iped/app/ui/AppMain.java`](src/main/java/iped/app/ui/AppMain.java))
 
@@ -143,7 +151,7 @@ Roda na JVM filha de `BootstrapUI`. Sobe a UI:
 1. Detecta `casePath`: se o JAR está em `{case}/iped/lib/iped-search-app.jar`, usa o caso parent automaticamente.
 2. Suporta `-multicases multicases.txt` (lista de casos).
 3. Inicializa logger em `IPED-SearchApp.log`.
-4. `UiScale.loadUserSetting()` — escala DPI conforme `LocalConfig`.
+4. `UiScale.loadUserSetting()` — escala DPI conforme `~/.iped/UiScale.txt` (chave `uiScale` → `sun.java2d.uiScale`).
 5. `Configuration.getInstance().loadConfigurables(...)`.
 6. `App.get().init(logConfig, isMultiCase, casesPathFile, processingManager, libDir)`.
 7. `UICaseDataLoader.execute()` — carrega caso em `SwingWorker`.
@@ -208,8 +216,10 @@ App.get().init(...)
 
 Renderização interativa via **Kharon** (`com.github.filipesimoes:kharon:0.1.6`).
 
+O Neo4j 5 roda **out-of-process** (servidor Bolt em JVM filha, classpath `lib/neo4j/` do módulo [`iped-graph-server`](../iped-graph-server/)). A UI fala com ele via `GraphService` do engine (`neo4j-java-driver`). `LoadGraphDatabaseWorker.ensureNeo4jLibDir` seta `Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY` para `<caso>/iped/lib/neo4j` quando a propriedade não está definida. No Swing é no-op (o jar do engine já está em `lib/`), mas sob OSGi/RCP é obrigatório.
+
 Classes-chave:
-- `AppGraphAnalytics` — componente Swing principal; integra com Neo4j via `GraphService` (engine).
+- `AppGraphAnalytics` — componente Swing principal; integra com Neo4j via `GraphService` (engine). Também é hospedado **sem reescrita** pela GUI RCP (`iped.rcp.specialized/parts/GraphPart`).
 - `GraphModel` — converte nós Neo4j em `Node` da Kharon (sizing, labels, types).
 - `GraphSidePanel`, `GraphStatusBar`, `GraphToolBar` — UI auxiliar.
 - `GraphVizIpedResolver` — usa GraphViz (em `tools/graphviz/`) para layouts.
@@ -222,7 +232,7 @@ Classes-chave:
 Estende JFreeChart via dependência custom `com.github.sepinf-inc:jfreechartextensions`.
 
 Classes-chave:
-- `IpedChartsPanel` — painel com múltiplos plots.
+- `IpedChartsPanel` — painel com múltiplos plots. Tem a seam **`IpedChartsPanel.GUIHost`** (`updateFileListing`, `updateFilterColors`, `getIndexedFieldNames`). O default reproduz os casts para `App`/`ColumnsManager`, e a GUI RCP injeta o seu via `setGUIHost` (`TimelinePart`). `ensureEventNamesPopulated()` existe porque, no host RCP, o cache pode começar antes da população assíncrona dos nomes de evento.
 - `IpedChartPanel` — chart individual; `IpedXYPlot`, `IpedCombinedDomainXYPlot`.
 - Eixos customizados: `IpedDateAxis`, `IpedHourAxis`, `IpedNumberAxis`.
 - Renderers: `IpedStackedXYBarRenderer`.
@@ -237,6 +247,15 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 - `ValueCount`, `SingleValueCount`, `RangeCount`, `MoneyCount`.
 - `ValueCountQueryFilter`, `LookupOrd`.
 
+### 5.1 Relação com a nova GUI RCP (`iped-rcp`, features 004/005)
+
+Este módulo é, ao mesmo tempo, **fonte** da GUI RCP e **dependência** dela:
+- O jar **`classes`** (execution `attach-classes-jar`, todas as classes) é embutido no wrapper OSGi `iped.rcp.libs`. Assim a GUI RCP carrega **todo** o `iped-app`, inclusive a UI Swing, no mesmo class space. O jar sem classifier é sobrescrito pelo subset do hashdb, e por isso o wrapper usa o classifier.
+- Classes legadas **hospedadas sem reescrita** via `SWT_AWT`: `graph/AppGraphAnalytics`, `timelinegraph/IpedChartsPanel` (e o `MapViewer` de `iped-geo`). Para isso o RCP preenche campos do singleton `App.get()` (`appCase`, `casesPathFile`) sem chamar `App.init` (`iped.rcp.specialized.bridge.LegacyApp`). **Não** acrescente dependências novas de `App` nessas classes: cada leitura de `App` é um ponto que o bridge precisa simular.
+- Também usados pela RCP: `ui/utils/UiScale` (escala compartilhada `~/.iped/UiScale.txt`) e `processing/ui/{ProgressUiChooser,SwtProgressBridge}` (janela de progresso SWT na JVM de processamento).
+- A UI Swing continua sendo o **default** do build até o cut-over (**T059**: remover `ui/**`, `BootstrapUI`/`AppMain`, `create-search-jar` e deps exclusivas, realocando os pacotes bridgeados). Mudanças em `ui/`, `graph/` e `timelinegraph/` devem ser testadas **nas duas UIs** enquanto elas coexistem.
+- Mapa completo do acoplamento: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
+
 ## 6. Build e empacotamento
 
 [`iped-app/pom.xml`](pom.xml) é o pom **mais complexo** do projeto. Estratégia: depender de **artefatos zip** (publicados em `https://gitlab.com/iped-project/iped-maven` e jitpack) que contêm binários nativos, e usar `maven-dependency-plugin` para descompactar em `target/release/`.
@@ -246,8 +265,9 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 ```xml
 <dependency> <groupId>iped</groupId> <artifactId>iped-engine</artifactId> </dependency>
 <dependency> <groupId>iped</groupId> <artifactId>iped-geo</artifactId>    </dependency>
+<dependency> <groupId>iped</groupId> <artifactId>iped-graph-server</artifactId> <classifier>neo4j</classifier> <type>zip</type> </dependency> <!-- só p/ o unpack-graph-server; exclusions=* -->
 <dependency> <groupId>com.beust</groupId>           <artifactId>jcommander</artifactId>            <version>1.72</version>   </dependency>
-<dependency> <groupId>org.dockingframes</groupId>   <artifactId>docking-frames-common</artifactId> <version>1.1.2</version>  </dependency>
+<dependency> <groupId>org.dockingframes</groupId>   <artifactId>docking-frames-common</artifactId> <version>${dockingframes.version}</version> <!-- 1.1.2 --> </dependency>
 <dependency> <groupId>com.github.filipesimoes</groupId> <artifactId>kharon</artifactId>            <version>0.1.6</version>  </dependency>
 <dependency> <groupId>com.toedter</groupId>          <artifactId>jcalendar</artifactId>             <version>1.4</version>    </dependency>
 <dependency> <groupId>com.github.sepinf-inc</groupId><artifactId>jfreechartextensions</artifactId> <version>5d6b903...</version></dependency>
@@ -258,6 +278,7 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 | Execution ID | Artefato | Versão | Destino |
 |---|---|---|---|
 | `unpack-jre` | `java:jre` | `21.0.11` (Liberica Full FX) | `${release.dir}` (zip com `jre/` no topo) |
+| `unpack-graph-server` | `iped:iped-graph-server:neo4j` (zip) | `${project.version}` | `${lib.dir}` → `lib/neo4j/` (stack Neo4j 5 + antlr 4.13 isolado do `lib/` plano) |
 | `unpack-python` | `org.python:python-jep-dlib` | `3.9.12-4.0.3-19.23.1-2` | `${release.dir}` |
 | `unpack-esedbexport` | `libyal:libesedb` | `20151213.1` | `${tools.dir}` |
 | `unpack-pffexport` | `libyal:libpff` | `20131028` | `${tools.dir}` |
@@ -292,8 +313,14 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 | `create-search-jar` | `${lib.dir}/iped-search-app.jar` | `iped.app.bootstrap.BootstrapUI` |
 | `create-webapi-jar` | `${lib.dir}/iped-webapi.jar` | `iped.engine.webapi.Main` |
 | `create-hashdb-jar` | `${lib.dir}/iped-hashdb.jar` | `iped.engine.hashdb.HashDBTool` (apenas `**/hashdb/*`) |
+| `attach-classes-jar` | artefato anexado `iped-app-<ver>-classes.jar` (todas as classes) | — (consumido pelo wrapper `iped.rcp.libs` da GUI RCP) |
+| `create-searchapp-launcher-jar` *(só `-P rcp`)* | `${lib.dir}/iped-searchapp-launcher.jar` | `iped.app.bootstrap.SearchAppLauncher` (apenas essa classe) |
 
 `copy-dependencies` joga todos os JARs em `${lib.dir}`. Splash-screen é `iped/app/splash/iped.png` (embutido).
+
+**Launchers nativos** (perfil `windows-launchers`, ativo só no Windows, `launch4j-maven-plugin`): `l4j-iped` → `iped.exe` (console, embrulha `iped.jar`) e `l4j-searchapp` → `bin/IPED-SearchApp.exe` (GUI, embrulha `${searchapp.launcher.jar}`: `lib/iped-search-app.jar` no build default; o shim RCP `lib/iped-searchapp-launcher.jar` com `-P rcp`). Os `.exe` não estão mais versionados em `resources/root/`.
+
+**Perfil `rcp`** (mesmo id do perfil raiz que adiciona o reactor `iped-rcp`): troca `searchapp.launcher.jar`, gera o jar do shim e copia `resources/rcp/bin/IPED-SearchApp.sh` para `release/bin/`. O produto RCP em `release/ui/` **não** é copiado aqui: quem faz isso é `iped-rcp/products/iped.rcp.product/pom.xml` (`copy-product-to-release-ui`, fase `verify`), porque o reactor RCP depende do `iped-app`. Recursos extras: `copy-yara-x` (`../tools/yara-x` → `tools/yara-x`, fase `validate`).
 
 ### `maven-resources-plugin` executions
 
@@ -312,11 +339,14 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 ├── jre/                             (JRE embutido)
 ├── lib/
 │   ├── iped-search-app.jar          (BootstrapUI)
+│   ├── iped-searchapp-launcher.jar  (só -P rcp: shim SearchAppLauncher)
 │   ├── iped-webapi.jar              (Web API)
 │   ├── iped-hashdb.jar              (HashDB CLI)
+│   ├── neo4j/                       (stack Neo4j 5 out-of-process — iped-graph-server)
 │   ├── nativeview/                  (NOA native libs)
 │   └── *.jar                        (todas as deps)
-├── tools/                           (binários nativos descompactados)
+├── ui/                              (só -P rcp: produto Eclipse RCP iped-ui[.exe] + plugins-ext/ — copiado pelo reactor iped-rcp; Manager copia p/ <caso>/iped/ui)
+├── tools/                           (binários nativos descompactados, incl. yara-x/)
 ├── conf/                            (configs)
 ├── profiles/                        (presets)
 ├── scripts/{tasks,parsers,regex_validators}/
@@ -324,7 +354,7 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 ├── plugins/
 ├── models/                          (DIE, NSFW, Vosk)
 ├── licenses/
-├── bin/, help/, htmlreport/
+├── bin/ (IPED-SearchApp.exe via launch4j; IPED-SearchApp.sh só -P rcp), help/, htmlreport/
 ├── LICENSE.txt, ThirdParty.txt, ReleaseNotes.txt
 └── python/                          (do JEP)
 ```
@@ -378,7 +408,7 @@ Registre listeners se precisar reagir a seleção (`appCase.addItemSelectionList
    ```
 
 ### 9.3 Novo filtro
-Implemente `iped.engine.search.IResultSetFilter` (ou `IResultSetFilterer`) e registre via `FilterManager.addFilter(...)`. Para UI dedicada, estenda `FiltersPanel` ou crie um `*FilterPanel` separado.
+Implemente `iped.viewers.api.IResultSetFilter` (ou `IResultSetFilterer`, ambos em `iped-viewers-api`) e registre no `FilterManager` (`iped.app.ui.FilterManager.addResultSetFilterer(...)` / `addQueryFilterer(...)` para `IQueryFilterer`). Na GUI RCP o equivalente é o `FilterStateService` (`iped.rcp.core.filters`). Para UI dedicada, estenda `FiltersPanel` ou crie um `*FilterPanel` separado.
 
 ### 9.4 Novo item de menu / ação
 Adicione em `MenuClass` (popup contextual da tabela) ou `App` (menu principal). Implemente `ActionListener` ou `AbstractAction` com chave de localização em `iped-app.properties`.
@@ -387,9 +417,9 @@ Adicione em `MenuClass` (popup contextual da tabela) ou `App` (menu principal). 
 Estenda `BookmarksController` ou adicione listeners em `BookmarksTreeListener`. Para persistência, use o `IMultiBookmarks` do `appCase`.
 
 ### 9.6 Internacionalização (i18n)
-1. Adicione chave em [`iped-app/resources/localization/iped-app.properties`](resources/localization).
-2. Replique para `iped-app_pt_BR.properties`, `_es_AR`, `_de_DE`, `_fr_FR`, `_it_IT`.
-3. Use `Messages.getString("MyKey")` (classe `iped.engine.localization.Messages` ou similar — confira a usada na classe que está editando; há mais de um bundle).
+1. Adicione a chave no bundle certo em [`iped-app/resources/localization/`](resources/localization): strings da UI de análise → `iped-desktop-messages.properties` (é também o catálogo da GUI RCP, chaves `Rcp*`); engine → `iped-engine-messages`; viewers → `iped-viewer-messages`; mapa → `iped-geo-messages`; etc.
+2. Replique **no mínimo** em `_pt_BR` (constituição: PT-BR + EN). Os demais locales (`_es_AR`, `_de_DE`, `_fr_FR`, `_it_IT`) caem no bundle default (EN) se a chave faltar. Vários commits RCP recentes só adicionaram EN + PT-BR.
+3. Use o `Messages.getString("MyKey")` do módulo (`iped.app.ui.Messages`, `iped.engine.localization.Messages`, ... — há um por bundle; confira o usado na classe que está editando). Na GUI RCP, use `iped.rcp.core.i18n.Messages`.
 
 ### 9.7 Nova ferramenta externa no release
 1. Publique zip no repo Maven `iped-project/iped-maven` (ou jitpack).
@@ -424,8 +454,9 @@ Estenda `BookmarksController` ou adicione listeners em `BookmarksTreeListener`. 
 | Arquivo | Para que |
 |---|---|
 | `IPEDConfig.txt` | Flags de feature do processamento (mas várias afetam UI: `enableHTMLReport`, `enableLanguageDetect`, etc.). |
-| `LocalConfig.txt` | Paths/threads/hashDB locais. `numberOfImageReaders`, `searchThreads`, `uiScale`. |
-| `conf/AnalysisConfig.txt` | `embedLibreOffice`, `copyJREToUserHome`, `searchThreads`, cache warmup. |
+| `LocalConfig.txt` | Ambiente local: `locale`, `indexTemp`, `indexTempOnSSD`, `outputOnSSD`, `numThreads`, `pluginFolder`. |
+| `conf/AnalysisConfig.txt` | `embedLibreOffice`, `copyJREToUserHome`, `searchThreads`, `maxBackups`/`backupInterval` (bookmarks), `autoManageCols`, `preOpenImagesOnSleuth`, warmup do cache de imagens, `openWithDoubleClick`. |
+| `~/.iped/UiScale.txt` (por usuário, fora do release) | `uiScale` (DPI) — lido por `UiScale.loadUserSetting()` (Swing) **e** pela GUI RCP (`EarlyStartup`/`UiScaleHandler`). |
 | `conf/SplashScreenConfig.txt` | Splash. |
 | `conf/HTMLReportConfig.txt` | Relatório final. |
 | `conf/DefaultFilters.txt` | Filtros pré-instalados. |
@@ -433,7 +464,8 @@ Estenda `BookmarksController` ou adicione listeners em `BookmarksTreeListener`. 
 | `conf/AIFiltersConfig.json` | Categorias para a aba "AI Filters". |
 | `conf/ResultSetViewersConf.xml` | ResultSetViewers (Map, etc.) ativos. |
 | `conf/ProcessingPriorityConfig.txt` | Filas. |
-| `conf/UIConfig.*` (se existir) / `conf/Log4j2ConfigurationConsoleOnly.xml`, `Log4j2ConfigurationFile.xml` | Logging. |
+| `conf/Log4j2ConfigurationConsoleOnly.xml`, `conf/Log4j2ConfigurationFile.xml` | Logging. |
+| `conf/GraphConfig.json` | Grafo de vínculos (Neo4j out-of-process). |
 
 ## 11. ⚠️ Áreas sensíveis
 
@@ -452,7 +484,8 @@ Estenda `BookmarksController` ou adicione listeners em `BookmarksTreeListener`. 
 
 Cargo de plugins/tools que o release espera encontrar:
 - **Plugins** (`plugins/`): Stanford CoreNLP 3.8.0, java-dbx 1.1-p6, telegram-decoder-impl 1.0.14, qualquer drop-in do usuário (TSK jar customizado, PhotoDNA jar restrito, etc.). Carregados pelo `PluginConfig` (engine).
-- **Tools** (`tools/`): RegRipper, ImageMagick, Tesseract, MPlayer, GraphViz, libpff/libesedb/libagdb/libmsiecf/evt*export/sccainfo/rifiuti2, Sleuthkit DLLs, CaffViewer, LibreOffice zip.
+- **Tools** (`tools/`): RegRipper, ImageMagick, Tesseract, MPlayer, GraphViz, libpff/libesedb/libagdb/libmsiecf/evt*export/sccainfo/rifiuti2, Sleuthkit DLLs, CaffViewer, LibreOffice zip, YARA-X (`tools/yara-x/<os>/`, copiado de `../tools/yara-x`).
+- **Neo4j** (`lib/neo4j/`): stack completo do Neo4j 5 para as JVMs filhas do grafo (módulo `iped-graph-server`).
 - **Models** (`models/`): DIE (rfdie.dat), NSFW (Yahoo Keras h5), Vosk pt/en.
 - **JRE**: `jre/` (Windows) — Liberica 21.0.11 Full FX (artefato `java:jre:21.0.11` do repo iped-maven, descompactado pela execution `unpack-jre`).
 - **Python**: distribuído junto (JEP + dlib) em `python/`.
@@ -462,6 +495,7 @@ Em Linux, várias dessas ferramentas vêm de pacotes `apt` (vide [`.github/workf
 ## 13. Checklist de PR
 
 - [ ] Mudanças na UI testadas com `App` rodando contra caso real, em pelo menos um locale (PT-BR e EN).
+- [ ] Se tocou `graph/`, `timelinegraph/`, `ui/utils/UiScale` ou `processing/ui/`: testado também na GUI RCP (`-P rcp`), que hospeda essas classes (§5.1).
 - [ ] Layout dock IDs estáveis (não renomeei sem migração).
 - [ ] Strings novas adicionadas em **todos** os bundles (`localization/*.properties`).
 - [ ] Não bloqueei a EDT — operações longas em `SwingWorker`/`Platform.runLater`.

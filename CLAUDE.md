@@ -18,6 +18,9 @@ IPED/
 ├── README.md, LICENSE.txt, ThirdParty.txt, ReleaseNotes.txt
 ├── licenses/                                # licenças de terceiros distribuídas
 ├── .github/workflows/maven.yml              # CI (Ubuntu 22.04, Java 21 Liberica Full FX)
+├── .github/workflows/rcp.yml                # CI do reactor RCP (paths iped-rcp/**, xvfb)
+├── .specify/, specs/                        # Spec Kit: constituição + features 001, 003, 004, 005 (spec/plan/tasks/contracts)
+├── tools/yara-x/                            # libyara-x-capi nativa (copiada p/ release/tools/yara-x)
 │
 ├── iped-api/         → docs em [iped-api/CLAUDE.md](iped-api/CLAUDE.md)
 ├── iped-utils/       → docs em [iped-utils/CLAUDE.md](iped-utils/CLAUDE.md)
@@ -33,12 +36,15 @@ IPED/
 │   └── iped-carvers-impl/
 ├── iped-geo/         → docs em [iped-geo/CLAUDE.md](iped-geo/CLAUDE.md)
 ├── iped-engine/      → docs em [iped-engine/CLAUDE.md](iped-engine/CLAUDE.md)
-└── iped-app/                                # binário final (sem CLAUDE.md próprio — ver seção 8 aqui)
-    ├── src/main/java/iped/app/{bootstrap,config,processing,ui,graph,timelinegraph,metadata}
-    └── resources/{config,scripts,localization,plugins,root,checkstyle}
+├── iped-graph-server/ → docs em [iped-graph-server/CLAUDE.md](iped-graph-server/CLAUDE.md)  # Neo4j 5 out-of-process (Bolt) → lib/neo4j/
+├── iped-app/         → docs em [iped-app/CLAUDE.md](iped-app/CLAUDE.md)  # binário final + UI Swing legada
+│   ├── src/main/java/iped/app/{bootstrap,config,processing,ui,graph,timelinegraph,metadata}
+│   └── resources/{config,scripts,localization,plugins,rcp,root,checkstyle}
+└── iped-rcp/         → docs em [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md)  # NOVA GUI Eclipse RCP (reactor Tycho, perfil -P rcp)
+    └── {target-platform,bundles,features,products,samples,tests}
 ```
 
-`iped-app` consome todos os módulos e empacota o release final em `target/release/iped-${version}/`.
+`iped-app` consome todos os módulos e empacota o release final em `target/release/iped-${version}/`. O reactor `iped-rcp` (opt-in `-P rcp`) roda **depois**: consome `iped-engine` + `iped-app` (jar `classes`) do `.m2`, materializa o produto `iped-ui` e o copia para `release/ui/`.
 
 ## 3. Pilha de tecnologia
 
@@ -49,7 +55,9 @@ IPED/
 | Indexação/busca | Apache Lucene 9.2.0 |
 | Parsing | Apache Tika 2.4.0(-p1) + parsers customizados |
 | Imagens forenses | The Sleuthkit 4.12.0.p1 (JNI + processo isolado) |
-| UI | Swing + JavaFX (`JFXPanel`) + DockingFrames 1.1.2 |
+| UI (legada, default até o cut-over) | Swing + JavaFX (`JFXPanel`) + DockingFrames 1.1.2 |
+| UI (nova, `-P rcp`) | Eclipse RCP **e4 puro** 4.32 (2024-06) + SWT/JFace/Equinox, Tycho 4.0.10, Nebula Gallery 3.1.1, SWTBot 4.2.0. Viewers/mapa/grafo/timeline legados hospedados via `SWT_AWT` |
+| YARA | YARA-X 1.16.0 (`libyara-x-capi` via JNA 5.14, in-process) |
 | PDF | Apache PDFBox 2.0.27, IcePDF 7.0.0 |
 | SQLite | xerial-sqlite-jdbc 3.41.2.2, libfqlite 1.57.05 (undelete) |
 | Office | LibreOffice 7.2.2 via UNO bridge + NOA-Libre |
@@ -74,7 +82,7 @@ Dependências de terceiros completas: [`ThirdParty.txt`](ThirdParty.txt).
 - **Idioma do código**: todo **código novo** (Java, JS, Python, XML, properties) **DEVE** ser comentado e documentado em **inglês** — Javadocs, comentários, mensagens de log, exceções técnicas. Constituição v1.1.0 §"Fluxo de Desenvolvimento" item 2. Javadocs/comentários PT-BR no código legado **podem permanecer**; ao reescrever substancialmente uma região, traduzir o comentário/Javadoc afetado no mesmo PR. Strings visíveis ao usuário final continuam regidas pelo Princípio III (bundles em `iped-app/resources/localization/`, PT-BR + EN).
 - **Codificação**: SEMPRE explicita charset. UTF-8 para texto; ISO-8859-1 para nomes NTFS antigos.
 - **Logging**: SLF4J + Log4j 2 (`Log4j2Configuration*.xml` em `conf/`). Sem `System.out`/`err`.
-- **Threading**: cada `Worker` do engine roda sozinho; tasks têm instância por worker. Swing na EDT; JavaFX em `Platform.runLater`.
+- **Threading**: cada `Worker` do engine roda sozinho; tasks têm instância por worker. Swing na EDT; JavaFX em `Platform.runLater`; SWT (GUI RCP) na UI thread (`Display.asyncExec`).
 - **Sem chamadas diretas a `SleuthkitJNI`** — sempre via `SleuthkitClient`.
 
 ## 5. Como buildar
@@ -97,7 +105,14 @@ mvn -pl iped-api -am install                     # build incremental
 mvn -pl iped-engine test                          # testes só do engine
 mvn -pl iped-parsers/iped-parsers-impl test       # testes só de parsers
 mvn -B package --file pom.xml                     # como o CI (Ubuntu)
+
+# Nova GUI Eclipse RCP (feature 004/005) — SEMPRE depois de um build full:
+mvn clean install                                 # publica iped-engine/iped-app(classes) no .m2
+mvn -f iped-rcp/pom.xml clean verify              # reactor Tycho standalone (consome o .m2)
+mvn -P rcp clean install                          # passada única: release com ui/ (produto iped-ui) + shim IPED-SearchApp → RCP
 ```
+
+> No Windows o perfil `windows-launchers` (auto-ativado) gera `iped.exe`/`bin/IPED-SearchApp.exe` via launch4j; os `.exe` não são mais versionados. Detalhes e armadilhas do build RCP (subsets `-am` quebram o p2, ECJ do IDE envenena `target/classes`): [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §12.
 
 O CI (`.github/workflows/maven.yml`) instala várias dependências nativas (`libscca-utils`, `rifiuti2`, `libevtx-utils`, `pff-tools`, `libesedb-utils`, `tesseract-ocr-por`, `imagemagick`, `python3-pip` + `jep==4.0.3`, libagdb). Replique localmente se for rodar todos os testes.
 
@@ -108,7 +123,8 @@ Estrutura do release (`target/release/iped-<version>/`):
 iped-<version>/
 ├── iped.jar                          # main class: iped.app.bootstrap.Bootstrap
 ├── lib/                              # dependências (copy-dependencies)
-│   ├── iped-search-app.jar          # main: iped.app.bootstrap.BootstrapUI
+│   ├── neo4j/                       # stack Neo4j 5 das JVMs filhas do grafo (iped-graph-server)
+│   ├── iped-search-app.jar          # main: iped.app.bootstrap.BootstrapUI (UI Swing legada)
 │   ├── iped-webapi.jar              # main: iped.engine.webapi.Main
 │   └── iped-hashdb.jar              # main: iped.engine.hashdb.HashDBTool
 ├── conf/                             # configurações editáveis
@@ -124,7 +140,8 @@ iped-<version>/
 
 CLI principais (entry points):
 - `iped.app.bootstrap.Bootstrap` — processamento de caso (CLI). Flags principais: `-d`/`-data` (datasource), `-o`/`-output` (saída), `-profile` (forensic/pedo/triage/fastmode/blind), `--append`/`--continue`/`--restart`, `--yara-only` (refresca `yara:*` sobre um caso pronto; requer `-d`+`-o`, implica `--continue`; `SkipCommitedTask` deixa itens commitados fluindo e `IndexTask` os atualiza via `updateDocuments`. Ver `iped-engine/CLAUDE.md` §22 + `specs/001-yara-rules-engine/contracts/cli-yara-only.contract.md`).
-- `iped.app.bootstrap.BootstrapUI` — UI de busca/análise.
+- `iped.app.bootstrap.BootstrapUI` — UI de busca/análise **Swing** (legada; default até o cut-over T059).
+- `ui/iped-ui[.exe]` (launcher Equinox, `-P rcp`) — **nova** UI de análise Eclipse RCP. Na raiz do caso, `IPED-SearchApp.exe` (launch4j sobre `iped.app.bootstrap.SearchAppLauncher`) ou `IPED-SearchApp.sh` executam `<caso>/iped/ui/iped-ui -vm <caso>/iped/jre/bin <caso>`.
 - `iped.engine.webapi.Main` — Web API.
 - `iped.engine.hashdb.HashDBTool` — ferramenta de base de hashes.
 
@@ -138,28 +155,20 @@ CLI principais (entry points):
 
 ## 7. Pipeline de alto nível
 
+Ordem real de `conf/TaskInstaller.xml` (detalhada em [iped-engine/CLAUDE.md](iped-engine/CLAUDE.md) §4):
+
 ```
-arquivo/imagem → DataSourceReader → ProcessingQueues → Worker(s)
-   ↓                                                       ↓
-SleuthkitClient                                       AbstractTask chain
-   ↓                                                       ↓
-IItem (lazy IO)  →  SignatureTask  →  HashTask  →  ParsingTask
-                                                       ↓
-                            ParsingTask → subitens (zip, email, ...)
-                                                       ↓
-                                  CarverTask (Aho-Corasick + assinaturas)
-                                                       ↓
-                                  YaraScanTask (regras YARA-X)
-                                                       ↓
-                            RegexTask / NER / LanguageDetect
-                                                       ↓
-                  ImageThumbTask / VideoThumbTask / DocThumbTask
-                                                       ↓
-                 DIETask / FaceRecognition / AudioTranscript
-                                                       ↓
-                                    IndexTask → Lucene IndexWriter
-                                                       ↓
-                              HTMLReportTask / ExportFileTask
+arquivo/imagem → DataSourceReader (Sleuthkit via SleuthkitClient, pastas, UFDR, AD1...) → ProcessingQueues → Worker(s)
+                                                                                         ↓  AbstractTask chain
+SkipCommited → IgnoreHardLink → TempFile → Hash → Signature → SetType → SetCategory → RefineCategory.js
+   → HashDBLookup → Duplicate → AudioTranscript → VideoThumb
+   → ParsingTask (Tika + parsers IPED; subitens: zip, e-mail, chats...; parsers frágeis podem rodar em processo filho via ForkParser)
+   → QRCode → Regex → LanguageDetect → NamedEntity → ExportFile → EmbeddedDiskProcess → MakePreview → JumpList
+   → DocThumb → ImageThumb → DIE → ImageSimilarity → PhotoDNA(+Lookup) → RemoteImageClassifier
+   → scripts Python (NSFW, FaceRecognition, AgeEstimation, HardwareWallets, CSAMDetector)
+   → LedCarve → Carver (Aho-Corasick) → KnownMetCarve → YaraScan (YARA-X)
+   → FragmentLargeBinary → Entropy → MinIO → ElasticSearchIndex → IndexTask (Lucene IndexWriter)
+   → GraphTask (CSV → import Neo4j out-of-process no finish) → ExportCSV → HTMLReport
 ```
 
 Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.properties|.xml|.json` e profiles (`profiles/{forensic,pedo,triage,fastmode,blind}`).
@@ -174,8 +183,10 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 | `iped-viewers` | Renderização de itens na UI: PDF, HTML, imagens, áudio, hex, Office (LibreOffice UNO), e-mail, CAD, multi-viewer. | [iped-viewers/CLAUDE.md](iped-viewers/CLAUDE.md) |
 | `iped-carvers` | Data carving (recuperação por assinatura) usando Aho-Corasick. | [iped-carvers/CLAUDE.md](iped-carvers/CLAUDE.md) |
 | `iped-geo` | Georreferenciamento e visualização cartográfica (Leaflet/Google Maps em JavaFX WebView, parsing KML/GPX). | [iped-geo/CLAUDE.md](iped-geo/CLAUDE.md) |
-| `iped-engine` | **Core**: orquestração, workers, indexação, busca, Sleuthkit out-of-process, configs, Web API, graph (Neo4j), scripting. | [iped-engine/CLAUDE.md](iped-engine/CLAUDE.md) |
+| `iped-engine` | **Core**: orquestração, workers, indexação, busca, Sleuthkit out-of-process, configs, Web API, graph (Neo4j via Bolt), scripting, YARA-X. | [iped-engine/CLAUDE.md](iped-engine/CLAUDE.md) |
+| `iped-graph-server` | Neo4j 5 embarcado **out-of-process**: `GraphServer` (Bolt) + `GraphPostImport`, empacotados como zip `neo4j` → `lib/neo4j/`. Isola o stack Neo4j (antlr 4.13) do classpath do engine. | [iped-graph-server/CLAUDE.md](iped-graph-server/CLAUDE.md) |
 | `iped-app` | Empacotamento final + UI Swing principal: `Bootstrap`/`BootstrapUI`, `App` (JFrame singleton), gallery, bookmarks, filtros, AppGraphAnalytics (Neo4j+Kharon), timeline (JFreeChart), recursos de release. | [iped-app/CLAUDE.md](iped-app/CLAUDE.md) |
+| `iped-rcp` | **Nova GUI** Eclipse RCP (e4/SWT, reactor Tycho, `-P rcp`): sessão de caso, parts SWT nativos, viewers/mapa/grafo/timeline legados via `SWT_AWT`, wizard de Novo Caso + editor de perfis, janela de progresso SWT, API de extensão provisória `iped.rcp.api`. | [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) |
 
 ## 9. Onde editar configurações (não código)
 
@@ -191,7 +202,8 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 | Scripts customizados | `iped-app/resources/scripts/tasks/*.{js,py}` |
 | Hash DB (NSRL/ProjectVic) | `iped-app/resources/config/conf/HashDBLookupConfig.txt` + base externa |
 | Categorias | `CategoriesConfig.json`, `CategoriesToExpand.txt`, `CategoriesToExport.txt` |
-| Regras YARA (catálogo + limites) | `iped-app/resources/config/conf/YaraConfig.txt` (canônico) + `profiles/{forensic,pedo}/conf/YaraConfig.txt` (overrides). Engine nativa em `tools/yara-x/<os>/`. Ver `specs/001-yara-rules-engine/` e `iped-engine/CLAUDE.md` §22. |
+| Regras YARA (catálogo + limites) | `iped-app/resources/config/conf/YaraConfig.txt` (único; os overrides por profile foram removidos e `enableYara` fica só no `IPEDConfig.txt` raiz, default `false`). Engine nativa em `tools/yara-x/<os>/`. ⚠️ A DLL Windows (`tools/yara-x/win64/yara_x_capi.dll`) está no `.gitignore` e precisa ser obtida à parte (ver `tools/yara-x/README.md`); sem ela a `YaraScanTask` se desabilita. Ver `specs/001-yara-rules-engine/` e `iped-engine/CLAUDE.md` §22. |
+| Layout/menus da GUI RCP | `iped-rcp/bundles/iped.rcp.app/Application.e4xmi` (+ bump de `WorkspaceLocationResolver.LAYOUT_VERSION`) |
 
 ## 10. Onde editar código
 
@@ -207,7 +219,9 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 | Lógica de match YARA / engine YARA-X | `iped-engine/.../task/yara/` (subpacote dedicado: `YaraScanTask`, `YaraEngine` JNA, `YaraScanner`, `YaraRulesetLoader`, `YaraReportRenderer`, `YaraInstallPaths`). O modo `--yara-only` é orquestrado pelo `Manager` normal — branches específicas vivem em `SkipCommitedTask` + `IndexTask`. |
 | Novo Configurable | `iped-engine/.../config/` |
 | Novo endpoint REST | `iped-engine/.../webapi/` |
-| UI principal (gallery, filtros, bookmarks, timeline) | `iped-app` |
+| UI principal Swing legada (gallery, filtros, bookmarks, timeline) | `iped-app` (até o cut-over T059; testar também na RCP se tocar `graph/`/`timelinegraph/`) |
+| Nova GUI RCP (parts SWT, sessão, busca/filtros/bookmarks da UI, wizard, perfis) | `iped-rcp/bundles/iped.rcp.{core,views,viewers,specialized,casecreation,app}` — leia antes [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.2 (acoplamento com a engine) |
+| Processo do Neo4j (servidor Bolt, pós-import) | `iped-graph-server` (lado servidor) + `iped-engine/.../graph/` (`Neo4jChildLauncher`, `GraphServiceImpl`) |
 
 ## 11. Padrões de design recorrentes
 
@@ -217,37 +231,46 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 - **Factory** — `ISeekableInputStreamFactory`, `IItem.createChildItem()`, `MapCanvasFactory`.
 - **Composite/CardLayout** — `MultiViewer`.
 - **Producer/Consumer com filas prioritárias** — `ProcessingQueues` + `Worker`.
-- **Out-of-process** — `SleuthkitClient`/`SleuthkitServer`, `ParsingProcess`, `Bootstrap` (UI executa em JVM filha).
+- **Out-of-process** — `SleuthkitClient`/`SleuthkitServer`, `ForkParser` (parsing externo, `iped.parsers.fork`), `Bootstrap` (UI executa em JVM filha), Neo4j (`Neo4jChildLauncher` → `GraphServer` via Bolt), e na GUI RCP o processamento (`ProcessingLaunchService` → `java -jar iped.jar`).
+- **Bridge de UI legada** — GUI RCP hospeda Swing/JavaFX em `SWT_AWT` (`SwtAwtBridgeHost`), sem reescrever viewers/views (FR-028).
 - **Service Provider Interface (SPI)** — `META-INF/services/...` (Tika detectors, regex validators, graph queries).
 
 ## 12. Guia rápido para Agentes de IA
 
 1. **Sempre comece lendo o `CLAUDE.md` do módulo afetado** antes de editar.
 2. Use o `Grep` para localizar implementações/consumidores antes de mudar APIs.
-3. **Não** modifique:
+3. **GUI RCP**: antes de fazer a UI tocar a engine, leia [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.2. Prefira serviços do `iped.rcp.core` a chamadas diretas nas views, e não amplie o uso do singleton `App` legado. Pacote de engine novo numa UI bundle = `Export-Package` do `iped.rcp.libs`.
+4. **Não** modifique:
    - Interfaces de `iped-api` removendo/renomeando métodos.
    - Strings literais que viram chave de campo Lucene (`BasicProps`, `IndexItem`).
    - `Manager`, `Worker`, `ProcessingQueues`, `IndexWriter` sem revisar invariantes de concorrência.
    - `AppAnalyzer` (mudar quebra busca em casos antigos).
    - Aho-Corasick (`iped-ahocorasick`).
-4. Para novas features, prefira:
+5. Para novas features, prefira:
    - **Adicionar** propriedade em `ExtraProperties`.
    - **Adicionar** task com seu `Configurable` em vez de tocar tasks existentes.
    - **Adicionar** parser/viewer/carver novo em vez de modificar comportamento existente.
-5. Charset **sempre** explícito. UTF-8 por padrão.
-6. EDT/JavaFX:
+6. Charset **sempre** explícito. UTF-8 por padrão.
+7. EDT/JavaFX:
    - Swing → `SwingUtilities.invokeLater` ou já estar na EDT.
    - JavaFX → `Platform.runLater`.
-7. Threading no engine: tasks têm uma instância por worker → use campos de instância sem locks; estado global em `caseData.objectMap` (com cleanup em `finish()`).
-8. Subitens: gere via `EmbeddedDocumentExtractor.parseEmbedded(...)` (parsers) ou `IItem.createChildItem()` + `worker.processNewItem(item)` (tasks/carvers).
-9. Antes de commit:
+   - SWT (GUI RCP) → UI thread via `Display.asyncExec`/`syncExec`; trabalho longo em Jobs (`org.eclipse.core.jobs`). Conteúdo Swing bridgeado continua na EDT.
+8. Threading no engine: tasks têm uma instância por worker → use campos de instância sem locks; estado global em `caseData.objectMap` (com cleanup em `finish()`).
+9. Subitens: gere via `EmbeddedDocumentExtractor.parseEmbedded(...)` (parsers) ou `IItem.createChildItem()` + `worker.processNewItem(item)` (tasks/carvers).
+10. Antes de commit:
    - `mvn -pl <módulo> -am install` no módulo afetado.
    - `mvn test` se há cobertura relevante.
    - Atualize o `CLAUDE.md` do módulo se alterou contratos/dependências.
 
 ## 13. Histórico recente (alta-frequência)
 
-Recentes (top `git log`):
+**Branch `004-rcp-gui-migration`** (último commit 2026-06-24; revisado em 2026-11-28). Base upstream `ff8a22d31` (2026-05-20). Contém as features 003 (Java 21), 001 (YARA) e 004+005 (GUI RCP). Em 2026-11-28 estava **115 commits à frente e 745 atrás** do `master` local, que acompanha o upstream: um merge/rebase com o upstream é pendência relevante antes do cut-over.
+- **RCP UI (004)** — viewers de conteúdo como 4 parts e4 de topo (Preview/Texto/Metadados/Hex) + aba **Ocorrências** (T083–T089); toggle de timeline na tabela (T081); correções da timeline bridgeada (T075–T080) e do grafo (`ensureNeo4jLibDir`, T082); zoom da galeria, ícones de categoria, menus Exit/About; alvo de produto macOS aarch64.
+- **005 mesclada na 004** — File ▸ New/Open Case, wizard que lança `java -jar iped.jar`, editor de perfis no idioma Preferences.
+- **003 (Java 21)** — toolchain Java 21, FST removido, Neo4j 5 out-of-process via Bolt (`iped-graph-server`), `MIN/MAX_JAVA_VER = 21`.
+- Pendências abertas: 004 T055–T061 (gates de paridade/desempenho/soak, **cut-over T059**, docs/ReleaseNotes T060, validação final T061); 005 T012, T017, T018/T021/T023 (Recent Cases), T031 e T032.
+
+Upstream (`master`) antes da base:
 - **`spec 001-yara-rules-engine` (4.4.0)** — adicionada engine de regras YARA-X via `libyara-x-capi` 1.16.0 (JNA, in-process). Nova `YaraScanTask` no pipeline (entre carving e indexação), faceta UI dedicada, integração no HTML report, modo `--yara-only` para reaplicar catálogo sobre caso já processado. Ver `iped-engine/CLAUDE.md` §22 + `specs/001-yara-rules-engine/`.
 - `#2873` — fix python warnings (escapes).
 - `#2874` `#2875` — fix shutdown JavaFX (race condition em `EmbeddedScene/GlassScene`).

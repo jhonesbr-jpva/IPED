@@ -11,10 +11,10 @@
 - **Análises**: hashing, signature/MIME, parsing (Tika), carving, OCR, regex, NER, detecção de idioma, similaridade de imagens, reconhecimento facial, DIE (CSAM), PhotoDNA, transcrição de áudio.
 - **Indexação Lucene 9.2.0** com `AppAnalyzer` customizado e suporte multi-source.
 - **Busca**: `IPEDSearcher`, `IItemSearcher`, `LuceneSearchResult`.
-- **Sleuthkit out-of-process**: cliente/servidor C++ isola crashes nativos.
+- **Sleuthkit out-of-process**: `SleuthkitClient` + JVMs filhas `SleuthkitServer` (Java, libtsk via JNI) isolam crashes nativos (§8).
 - **Relatórios**: HTML, CSV, casos portáteis, bookmarks.
 - **Web API**: REST/Swagger (Jersey + Grizzly) para busca remota de casos.
-- **Graph**: análise de relacionamentos em Neo4j (chamadas, e-mails, mensagens, redes wireless).
+- **Graph**: análise de relacionamentos em Neo4j 5 (chamadas, e-mails, mensagens, redes wireless). O banco roda **out-of-process** (JVM filha do módulo [`iped-graph-server`](../iped-graph-server/CLAUDE.md)) e é acessado via Bolt (§23).
 - **Extensibilidade**: scripts JavaScript (Nashorn) e Python (Jep) para tarefas customizadas.
 
 Versão: `4.4.0-SNAPSHOT`. Java 21+. Lucene 9.2.0, Tika 2.4.0, Sleuthkit 4.12.0.p1.
@@ -23,29 +23,33 @@ Versão: `4.4.0-SNAPSHOT`. Java 21+. Lucene 9.2.0, Tika 2.4.0, Sleuthkit 4.12.0.
 
 ```
 iped/engine/
+├── (raiz)        # CmdLineArgs (interface dos args de CLI; impl. CmdLineArgsImpl em iped-app), Version
 ├── core/         # Manager, Worker, ProcessingQueues, Statistics, EvidenceStatus, QueuesProcessingOrder
-├── task/         # AbstractTask + ~100 tarefas concretas (HashTask, ParsingTask, IndexTask, CarverTask, ...)
-│   ├── carver/   # BaseCarveTask, CarverTask, KnownMetCarveTask, LedCarveTask, XMLCarverConfiguration
+├── task/         # AbstractTask + ~50 classes de task (HashTask, ParsingTask, ...), TaskInstaller, ScriptTask/PythonTask
+│   ├── carver/   # BaseCarveTask, CarverTask, KnownMetCarveTask, LedCarveTask, CarverTaskConfig, XMLCarverConfiguration
 │   ├── die/      # DIETask + RandomForestPredictor (nudity detection)
 │   ├── index/    # IndexTask, IndexItem, ElasticSearchIndexTask
 │   ├── jumplist/ # JumpListTask + AppIDCalculator
 │   ├── regex/    # RegexTask + ~30 validadores (CPF, CNPJ, cartões, crypto, ...)
-│   ├── similarity/  # ImageSimilarityTask, SimilarFaces, ...
-│   └── transcript/  # AudioTranscriptTask + implementações Vosk/Microsoft/Google/Whisper
-├── config/       # ConfigurationManager + ~55 Configurables (AbstractTaskConfig, IndexTaskConfig, ...)
-├── data/         # Item, IPEDSource, CaseData, Bookmarks, Category, DataSource
-├── datasource/   # SleuthkitReader, IPEDReader, FolderTreeReader, UfedXmlReader, AD1DataSourceReader
-├── sleuthkit/    # SleuthkitClient (pool de processos), SleuthkitInputStreamFactory, SleuthkitJNI binding
-├── lucene/       # AppAnalyzer, StandardASCIIAnalyzer, ConfiguredFSDirectory, CustomIndexDeletionPolicy
+│   ├── similarity/  # ImageSimilarityTask, ImageSimilarity
+│   ├── transcript/  # AudioTranscriptTask + implementações Vosk/Microsoft/Google/Whisper/Wav2Vec2/remota
+│   ├── video/    # VideoThumbTask, VideoThumbsMaker
+│   └── yara/     # YaraScanTask, YaraEngine (JNA), YaraScanner, YaraInstallPaths, ... (§22)
+├── config/       # ConfigurationManager, Configuration + ~40 Configurables (IndexTaskConfig, YaraConfig, ...)
+├── data/         # Item, IPEDSource, IPEDMultiSource, CaseData, BitmapBookmarks, Category, DataSource
+├── datasource/   # ItemProducer, SleuthkitReader, IPEDReader, FolderTreeReader, UfedXmlReader, AD1DataSourceReader
+├── sleuthkit/    # SleuthkitClient (pool de JVMs SleuthkitServer), SleuthkitServer, SleuthkitInputStreamFactory
+├── lucene/       # ConfiguredFSDirectory, CustomIndexDeletionPolicy; analysis/ (AppAnalyzer, StandardASCIIAnalyzer)
 ├── search/       # IPEDSearcher, ItemSearcher, LuceneSearchResult, QueryBuilder, SimilarImagesSearch
-├── io/           # ParsingReader, ParsingProcess (out-of-process), MetadataInputStreamFactory, FragmentingReader
-├── graph/        # GraphTask, GraphService (Neo4j), Cypher templates
-├── webapi/       # Jersey REST endpoints: Search, Sources, Content, Text, Thumbnail, Bookmarks
-├── preview/      # PreviewRepositoryManager, MinIO, filesystem
-├── localization/ # Messages bundle
-├── log/          # Setup de log4j2
-├── hashdb/       # HashDBTool (CLI), HashDBLookup, NSRL/ProjectVic import
-├── tika/         # Tika config customizado
+├── io/           # ParsingReader, MetadataInputStreamFactory, FragmentingReader, UFDRInputStreamFactory
+├── graph/        # GraphTask, GraphFileWriter, GraphGenerator/GraphImportRunner, GraphServiceImpl (cliente Bolt),
+│                 #   Neo4jChildLauncher, Bolt* (snapshots graphdb-api), links/ (SearchLinksQuery SPI) — §23
+├── webapi/       # Jersey REST: Root, Sources, Docs, Content, Text, Thumbnail, Search, Bookmarks, Categories, Selection
+├── preview/      # PreviewRepositoryManager, PreviewRepository (previews em H2 `previews.mv.db`)
+├── localization/ # Messages, CategoryLocalization
+├── log/          # PackageRegexpFilter (filtro Log4j2 por regex do nome do logger)
+├── hashdb/       # HashDBTool (CLI: import NSRL/ProjectVic/CSV), HashDB, HashDBDataSource (SQLite), PhotoDna*
+├── tika/         # HtmlEncodingDetector, Icu4jEncodingDetector, SyncMetadata, EmptyEmbeddedDocumentExtractor
 └── util/         # Util, UIPropertyListenerProvider, ...
 ```
 
@@ -55,28 +59,29 @@ Resources em `iped-engine/src/main/resources/`:
 - `META-INF/services/`:
   - `iped.engine.task.regex.RegexValidatorService` — plugins de validadores.
   - `iped.engine.graph.links.SearchLinksQuery` — plugins de queries de graph.
+  - `org.apache.tika.detect.EncodingDetector` — `HtmlEncodingDetector`, `UniversalEncodingDetector` (Tika), `Icu4jEncodingDetector`.
 
 ## 3. Conceitos centrais
 
 ### Manager
 Orquestrador único do caso. [`iped/engine/core/Manager.java`](src/main/java/iped/engine/core/Manager.java).
-- Cria `IndexWriter` (Lucene) compartilhado entre workers.
-- Inicializa o pipeline (via `TaskInstaller`).
-- Lança o `counter` (conta itens sem enfileirar) e o `producer` (efetivamente enfileira).
-- Lança N `Worker`s (tipicamente `min(processors, cores configurados)`).
-- Loop `monitorProcessing()`: reporta progresso, checa exceções, faz commits periódicos.
-- Pós-processamento: mapeamentos reversos (lucene-id ↔ item-id), filtros, logs.
+- Entrada: `process()`. Cria `IndexWriter` (Lucene) compartilhado entre workers.
+- `initWorkers()` lança N `Worker`s — N = `LocalConfig.getNumThreads()` (`numThreads` no `LocalConfig.txt`; default = nº de processadores). Cada worker instala sua cadeia via `TaskInstaller`.
+- Lança o `counter` (`ItemProducer` em modo `listOnly`: só conta) e o `producer` (efetivamente enfileira).
+- Loop `monitorProcessing()`: reporta progresso, checa exceções, troca de fila de prioridade e dispara commits periódicos (em thread separada).
+- Pós-processamento (após `finishProcessing()`): `filterKeywords()`, `removeEmptyTreeNodes()`, `ExportFileTask.deleteIgnoredItemData`, `P2PBookmarker`, `updateImagePaths()`, `shutDownSleuthkitServers()`, estatísticas.
+- `prepareOutputFolder()` monta o caso **autocontido** em `<caso>/iped/`: copia `lib/` (inclusive `lib/neo4j/`, §23), `scripts/`, `jre/`, `localization/`, `tools/` (menos `mplayer`), `help/`, `htmlreport/`, `conf/` + profile; e, se o release tiver `ui/` (build `-P rcp`), copia a GUI RCP para `<caso>/iped/ui` (feature 004, T053 — commit 88b35c422).
 
 ### Worker
 Thread. [`iped/engine/core/Worker.java`](src/main/java/iped/engine/core/Worker.java). Estados `RUNNING`, `PAUSING`, `PAUSED`.
-- Pop de item em `ProcessingQueues.nextItem()`.
-- Executa cadeia de tasks: `firstTask.process(item)` → `task.nextTask.process(item)` → ...
-- Subitens (zip extraído, arquivo recuperado por carving) chamam `worker.processNewItem(item)` → reenfileirados.
+- Pop de item em `manager.getProcessingQueues().pollFromCurrentQueue()`.
+- Executa a cadeia: `firstTask.processAndSendToNextTask(item)` → `process(item)` (só se `isEnabled()` e o item não estiver ignorado, salvo `processIgnoredItem()`) → `sendToNextTask(item)` → próxima task.
+- Subitens (zip extraído, arquivo recuperado por carving) chamam `worker.processNewItem(item)` → enfileirados no topo se a fila está pequena (< 100 × nº de workers), senão processados na hora pelo próprio worker (`ProcessTime.AUTO`; há também `NOW`/`LATER`).
 - Cada worker tem **instâncias próprias** de cada `AbstractTask` (evita sincronização).
 - Excepção → propagada ao Manager, que aborta processamento.
 
 ### ProcessingQueues
-[`iped/engine/core/ProcessingQueues.java`](src/main/java/iped/engine/core/ProcessingQueues.java). `TreeMap<Integer prioridade, FilaEnumPrioridades>` — filas indexadas por prioridade (subitens normalmente > itens de disco). Cada fila combina `LinkedList` (prioridade interna) com `ArrayList` (seleção aleatória para evitar contenção de recurso). Tamanho máximo configurável (auto-escalado pelo heap). Bloqueante com timeout.
+[`iped/engine/core/ProcessingQueues.java`](src/main/java/iped/engine/core/ProcessingQueues.java). Uma fila por **prioridade de MIME** (`QueuesProcessingOrder`): prioridade 0 (default) é processada primeiro, depois 1, 2, 3… — tipos que dependem de outros (imagens E01/raw embarcadas, WAL SQLite, LNK, bancos Telegram/Skype, P2P…). Dois `TreeMap<Integer, …>`: `queuesTop` (`LinkedList` — itens priorizados no topo, ou FIFO) e `queuesRest` (`ArrayList` — sorteio via `SplittableRandom` quando `randomOrder=true`, #2541, para espalhar itens similares entre workers). `maxQueueSize` em `conf/ProcessingPriorityConfig.txt` (`auto` = heap/64 KB, mín. 1024); inserir na fila 0 cheia bloqueia (polling de 1 s).
 
 ### AbstractTask
 [`iped/engine/task/AbstractTask.java`](src/main/java/iped/engine/task/AbstractTask.java). Base de toda tarefa do pipeline:
@@ -84,91 +89,96 @@ Thread. [`iped/engine/core/Worker.java`](src/main/java/iped/engine/core/Worker.j
 public abstract class AbstractTask {
     protected Worker worker;
     protected Statistics stats;
-    protected File output;
-    protected ICaseData caseData;
+    protected File output;          // <caso>/iped
+    protected CaseData caseData;
     protected AbstractTask nextTask;
 
-    public void init(ConfigurationManager cm) throws Exception { ... }
-    public abstract void process(IItem evidence) throws Exception;
-    public void finish() throws Exception { ... }
     public abstract List<Configurable<?>> getConfigurables();
-    public boolean isEnabled() { ... }
+    public abstract void init(ConfigurationManager configurationManager) throws Exception;
+    abstract protected void process(IItem evidence) throws Exception;
+    abstract public void finish() throws Exception;
+    public boolean isEnabled() { return true; }
+    public final void processAndSendToNextTask(IItem evidence) throws Exception { ... } // chamado pelo Worker
 }
 ```
 
 ### TaskInstaller
-[`iped/engine/task/TaskInstaller.java`](src/main/java/iped/engine/task/TaskInstaller.java). Lê `conf/TaskInstaller.xml`, instancia tarefas via reflexão e encadeia (`task.nextTask = ...`). Suporta:
+[`iped/engine/task/TaskInstaller.java`](src/main/java/iped/engine/task/TaskInstaller.java). `installProcessingTasks(worker)` pede a `TaskInstallerConfig.getNewTaskInstances()`, que lê `conf/TaskInstaller.xml` e instancia as tasks via reflexão (construtor sem argumentos); entradas `script=` viram `PythonTask` (`.py`) ou `ScriptTask` (JS), com o arquivo procurado em `<profile>/scripts/tasks/` e depois em `<appRoot>/scripts/tasks/`. O encadeamento (`setNextTask`) é feito pelo `Worker`. Suporta:
 ```xml
 <tasks>
   <task class="iped.engine.task.SignatureTask"/>
-  <task script="tasks/myTask.js"/>
-  <task script="tasks/myTask.py"/>
+  <task script="MyTask.js"/>   <!-- relativo a scripts/tasks/ -->
+  <task script="MyTask.py"/>
 </tasks>
 ```
 
 ## 4. Pipeline padrão (ordem importa)
 
+Ordem de `iped-app/resources/config/conf/TaskInstaller.xml` (fonte da verdade):
+
 | # | Task | O que faz |
 |---|---|---|
-| 1 | `SignatureTask` | Detecta MIME via Tika `Detector`, define `MediaType`. |
-| 2 | `SetTypeTask` | Normaliza extensão a partir do MIME. |
-| 3 | `IgnoreHardLinkTask` | Filtra hardlinks duplicados. |
-| 4 | `TempFileTask` | Filtra arquivos temporários/system. |
-| 5 | `SkipCommitedTask` | Pula itens já processados (modo `--continue`). |
-| 6 | `HashTask` | MD5, SHA-1/256/512, Edonkey (paralelo). |
-| 7 | `HashDBLookupTask` | Consulta NSRL/ProjectVic (marca "known"). |
-| 8 | `PhotoDNATask` / `PhotoDNALookup` | PhotoDNA + consulta NCMEC. |
-| 9 | `ParsingTask` | Extração de texto/metadata via Tika; expande containers. |
-| 10 | `CarverTask` / `KnownMetCarveTask` / `LedCarveTask` | Recupera arquivos por assinatura. |
-| 11 | `YaraScanTask` | Aplica regras YARA-X (via `libyara-x-capi` em `tools/yara-x/`) ao conteúdo binário. Roda **após carving** para ver subitems carved e **antes do `IndexTask`** para que `yara:tag` e `yara:match:<rule_id>` entrem no documento Lucene. Ver §22. |
-| 12 | `SetCategoryTask` | Atribui categorias. |
-| 13 | `LanguageDetectTask` | Detecção de idioma (>70). |
-| 14 | `NamedEntityTask` | NER via Tika + Stanford NLP. |
-| 15 | `RegexTask` | CPF/CNPJ/cartões/bitcoin/... (com validators plugáveis). |
-| 16 | `ImageThumbTask` / `VideoThumbTask` / `DocThumbTask` | Geração de thumbnails. |
-| 17 | `ImageSimilarityTask`, `DIETask`, `RemoteImageClassifierTask` | IA visual. |
-| 18 | `MakePreviewTask` | Previews para repositório (MinIO/FS). |
-| 19 | `AudioTranscriptTask` (Vosk/Whisper/Google/Microsoft) | Transcrição. |
-| 20 | `JumpListTask`, `EmbeddedDiskProcessTask`, `DuplicateTask`, `EntropyTask`, `QRCodeTask` | Análises auxiliares. |
-| 21 | **`IndexTask`** | Cria `Document` Lucene e adiciona ao `IndexWriter`. |
-| 22 | `ElasticSearchIndexTask` | (opcional) indexa em paralelo no OpenSearch/ES. |
-| 23 | `GraphTask` | Constrói grafo Neo4j. |
-| 24 | `HTMLReportTask`, `ExportFileTask`, `ExportCSVTask` | Relatórios finais. |
-| 25 | `ScriptTask`, `PythonTask` | Tarefas customizadas. |
-| 26 | `MinIOTask` | Upload para storage. |
-| 27 | `P2PBookmarker` | Bookmarks automáticos de P2P. |
+| 1 | `SkipCommitedTask` | Em `--continue`, ignora itens já commitados (containers com subitens perdidos são reprocessados). Em `--yara-only` só marca `IS_COMMITTED` (§22). |
+| 2 | `IgnoreHardLinkTask` | Ignora hardlinks duplicados. |
+| 3 | `TempFileTask` | Gera arquivo temporário do item antes do processamento (evita descompactar E01 várias vezes via libewf). Só ativa com temp em SSD (`indexTempOnSSD`) e fora de `fastmode`/`triage`. |
+| 4 | `HashTask` | MD5, SHA-1/256/512, Edonkey (paralelo). |
+| 5 | `SignatureTask` | Detecta MIME via Tika `Detector`, define `MediaType`. |
+| 6 | `SetTypeTask` | Define o tipo (extensão correta) a partir do MIME. |
+| 7 | `SetCategoryTask` + script `RefineCategoryTask.js` | Atribui e refina categorias. |
+| 8 | `HashDBLookupTask` | Consulta a base de hashes (NSRL/ProjectVic/...); pode ignorar itens "known". Tasks que ignoram itens ficam **após** `SetCategoryTask` (categoria entra no CSV). |
+| 9 | `DuplicateTask` | Ignora duplicados (`ignoreDuplicates`). |
+| 10 | `AudioTranscriptTask` (Vosk/Whisper/Wav2Vec2/Google/Microsoft/remota) | Transcrição de áudio. |
+| 11 | `VideoThumbTask` (`task.video`) | Thumbnails de vídeo (antes do parsing — issue #100). |
+| 12 | `ParsingTask` | Extração de texto/metadata via Tika; expande containers (subitens). |
+| 13 | `QRCodeTask`, `RegexTask`, `LanguageDetectTask`, `NamedEntityTask` | QR code; CPF/CNPJ/cartões/cripto/... (validators plugáveis); idioma; NER (Stanford NLP). |
+| 14 | `ExportFileTask` | Extrai subitens de containers para o storage do caso (`storage/storage-*.db`, SQLite) e exporta itens (extração automática / seleção). |
+| 15 | `EmbeddedDiskProcessTask`, `MakePreviewTask`, `JumpListTask` | Imagens de disco embarcadas; previews (H2); jump lists. |
+| 16 | `DocThumbTask`, `ImageThumbTask` | Thumbnails de documentos e imagens. |
+| 17 | `DIETask`, `ImageSimilarityTask`, `PhotoDNATask`, `PhotoDNALookup`, `RemoteImageClassifierTask` | Nudez (DIE), similaridade, PhotoDNA (cálculo + lookup local), classificador remoto. |
+| 18 | scripts `NSFWNudityDetectTask.py`, `FaceRecognitionTask.py`, `AgeEstimationTask.py`, `SearchHardwareWallets.py`, `CSAMDetectorTask.py` | Tasks Python (Jep). |
+| 19 | `LedCarveTask`, `CarverTask`, `KnownMetCarveTask` | Carving — **antes** do `IndexTask` (seta `hasChildren` no pai). |
+| 20 | `YaraScanTask` | Aplica regras YARA-X (via `libyara-x-capi` em `tools/yara-x/`) ao conteúdo binário. Roda **após carving** para ver subitems carved e **antes do `IndexTask`** para que `yara:tag` e `yara:match:<rule_id>` entrem no documento Lucene. Ver §22. |
+| 21 | `FragmentLargeBinaryTask`, `EntropyTask` | Fragmenta binários grandes (indexados por strings); entropia (`entropyTest`). |
+| 22 | `MinIOTask`, `ElasticSearchIndexTask` | (opcionais) upload para MinIO; indexação paralela no OpenSearch/ES. |
+| 23 | **`IndexTask`** | Cria `Document` Lucene e adiciona ao `IndexWriter`. |
+| 24 | `GraphTask` (`iped.engine.graph`) | Grava os CSVs do grafo por item; no `finish()` gera o banco Neo4j out-of-process (§23). |
+| 25 | `ExportCSVTask`, `HTMLReportTask` | Relatórios finais. |
 
-A ordem real vive em `iped-app/resources/config/conf/TaskInstaller.xml` e nos profiles (`profiles/{forensic,pedo,triage,fastmode,blind}/`).
+- `ScriptTask`/`PythonTask` não aparecem no XML: são os wrappers criados para cada `<task script="...">`.
+- `P2PBookmarker` **não** é task: o `Manager` o chama no pós-processamento.
+- Dos profiles, só `triage` tem `TaskInstaller.xml` próprio (`profiles/triage/conf/`): acrescenta `IgnoreFilesByPathTask.js` e **não** instala `RemoteImageClassifierTask`, `AgeEstimationTask.py`, `SearchHardwareWallets.py`, `CSAMDetectorTask.py` nem `YaraScanTask`.
 
 ## 5. Sistema de Configuração
 
 ### `ConfigurationManager`
-Singleton (`ConfigurationManager.get()`). Mapeia `Configurable<T>` → caminhos de arquivo, carregando lazy via `IConfigurationDirectory.lookUpResource(configurable)`.
+Singleton (`ConfigurationManager.createInstance(dir)` / `get()`). Guarda os `Configurable<?>` registrados (`addObject`) e os carrega via `IConfigurationDirectory.lookUpResource(configurable)` → `configurable.processConfigs(paths)`. `Configuration.loadConfigurables()` monta o `ConfigurationDirectory` (profile default `appRoot` + `-profile` escolhido ou o profile do caso), registra os configs base, depois os `getConfigurables()` de **cada task** do `TaskInstaller.xml`, e chama `loadConfigs()` (carga eager no startup; `loadConfig(c)` é idempotente). Busca: `findObject(Class)`, `getTaskConfigurable(fileName)`, `getEnableTaskProperty(name)`.
 
 ### Hierarquia base
 ```
 Configurable<T> (iped-api)
-└─ AbstractPropertiesConfigurable        (parsing UTF-8 via UTF8Properties)
-   └─ AbstractTaskPropertiesConfig
-      └─ AbstractTaskConfig<T>           (base para configs de Tasks)
+├─ AbstractPropertiesConfigurable        (Configurable<UTF8Properties>: LocalConfig, FileSystemConfig, OCRConfig, EnableTaskProperty, ...)
+└─ AbstractTaskConfig<T>                 (+ EnabledInterface: enable property no IPEDConfig.txt + arquivo próprio)
+   └─ AbstractTaskPropertiesConfig       (AbstractTaskConfig<UTF8Properties>: HashTaskConfig, IndexTaskConfig, YaraConfig, ...)
 ```
+`TaskInstallerConfig`, `ParsersConfig` e `ExternalParsersConfig` implementam `Configurable<String>` direto.
 
 ### Padrão por Task
 ```java
-public class MyTaskConfig extends AbstractTaskConfig<String> {
-    @Override public String getTaskEnableProperty() { return "MyTask.enabled"; }
-    @Override public String getTaskConfigFileName() { return "MyTaskConfig.properties"; }
-    @Override public void processTaskConfig(Path resource) { /* parse */ }
-    @Override public boolean isEnabled() { return enabledProp.isEnabled(); }
+// em iped.engine.config: processProperties(...) é package-private
+public class MyTaskConfig extends AbstractTaskPropertiesConfig {
+    @Override public String getTaskEnableProperty() { return "enableMyTask"; }       // chave no IPEDConfig.txt
+    @Override public String getTaskConfigFileName() { return "MyTaskConfig.txt"; }   // em conf/
+    @Override void processProperties(UTF8Properties props) { /* parse */ }
 }
 ```
+Fora de `iped.engine.config`, estenda `AbstractTaskConfig<T>` (implementando `processTaskConfig`, `getConfiguration`, `setConfiguration` — ex.: `GraphTaskConfig`, `CarverTaskConfig`) ou use o genérico `DefaultTaskPropertiesConfig(enableProp, configFile)` (como os scripts Python). Task só com flag liga/desliga registra `new EnableTaskProperty("enableX")` (ex.: `DIETask`, `QRCodeTask`).
 
-### Configurações relevantes (~80 classes em `iped/engine/config/`)
-- **Pipeline/Engine**: `Configuration`, `LocalConfig`, `AnalysisConfig`, `ProcessingPriorityConfig`, `TaskInstallerConfig`, `PluginConfig`.
-- **I/O & Sleuthkit**: `FileSystemConfig` (`numberOfImageReaders`).
-- **Tasks**: `HashTaskConfig`, `IndexTaskConfig`, `ParsingTaskConfig`, `SignatureConfig`, `CategoryConfig`, `CarverTaskConfig`, `OCRConfig`, `RegexConfigurable`, `AudioTranscriptConfig`, `ImageThumbTaskConfig`, `VideoThumbsConfig`, `DocThumbTaskConfig`, `MakePreviewConfig`, `HTMLReportTaskConfig`, `PhotoDNAConfig`, `FaceRecognitionConfig`, `AgeEstimationConfig`, `DIEConfig`, `CSAMDetectorConfig`, `MinIOConfig`, `ElasticSearchTaskConfig`, `HashDBLookupConfig`, `YaraConfig`.
+### Configurações relevantes (~40 Configurables concretos; 47 arquivos em `iped/engine/config/`)
+- **Pipeline/Engine**: `Configuration` (não é Configurable: `appRoot`, `configPath`, `loadConfigurables`), `LocalConfig`, `AnalysisConfig`, `ProcessingPriorityConfig`, `TaskInstallerConfig`, `PluginConfig`.
+- **I/O & Sleuthkit**: `FileSystemConfig` (`numImageReaders`, `robustImageReading`, `addUnallocated`, ...).
+- **Tasks**: `HashTaskConfig`, `IndexTaskConfig`, `ParsingTaskConfig`, `SignatureConfig`, `CategoryConfig`, `CategoryToExpandConfig`, `OCRConfig`, `RegexTaskConfig`, `AudioTranscriptConfig`, `ImageThumbTaskConfig`, `VideoThumbsConfig`, `DocThumbTaskConfig`, `MakePreviewConfig`, `HtmlReportTaskConfig`, `PhotoDNAConfig`, `PhotoDNALookupConfig`, `MinIOConfig`, `ElasticSearchTaskConfig`, `HashDBLookupConfig`, `TempFileTaskConfig`, `SplitLargeBinaryConfig`, `ExportByCategoriesConfig`, `ExportByKeywordsConfig`, `YaraConfig`; fora de `config/`: `CarverTaskConfig` (`task.carver`), `AppIDsConfig` (`task.jumplist`), `GraphTaskConfig` (`graph`).
 - **UI**: `LocaleConfig`, `SplashScreenConfig`.
-- **AI/Graph**: `AIFiltersConfig`, `RemoteImageClassifierConfig`, `NamedEntityRecognitionConfig`.
+- **AI**: `AIFiltersConfig`, `RemoteImageClassifierConfig`, `NamedEntityTaskConfig` (`NamedEntityRecognitionConfig.txt`). `FaceRecognitionConfig`/`AgeEstimationConfig` só guardam a constante `enableParam`; os `.txt` de face/idade/CSAM são lidos pelos scripts Python.
 
 Arquivos físicos vivem em `iped-app/resources/config/conf/` e `profiles/{forensic,pedo,triage,fastmode,blind}/conf/`.
 
@@ -179,35 +189,37 @@ Arquivos físicos vivem em `iped-app/resources/config/conf/` e `profiles/{forens
 | [`Item`](src/main/java/iped/engine/data/Item.java) | Implementa `IItem`. Metadados, hashes, categorias, bookmarks, atributos extras. Lazy I/O via `ISeekableInputStreamFactory`. |
 | [`IPEDSource`](src/main/java/iped/engine/data/IPEDSource.java) | Implementa `IIPEDSource`. `IndexReader`, `IndexSearcher`, mapeia id ↔ lucene-doc, bookmarks, categoria. Diretório: `{caseDir}/iped/{index,data,lib}`. |
 | `IPEDMultiSource` | Agregação multi-caso. |
-| `CaseData` | Estado global mutável compartilhado entre tasks (`objectMap`), flags (`containsReport`, `ipedReport`), contadores (`discoveredVolume`, `discoveredEvidences`). Serializa para GZIP. |
-| `Bookmarks` | `TreeMap<Integer, byte[]>` (bitset de itens), nomes, comentários, cores. |
-| `MultiBookmarks` | Multi-caso. |
+| `CaseData` | Estado global mutável compartilhado entre tasks (map `objectMap`, via `getCaseObject`/`putCaseObject`), flags (`containsReport`, `ipedReport`), contadores (`discoveredVolume`, `discoveredEvidences`). Serializa para GZIP. |
+| `BitmapBookmarks` | Implementação ativa (`IPEDSource`, `IPEDReader`): `RoaringBitmap` por marcador + `TreeMap`s de nomes, comentários, atalhos e cores. O legado `Bookmarks` (`ArrayList<byte[]>`) só é usado para ler estados antigos (e pelas constantes `EXT`/`STATEFILENAME`). |
+| `MultiBitmapBookmarks` | Multi-caso (`MultiBookmarks` legado não é mais instanciado). |
 | `Category` | Árvore (parent/children/cor) com filtragem hierárquica. |
 | `DataSource` | Caminho/nome/timezone da fonte. |
 
 ## 7. Data Sources
 
 `iped/engine/datasource/`:
-- `SleuthkitReader` — E01, DD/raw, VHD, VMDK, ISO 9660, Logical Evidence Container. Cria `SleuthkitCase` (SQLite), itera o filesystem (NTFS, FAT, ext, HFS+, UFS). Configura `SleuthkitInputStreamFactory` para lazy stream.
-- `IPEDReader` — carrega outro caso IPED (index + thumbs + bookmarks).
-- `FolderTreeReader` — pastas via `Files.walkFileTree` (NIO), respeita patterns de exclusão.
-- `UfedXmlReader` — relatórios Cellebrite (XML).
+- `SleuthkitReader` — E01/Ex01, DD/raw (`.000`/`.001`/`.dd`), AFF, VHD/VHDX, VMDK, ISO 9660, L01/Lx01 (Logical Evidence), disco físico, `sleuth.db`. Cria `SleuthkitCase` (SQLite, via `SleuthkitJNI`), itera o filesystem (NTFS, FAT, ext, HFS+, UFS). Configura `SleuthkitInputStreamFactory` para lazy stream.
+- `IPEDReader` — carrega outro caso IPED a partir de um arquivo de marcadores `.iped` (index + thumbs + bookmarks).
+- `FolderTreeReader` — pastas via `Files.walkFileTree` (NIO), respeita `skipFolderRegex` (`FileSystemConfig`). Fallback: é o último da lista.
+- `UfedXmlReader` — relatórios Cellebrite (`.ufdr` ou pasta com o XML).
 - `AD1DataSourceReader` — AccessData AD1 (em `ad1/AD1Extractor.java`).
-- `ItemProducer` — interface usada por counter/producer.
+- `ItemProducer` — `Thread` usada como counter (`listOnly=true`) e producer; instancia os readers de uma lista fixa em `installDataSourceReaders()` e usa o primeiro cujo `isSupported(File)` for `true`.
 
 Imagens embutidas dentro de imagens (recursão) são abertas por `EmbeddedDiskProcessTask` + `SleuthkitReader`.
 
 ## 8. Sleuthkit out-of-process
 
-**Por quê**: libtsk em JNI tem risco de leak/crash/freeze. Solução: `SleuthkitClient` mantém pool de subprocessos C++ (`SleuthkitServer`), comunicando via memory-mapped files/sockets. Se um server cair, é respawnado e o worker faz retry.
+**Por quê**: libtsk em JNI tem risco de leak/crash/freeze. Solução: com `robustImageReading = true` (valor do `conf/FileSystemConfig.txt` padrão; nenhum profile muda), a leitura de conteúdo sai do processo — `SleuthkitClient` mantém um pool de **JVMs filhas** rodando `SleuthkitServer` (classe Java deste pacote, que usa a libtsk via JNI), comunicando por arquivo memory-mapped (`<indexerTemp>/pipe-<id>`, 10 MB) + stdin/stdout do filho. Server que não responde ao ping ou estoura o timeout é reiniciado; também há reinício preventivo (contra leaks) depois de `MAX_STREAMS` (10000) streams abertos, quando nenhum está em uso. Com `robustImageReading = false`, a leitura é in-process (`SleuthkitInputStream`).
 
 Componentes em `iped/engine/sleuthkit/`:
-- `SleuthkitClient` — pool, timeout (3600s default), reconnect.
-- `SleuthkitInputStreamFactory` — entrega `SeekableInputStream` sob demanda.
-- `SleuthkitJNI` — binding nativo.
-- `SleuthkitServer` é binário externo distribuído em `tools/`.
+- `SleuthkitClient` — pool (`initSleuthkitServers`), `TIMEOUT_SECONDS = 3600` (`TimeoutMonitor`), ping/restart.
+- `SleuthkitServer` — `main` da JVM filha: `java -cp <appRoot>/lib/* -Xmx128M ... SleuthkitServer <sleuth.db> <appRoot> <pipe>`.
+- `SleuthkitClientInputStream` / `SleuthkitInputStream` — stream remoto / in-process.
+- `SleuthkitInputStreamFactory` — entrega `SeekableInputStream` sob demanda e escolhe o modo conforme `robustImageReading`.
+- `TouchSleuthkitImages` — pré-abre as imagens no Sleuthkit (cache warm-up).
+- O binding nativo é `org.sleuthkit.datamodel.SleuthkitJNI` (jar `org.sleuthkit:sleuthkit`), usado direto pelo `SleuthkitReader` para montar o `sleuth.db`. Libs nativas: `tools/tsk/<arch>/` no Windows (`Configuration.loadNativeLibs`); no Linux, jar apontado por `tskJarPath` no `LocalConfig.txt`.
 
-Config: `FileSystemConfig.getNumImageReaders()`.
+Config: `FileSystemConfig.getNumImageReaders()` (`numImageReaders`, `auto` = (CPUs + 5) / 6; a UI de análise usa 1) e `isRobustImageReading()`.
 
 ## 9. Indexação Lucene
 
@@ -216,40 +228,39 @@ Config: `FileSystemConfig.getNumImageReaders()`.
 - Campos: `BasicProps` + metadados + extras. Conteúdo (full-text) opcional.
 - Fragmenta documentos grandes (`FragmentingReader`) para evitar OOM.
 - `IndexWriter` único, compartilhado entre workers.
-- Commits a cada ~30 min (`commitIntervalMillis = 1800000`) + commit final.
+- Commits a cada ~30 min (`Manager.commitIntervalMillis`, vindo de `commitIntervalSeconds = 1800` em `conf/IndexTaskConfig.txt`) + commit final.
 
-`iped/engine/lucene/`:
-- `AppAnalyzer` — analyzer por campo: `StandardASCIIAnalyzer` (texto), `KeywordAnalyzer` (hashes/IDs/datas).
-- Configurável: lowercase, ASCII fold, filtro de caracteres não-latinos, tamanho máximo de token, caracteres extras para tokenização (importante para PT-BR).
-- `CustomIndexDeletionPolicy` — preserva múltiplos commits para rollback em crash.
+`iped/engine/lucene/` (analyzers em `lucene/analysis/`):
+- `AppAnalyzer` — analyzer por campo: `StandardASCIIAnalyzer` (texto, default), `KeywordAnalyzer` (IDs, datas); hashes (MD5/SHA*/Edonkey/PhotoDNA) usam `StandardASCIIAnalyzer` sem limite de token + lowercase.
+- Configurável (`IndexTaskConfig`): lowercase, ASCII fold, filtro de caracteres não-latinos, tamanho máximo de token, caracteres extras para tokenização (importante para PT-BR).
+- `CustomIndexDeletionPolicy` — mantém só o commit mais antigo e o último (apaga intermediários); em `--restart` descarta o último (rollback), em `--continue` mantém.
 
 Busca: `iped/engine/search/`:
 - `IPEDSearcher` — implementa `IIPEDSearcher`. Executa `Query` Lucene.
 - `ItemSearcher` — implementa `IItemSearcher`. Retorna `List<IItemReader>`.
 - `QueryBuilder` — string → AST Lucene.
-- `LuceneSearchResult` — iterador com scores.
+- `LuceneSearchResult` — arrays de lucene-ids + scores (`MultiSearchResult` para multi-caso).
 
 ## 10. Web API (`iped/engine/webapi/`)
 
 Servidor HTTP **Grizzly + Jersey/JAX-RS** + Swagger. Entry point: `Main.java`.
 
-Endpoints típicos:
-- `GET /` — root + Swagger UI.
-- `GET /sources` — lista de casos.
-- `GET /search?q=<query>&sourceID=<id>` — busca full-text.
-- `GET /content/{sourceID}/{itemID}` — download de bytes.
-- `GET /text/{sourceID}/{itemID}` — texto extraído.
-- `GET /thumbnail/{sourceID}/{itemID}` — thumbnail.
-- `POST /bookmarks/...` — gerenciar bookmarks/tags.
+Endpoints (`@Path` das classes do pacote):
+- `GET /` — redireciona para `swagger.json`.
+- `GET /sources`, `POST /sources`, `GET /sources/{sourceID}` — casos carregados.
+- `GET /search?q=<query>&sourceID=<id>` — busca (sem `sourceID` = todos os casos).
+- `GET /sources/{sourceID}/docs/{id}` — propriedades do item; `.../content`, `.../text`, `.../thumb` — bytes, texto extraído, thumbnail.
+- `/bookmarks` — `GET` (lista), `GET|POST|DELETE /bookmarks/{bookmark}`, `PUT /bookmarks/{bookmark}/add|remove`, `PUT /bookmarks/{old}/rename/{new}`.
+- `GET /categories`; `GET /selection`, `PUT /selection/add|remove`.
 
-Config: `WebApiConfig` (ou similar) define porta e auth.
+Config: argumentos de linha de comando do `Main` — `--sources=<URL|path>` (obrigatório; JSON `[{id, path}...]`), `--host=` (default `0.0.0.0`), `--port=` (default `8080`). Não há autenticação.
 
 ## 11. Hashes e bases
 
 - Algoritmos suportados: **MD5, SHA-1, SHA-256, SHA-512, Edonkey** (definidos em `HashTask.HASH`).
 - Computação multi-thread via `ExecutorService`.
 - **HashDBLookupTask** consulta SQLite local com bases importadas (NSRL, ProjectVic, custom CSV). Marca itens como "known" para exclusão de análise.
-- **PhotoDNATask** + **PhotoDNALookup** — APIs externas (NCMEC) para CSAM (requer credencial; jar adicional `br.dpf:photodna-api`).
+- **PhotoDNATask** calcula o hash PhotoDNA localmente (implementação restrita `br.dpf.sepinf.photodna.PhotoDNA`, carregada por reflexão; a API vem de `br.dpf:photodna-api`). **PhotoDNALookup** compara com os hashes PhotoDNA da base local (`hashesDB` no `LocalConfig.txt`, via `HashDBDataSource` + `PhotoDnaTree`; cache em `~/.iped/photodnalookup.cache`). Sem a implementação restrita (lib opcional na pasta `plugins/`), ambas logam erro e ficam inativas.
 - `HashDBTool` (CLI, em `iped/engine/hashdb/`) constrói/manipula a base.
 
 ## 12. Profiles e configs
@@ -257,19 +268,19 @@ Config: `WebApiConfig` (ou similar) define porta e auth.
 Em `iped-app/resources/config/profiles/`:
 - `forensic` — pipeline completo.
 - `pedo` — foco em CSAM (PhotoDNA, DIE, faces).
-- `triage` — mais rápido, foco em triagem inicial.
-- `fastmode` — preview, sem indexação/parsing pesados.
-- `blind` — extração automática de dados sem UI.
+- `triage` — mais rápido, foco em triagem inicial (sem hash/assinatura; tem `TaskInstaller.xml` próprio, ver §4).
+- `fastmode` — mínimo para máxima velocidade: sem hash, assinatura, parsing nem indexação de conteúdo.
+- `blind` — extração automática de dados (`enableAutomaticExportFiles` + `CategoriesToExport.txt`), com carving e hashDB.
 
-Cada profile sobrescreve seletivamente arquivos em `conf/`.
+Cada profile sobrescreve seletivamente `IPEDConfig.txt`, `LocalConfig.txt` e arquivos em `conf/` (o `ConfigurationDirectory` empilha `appRoot` + profile).
 
 ## 13. Scripting
 
 **JavaScript (Nashorn)** — `iped-app/resources/scripts/tasks/*.js`. Funções esperadas: `getName()`, `getConfigurables()`, `init(cm)`, `process(item)`, `finish()`.
 
-**Python (Jep)** — `iped-app/resources/scripts/tasks/*.py`. Classe com mesmos métodos; instância global no final. Requer libpython + libjep + `python-jep-dlib` (distribuído junto).
+**Python (Jep)** — `iped-app/resources/scripts/tasks/*.py`. Classe com `isEnabled()`, `getConfigurables()`, `init(configuration)`, `process(item)`, `finish()`; instância global no final. Requer libpython + libjep + `python-jep-dlib` (distribuído junto).
 
-Bindings globais expostos: `caseData`, `worker`, `stats`, `output`, `moduleDir`.
+Bindings globais: `caseData`, `worker`, `stats` e `moduleDir` (= diretório `output` da task, `<caso>/iped`). JS recebe também `ipedCase` e `searcher` no `finish()`; Python recebe ainda `logger`, `javaConverter`, `ImageUtil` e `numThreads`.
 
 Veja exemplos: `ExampleScriptTask.js`, `PythonScriptTask.py`, `AgeEstimationTask.py`, `FaceRecognitionTask.py`, `CSAMDetectorTask.py`, `Wav2Vec2Process.py`, `WhisperProcess.py`.
 
@@ -278,11 +289,13 @@ Veja exemplos: `ExampleScriptTask.js`, `PythonScriptTask.py`, `AgeEstimationTask
 | Lib | Versão | Para que |
 |---|---|---|
 | `org.apache.lucene:lucene-*` (core, analysis-common, backward-codecs, highlighter, queryparser, misc, join) | 9.2.0 | Indexação + busca |
-| `org.apache.tika:tika-*` (core, parser-nlp-module, langdetect-optimaize) | 2.4.0(-p1) | Detecção + parsing |
+| `org.apache.tika:tika-*` (parser-nlp-module, langdetect-optimaize; `tika-core` 2.4.0-p1 vem de `iped-api`/`iped-parsers-impl`) | 2.4.0(-p1) | Detecção + parsing |
 | `org.sleuthkit:sleuthkit` | 4.12.0.p1 | Imagens forenses |
 | `org.apache.pdfbox:pdfbox(+tools+xmpbox)`, `jbig2-imageio` | 2.0.27 / 3.0.4 | PDF |
 | `org.xerial:sqlite-jdbc` | 3.41.2.2 | SQLite |
-| `org.neo4j:neo4j-graphdb-api` + `org.neo4j.driver:neo4j-java-driver` | 5.26.0 | Graph (engine full Neo4j 5 isolado no módulo `iped-graph-server` → `lib/neo4j/`, acessado **out-of-process via Bolt**; o engine só carrega a API + o driver) |
+| `postgresql:postgresql` | 9.1-901-1.jdbc4 | Driver JDBC do suporte PostgreSQL do `SleuthkitCase` (o jar do Sleuthkit referencia `jdbc:postgresql`; sem uso direto em `iped-engine/src`) |
+| `org.neo4j:neo4j-graphdb-api` + `org.neo4j.driver:neo4j-java-driver` | 5.26.0 | Graph (engine full Neo4j 5 isolado no módulo [`iped-graph-server`](../iped-graph-server/CLAUDE.md) → `lib/neo4j/`, acessado **out-of-process via Bolt**; o engine só carrega a API + o driver — §23) |
+| `net.java.dev.jna:jna` | 5.14.0 | Bindings da `libyara-x-capi` (`YaraEngine`; mesma versão do `iped-parsers-impl`) |
 | `org.glassfish.jersey.containers:jersey-container-grizzly2-servlet` + jersey-hk2 | 2.41 | Web API |
 | `io.swagger:swagger-jersey2-jaxrs` | 1.6.10 | Swagger |
 | `org.glassfish.jersey.media:jersey-media-json-jackson` | 2.41 | JSON |
@@ -294,12 +307,12 @@ Veja exemplos: `ExampleScriptTask.js`, `PythonScriptTask.py`, `AgeEstimationTask
 | `org.openjdk.nashorn:nashorn-core` | 15.4 | JS scripting |
 | `dk.brics.automaton:automaton` | 1.11-8 | Regex automata |
 | `org.bouncycastle:bcpkix-jdk15on` | 1.70 | Crypto |
-| `com.zaxxer:HikariCP` | 7.0.2 | Pool de conexões |
-| `com.h2database:h2` | 2.3.232 | DB embarcado (cache) |
+| `com.zaxxer:HikariCP` | 7.0.2 | Pool de conexões do repositório de previews (H2) |
+| `com.h2database:h2` | 2.3.232 | DB embarcado do repositório de previews (`previews.mv.db`, `preview/`) |
 | `org.apache.commons:commons-compress` | 1.27.1 | ZIP, RAR, 7z, tar (#1068) |
 | `com.googlecode.libphonenumber:libphonenumber` | 8.9.14 | Validação de telefone |
 | `com.github.luben:zstd-jni` | 1.5.6-9 | Compressão Zstd |
-| `com.mchange:c3p0`, `mchange-commons-java` | 0.9.5.5 / 0.2.20 | JDBC pool legado |
+| `com.mchange:c3p0`, `mchange-commons-java` | 0.9.5.5 / 0.2.20 | JDBC pool usado pelo `SleuthkitCase` (o POM do jar do Sleuthkit não declara deps; sem uso direto no engine) |
 | `com.zaxxer:SparseBitSet` | 1.1 | Bitsets esparsos |
 | `org.apache.httpcomponents:httpmime` | 4.5.13 | HTTP MIME |
 | `com.github.oshi:oshi-core-java11` | 6.2.2 | Info de sistema |
@@ -313,8 +326,8 @@ Veja exemplos: `ExampleScriptTask.js`, `PythonScriptTask.py`, `AgeEstimationTask
 - **Producer/Consumer** — `ProcessingQueues` entre `ItemProducer` e `Worker`s.
 - **Pipeline / Chain of Responsibility** — `AbstractTask` encadeado por `nextTask`.
 - **Strategy** — Configurables determinam comportamento por arquivo.
-- **Out-of-process** — `SleuthkitClient`/`SleuthkitServer`, `ParsingProcess` para isolamento de crash.
-- **Lazy initialization** — `ConfigurationManager.loadConfig(configurable)` só lê arquivo quando necessário.
+- **Out-of-process** — `SleuthkitClient`/`SleuthkitServer` (§8), `ForkParser` de `iped-parsers-impl` (`enableExternalParsing` em `ParsingTaskConfig.txt`, pool `numExternalParsers`) e as JVMs Neo4j via `Neo4jChildLauncher` (`GraphServer`, `GraphPostImport`, `neo4j-admin` — §23) para isolamento de crash/classpath.
+- **Carga idempotente** — `ConfigurationManager.loadConfig(configurable)` só lê o arquivo se ainda não carregado (o startup carrega todos os registrados via `loadConfigs()`).
 - **Per-worker state** — Tasks instanciadas N vezes (uma por worker) evitam sincronização.
 - **Reflection + XML wiring** — `TaskInstaller.xml` define a cadeia; Spring-style sem Spring.
 
@@ -323,7 +336,7 @@ Veja exemplos: `ExampleScriptTask.js`, `PythonScriptTask.py`, `AgeEstimationTask
 ```java
 package com.example;
 
-import iped.engine.config.AbstractTaskConfig;
+import iped.engine.config.ConfigurationManager;
 import iped.engine.task.AbstractTask;
 import iped.configuration.Configurable;
 import iped.data.IItem;
@@ -335,7 +348,9 @@ public class MyTask extends AbstractTask {
 
     @Override
     public List<Configurable<?>> getConfigurables() {
-        return List.of(ConfigurationManager.get().findObject(MyTaskConfig.class));
+        // Chamado por Configuration.loadConfigurables ANTES do registro:
+        // findObject(...) aqui devolveria null. Crie uma instância nova.
+        return List.of(new MyTaskConfig());
     }
 
     @Override
@@ -358,32 +373,34 @@ public class MyTask extends AbstractTask {
 }
 ```
 
-Config (opcional):
+Config (opcional; fora de `iped.engine.config` estenda `AbstractTaskConfig<T>` — ver §5):
 ```java
 public class MyTaskConfig extends AbstractTaskConfig<String> {
-    @Override public String getTaskEnableProperty()  { return "MyTask.enabled"; }
+    private String content;
+    @Override public String getTaskEnableProperty()  { return "enableMyTask"; }
     @Override public String getTaskConfigFileName() { return "MyTaskConfig.txt"; }
-    @Override public void processTaskConfig(Path p) throws IOException { /* parse */ }
-    @Override public boolean isEnabled() { return enabledProp.isEnabled(); }
+    @Override public void processTaskConfig(Path p) throws IOException { content = Files.readString(p, StandardCharsets.UTF_8); }
+    @Override public String getConfiguration() { return content; }
+    @Override public void setConfiguration(String c) { content = c; }
 }
 ```
 
 Registro:
 1. Edite `iped-app/resources/config/conf/TaskInstaller.xml` adicionando `<task class="com.example.MyTask"/>` na posição correta.
-2. Edite `IPEDConfig.txt` para `MyTask.enabled = true`.
+2. Edite `IPEDConfig.txt` para `enableMyTask = true`.
 3. Coloque `MyTaskConfig.txt` em `conf/`.
 
 ## 17. Como adicionar um novo `DataSourceReader`
 
-1. Estenda `DataSourceReader` em `iped/engine/datasource/`.
-2. Implemente `read(File)` chamando `caseData.incDiscoveredEvidences(...)`, `produceItem(...)` etc.
-3. Registre em `iped-engine` (busca por instâncias é feita por `Configuration.loadDataSourceReaders` — confira o código atual).
+1. Estenda `DataSourceReader` em `iped/engine/datasource/`, com construtor `(ICaseData, File output, boolean listOnly)`.
+2. Implemente `isSupported(File)` e `read(File)`: em `listOnly` (counter) só chame `caseData.incDiscoveredEvidences(...)`/`incDiscoveredVolume(...)`; no producer, enfileire com `Manager.getInstance().addItemToQueue(item)`.
+3. Registre a classe no array de `ItemProducer.installDataSourceReaders()` — a ordem importa (o primeiro `isSupported` vence; `FolderTreeReader` deve ficar por último).
 
 ## 18. ⚠️ Áreas críticas
 
 | Área | Cuidado |
 |---|---|
-| `Manager.startProcessing()` | Sequência de init/monitor/close — alterar pode quebrar workers. |
+| `Manager.process()` | Sequência de init/monitor/close — alterar pode quebrar workers. |
 | `Worker.run()` | Item fetching + pipeline — race conditions podem comer/duplicar itens. |
 | `ProcessingQueues` | Synchronization complexo. |
 | `IndexWriter` | **Apenas Manager comanda commits**; workers só fazem `addDocument`. Não chame `commit()` manualmente. |
@@ -396,20 +413,22 @@ Registro:
 ## 19. Debugging
 
 - **Logs** Log4j2: `iped.engine.core.Manager`, `iped.engine.core.Worker`, `iped.engine.task.*`, `iped.engine.sleuthkit.SleuthkitClient`, `iped.engine.search.IPEDSearcher`.
-- **Estatísticas** em `Manager.stats` e via `caseData.getObjectMap()`.
+- **Estatísticas**: singleton `Statistics.get()` (campo `stats` das tasks); resumo no log ao final (`Statistics.logStatistics`).
 - Sintomas comuns:
   - Task não executa → confira `isEnabled()` + `IPEDConfig.txt`.
   - Index não busca → verifique `IndexTask` ativo e commit final.
   - OOM → reduza fragmento de documento, `maxQueueSize`, threads.
   - Sleuthkit crash → veja `SleuthkitClient` log + número de servers + formato da imagem.
   - Script error → bindings em `init()` + sintaxe.
+  - Timeout de thumbnail → `ImageThumbTask` loga WARN; com DEBUG em `iped.engine.task.ImageThumbTask` loga também o stack trace (d81cbfc25).
+  - Grafo não sobe ("no Bolt port reported") → DEBUG em `iped.engine.graph.GraphServiceImpl` mostra a saída `[graph-server]` da JVM filha; confira o `lib/neo4j/` resolvido (§23).
 
 ## 20. Convenções de nomenclatura
 
 - Task: `*Task` (ex.: `HashTask`, `SignatureTask`).
 - Config: `*Config` (ex.: `HashTaskConfig`).
-- Propriedade enable: `&lt;TaskNameSemTask&gt;.enabled` (ex.: `HashTask.enabled`).
-- Config file: `&lt;TaskNameSemTask&gt;Config.txt` ou `&lt;TaskNameSemTask&gt;Config.properties`.
+- Propriedade enable (no `IPEDConfig.txt`): `enable<Feature>` (ex.: `enableHash`, `enableYara`, `enableGraphGeneration`); há nomes legados (`processFileSignatures`, `indexFileContents`, `ignoreDuplicates`, `entropyTest`, `exportFileProps`, `processEmbeddedDisks`).
+- Config file: `<Feature>Config.txt` (UTF8Properties) em `conf/`; alguns são `.json`/`.xml` (`GraphConfig.json`, `CategoriesConfig.json`, `CarverConfig.xml`).
 - Campos UI: `ExtraProperties.*`.
 - Campos Lucene: constantes em `IndexItem` (alguns mapeiam direto de `BasicProps`).
 
@@ -417,14 +436,14 @@ Registro:
 
 ✅ Use `ConfigurationManager.get().findObject(MyConfig.class)` para acessar configs.  
 ✅ Adicione itens via `worker.processNewItem()` (não diretamente em filas).  
-✅ Compartilhe estado entre tasks via `caseData.getObjectMap()` com cleanup.  
+✅ Compartilhe estado entre tasks via `caseData.putCaseObject()`/`getCaseObject()` com cleanup.  
 ✅ Implemente `isEnabled()` corretamente — respeita config.  
 ✅ Tarefas que abrem stream devem fechar (try-with-resources).  
 ✅ Itens diretórios (`item.isDir()`) geralmente não devem ter conteúdo aberto.  
 
 ❌ Não instancie `IndexWriter` manualmente.  
 ❌ Não faça commit manual em Lucene.  
-❌ Não chame `Sleuthkit*` direto — use `SleuthkitClient`.  
+❌ Não leia conteúdo via `SleuthkitJNI` direto — use o stream do item (`SleuthkitInputStreamFactory`), que roteia para `SleuthkitClient` quando `robustImageReading=true`.  
 ❌ Não armazene listas grandes em `caseData.objectMap` sem `finish()` que limpe.  
 ❌ Não assuma ordem de tasks — sempre marque dependências em `TaskInstaller.xml`.  
 ❌ Não bloqueie threads de worker em I/O lento sem timeout (regressão de throughput).
@@ -437,7 +456,8 @@ Feature adicionada na release 4.4.0 — ver `specs/001-yara-rules-engine/`.
 
 | Classe | Responsabilidade |
 |---|---|
-| `YaraConfig` (em `iped.engine.config`) | `AbstractTaskPropertiesConfig` que lê `conf/YaraConfig.txt`: `ruleDirectories`, `maxFileSizeBytes`, `perItemTimeoutMs`, `scanAllItems`, `matchHexMaxBytes`, `engineLibraryHint`. Enable property: `enableYara` em `IPEDConfig.txt`. |
+| `YaraConfig` (em `iped.engine.config`) | `AbstractTaskPropertiesConfig` que lê `conf/YaraConfig.txt`: `ruleDirectories`, `maxFileSizeBytes`, `perItemTimeoutMs`, `scanAllItems`, `matchHexMaxBytes`, `engineLibraryHint`. `ruleDirectories` aceita `${IPED_HOME}` (expandido via `YaraInstallPaths`). Enable property: `enableYara` em `IPEDConfig.txt`. |
+| `YaraInstallPaths` | Helper estático: `getIpedRoot()` sobe do code source do jar do `iped-engine` (`<raiz>/lib/`) até a raiz do release; `getBundledLibraryDir()` → `tools/yara-x/{win64,linux64}/`. Fora de um layout de release (IDE/testes) devolve `null` e vale o `engineLibraryHint`/`jna.library.path`/`YARA_X_LIB_PATH`. |
 | `YaraEngine` | Bindings JNA finos para `libyara-x-capi` (YARA-X 1.16.0). API: `ensureAvailable/compileSources/createScanner(matchHexMaxBytes)/close`. Bindings incluem introspecção de regras (`yrx_rule_identifier`/`namespace`/`iter_tags`/`iter_patterns`) e de patterns/matches (`yrx_pattern_identifier`/`yrx_pattern_iter_matches`) + struct `YRX_MATCH{offset, length}`. Lib carregada via `Native.load("yara_x_capi", LibYaraX.class)` a partir de `tools/yara-x/<os>/`. |
 | `YaraScanner` | Per-worker wrapper `AutoCloseable` em torno de `YRX_SCANNER*`. Instala callback uma vez na construção, reusa entre `scan()` calls. **Não é thread-safe** (cada worker tem o seu). No callback de rule: itera patterns (`yrx_rule_iter_patterns`) → matches (`yrx_pattern_iter_matches`), recorta os bytes do buffer Java mantido pelo `MatchCollector` durante o scan e codifica em hex lowercase (cap em `matchHexMaxBytes` do `YaraConfig`). Produz `MatchedString{id="$name", offset, hex, truncated}`. |
 | `YaraRulesetLoader` | Descoberta recursiva determinística de `.yar`/`.yara` nos `ruleDirectories`. Pré-compilados (`.yarc`) fora de escopo na v1. |
@@ -452,13 +472,13 @@ Feature adicionada na release 4.4.0 — ver `specs/001-yara-rules-engine/`.
 2. **Por catálogo (shared init)**: `YaraScanTask.init()` em `synchronized(initialized)` chama `YaraRulesetLoader.discover` + `YaraEngine.compileSources` UMA vez. O `YRX_RULES*` resultante é compartilhado read-only entre workers.
 3. **Por worker**: cada instância de `YaraScanTask` cria seu próprio `YaraScanner` via `engine.createScanner()`.
 4. **Por item**: `scanner.scan(buffer, len, timeout)` no hot path. O scanner zera a lista de matches antes do scan e reusa o `YRX_SCANNER*`.
-5. **Shutdown**: `YaraScanTask.finish()` destrói o scanner per-worker; o último worker chama `engine.close()` (libera `YRX_RULES*`).
+5. **Shutdown**: `YaraScanTask.finish()` destrói o scanner per-worker; o **primeiro** `finish()` a rodar (guarda `AtomicBoolean finished`) fecha o `YaraEngine` compartilhado (libera `YRX_RULES*`) e loga o resumo do scan. Os workers são finalizados em sequência pelo `Manager.finishProcessing()`, depois de todo o processamento.
 
 ### Hooks de configuração
 
-- `enableYara = true|false` em `IPEDConfig.txt` ou em profiles (`forensic`/`pedo` default `true`; `triage`/`fastmode`/`blind` default `false`).
-- `conf/YaraConfig.txt` (canônico) + `profiles/<X>/conf/YaraConfig.txt` (overrides).
-- Bin nativo em `tools/yara-x/{win64,linux64}/`. Linux ainda precisa de build from source (`cargo build -p yara-x-capi --release` — ver `tools/yara-x/README.md`).
+- `enableYara = true|false` **só** no `IPEDConfig.txt` raiz (default `false`, opt-in **beta**). Nenhum profile o define — as entradas dos 5 profiles e os stubs `profiles/{forensic,pedo}/conf/YaraConfig.txt` foram removidos em ff38aa334 — e o `TaskInstaller.xml` do `triage` nem instala a `YaraScanTask`.
+- `conf/YaraConfig.txt` é o único arquivo hoje; um profile pode sobrescrevê-lo com `profiles/<X>/conf/YaraConfig.txt` (mecanismo geral do §12).
+- Bin nativo em `tools/yara-x/{win64,linux64}/`: a `.so` Linux (compilada do fonte com `cargo build -p yara-x-capi --release`, 8d511fa4f) está versionada; a DLL Windows está no `.gitignore` deste branch (dbecd69f0) — baixe-a do release upstream conforme `tools/yara-x/README.md`.
 - Faceta UI: `ColumnsManager.updateDinamicFields()` agrupa campos com prefixo `yara:` sob a label `ColumnsManager.Yara`.
 
 ### `--yara-only` (rerun)
@@ -478,13 +498,13 @@ iped --yara-only -d <DATASOURCE> -o <CASE_OUTPUT_DIR>
 - Pre-check: `Main.startManager()` falha rápido se `enableYara=false` (evitaria `updateDocuments` apagar `yara:*` sem reescrever).
 - Histórico: a v1 standalone (`YaraRerunRunner`) foi removida — o round-trip `Document → IItem → Document` quebrou em produção (NPE/schema conflict).
 
-> ⚠️ **Feche a UI do `iped`/`IPED-SearchApp.exe` apontando para o mesmo caso antes de rodar `--yara-only`.** A UI mantém conexões SHARED de leitura nos `<caso>/iped/storage/storage-*.db` (SQLite); o commit final do `ExportFileTask` precisa de lock EXCLUSIVE e fica em busy-wait nativo (`NativeDB.step` RUNNABLE) indefinidamente até a UI fechar. Sintoma: ProgressFrame mostra "Todos os Workers ociosos"; `jcmd <pid> Thread.print` mostra Worker-0 em `ExportFileTask.finish:888`. Solução: fechar a janela do SearchApp libera os locks e o commit conclui em segundos. Pre-check automático fica como melhoria futura ([feedback memory entry](../../../C:/Users/joaopaulo_jpva/.claude/projects/h--java-workspaces-workspace-iped-IPED/memory/feedback_iped_yara_only_appmain_lock.md)).
+> ⚠️ **Feche a UI do `iped`/`IPED-SearchApp.exe` apontando para o mesmo caso antes de rodar `--yara-only`.** A UI mantém conexões SHARED de leitura nos `<caso>/iped/storage/storage-*.db` (SQLite); o commit final do `ExportFileTask` precisa de lock EXCLUSIVE e fica em busy-wait nativo (`NativeDB.step` RUNNABLE) indefinidamente até a UI fechar. Sintoma: ProgressFrame mostra "Todos os Workers ociosos"; `jcmd <pid> Thread.print` mostra Worker-0 em `ExportFileTask.finish:888`. Solução: fechar a janela do SearchApp libera os locks e o commit conclui em segundos. Lição da validação manual: o processamento parece travado (workers ociosos), mas é só o lock SQLite da UI aberta — antes de depurar o pipeline, confira se há UI de análise aberta sobre o caso. Pre-check automático (detectar a UI aberta antes de iniciar o `--yara-only`) fica como melhoria futura. Presumivelmente vale também para a GUI RCP (`ui/iped-ui`), que lê o caso pelo mesmo `IPEDSource`/engine (não validado).
 
 ### Testes (`iped-engine/src/test/.../yara/` + `iped-engine/src/test/.../config/YaraConfigTest.java`)
 
 | Classe | Cobertura |
 |---|---|
-| `YaraConfigTest` | 19 testes (parsing K/M/G suffixes, validation, defaults). |
+| `YaraConfigTest` | 22 testes (parsing K/M/G suffixes, validation, defaults). |
 | `YaraRulesetLoaderTest` | 9 testes (discovery recursiva, case-insensitive, ignora .yarc, etc.). |
 | `YaraEngineTest` | 5 testes integration-gated (`assumeTrue` em `libyara-x-capi`). |
 | `YaraScanTaskIntegrationTest` | 7 testes integration-gated end-to-end do task. Cobre: matched-item → yara:tag + per-rule field; non-matching item → zero campos yara:*; size cap; isolation de regras inválidas; múltiplas regras casando (uma per-rule field cada); per-rule values decoded ASCII; disabled config no-op. |
@@ -501,7 +521,67 @@ mvn -pl iped-engine -Dtest='Yara*' test
 
 Sem a engine nativa, os testes `YaraEngineTest`/`YaraScanTaskIntegrationTest` skipam via `Assume`; os demais (sem dependência nativa) sempre rodam.
 
-## 23. Checklist de PR
+## 23. Graph — Neo4j 5 out-of-process (Bolt)
+
+Desde a migração Java 21 (feature 003) o engine **não carrega** o Neo4j embarcado: o Cypher do Neo4j 5.26 exige antlr4-runtime 4.13.x, incompatível com o antlr 4.9.2 fixado pelo `libfqlite` (`iped-parsers-impl`). O Neo4j completo roda em JVMs filhas com o classpath isolado `lib/neo4j/`, montado pelo módulo [`iped-graph-server`](../iped-graph-server/CLAUDE.md); este módulo depende só de `neo4j-graphdb-api` + `neo4j-java-driver`.
+
+| Classe (`iped.engine.graph`) | Papel |
+|---|---|
+| `GraphTask` | Por item, grava nós/relacionamentos em CSV (`GraphFileWriter` → `<caso>/iped/neo4j/csv/`); `GraphTask.commit()` roda no commit periódico do `Manager`; no `finish()` chama o `GraphGenerator` e comprime os CSVs. |
+| `GraphGenerator` | Roda o `GraphImportRunner` e, se ok, o filho `iped.engine.graph.server.GraphPostImport` (statements `post-generation` do `GraphConfig.json` + agrupamento de contatos). Exit code ≠ 0 do post-import só gera log de erro. |
+| `GraphImportRunner` | Filho `org.neo4j.cli.AdminTool database import full <opções> -- graph.db` (CLI do Neo4j 5), com `NEO4J_HOME=<home>`, `NEO4J_CONF=<java.io.tmpdir>` (onde cria um `neo4j.conf` vazio) e cwd `<home>/csv`. |
+| `GraphServiceImpl` | `GraphService` cliente Bolt. `start(dbHome)` sobe o filho `iped.engine.graph.server.GraphServer <dbHome> graph.db`, lê `BOLT_PORT=<n>` + `GRAPH_SERVER_READY` no stdout e abre `GraphDatabase.driver("bolt://127.0.0.1:<n>", AuthTokens.none())`. `stop()` fecha o driver, escreve `STOP` no stdin e espera 30 s (senão `destroyForcibly`). Singleton via `GraphServiceFactoryImpl.getInstance().getGraphService()`. |
+| `BoltEntity`/`BoltNode`/`BoltRelationship`/`BoltPath` | Snapshots read-only que implementam as interfaces `org.neo4j.graphdb` sobre os records do driver, para a UI do grafo (Kharon, `iped-app`) não mudar. O grau do nó vem da coluna `COUNT { (n)--() }` da query; travessia e mutação lançam `UnsupportedOperationException`. |
+| `Neo4jChildLauncher` | Comando base dos 3 filhos: `<java.home>/bin/java -XX:+IgnoreUnrecognizedVMOptions --add-opens=... -cp <lib/neo4j>/*` (sem `-Xmx`). |
+| `links/` (SPI `SearchLinksQuery`) | Queries `.cypher` de vínculos (chamadas, e-mails, contatos, mensagens, documentos, wireless) via `GraphService.searchPaths`. |
+
+Os nomes das classes do servidor e o protocolo (`BOLT_PORT=`, `GRAPH_SERVER_READY`, `STOP`) são **literais** no engine: não há dependência de compilação entre `iped-engine` e `iped-graph-server`.
+
+### Resolução de `lib/neo4j/` (hook T082, commit e367b264b)
+
+`Neo4jChildLauncher.getNeo4jLibDir()`:
+1. Se a system property **`iped.neo4j.lib.dir`** (`Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY`) estiver definida e não vazia, usa esse diretório.
+2. Senão, `<diretório do jar do iped-engine>/neo4j` (code source via `URLUtil.getURL`). Funciona no release (`<release>/lib/`) e no caso autocontido (`<caso>/iped/lib/`, copiado por `Manager.prepareOutputFolder()`).
+
+Sob OSGi (GUI RCP) as classes do engine vêm do bundle `iped.rcp.libs`, extraído no cache do Equinox, sem `neo4j/` ao lado: sem o override o filho sobe com classpath inválido, nunca reporta a porta e `start()` lança `IOException("Could not start neo4j graph server (no Bolt port reported).")`. Quem define a property é `iped.app.graph.LoadGraphDatabaseWorker.ensureNeo4jLibDir(cases)` (código do `iped-app`, executado no Swing e na `GraphPart` da RCP, antes de qualquer filho Neo4j): se a property ainda não existe, aponta para `<caso[0]>/iped/lib/neo4j` (`IPEDSource.getModuleDir()`), só se o diretório existir (senão loga WARN). No Swing é no-op (resolve para o mesmo diretório). Em IDE (`target/classes`) a resolução cai em `iped-engine/target/neo4j`, que não existe — passe `-Diped.neo4j.lib.dir=<release>/lib/neo4j`.
+
+### Ciclo de vida
+
+- Processamento: `GraphTask.finish()` → import + post-import (filhos de vida curta). `Manager.removeEvidence()` (`-remove`) faz `start` → `deleteRelationshipsFromDatasource` → `stop`.
+- UI: `AppGraphAnalytics.initGraphService()` → `LoadGraphDatabaseWorker` → `GraphService.start(<caso>/iped/neo4j)` (copia `data/` para o temp se não for gravável). Ninguém chama `stop()` na UI: o `GraphServer` encerra quando o stdin chega a EOF (processo pai encerrado).
+
+## 24. Consumo pela nova GUI RCP (`iped-rcp`)
+
+A GUI Eclipse RCP (features 004/005) usa este módulo de duas formas:
+- **in-process** para **análise** (sessão de caso, busca Lucene, bookmarks, árvore TSK via SQLite). O engine roda dentro do bundle wrapper OSGi `iped.rcp.libs`, que junta engine + `iped-app` + todas as deps num único class space e faz `Export-Package: iped.*`;
+- **out-of-process** para **processamento** (`ProcessingLaunchService` → `java -jar iped.jar <args do Bootstrap>`).
+
+O código de produção da RCP importa **48 classes** deste módulo, além de `data.ItemId`, usado por nome qualificado:
+
+| Pacote | Classes consumidas pela RCP |
+|---|---|
+| `data` | `IPEDSource`, `IPEDMultiSource` (sessão de caso), `Bookmarks` (`STATEFILENAME`), `Category`, `SimpleFilterNode`, `ReportInfo`, `ItemId` |
+| `search` | `IPEDSearcher`, `QueryBuilder`, `MultiSearchResult`, `LuceneSearchResult`, `LoadIndexFields`, `TimelineResults`, `Similar{Images,Faces,Document}Search`, `ImageSimilarity{Scorer,LowScoreFilter}`, `SimpleNodeFilterSearch` |
+| `task` | `index.IndexItem` (nomes de campo), `HashTask.HASH`, `jumplist.JumpListTask`, `regex.RegexTask`, `ThumbTask`/`ImageThumbTask`/`video.VideoThumbTask` (a galeria **instancia** `ImageThumbTask` + `init(ConfigurationManager.get())`), `ParsingTask` (extração de texto do viewer), `AbstractTask`/`ExportFileTask`/`carver.BaseCarveTask` (estatísticas da janela de progresso) |
+| `core` | `Worker` (+ `STATE`), `Statistics` (janela de progresso), `EvidenceStatus` (detecta caso ainda em processamento → modo near-live) |
+| `config` | `Configuration`, `ConfigurationManager`, `AIFiltersConfig`, `ImageThumbTaskConfig` |
+| outros | `preview.{PreviewRepositoryManager,PreviewKey,PreviewConstants}`, `localization.{Messages,CategoryLocalization}`, `lucene.DocValuesUtil`, `io.ParsingReader`, `util.{Util,UIPropertyListenerProvider}`, `Version` |
+
+Regras:
+- Esses tipos são **API de fato** da GUI nova. Renomear ou mudar assinatura quebra o build Tycho do `iped-rcp`, que consome o engine do `.m2`. Depois de mudanças aqui, rode `mvn install` + `mvn -f iped-rcp/pom.xml clean verify`. A janela de progresso SWT lê campos/estáticos de `Worker`, `Statistics`, `BaseCarveTask`, `ExportFileTask` e `ParsingTask`, assim como o `ProgressFrame`, e quebra em **runtime**.
+- **Estado global** que a RCP assume:
+  - o construtor do `IPEDSource` chama `Configuration.getInstance().loadConfigurables(<caso>/iped, true)`;
+  - `PreviewRepositoryManager` é process-global;
+  - `CategoryLocalization.getInstance()` e `Statistics.get()` são singletons;
+  - `SleuthkitReader.sleuthCase` é estático.
+
+  Não transforme nada disso em estado por instância sem rever `iped.rcp.core.session.CaseSessionService`, que reabre o source a cada ciclo near-live.
+- **Toques do branch 004 no engine**:
+  - `Manager.prepareOutputFolder` copia `ui/` para `<caso>/iped/ui` (T053, guardado por `uiDir.exists()`; o build default não tem `ui/`);
+  - `Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY` (`iped.neo4j.lib.dir`) permite apontar `lib/neo4j` quando o engine roda do bundle cache do Equinox (sem `lib/` irmão). Quem seta é `LoadGraphDatabaseWorker.ensureNeo4jLibDir` (iped-app, T082).
+- Mapa completo do acoplamento UI ↔ engine: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
+
+## 25. Checklist de PR
 
 - [ ] Nova task tem `Config` correspondente (mesmo que minimal).
 - [ ] `IPEDConfig.txt` documenta a nova flag.
@@ -512,3 +592,4 @@ Sem a engine nativa, os testes `YaraEngineTest`/`YaraScanTaskIntegrationTest` sk
 - [ ] Não renomeou strings que viram chave de campo Lucene.
 - [ ] Não introduziu dependência nativa sem documentação em `tools/`.
 - [ ] Adicionou teste JUnit em `iped-engine/src/test/java/...` se for caminho importante.
+- [ ] Se mexeu em classe listada no §24 (usada pela GUI RCP): `mvn install` + `mvn -f iped-rcp/pom.xml clean verify`.
