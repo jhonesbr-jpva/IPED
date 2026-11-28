@@ -7,16 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import iped.rcp.core.session.CaseOpenException;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.NotACaseException;
 import iped.rcp.core.session.SessionState;
 
 /**
@@ -39,6 +43,26 @@ class CaseSessionHeadlessTest {
         assertEquals(SessionState.CLOSED, manager.getState(), "failed open must roll back to CLOSED");
         assertFalse(manager.isOpen());
         assertTrue(manager.getCasePaths().isEmpty());
+        assertFalse(error instanceof NotACaseException, "a missing path is not a stale reference");
+    }
+
+    /**
+     * Feature 005 (US2, T023): an existing folder or case list that holds no
+     * case is reported as {@link NotACaseException}, which is how a stale
+     * Recent Cases entry is told apart from a real case that failed to load.
+     */
+    @Test
+    void existingPathWithoutCasesIsNotACase(@TempDir Path tmp) throws Exception {
+        Path emptyFolder = Files.createDirectories(tmp.resolve("no-case-here").resolve("nested"));
+        Path emptyList = Files.writeString(tmp.resolve("cases.txt"), "# no cases listed\n\n",
+                StandardCharsets.UTF_8);
+
+        for (Path path : List.of(emptyFolder.getParent(), emptyList)) {
+            ICaseSessionManager manager = new CaseSessionService();
+            CaseOpenException error = assertThrows(CaseOpenException.class, () -> manager.open(List.of(path)));
+            assertTrue(error instanceof NotACaseException, path + " -> " + error);
+            assertEquals(SessionState.CLOSED, manager.getState());
+        }
     }
 
     @Test

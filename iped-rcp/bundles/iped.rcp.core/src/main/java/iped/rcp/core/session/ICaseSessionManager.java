@@ -31,7 +31,10 @@ public interface ICaseSessionManager extends ICaseSessionService {
      *
      * @return the session, already in {@link SessionState#READY}
      * @throws CaseOpenException if validation or loading fails; the service
-     *             is back to {@link SessionState#CLOSED} when it is thrown
+     *             is back to {@link SessionState#CLOSED} when it is thrown. It
+     *             is a {@link NotACaseException} when a single existing path
+     *             neither is a case folder nor holds one (empty case list
+     *             included)
      * @throws IllegalStateException if a session is already open or opening
      */
     CaseSession open(List<Path> casePaths) throws CaseOpenException;

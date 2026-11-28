@@ -355,7 +355,7 @@ public class CaseSessionService implements ICaseSessionManager {
             } else if (file.isDirectory()) {
                 searchCasesInFolder(file, caseDirs);
                 if (caseDirs.isEmpty()) {
-                    throw new CaseOpenException("No case folders found under: " + file);
+                    throw new NotACaseException("No case folders found under: " + file);
                 }
             } else {
                 caseDirs.addAll(loadCasesFromTxtFile(file));
@@ -411,7 +411,7 @@ public class CaseSessionService implements ICaseSessionManager {
             throw new CaseOpenException("Error reading multicase list: " + file, e);
         }
         if (caseDirs.isEmpty()) {
-            throw new CaseOpenException("No case folders listed in: " + file);
+            throw new NotACaseException("No case folders listed in: " + file);
         }
         return caseDirs;
     }
