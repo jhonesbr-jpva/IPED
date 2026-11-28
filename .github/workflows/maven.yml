@@ -17,8 +17,9 @@ jobs:
         java-version: 21
         java-package: jdk+fx
         cache-jdk: true
-        # like the Maven repository below, only pushes to master save the JDK cache
-        cache-read-only: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
+        # like the Maven repository below, pushes to any branch save the JDK cache and pull
+        # requests only restore it (fork rule, see the Save Maven repository step)
+        cache-read-only: ${{ github.event_name != 'push' }}
 
     - name: Restore Maven repository
       # Restore and save are split so a partial repository is cached even when
@@ -92,10 +93,11 @@ jobs:
       run: mvn -B -ntp package --file pom.xml
 
     - name: Save Maven repository
-      # Only pushes to master save the cache: branches and pull requests restore master's cache
-      # but never save their own, so they do not use up the repository's cache quota.
+      # Fork rule: pushes to any branch save the cache, pull requests only restore it. Upstream
+      # saves only on pushes to master, but in this fork master tracks upstream and never runs
+      # this Java 21 job, so that rule would leave every run without its Java 21-only artifacts.
       # Full key on success; on failure a partial key, restored next time through restore-keys.
-      if: always() && steps.m2.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+      if: always() && steps.m2.outputs.cache-hit != 'true' && github.event_name == 'push'
       uses: actions/cache/save@v5
       with:
         path: |
