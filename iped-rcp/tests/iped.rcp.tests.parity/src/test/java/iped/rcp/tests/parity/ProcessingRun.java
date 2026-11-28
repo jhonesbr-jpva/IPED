@@ -81,9 +81,11 @@ final class ProcessingRun {
             if (!exited) {
                 LOGGER.warn("[{}] did not finish in {}; killing the process tree", label, timeout);
                 process.descendants().forEach(tree::add);
-                tree.forEach(ProcessHandle::destroyForcibly);
+                // the parent first, so Bootstrap cannot fork a child after the snapshot
                 process.destroyForcibly();
                 process.waitFor(30, TimeUnit.SECONDS);
+                process.descendants().forEach(tree::add);
+                tree.forEach(ProcessHandle::destroyForcibly);
             }
             awaitDescendants(label, tree);
             closeQuietly(process.getOutputStream());
