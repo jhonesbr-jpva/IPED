@@ -172,6 +172,17 @@
             <groupId>io.minio</groupId>
             <artifactId>minio</artifactId>
             <version>8.6.0</version>
+            <!-- Fork decision (003 Java 21 migration, implementation-report 4.3): stay on the
+                 BouncyCastle jdk15on line, which icepdf-core and tika-parser-crypto-module bring
+                 with bcpkix/bcutil/bcmail 1.70. minio 8.6.0 pulls bcprov-jdk18on 1.81 but uses no
+                 BouncyCastle class; shipping both providers splits org.bouncycastle.* across two
+                 jars signed by different certificates, so leave jdk15on 1.70 as the only one. -->
+            <exclusions>
+                <exclusion>
+                    <groupId>org.bouncycastle</groupId>
+                    <artifactId>bcprov-jdk18on</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
