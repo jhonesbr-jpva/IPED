@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Logging of the headless parity harness. Engine and library loggers stay
+     at ERROR (the log4j2 default when no configuration exists); the harness's
+     own package logs at INFO so the opt-in case-creation equivalence test
+     (feature 005, T012) reports its runs, timings and compared counts. -->
+<Configuration status="WARN">
+    <Appenders>
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout pattern="%d{HH:mm:ss.SSS} %-5level [%c{1}] %msg%n"/>
+        </Console>
+    </Appenders>
+    <Loggers>
+        <Logger name="iped.rcp.tests.parity" level="info"/>
+        <Root level="error">
+            <AppenderRef ref="Console"/>
+        </Root>
+    </Loggers>
+</Configuration>

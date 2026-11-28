@@ -16,11 +16,13 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * T010 (US1) — unit coverage of {@link ProcessingLaunchService}'s pure parts:
- * full command assembly ({@code <java> -jar iped.jar <args>}) and install-root
+ * full command assembly ({@code <java> -jar iped.jar <args>}), the prepared
+ * process (command + install-root working directory) and install-root
  * resolution via the {@code iped.install.dir} override
- * (contracts/processing-launch.contract.md). The actual subprocess spawn and
- * the FR-024 conflict guard are exercised by manual/integration runs (a real
- * {@code iped.jar} install); these tests never spawn a process.
+ * (contracts/processing-launch.contract.md). The prepared process is run end
+ * to end by the opt-in {@code CaseCreationEquivalenceTest} (T012, needs a real
+ * {@code iped.jar} install); the FR-024 conflict guard is exercised by manual
+ * runs. These tests never spawn a process.
  *
  * <p>
  * Same package as the class under test so the package-visible helpers are
@@ -60,6 +62,40 @@ class ProcessingLaunchServiceTest {
 
             System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, tmp.resolve("does-not-exist").toString());
             assertNull(ProcessingLaunchService.resolveInstallRoot(), "non-existent override resolves to null");
+        } finally {
+            restore(ProcessingLaunchService.INSTALL_DIR_PROP, previous);
+        }
+    }
+
+    @Test
+    void prepareProcessRunsBootstrapFromInstallRoot(@TempDir Path tmp) throws Exception {
+        Path root = Files.createDirectories(tmp.resolve("iped-root"));
+        Path ipedJar = Files.createFile(root.resolve("iped.jar"));
+        Path evidence = Files.createDirectories(tmp.resolve("ev"));
+        String previous = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        try {
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, root.toString());
+
+            ProcessBuilder pb = ProcessingLaunchService.prepareProcess(minimal(evidence, tmp.resolve("case")));
+
+            assertEquals(root.toFile(), pb.directory(), "Bootstrap must run from the install root");
+            assertEquals(ProcessingLaunchService.resolveJava(root).toString(), pb.command().get(0));
+            assertEquals(ipedJar.toString(), pb.command().get(3));
+            assertEquals("-d", pb.command().get(4), "Bootstrap args must follow the jar");
+        } finally {
+            restore(ProcessingLaunchService.INSTALL_DIR_PROP, previous);
+        }
+    }
+
+    @Test
+    void prepareProcessRejectsInstallRootWithoutIpedJar(@TempDir Path tmp) throws IOException {
+        Path root = Files.createDirectories(tmp.resolve("iped-root"));
+        Path evidence = Files.createDirectories(tmp.resolve("ev"));
+        String previous = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        try {
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, root.toString());
+            assertThrows(LaunchException.class,
+                    () -> ProcessingLaunchService.prepareProcess(minimal(evidence, tmp.resolve("case"))));
         } finally {
             restore(ProcessingLaunchService.INSTALL_DIR_PROP, previous);
         }

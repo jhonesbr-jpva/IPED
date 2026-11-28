@@ -74,31 +74,15 @@ public class ProcessingLaunchService {
      *             to start the process
      */
     public ProcessingJobHandle launch(NewCaseRequest request) throws LaunchException {
-        List<String> errors = BootstrapCommandBuilder.validate(request);
-        if (!errors.isEmpty()) {
-            throw new LaunchException("Invalid case-creation request: " + String.join("; ", errors));
-        }
-
-        Path root = resolveInstallRoot();
-        if (root == null) {
-            throw new LaunchException("Could not resolve the IPED install folder (no " + INSTALL_DIR_PROP
-                    + ", no " + OSGI_INSTALL_AREA_PROP + ", and " + IPED_JAR + " not found).");
-        }
-        Path ipedJar = root.resolve(IPED_JAR);
-        if (!Files.isRegularFile(ipedJar)) {
-            throw new LaunchException(IPED_JAR + " not found in install folder: " + root);
-        }
-        Path javaExe = resolveJava(root);
+        ProcessBuilder pb = prepareProcess(request);
 
         Path outputKey = request.outputDir().toAbsolutePath().normalize();
         if (!activeOutputs.add(outputKey)) {
             throw new LaunchException("A processing job is already running for this output folder: " + outputKey);
         }
 
-        List<String> command = buildFullCommand(javaExe, ipedJar, request);
+        List<String> command = pb.command();
         try {
-            ProcessBuilder pb = new ProcessBuilder(command);
-            pb.directory(root.toFile());
             // Bootstrap manages its own logging and progress window; drop the
             // parent-side streams so the launcher never blocks on a full pipe.
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
@@ -202,6 +186,43 @@ public class ProcessingLaunchService {
     public Path profilesDir() {
         Path root = resolveInstallRoot();
         return root == null ? null : root.resolve("profiles");
+    }
+
+    /**
+     * Validates {@code request}, resolves the install layout and prepares the
+     * Bootstrap subprocess: the full command line ({@link #buildFullCommand})
+     * and its working directory (the install root). Stream handling and the
+     * FR-024 output-conflict guard stay in {@link #launch(NewCaseRequest)}.
+     *
+     * <p>
+     * This is the single source of the launch command: the engine-equivalence
+     * test (feature 005, T012) runs exactly this process builder, only adding
+     * headless test options. Anything that shapes the child process (command,
+     * working directory, environment) belongs here, not in {@code launch}.
+     * Spawns nothing.
+     *
+     * @throws LaunchException if the request is invalid or the install layout
+     *             cannot be resolved
+     */
+    static ProcessBuilder prepareProcess(NewCaseRequest request) throws LaunchException {
+        List<String> errors = BootstrapCommandBuilder.validate(request);
+        if (!errors.isEmpty()) {
+            throw new LaunchException("Invalid case-creation request: " + String.join("; ", errors));
+        }
+
+        Path root = resolveInstallRoot();
+        if (root == null) {
+            throw new LaunchException("Could not resolve the IPED install folder (no " + INSTALL_DIR_PROP
+                    + ", no " + OSGI_INSTALL_AREA_PROP + ", and " + IPED_JAR + " not found).");
+        }
+        Path ipedJar = root.resolve(IPED_JAR);
+        if (!Files.isRegularFile(ipedJar)) {
+            throw new LaunchException(IPED_JAR + " not found in install folder: " + root);
+        }
+
+        ProcessBuilder pb = new ProcessBuilder(buildFullCommand(resolveJava(root), ipedJar, request));
+        pb.directory(root.toFile());
+        return pb;
     }
 
     /**
