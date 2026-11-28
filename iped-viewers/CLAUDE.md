@@ -155,7 +155,7 @@ O `HtmlLinkViewer` também implementa `SelectionListener` e mantém esses checkb
 <dependency> <groupId>org.exbin.deltahex</groupId>          <artifactId>deltahex-highlight-swing</artifactId> <version>0.1.3-p2</version></dependency>
 <dependency> <groupId>org.exbin.utils</groupId>             <artifactId>exbin-binary_data</artifactId> <version>0.1.3</version></dependency>
 <dependency> <groupId>com.github.pcorless.icepdf</groupId>  <artifactId>icepdf-viewer</artifactId>   <version>7.0.0</version>   </dependency>
-<dependency> <groupId>com.twelvemonkeys.imageio</groupId>   <artifactId>imageio-{psd,webp,tiff,bmp}</artifactId> <version>3.10.1</version></dependency>
+<dependency> <groupId>com.twelvemonkeys.imageio</groupId>   <artifactId>imageio-{psd,webp,tiff,bmp}</artifactId> <version>3.15.0</version></dependency>
 <dependency> <groupId>org.libreoffice</groupId>             <artifactId>libreoffice</artifactId>     <version>7.2.2</version>   </dependency>
 <dependency> <groupId>org.libreoffice</groupId>             <artifactId>officebean</artifactId>      <version>7.2.2</version>   </dependency>
 <dependency> <groupId>libre-office</groupId>                <artifactId>noa-libre</artifactId>       <version>3.0-20190212</version></dependency>
@@ -167,7 +167,7 @@ O `HtmlLinkViewer` também implementa `SelectionListener` e mantém esses checkb
 <dependency> <groupId>com.ice</groupId>                     <artifactId>registry</artifactId>        <version>3.1.3</version>   </dependency>
 ```
 
-Versões `1.1.2`, `7.0.0`, `3.10.1`, `7.2.2` e `9.2.0` vêm das propriedades `dockingframes.version`, `icepdf.version`, `twelvemonkeys.version`, `libreoffice.version` e `lucene.version` do [pom raiz](../pom.xml). JavaFX não é dependência Maven (não há `org.openjfx`): vem do JDK (Liberica Full 21).
+Versões `1.1.2`, `7.0.0`, `3.15.0`, `7.2.2` e `9.2.0` vêm das propriedades `dockingframes.version`, `icepdf.version`, `twelvemonkeys.version`, `libreoffice.version` e `lucene.version` do [pom raiz](../pom.xml). JavaFX não é dependência Maven (não há `org.openjfx`): vem do JDK (Liberica Full 21).
 
 ## 8. Dependências nativas
 

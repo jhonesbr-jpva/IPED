@@ -101,13 +101,13 @@ Cache thread-safe de ícones. `getToolbarIcon(name, resPath)`, `getIcon(name, re
 
 ```xml
 <dependency> <groupId>org.slf4j</groupId>                  <artifactId>slf4j-api</artifactId>                     </dependency>
-<dependency> <groupId>net.jpountz.lz4</groupId>            <artifactId>lz4</artifactId>            <version>1.3</version> </dependency>
+<dependency> <groupId>at.yawk.lz4</groupId>                <artifactId>lz4-java</artifactId>       <version>1.14.1</version></dependency>
 <dependency> <groupId>commons-codec</groupId>              <artifactId>commons-codec</artifactId>  <version>1.15</version></dependency>
 <dependency> <groupId>iped</groupId>                       <artifactId>iped-api</artifactId>       <version>${project.version}</version></dependency>
 <dependency> <groupId>com.github.ben-manes.caffeine</groupId> <artifactId>caffeine</artifactId>    <version>3.2.2</version></dependency>
 ```
 
-Versões: `slf4j-api` vem de `${slf4j.version}` (1.7.25, parent); as demais estão fixas aqui. Uso: `lz4` → `RandomFilterInputStream`; `commons-codec` → `HashValue`; `caffeine` → `LockManager`. O build roda `maven-dependency-plugin` **3.8.1**, goal `analyze` (só avisa; subiu de 2.10 na migração para Java 21).
+Versões: `slf4j-api` vem de `${slf4j.version}` (1.7.25, parent); as demais estão fixas aqui. Uso: `lz4-java` (fork mantido do lz4, adotado no upstream #3085; o pacote continua `net.jpountz.lz4`) → `RandomFilterInputStream`; `commons-codec` → `HashValue`; `caffeine` → `LockManager`. O build roda `maven-dependency-plugin` **3.8.1**, goal `analyze` (só avisa; subiu de 2.10 na migração para Java 21).
 
 Indiretas (JDK): `javax.imageio.*`, `java.nio.file.*`, `java.awt.image.*`, `org.w3c.dom.*`, `javax.swing.*`.
 
