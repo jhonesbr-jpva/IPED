@@ -51,8 +51,8 @@
             <classifier>neo4j</classifier>
             <type>zip</type>
             <!-- The zip already bundles the full embedded Neo4j stack (unpacked into lib/neo4j/).
-                 Exclude its transitive POM deps so the embedded engine + antlr 4.13.x do NOT also
-                 leak into the flat lib/ (which keeps antlr 4.9.2 for libfqlite). -->
+                 Exclude its transitive POM deps so the embedded engine and its whole dependency
+                 stack do NOT also leak into the flat lib/. -->
             <exclusions>
                 <exclusion>
                     <groupId>*</groupId>

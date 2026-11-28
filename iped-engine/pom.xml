@@ -266,8 +266,9 @@
         <!-- Java 21 migration (003): the embedded Neo4j 5 engine runs out-of-process (module
              iped-graph-server, isolated antlr 4.13.x). This process only needs the graphdb-api
              interfaces (the Bolt-snapshot boundary type, see BoltNode/BoltRelationship/BoltPath)
-             and the Bolt driver to talk to GraphServer. It must NOT pull the full engine, which
-             would drag antlr 4.13.x onto this classpath and clash with libfqlite's antlr 4.9.2. -->
+             and the Bolt driver to talk to GraphServer. It must NOT pull the full engine and its
+             dependency stack onto this classpath. (It was first isolated because its antlr 4.13.x
+             clashed with libfqlite's antlr 4.9.2; libfqlite 1.57.09 moved to antlr 4.13.2.) -->
         <dependency>
             <groupId>org.neo4j</groupId>
             <artifactId>neo4j-graphdb-api</artifactId>
