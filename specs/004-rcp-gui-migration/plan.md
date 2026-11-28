@@ -64,7 +64,7 @@ stories; 2 SOs; caso de referência ≥ 1 M itens
 
 | Princípio | Avaliação | Resultado |
 |---|---|---|
-| **I. Estabilidade da API Pública** | `iped-api`, chaves Lucene (`BasicProps`/`IndexItem`), `AppAnalyzer` e formatos de bookmarks intocados (FR-004/005). A nova API de extensão é **provisória** por decisão registrada (Clarifications) — só entra no regime do Princípio I quando declarada estável. | ✅ PASS |
+| **I. Estabilidade da API Pública** | `iped-api`, chaves Lucene (`BasicProps`/`IndexItem`), `AppAnalyzer` e formatos de bookmarks intocados (FR-004/005). A nova API de extensão é **provisória** por decisão registrada (Clarifications) — só entra no regime do Princípio I quando declarada estável. **Ressalva (revisão 2026-11-28)**: `ResultSetViewer` (`iped-viewers-api`) é contrato de plugins (classes lidas de `conf/ResultSetViewersConf.xml`); a mudança pós-cut-over de `setDockableContainer` (T102(c)/T103) e o eventual fim da leitura desse XML (T111, opção b) só entram com ciclo de deprecação no `ReleaseNotes.txt` — ver Complexity Tracking. | ✅ PASS (com ressalva) |
 | **II. Extensão Modular** | Toda a feature vive em módulos novos (`iped-rcp/*`). Toques em componentes núcleo limitados e justificados: `Manager.prepareOutputFolder` (copiar `ui/` para o caso) e aposentadoria de `BootstrapUI`/`AppMain` no cut-over (FR-023). Registrados em Complexity Tracking. | ✅ PASS (com justificativas) |
 | **III. Configuração antes de Código** | Preferências de UI via mecanismos atuais (`LocalConfig`/`AnalysisConfig`/Configurables); strings em `localization/` (R7); nenhum threshold hardcoded; profiles intactos. Fronteira *estado de workspace* × *configuração* definida em [data-model.md](data-model.md) §WorkspaceState — citar nos PRs que persistirem preferências. | ✅ PASS |
 | **IV. Integridade Forense e Determinismo** | UI read-only sobre evidência; layout persiste fora do caso (R5 — melhora o status quo em mídia somente leitura); charsets explícitos; SLF4J/Log4j2 (sem `System.out`); exportações determinísticas (FR-015). | ✅ PASS |
@@ -141,14 +141,20 @@ ThirdParty.txt, licenses/                  # EPL-2.0 (Platform, Nebula)
 ```
 
 **Structure Decision**: módulo novo `iped-rcp/` isolado por perfil Maven,
-consumindo o restante do projeto como binário. Os únicos arquivos existentes
-modificados são os listados acima; `iped-app/ui`, `graph/` e `timelinegraph/`
-permanecem no repositório até o cut-over (referência do inventário de paridade
-e fonte das lógicas a portar). No release de cut-over saem `BootstrapUI`/
-`AppMain`/`iped-search-app.jar` (T059) e o que estiver fora do fecho usado
-pelos bridges (T101); o restante, que os bridges do mapa/grafo/timeline ainda
-usam, e o DockingFrames saem pós-cut-over (T102 → T103) — ver Complexity
-Tracking.
+consumindo o restante do projeto como binário. Até a Phase 8, os arquivos
+existentes modificados são os listados acima; a Phase 9 (merge do upstream,
+lacunas, cut-over e pós-cut-over) toca outros arquivos, listados em cada tarefa
+de [tasks.md](tasks.md) §Phase 9 — entre eles o `pom.xml` raiz, `CmdLineArgsImpl`,
+`ProgressUiChooser` e `HeadlessProgressTest` (T059), o legado bridgeado de
+`iped-app/.../graph` (T099, T102) e, pós-cut-over, `ResultSetViewer`/`MapViewer`
+e os poms de `iped-viewers-api`/`iped-geo` (T102/T103). `iped-app/ui`, `graph/`
+e `timelinegraph/` permanecem no repositório até o cut-over (referência do
+inventário de paridade e fonte das lógicas a portar). Proposta (decisões do
+usuário pendentes): no release de cut-over saem `BootstrapUI`/`AppMain`/
+`iped-search-app.jar` (T059) e o que estiver fora do fecho usado pelos bridges
+(T101); o restante, que os bridges do mapa/grafo/timeline ainda usam, sai
+pós-cut-over (T102 → T103), assim como o DockingFrames, se a decisão do T102(c)
+for divergir do upstream — ver Complexity Tracking.
 
 ## Complexity Tracking
 
@@ -158,4 +164,5 @@ Tracking.
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
 | `Manager.prepareOutputFolder` (engine, núcleo) passa a copiar `ui/` (produto RCP) para `<caso>/iped/` | Manter o modelo de caso autocontido (caso carrega a UI com que foi processado — Clarifications 003/004) | Copiar a UI por script externo pós-processamento quebraria a atomicidade do empacotamento do caso e o contrato do launcher na raiz do caso (`b8b15735a`) |
-| Cut-over de distribuição (T059): `BootstrapUI`/`AppMain`/`lib/iped-search-app.jar`, `ProgressFrame` e splash Swing aposentados, `-P rcp` vira o build default e os consumidores não-UI do jar (`Bootstrap` no modo relatório, checagem do `--append` em `CmdLineArgsImpl`) passam a outro portador de classpath; no mesmo release, poda de `iped-app/ui`, `graph/`, `timelinegraph/` ao fecho usado pelos bridges (T101); restante da UI Swing e DockingFrames removidos pós-cut-over (T102 → T103) | FR-023 exige que a UI antiga deixe de ser distribuída e mantida no release de cut-over; as views bridgeadas (mapa/grafo/timeline — FR-012, sem reescrita por FR-028/R4) ainda dependem do singleton `App` e de classes de `iped.app.ui`, então esse código só sai depois de desacoplado e, até lá, sobrevive só como biblioteca interna dos bridges | Manter as duas UIs indefinidamente dobraria o custo de manutenção e contraria a decisão de cut-over total registrada nas Clarifications; apagar `ui/**`, `graph/**` e `timelinegraph/**` inteiros no cut-over quebraria os bridges (o RCP importa `App`, `AppGraphAnalytics` e `IpedChartsPanel`) ou forçaria reescrever as views agora |
+| Cut-over de distribuição (T059): `BootstrapUI`/`AppMain`/`lib/iped-search-app.jar`, `ProgressFrame` e splash Swing aposentados, `-P rcp` vira o build default e os consumidores não-UI do jar (`Bootstrap` no modo relatório, checagem do `--append` em `CmdLineArgsImpl`) passam a outro portador de classpath; no mesmo release, poda de `iped-app/ui`, `graph/`, `timelinegraph/` ao fecho usado pelos bridges (T101); restante da UI Swing e, conforme decisão, DockingFrames removidos pós-cut-over (T102 → T103). **Proposta** — decisões do usuário pendentes: semântica do FR-023 (Clarification), nome do jar portador, fallback do progresso sem a janela SWT, poda no T101 ou no T103, destino do DockingFrames | FR-023 exige que a UI antiga deixe de ser distribuída e mantida no release de cut-over; as views bridgeadas (mapa/grafo/timeline — FR-012, sem reescrita por FR-028/R4) ainda dependem do singleton `App` e de classes de `iped.app.ui`, então esse código só sai depois de desacoplado e, até lá, sobrevive só como biblioteca interna dos bridges | Manter as duas UIs indefinidamente dobraria o custo de manutenção e contraria a decisão de cut-over total registrada nas Clarifications; apagar `ui/**`, `graph/**` e `timelinegraph/**` inteiros no cut-over quebraria os bridges (o RCP importa `App`, `AppGraphAnalytics` e `IpedChartsPanel`) ou forçaria reescrever as views agora |
+| Contrato público `ResultSetViewer` (`iped-viewers-api`, Princípio I): pós-cut-over, `setDockableContainer(DefaultSingleCDockable)` sai junto com o DockingFrames (T102(c)/T103, se a decisão for divergir do upstream); no cut-over, `conf/ResultSetViewersConf.xml` pode deixar de ser lido (T111, opção b) | `ResultSetViewer` é ponto de extensão de plugins (classes carregadas por nome do XML); remover o DockingFrames exige uma costura de visibilidade sem esse tipo, e a RCP não tem leitor do XML | Remover a assinatura ou parar de ler o XML sem aviso violaria o Princípio I → `setDockableContainer` fica `@Deprecated`, com entrada no `ReleaseNotes.txt`, por pelo menos um release antes do T103 (ou a assinatura é mantida), e o fim da leitura do XML é anunciado no `ReleaseNotes.txt` (T060(a)) |

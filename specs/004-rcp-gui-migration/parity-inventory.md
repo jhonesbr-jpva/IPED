@@ -19,11 +19,15 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 > (`iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}`: 5 novos, 27
 > alterados) e 17 de `iped-viewers`/`iped-geo`, que os bridges herdam. O
 > baseline `514485a9d` só volta a representar a UI atual quando o **T090**
-> ([tasks.md](tasks.md), merge + re-baseline controlado) registrar uma linha por
-> mudança visível (`port` / `divergência justificada` / `invisível`) e a entrada
-> correspondente no log de re-baseline. As linhas novas da revisão de 2026-11-28
-> (VW-11..VW-14, MD-05, TB-07, PG-12, GR-03, GR-04, TL-03) citam o legado
-> pré-merge e são revalidadas no mesmo T090.
+> ([tasks.md](tasks.md), merge + re-baseline controlado) classificar cada
+> mudança do upstream numa de quatro classes e registrar a entrada
+> correspondente no log de re-baseline: `port` (linha nova `pendente` + tarefa);
+> `herdada` (efeito visível que o código bridgeado já traz: linha em `paridade`
+> depois de conferência pontual na RCP, evidência "herdado pelo código
+> bridgeado"); `divergência justificada` (linha + aprovação); `sem efeito
+> visível` (sem linha; só listada no log de re-baseline). As linhas novas da
+> revisão de 2026-11-28 (VW-11..VW-14, MD-05, MD-06, TB-07, PG-12, PG-13, GR-03,
+> GR-04, TL-03, MP-02) citam o legado pré-merge e são revalidadas no mesmo T090.
 
 ## 1. Busca (FR-006)
 
@@ -42,7 +46,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | TB-02 | Seleção múltipla (Ctrl/Shift) propagada a viewers/painéis | `ResultTableListener` | pendente | SWTBot |
 | TB-03 | Checkbox de marcação por item + marcar seleção (Espaço) | `App.java:1717` (VK_SPACE) | pendente | SWTBot |
 | TB-04 | Colunas visíveis/ordem/largura configuráveis e persistidas | `ColumnsManager` | pendente | SWTBot (T018) |
-| TB-05 | Renderização especial (ícones por tipo, realce de hits, cores de bookmark) | renderers em `ui/` | pendente | manual |
+| TB-05 | Renderização especial (ícones por tipo, realce de hits, cores de bookmark) | renderers em `ui/` | pendente (lacuna T110 — a tabela RCP só mostra texto) | manual |
 | TB-06 | Rolagem fluida com milhões de linhas (virtual) | `HitsTable` | pendente | harness/smoke (T056) |
 | TB-07 | Diálogo de colunas agrupado como o legado (grupos `ColumnsManager.{Basic,HashDB,Advanced,Common,Communication,Audio,Image,Video,PDF,Office,HTML,Regex,Language,NamedEntity,PeerToPeer,UFED,WindowsEvt,Yara,Other,All}`, com os campos do caso; o grupo YARA lista os `yara:*`) | `ColumnsManager.groupNames`/`updateDinamicFields` (`ColumnsManager.java:54-65,275-380`), `ColumnsSelectUI` | pendente (lacuna T097 — `ResultColumns.availableFields` é lista plana) | harness + SWTBot (T097) |
 
@@ -60,9 +64,9 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | ID | Comportamento | Referência UI atual | Status | Evidência |
 |---|---|---|---|---|
 | GA-01 | Miniaturas de imagens com carregamento incremental | `GalleryTable`, `GalleryModel` | **paridade** (2026-06-12) | SWTBot (T024 verde — galeria virtual espelha o resultado ativo; pipeline de decode 1:1 do `GalleryModel`) |
-| GA-02 | Miniaturas de vídeo (frames múltiplos no hover/tile) | `GalleryModel` | pendente | manual |
+| GA-02 | Miniaturas de vídeo (frames múltiplos no hover/tile) | `GalleryModel` | pendente (lacuna T105 — `GalleryThumbProvider.setUseVideoThumbsInGallery` sem toggle na UI) | manual |
 | GA-03 | Tamanho de célula ajustável (zoom da galeria) | `GalleryTable` | pendente | SWTBot |
-| GA-04 | Seleção/marcação sincronizadas com a tabela; atalhos próprios | `GalleryTable` (getKeyStroke) | pendente | SWTBot (parcial: galeria→seleção implementado; tabela→galeria, checkbox e atalhos pendentes) |
+| GA-04 | Seleção/marcação sincronizadas com a tabela; atalhos próprios | `GalleryTable` (getKeyStroke) | pendente (lacuna T106) | SWTBot (parcial: galeria→seleção implementado; tabela→galeria, checkbox e atalhos pendentes) |
 | GA-05 | Rolagem responsiva com ≥ 100 mil imagens (SC-004) | `GalleryModel` cache | pendente | smoke (T056) (parcial: T024 rola 502k itens virtuais sem bloquear a UI thread > 1 s) |
 
 ## 5. Árvores de navegação (FR-009)
@@ -71,7 +75,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 |---|---|---|---|---|
 | AR-01 | Árvore de evidências/filesystem (lazy), filtro por subárvore | `TreeViewModel`, `TreeListener` | pendente | SWTBot (T027) (implementado — queries/filtros 1:1; sem teste SWTBot dedicado ainda) |
 | AR-02 | Árvore de categorias com contagens, seleção múltipla combinável | `CategoryTreeModel` | **paridade** (2026-06-12) | SWTBot (T024 — seleção no produto filtra à contagem do label) + harness (T025 — contagem == árvore == composição legada) |
-| AR-03 | Árvore de bookmarks (cores, contagens) | `BookmarksTreeModel` | pendente | SWTBot (parcial: filtro de seleção validado no harness T025; contagens no label; cores pendentes) |
+| AR-03 | Árvore de bookmarks (cores, contagens) | `BookmarksTreeModel` | pendente (cores: lacuna T110) | SWTBot (parcial: filtro de seleção validado no harness T025; contagens no label; cores pendentes) |
 | AR-04 | Árvore de filtros de IA | `AIFiltersTreeListener`, `AIFiltersConfig.json` | pendente | SWTBot (implementado — porte do `AIFiltersLoader`; sem evidência dedicada) |
 
 ## 6. Metadados / facetas (FR-010)
@@ -83,6 +87,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | MD-03 | Filtrar por valores selecionados (combinável) | `ValueCountQueryFilter` | **paridade** (2026-06-12) | harness (T025 — `ValueCountFilter`/`getIdsWithOrd` com o mesmo aggregator dos counts; valores e ranges) |
 | MD-04 | Painel de metadados do item selecionado | `metadataPanel` | pendente | SWTBot |
 | MD-05 | Valores selecionados de facetas de valor literal (`Regex:*`, NER, `yara:match:*`) entram nos termos e na consulta de realce (Texto e Ocorrências), somados aos termos da query | `MetadataPanel.getHighlightTerms`/`getHighlightQuery` (`MetadataPanel.java:419-447,449`), `UICaseSearchFilterListener.saveHighlightTerms` (`UICaseSearchFilterListener.java:75-89`) | pendente (lacuna T096 — RCP realça só a query, `SearchService.getHighlightTerms`) | harness + SWTBot/manual (T096) |
+| MD-06 | Painel de facetas com grupos de propriedades, escala sem faixas/linear/log para campos numéricos e ordenação por contagem ou alfabética | `MetadataPanel` (`MetadataPanel.java:89-125,288-289`) | pendente (lacuna T109 — `MetadataPanelPart` só tem campo + Update/Filtrar/Limpar; registrado na passada US2) | harness + SWTBot (T109) |
 
 ## 7. Filtros e similaridade (FR-013/016)
 
@@ -92,8 +97,8 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | FI-02 | Filtros salvos: criar, aplicar, persistir no formato atual | `FiltersPanel` | pendente | SWTBot + harness (parcial: harness T025 carrega/compõe o formato atual; perna SWTBot do diálogo pendente) |
 | FI-03 | Filtros default pré-instalados | `conf/DefaultFilters.txt` | **paridade** (2026-06-12) | harness (T025 — DefaultFilters.txt do caso carregado, OBSOLETE removido, expressões compostas == baseline) |
 | FI-04 | Filtro de duplicatas | `DuplicatesFilterer` | **paridade** (2026-06-12) | harness (T025 — porte do `DynamicDuplicateFilter`) + SWTBot (T024 — toggle no produto combinado com categoria) |
-| SI-01 | Busca por imagens similares (a partir de item/arquivo externo) | `SimilarImagesFilterer` | pendente | harness (T025) (leg implementada e guardada por capacidade: skip no caso de referência sem `imageSimilarity`; rodar contra caso com a task habilitada; "arquivo externo" pendente) |
-| SI-02 | Busca por faces similares | `SimilarFacesSearchFilterer` | pendente | harness (leg implementada e guardada: skip sem `face_encodings` no caso) |
+| SI-01 | Busca por imagens similares (a partir de item/arquivo externo) | `SimilarImagesFilterer` | pendente ("arquivo externo": lacuna T107) | harness (T025) (leg implementada e guardada por capacidade: skip no caso de referência sem `imageSimilarity`; rodar contra caso com a task habilitada; "arquivo externo" pendente) |
+| SI-02 | Busca por faces similares | `SimilarFacesSearchFilterer` | pendente (a partir de arquivo externo: lacuna T107, depende do JEP/Python no launcher) | harness (leg implementada e guardada: skip sem `face_encodings` no caso) |
 | SI-03 | Busca por documentos similares | `SimilarDocumentFilterer` | **paridade** (2026-06-12) | harness (T025 — query do `SimilarDocumentSearch` (70%) composta == baseline) |
 
 ## 8. Viewers de conteúdo (FR-011)
@@ -105,7 +110,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | VW-03 | Imagens (zoom/rotação/cópia) | viewers impl | pendente | manual |
 | VW-04 | Áudio/vídeo (player embutido) | viewers impl (JavaFX/MPlayer) | pendente (lacuna T095 — `AudioViewer` não registrado na Pré-visualização) | manual |
 | VW-05 | HTML/e-mail (renderização segura, anexos clicáveis) | `HtmlLinkViewer` (JFXPanel) | pendente (lacuna T095 — `HtmlLinkViewer` e `MsgViewer` não registrados) | manual |
-| VW-06 | Documentos Office (LibreOffice embutido) | NOA/nativeview | pendente (lacuna T095 — `LibreOfficeViewer` não registrado; jars UNO fora do classpath do launcher) | manual |
+| VW-06 | Documentos Office (LibreOffice embutido) | NOA/nativeview | pendente (lacuna T095 — `LibreOfficeViewer` não registrado; as classes UNO já resolvem pelas cópias embutidas no `iped.rcp.libs`, mas o launcher não define `IOfficeApplication.NOA_NATIVE_LIB_PATH` nem acrescenta os jars da instalação do LibreOffice, como faz o `Bootstrap.fillClassPathWithLibreOfficeJars`) | manual |
 | VW-07 | PDF | IcePDF/PDFBox viewer | pendente | manual |
 | VW-08 | CAD e demais formatos especiais | CaffViewer etc. | pendente (lacuna T095 — `CADViewer` e `ReferencedFileViewer` não registrados) | manual |
 | VW-09 | Troca automática de viewer por tipo; aba de metadados do viewer | `ViewerController`/`MultiViewer` | parcial — aba **Metadados** standalone ✅ (`MetadataViewerPart`, T083); 4 abas de topo (Pré-vis/Texto/Metadados/Hex) substituem os 4 dockables legados. **Auto-switch de aba por tipo removido de propósito** (renderiza a aba visível, como os dockables legados) | SWTBot; manual (usuário, Windows) |
@@ -113,13 +118,14 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | VW-11 | Pré-visualização usa o arquivo de visualização/preview gerado no processamento (`viewItem`, tipo detectado pelo Tika); Texto/Metadados/Hex usam o item original | `FileProcessor.java:167-171`, `ViewerController.loadInViewer`/`updateViewType` (`ViewerController.java:333-375`) | pendente (lacuna T094 — a RCP sempre carrega o item bruto) | harness + manual (T094) |
 | VW-12 | Realce das faces similares na imagem após busca por faces similares | `FileProcessor.java:178-183` (`ImageViewer.HIGHLIGHT_LOCATION`) | pendente (lacuna T094) | manual (caso com `face_encodings`) |
 | VW-13 | Carga do conteúdo nos viewers fora da EDT (o conteúdo bridgeado não congela durante a carga) | `FileProcessor` (`CancelableWorker`, `FileProcessor.java:118-143,185`) | pendente (lacuna T092 — `AbstractBridgedViewerPart.renderNow` carrega na EDT) | SWTBot (sonda de latência da EDT) + manual |
-| VW-14 | Toolkit JavaFX sobrevive a fechar/reabrir parts FX em qualquer ordem (mapa, HTML, metadados) | `HtmlViewer.java:102` (`Platform.setImplicitExit(false)`), construído cedo em `ViewerController.java:107` | pendente (lacuna T093) | SWTBot + log |
+| VW-14 | Toolkit JavaFX sobrevive a fechar/reabrir parts FX em qualquer ordem (mapa, HTML, metadados) | `HtmlViewer.java:102` (`Platform.setImplicitExit(false)`), executado na subida da UI Swing, quando o `ViewerController` (`App.java:640`) constrói todos os viewers — a primeira vez nos `HtmlViewer` internos do `MetadataViewer` (`ViewerController.java:91`, `MetadataViewer.java:79-81`) | pendente (lacuna T093) | SWTBot + log |
 
 ## 9. Views especializadas (FR-012)
 
 | ID | Comportamento | Referência UI atual | Status | Evidência |
 |---|---|---|---|---|
 | MP-01 | Mapa com itens georreferenciados; seleção bidirecional | `MapViewer` (iped-geo) | paridade (plumbing) | SWTBot (T033); clique de marker = manual |
+| MP-02 | Viewers de result set configuráveis por `conf/ResultSetViewersConf.xml` (classes `ResultSetViewer` carregadas por nome — no release, `MapViewer` e `IpedChartsPanel` —, inclusive de terceiros; tirar uma classe do XML esconde a view) | `XMLResultSetViewerConfiguration` (`XMLResultSetViewerConfiguration.java:61-74`), lido só pelo `App` (`App.java:1047-1062,1251-1258`) | pendente (lacuna T111 — sem leitor na RCP: `MapPart`/`TimelinePart` fixos; port ou divergência justificada, Princípio I) | manual / SWTBot (T111) |
 | GR-01 | Grafo: expansão de nós, busca de caminhos, layouts | `AppGraphAnalytics` + GraphViz | pendente (desbloqueado no T082 — hook `iped.neo4j.lib.dir` aponta o `lib/neo4j/` do caso; falta a evidência manual) | manual |
 | GR-02 | Grafo: exportar imagem e links | `ExportImageAction`, `ExportLinksAction` | pendente (idem GR-01) | manual |
 | GR-03 | Grafo: "mostrar evidência" de um nó carrega o item nos viewers | `AppGraphAnalytics.openEvidence` → `ShowEvidenceNodeWorker` (`ShowEvidenceNodeWorker.java:49-54`, via `FileProcessor`) | pendente (lacuna T099 — degrada com erro logado sem o `App` completo) | manual |
@@ -151,10 +157,10 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 
 | ID | Comportamento | Referência UI atual | Status | Evidência |
 |---|---|---|---|---|
-| KB-01 | Ctrl+Q/Ctrl+W: toggle de blur/grayscale da galeria (correção factual 2026-06-12: a descrição original "ocorrência anterior/próxima" não corresponde ao código em `App.java:891/898` — `toggleGlobalBlurFilter`/`toggleGlobalGrayScale`) | `App.java:891/898` | pendente | manual (depende do blur/gray da galeria — pendência T026) |
+| KB-01 | Ctrl+Q/Ctrl+W: toggle de blur/grayscale da galeria (correção factual 2026-06-12: a descrição original "ocorrência anterior/próxima" não corresponde ao código em `App.java:891/898` — `toggleGlobalBlurFilter`/`toggleGlobalGrayScale`) | `App.java:891/898` | pendente (lacuna T105; conflito: na RCP `M1+Q` hoje é File ▸ Exit, `Application.e4xmi:91`) | manual (depende do blur/gray da galeria — pendência T026) |
 | KB-02 | Ctrl+B: gerenciador de bookmarks | `App.java:905` | paridade | comando+binding e4 `M1+B` (T046); mesmo diálogo do menu de contexto, seleção da chave compartilhada; verificação manual por SO no T058 |
-| KB-03 | Espaço: marcar/desmarcar (tabela e galeria) | `App.java:1717`, `GalleryTable` | paridade (tabela) / pendente (galeria) | `ResultsTablePart.onKeyDown`+`CheckActions.toggleChecked` (semântica primeira-linha verbatim; space nativo de linha única suprimido); galeria depende do checkbox de célula (pendência T026) |
-| KB-04 | Atalhos do gerenciador de bookmarks (atribuição rápida) | `BookmarksManager` | pendente | manual — entra com a iteração de paridade do gerenciador (BM-*) |
+| KB-03 | Espaço: marcar/desmarcar (tabela e galeria) | `App.java:1717`, `GalleryTable` | paridade (tabela) / pendente (galeria: lacuna T106) | `ResultsTablePart.onKeyDown`+`CheckActions.toggleChecked` (semântica primeira-linha verbatim; space nativo de linha única suprimido); galeria depende do checkbox de célula (pendência T026) |
+| KB-04 | Atalhos do gerenciador de bookmarks (atribuição rápida) | `BookmarksManager` | pendente (lacuna T108) | manual — entra com a iteração de paridade do gerenciador (BM-*) |
 | KB-05 | Demais bindings extraídos em T046: Ctrl/Alt+R/P/F/D (check+relacionados, queries 1:1 via `RelatedItemsQueries`), Ctrl+C (cópia — divergência célula→linha justificada: `FULL_SELECTION` SWT não tem foco de célula), type-to-find nativo | `ResultTableListener`, `MenuClass` | paridade (com 1 divergência justificada) | `keybindings-map.md` (mapa completo); queries compartilhadas com as abas auxiliares (T019) |
 
 ## 13. Workspace, temas e escala (FR-017/018/019)
@@ -183,6 +189,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | PG-10 | `--nogui` → saída de console idêntica | `ProgressConsole` | **paridade** (2026-06-12) | código intacto + smoke real no release (console legado, exit 0) + harness T037 |
 | PG-11 | Fallback automático sem display | novo (contrato) | **paridade** (2026-06-12) | harness T037 (matriz do chooser + janela recusa headless); perna real sem display = CI Linux/Xvfb |
 | PG-12 | Janela SWT empacotada no release (`ui/progress/`) e carregada sem variável de ambiente | novo (contrato) — no legado o `ProgressFrame` está sempre presente | pendente (lacuna T098 — nenhum pom popula `ui/progress/`; os smokes de PG-01..07 usaram `IPED_PROGRESS_UI_DIR`) | smoke real no release (Windows e Linux) |
+| PG-13 | Feedback de inicialização (FR-027): splash com versão, `customMessage` de `conf/SplashScreenConfig.txt` e progresso, ao abrir a UI de análise e ao iniciar o processamento | `SplashScreenManager`/`StartUpControl` (`Bootstrap.configLoaded`, `Bootstrap.java:227-228`; a UI de análise passa pelo mesmo `Bootstrap` via `BootstrapUI`) | pendente (lacuna T104 — a UI de análise sobe sem splash: `-nosplash` em `iped-ui.product:31-40`; no processamento, a janela SWT aberta cedo do T041) | manual (Windows e Linux) + inspeção AN-05 |
 
 > Conjunto de propriedades CONGELADO (publicadas via
 > `UIPropertyListenerProvider`, consumidas por `ProgressWindow`,
@@ -233,7 +240,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 |---|---|---|---|
 | 2026-06-10 | Congelamento inicial | — (baseline `514485a9d`) | — |
 | 2026-06-10 | Remediação I1 (analyze) | PG-09 reescrito: modo interativo → quase-ao-vivo (FR-029); visibilidade NRT de itens não consolidados registrada como **divergência justificada** | usuário (opção A) |
-| 2026-11-28 | Revisão de código (correção de extração) | Linhas VW-11, VW-12, VW-13, VW-14, MD-05, TB-07, PG-12, GR-03, GR-04 e TL-03 adicionadas como `pendente` (lacunas T092–T100 de [tasks.md](tasks.md); fonte: [iped-rcp/CLAUDE.md](../../iped-rcp/CLAUDE.md) §4.3 + GR-04, achado novo); VW-04/05/06/08 passam a citar o T095; GR-01 desbloqueado pelo T082. O re-baseline do merge upstream 2026-11 segue **pendente** (T090) | pendente (usuário) |
+| 2026-11-28 | Revisão de código (correção de extração) | Linhas VW-11, VW-12, VW-13, VW-14, MD-05, TB-07, PG-12, GR-03, GR-04 e TL-03 adicionadas como `pendente` (lacunas T092–T100 de [tasks.md](tasks.md); fonte: [iped-rcp/CLAUDE.md](../../iped-rcp/CLAUDE.md) §4.3 + GR-04, achado novo); VW-04/05/06/08 passam a citar o T095; GR-01 desbloqueado pelo T082. As divergências provisórias da passada US3 "Grafo 'mostrar evidência'" e "Timeline split por bookmark/categoria" viram as lacunas GR-03 (T099) e TL-03 (T100) e saem da lista a aprovar no T058. Na revisão das tarefas (mesma data): linhas MD-06, PG-13 e MP-02 adicionadas como `pendente` (T109, T104, T111) — a MD-06 substitui a divergência provisória "MetadataPanel" da passada US2 —, e GA-02, GA-04, SI-01/SI-02 (arquivo externo), KB-01, KB-03 (galeria), KB-04, TB-05 e AR-03 (cores) passam a citar as lacunas T105–T110. O re-baseline do merge upstream 2026-11 segue **pendente** (T090) | pendente (usuário) |
 
 ---
 
@@ -341,15 +348,20 @@ T058):
   passada US1.
 - **GA**: blur/gray (proteção do perito), miniaturas multi-frame de vídeo,
   zoom de célula, checkbox de marcação e sync tabela→galeria ficam para
-  iteração complementar (linhas GA-02/03/04 continuam `pendente`).
+  iteração complementar (linhas GA-02/03/04 continuam `pendente`). → em
+  2026-11-28: zoom de célula entregue no T069 (GA-03 aguarda evidência);
+  o resto vira as lacunas T105 (vídeo multi-frame, cinza/blur, KB-01) e
+  T106 (checkbox, sync tabela→galeria, atalhos, KB-03).
 - **MetadataPanel**: grupos de propriedades/escala log/sem-ranges/ordenações
   alternativas do painel legado ainda não expostos na part (agregador
-  portado já suporta; UI mínima Update/Filtrar/Limpar).
+  portado já suporta; UI mínima Update/Filtrar/Limpar). → convertida na
+  lacuna MD-06 (T109) em 2026-11-28; não vai a aprovação como divergência.
 - **SI-01/SI-02**: legs de paridade implementadas e guardadas por
   capacidade do caso (skip explícito quando o caso não tem
   `imageSimilarity`/`face_encodings`) — executar contra caso processado com
   essas tasks antes do gate T058; busca por arquivo externo (imagem/face)
-  não portada nesta iteração.
+  não portada nesta iteração. → busca por arquivo externo convertida na
+  lacuna T107 em 2026-11-28.
 
 Notas de implementação relevantes ao gate (não-divergências):
 
@@ -393,16 +405,20 @@ T058):
   `lib/neo4j/`); o produto RCP ainda não embarca essa árvore → o load do
   grafo degrada graciosamente ("no Bolt port reported", painel
   desabilitado). Resolver na integração de release (T052) e só então
-  validar GR-01/GR-02.
+  validar GR-01/GR-02. → resolvido no T082 (2026-06-22, hook
+  `iped.neo4j.lib.dir`); GR-01/GR-02 seguem `pendente` só pela evidência
+  manual.
 - **Grafo "mostrar evidência" do nó**: usa o pipeline `FileProcessor` do
   App Swing completo — degrada com erro logado no bridge; navegação ao
-  item entra em iteração complementar.
+  item entra em iteração complementar. → convertida em lacuna GR-03
+  (T099) em 2026-11-28; não vai a aprovação como divergência.
 - **Diálogos legados (grafo/timeline/mapa)**: abrem com owner no frame
   invisível do `App` (centrados na tela, não sobre a janela) — cosmético.
 - **Timeline split por bookmark/categoria**: `getSelectedBookmarks()/
   getSelectedCategories()` do provider RCP retornam vazio nesta iteração
   (série única "Items"); integração com a seleção das árvores em iteração
-  complementar.
+  complementar. → convertida em lacuna TL-03 (T100) em 2026-11-28; não vai
+  a aprovação como divergência.
 - **Multicase `casesPathFile`**: aproximado como `<pai do 1º caso>/multicase`
   (grafo multicase/timecache); o legado usava a localização do txt
   `-multicases`. Sem efeito em caso único.

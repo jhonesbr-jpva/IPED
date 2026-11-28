@@ -13,7 +13,9 @@ iped-<ver>/
 │                           #   diálogos do inicializador migram para SWT — FR-027)
 ├── iped.exe                # launcher de processamento — INALTERADO
 ├── jre/                    # JRE embarcada (Windows) — INALTERADA
-├── lib/                    # deps do processamento; SEM iped-search-app.jar (cut-over)
+├── lib/                    # deps do processamento; sem jar de UI Swing no cut-over
+│                           #   (proposta: sem iped-search-app.jar — o nome do jar
+│                           #   portador de classpath é decisão pendente, T059)
 ├── ui/                     # NOVO — produto RCP materializado por SO
 │   ├── iped-ui[.exe]       # launcher equinox nativo
 │   ├── iped-ui.ini         # -vm ../jre/bin (Windows); args fixos
@@ -36,7 +38,8 @@ iped-<ver>/
 ├── iped/
 │   ├── ui/                  # cópia do produto RCP do release que processou
 │   ├── jre/                 # JRE copiada (Windows)
-│   ├── lib/                 # libs do processamento (sem iped-search-app.jar)
+│   ├── lib/                 # libs do processamento (sem jar de UI Swing; proposta:
+│   │                        #   sem iped-search-app.jar — decisão pendente, T059)
 │   └── conf/, ...
 └── indexador/ ...           # dados do caso (INALTERADOS)
 ```
@@ -59,24 +62,37 @@ iped-<ver>/
 
 ## Aposentadorias no cut-over (FR-023)
 
-Semântica do FR-023: a partir do release de cut-over a UI antiga **deixa de ser
-distribuída** (nenhum entry point Swing/AWT no release nem no caso) e **deixa de
-ser mantida como UI** (sem features nem correções de UI). O código de
-`iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}` que os bridges do
-mapa, do grafo e da timeline ainda usam sobrevive **apenas como biblioteca
-interna dos bridges** (embutido no `iped.rcp.libs`, sem `Main-Class`) até as
-tarefas pós-cut-over. Etapas em [tasks.md](../tasks.md): cut-over de
-distribuição (T059), poda no mesmo release (T101) e pós-cut-over (T102 → T103).
+> **Proposta — pendente de aprovação do usuário** (revisão de 2026-11-28).
+> Depois de aprovada, registrar a semântica abaixo como Clarification na
+> [spec.md](../spec.md) (`/speckit-clarify`) e trocar este parágrafo por uma
+> citação dela. Até lá, as linhas marcadas "proposta" na tabela também são
+> decisões pendentes.
+
+Semântica do FR-023 (proposta): a partir do release de cut-over a UI antiga
+**deixa de ser distribuída** (nenhum entry point Swing/AWT no release nem no
+caso) e **deixa de ser mantida como UI** (sem features nem correções de UI). O
+código de `iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}` que os
+bridges do mapa, do grafo e da timeline ainda usam sobrevive **apenas como
+biblioteca interna dos bridges**, sem classe de entrada Swing (`AppMain`,
+`BootstrapUI` e o splash são apagados no T059), até as tarefas pós-cut-over.
+Esse código viaja no `iped.rcp.libs` (jar `classes`) e também no `iped.jar` e no
+jar portador, a menos que essas executions excluam
+`iped/app/{ui,graph,timelinegraph,metadata}/**` (exceto
+`iped/app/ui/utils/UiScale*`, a única classe desses pacotes que o processamento
+usa depois do T059) — exclusão proposta no T059, item (2). Etapas em
+[tasks.md](../tasks.md): cut-over de distribuição (T059), poda no mesmo release
+(T101) e pós-cut-over (T102 → T103).
 
 | Artefato | Etapa | Destino |
 |---|---|---|
-| `lib/iped-search-app.jar` (`BootstrapUI`/`AppMain`, execution `create-search-jar`) | Cut-over de distribuição (T059) | Removido do release, do caso e do `pom.xml`. Os consumidores não-UI do jar (relatório gerado pela UI — `Bootstrap` com `-Diped.ui.report`; checagem de versão do `--append`; `ReportWizard` da RCP) passam a um jar portador de classpath sem UI, com fallback para `iped-search-app.jar` em casos de releases anteriores. |
-| Perfil `-P rcp` (reactor `iped-rcp`, cópia do produto para `ui/`, shim `IPED-SearchApp`) | Cut-over de distribuição (T059) | Vira parte do build default: o release só contém a GUI RCP. |
-| `ProgressFrame` (fallback Swing da janela de progresso) | Cut-over de distribuição (T059) | Removido. Sem a janela SWT implantada em `ui/progress/` (empacotada no T098), o processamento usa o console com aviso. |
-| Splash/`StartUpControl` (JVM pai↔filha; `SplashScreen-Image` do `iped.jar`) | Cut-over de distribuição (T059) | Substituído pelo splash nativo do launcher equinox (análise) e pela janela SWT aberta cedo (processamento, T041). |
-| `iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}/**` fora do fecho transitivo do que os bridges e o processamento usam | Poda (T101, mesmo release) | Removido do repositório; listas medidas com `jdeps` e registradas. |
-| O restante desses pacotes (o fecho — hoje quase tudo, porque o código bridgeado chama `App.get()`) + `iped-app/src/main/java/iped/app/metadata/**` | Pós-cut-over (T102 → T103) | Biblioteca interna dos bridges até as views bridgeadas serem desacopladas do singleton `App` (costuras no estilo `IpedChartsPanel.GUIHost`, T102); depois, removido (T103). |
-| DockingFrames | Pós-cut-over (T103) | Removido das dependências depois que `ResultSetViewer.setDockableContainer` (`iped-viewers-api`), `MapViewer` (`iped-geo`) e `IpedChartsPanel` deixarem de exigir `DefaultSingleCDockable` (T102; toque fora da camada de apresentação, com justificativa FR-028). |
+| `lib/iped-search-app.jar` (`BootstrapUI`/`AppMain`, execution `create-search-jar`) | Cut-over de distribuição (T059) | Jar de UI removido do release, do caso e do `pom.xml`; `BootstrapUI.java` e `AppMain.java` apagados. Os consumidores não-UI do jar (relatório gerado pela UI — `Bootstrap` com `-Diped.ui.report`; checagem de versão do `--append`; `ReportWizard` da RCP) passam a um jar portador de classpath sem UI, com fallback para `iped-search-app.jar` em casos de releases anteriores (**proposta — decisão do usuário pendente**: jar novo, ex. `lib/iped-cli.jar`, ou manter o nome `iped-search-app.jar` para o portador, sem `Main-Class` de UI). |
+| Perfil `-P rcp` (reactor `iped-rcp`, cópia do produto para `ui/`, shim `IPED-SearchApp`) | Cut-over de distribuição (T059) | Vira parte do build default: o release só contém a GUI RCP (`-P rcp` vira alias vazio ou sai — decisão do usuário pendente). |
+| `ProgressFrame` (fallback Swing da janela de progresso) | Cut-over de distribuição (T059) | Apagado. Sem a janela SWT implantada em `ui/progress/` (empacotada no T098), o processamento usa o console com aviso (**proposta — decisão do usuário pendente**; alternativa: falhar com erro claro). |
+| Splash/`StartUpControl` (JVM pai↔filha; `SplashScreen-Image` do `iped.jar`; `ui/splash/**`) | Cut-over de distribuição (T059) | Apagado. No processamento, o feedback de início passa a ser a janela SWT aberta cedo (T041). Na UI de análise **não há splash hoje**: o produto sobe com `-nosplash` (`iped-rcp/products/iped.rcp.product/iped-ui.product:31-40`), porque o splash nativo do equinox trava em ~1 de 3 subidas; o T104 dá à `iped-ui` um splash que não trava (FR-027, PG-13/AN-05) ou registra a falta como divergência justificada a aprovar no T058. |
+| `conf/ResultSetViewersConf.xml` (viewers de result set configuráveis; contrato `ResultSetViewer` carregado por nome, inclusive de terceiros) | Cut-over (T059) | Sem leitor na RCP (`MapPart`/`TimelinePart` fixos). T111: portar o carregador para o `iped.rcp.specialized` ou registrar divergência justificada (substituído pela API de extensão `iped.rcp.api`, FR-022), com aviso no `ReleaseNotes.txt` (T060(a); Princípio I). |
+| `iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}/**` fora do fecho transitivo do que os bridges e o processamento usam | Poda (T101, mesmo release — **proposta**; alternativa: incorporar ao T103, decisão do usuário pendente) | Removido do repositório; listas medidas com `jdeps` e registradas. |
+| O restante desses pacotes (o fecho — hoje quase tudo, porque o `App` é raiz direta da RCP e cita a maior parte de `iped.app.ui`, além das chamadas `App.get()` do código bridgeado) + `iped-app/src/main/java/iped/app/metadata/**` | Pós-cut-over (T102 → T103) | Biblioteca interna dos bridges até as views bridgeadas serem desacopladas do singleton `App` (costuras no estilo `IpedChartsPanel.GUIHost`, T102); depois, removido (T103). |
+| DockingFrames | Pós-cut-over (T103), **condicional** à decisão do T102(c) | Se a decisão for divergir do upstream: removido das dependências depois que `ResultSetViewer.setDockableContainer` (`iped-viewers-api`), `MapViewer` (`iped-geo`) e `IpedChartsPanel` deixarem de exigir `DefaultSingleCDockable` (T102; toque fora da camada de apresentação, com justificativa FR-028) e de pelo menos um release com `setDockableContainer` `@Deprecated` e anunciado no `ReleaseNotes.txt` (Princípio I — `ResultSetViewer` é contrato de plugins). Se a decisão for manter: permanece como dependência de runtime de `iped-viewers-api`, `iped-geo` e `iped.rcp.libs`. |
 | Kharon, jfreechartextensions, jcalendar | Enquanto o grafo e a timeline forem bridgeados | Permanecem (o jcalendar é usado pelo `IntervalDefinitionDialog` da timeline bridgeada). Remoção só com reescrita nativa das views (research R4). |
 
 ## Critérios de aceitação do contrato

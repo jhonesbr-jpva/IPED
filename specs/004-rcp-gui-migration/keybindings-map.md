@@ -12,8 +12,8 @@
 | Atalho | UI atual | UI RCP | Status |
 |---|---|---|---|
 | `Ctrl+B` | Abre o gerenciador de bookmarks (`KeyEventDispatcher` global) | Comando e4 `iped.rcp.command.managebookmarks` + binding `M1+B` no contexto de janela → mesmo diálogo do menu de contexto, seleção corrente da chave compartilhada | preservado |
-| `Ctrl+Q` | Toggle do filtro de blur da galeria | — | pendente (blur/grayscale da galeria são pendência registrada do T026; reservar `M1+Q` ao portar) |
-| `Ctrl+W` | Toggle de grayscale da galeria | — | pendente (idem; reservar `M1+W`) |
+| `Ctrl+Q` | Toggle do filtro de blur da galeria | **conflito**: `M1+Q` foi ligado a File ▸ Exit (`Application.e4xmi:91`, commit `a4c7386b5`) — hoje Ctrl+Q fecha a aplicação | pendente (blur/grayscale da galeria são pendência registrada do T026; reservar `M1+Q` ao portar — lacuna T105, que religa o Exit) |
+| `Ctrl+W` | Toggle de grayscale da galeria | — | pendente (idem; reservar `M1+W` — lacuna T105) |
 
 ## Tabela de resultados (foco na tabela)
 

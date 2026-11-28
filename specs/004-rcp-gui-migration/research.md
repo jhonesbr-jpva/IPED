@@ -190,6 +190,11 @@ eventos do engine (`UIPropertyListenerProvider`). `--nogui` continua com
 do launcher equinox; feedback de inicialização do processamento = SWT.
 Diálogos do inicializador → `MessageBox`/JFace dialogs.
 
+**Atualização (2026-11-28)**: o splash nativo do equinox foi desligado
+(`-nosplash` no `iped-ui.product`, commit `a4c7386b5`, 2026-06-17) porque trava
+em ~1 de 3 subidas, antes de o `Display` SWT existir. A UI de análise hoje sobe
+sem splash; a tarefa T104 trata a lacuna (FR-027, PG-13/AN-05).
+
 **Rationale**: O processamento é CLI numa JVM separada sem OSGi; SWT puro roda
 ali sem custo. Mantém a regra de thread única de UI (análogo da EDT,
 Princípio V: `Display.asyncExec`).
