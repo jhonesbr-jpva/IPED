@@ -28,7 +28,11 @@
                the New Case / Manage Profiles flows; blank is ignored by
                ProcessingLaunchService (falls back to the OSGi install area);
              - case.dir is also exposed as -Diped.rcp.test.case.dir so tests can
-               reopen the reference case through the UI (Recent Cases). -->
+               reopen the reference case through the UI (Recent Cases).
+             The harness also points the Recent Cases store
+             (-Diped.rcp.recentcases.file, RecentCasesStore.FILE_PROP) into
+             target/, so booting the product with the reference case never
+             writes the developer's ~/.iped/recent-cases.json. -->
         <iped.install.dir></iped.install.dir>
         <!-- T048/US6 opt-in hooks (default empty = legs assumption-skipped):
              - dropins.dir: a folder whose *.jar are installed at BOOT by
@@ -112,6 +116,7 @@
                         -Diped.rcp.sample.jar=${sample.jar}
                         -Diped.install.dir=${iped.install.dir}
                         -Diped.rcp.test.case.dir=${case.dir}
+                        -Diped.rcp.recentcases.file=${project.build.directory}/recent-cases.json
                         -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED

@@ -63,8 +63,10 @@ public final class WorkspaceLocationResolver {
      * Version 5: content viewer split into separate Preview/Text/Metadata/Hex
      * top-level parts (replaces the single combined Viewer part).
      * Version 6: "Hits" (text occurrences) part added to the bottom stack.
+     * Version 7: File ▸ Recent Cases submenu (dynamic menu contribution) and
+     * its separator.
      */
-    public static final String LAYOUT_VERSION = "6";
+    public static final String LAYOUT_VERSION = "7";
 
     /** Outcome of {@link #validateOrResetState(Path)}. */
     public enum StateCheck {

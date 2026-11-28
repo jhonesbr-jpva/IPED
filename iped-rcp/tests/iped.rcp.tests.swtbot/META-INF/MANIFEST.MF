@@ -17,5 +17,6 @@ Require-Bundle: org.eclipse.swtbot.swt.finder,
  iped.rcp.api,
  iped.rcp.core,
  iped.rcp.specialized,
+ iped.rcp.casecreation,
  iped.rcp.app
 Import-Package: org.osgi.framework
