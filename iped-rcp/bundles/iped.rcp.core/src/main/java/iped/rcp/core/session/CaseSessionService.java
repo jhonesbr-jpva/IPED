@@ -64,6 +64,13 @@ public class CaseSessionService implements ICaseSessionManager {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CaseSessionService.class);
 
+    /**
+     * Message prefix of the engine's {@code IPEDSource} constructor when an
+     * evidence image can be neither found nor relocated (see
+     * {@link #missingImage}). Hard-coded English in the engine.
+     */
+    static final String ENGINE_IMAGE_NOT_FOUND = "Image not found: ";
+
     private final Object lock = new Object();
     private volatile SessionState state = SessionState.CLOSED;
     private volatile CaseSession session;
@@ -164,7 +171,7 @@ public class CaseSessionService implements ICaseSessionManager {
         } catch (RuntimeException e) {
             // Engine constructors throw unchecked ("Index not found",
             // "Image not found", config/IO errors wrapped by IPEDSource).
-            throw new CaseOpenException("Error opening case: " + e.getMessage(), e);
+            throw openFailure(e);
         } finally {
             if (!ready) {
                 closeQuietly(source);
@@ -488,12 +495,60 @@ public class CaseSessionService implements ICaseSessionManager {
             throw new CaseOpenException("Case opening interrupted", e);
         } catch (ExecutionException e) {
             closeAllQuietly(sources);
-            Throwable cause = e.getCause() != null ? e.getCause() : e;
-            throw new CaseOpenException("Error opening case: " + cause.getMessage(), cause);
+            throw openFailure(e.getCause() != null ? e.getCause() : e);
         } finally {
             executor.shutdownNow();
         }
         return new IPEDMultiSource(sources);
+    }
+
+    /**
+     * Wraps a failure of the engine while it loads a case. The image of an
+     * evidence that is gone (moved, or on a drive or share that is offline)
+     * becomes {@link CaseOpenException.Reason#EVIDENCE_NOT_FOUND} with that
+     * image as the path, so the UI explains it in the user's language; any
+     * other failure is {@link CaseOpenException.Reason#LOAD_FAILED}.
+     * Package-visible for the tests.
+     *
+     * @param failure what the engine threw (for a multicase, the failure of
+     *                one of its cases)
+     */
+    static CaseOpenException openFailure(Throwable failure) {
+        String message = "Error opening case: " + failure.getMessage();
+        Path image = missingImage(failure);
+        if (image != null) {
+            return new CaseOpenException(CaseOpenException.Reason.EVIDENCE_NOT_FOUND, image, message, failure);
+        }
+        return new CaseOpenException(message, failure);
+    }
+
+    /**
+     * The image named by the failure of the {@code IPEDSource} constructor
+     * when it cannot find an evidence image of the case's Sleuthkit database
+     * nor relocate it next to the case ({@code updateImagePathsToAbsolute}):
+     * with {@code askImagePathIfNotFound=false} it throws a plain
+     * {@link RuntimeException} whose message is {@value #ENGINE_IMAGE_NOT_FOUND}
+     * followed by the image path, in English whatever the locale. This is the
+     * usual failure of an evidence drive that is unplugged; the localized
+     * {@code checkImagePaths} check after a successful load only sees the
+     * images the constructor did not fail on.
+     *
+     * @return the missing image, or {@code null} for any other failure
+     */
+    static Path missingImage(Throwable failure) {
+        if (failure == null || failure.getClass() != RuntimeException.class) {
+            return null;
+        }
+        String message = failure.getMessage();
+        if (message == null || !message.startsWith(ENGINE_IMAGE_NOT_FOUND)) {
+            return null;
+        }
+        String image = message.substring(ENGINE_IMAGE_NOT_FOUND.length()).strip();
+        try {
+            return image.isEmpty() ? null : Path.of(image);
+        } catch (InvalidPathException e) {
+            return null;
+        }
     }
 
     /**

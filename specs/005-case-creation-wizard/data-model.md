@@ -139,6 +139,13 @@ inexistentes são podados na exibição.
     confirmar: o ponto de montagem de um disco desmontado é uma pasta vazia e parece igual.
   - As mensagens de erro de Open Case e Recent Cases são localizadas por tipo de falha
     (`CaseOpenException.Reason`); a mensagem técnica (inglês) vai para o log.
+  - Imagem de evidência ausente (ex.: unidade da evidência desconectada) é
+    `EVIDENCE_NOT_FOUND`, tanto quando o construtor do `IPEDSource` não consegue
+    localizar nem relocalizar a imagem (falha em inglês, "Image not found: <caminho>";
+    o caminho da imagem vira o `getPath()` da exceção e a mensagem usa o rótulo
+    localizado `IPEDSource.ImageNotFound` do engine + o caminho) quanto na checagem
+    `checkImagePaths` após o carregamento (mensagem do engine já localizada). Vale para
+    caso único e para cada caso de um multicaso.
 - **Clear Recent Cases** aparece sempre que a lista guardada tem entradas, mesmo que todas
   estejam ocultas (caminhos inexistentes). Sem entrada visível, o placeholder distingue
   lista vazia de lista sem caso disponível no momento.

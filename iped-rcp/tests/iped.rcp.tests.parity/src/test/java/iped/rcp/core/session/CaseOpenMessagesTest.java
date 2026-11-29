@@ -2,6 +2,8 @@ package iped.rcp.core.session;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -70,6 +72,37 @@ class CaseOpenMessagesTest {
         CaseOpenException evidence = new CaseOpenException(Reason.EVIDENCE_NOT_FOUND, null,
                 "Evidence image check failed: " + engineMessage, new IPEDException(engineMessage));
         assertDescribed(Messages.getString("OpenCase.error.evidenceNotFound", (Object) engineMessage), evidence);
+    }
+
+    /**
+     * The usual missing-evidence failure: the IPEDSource constructor can
+     * neither find nor relocate an image of the case (unplugged evidence
+     * drive) and, never asking the user here, throws a plain
+     * RuntimeException with an English message naming the image. The
+     * session service passes the image as the path, and the text names it
+     * after the engine's own localized label. The same wrapping covers each
+     * case of a multicase (the failure of its loading task).
+     * NearLiveProcessingTest checks it against a real case.
+     */
+    @Test
+    void anImageTheEngineCannotFindWhileLoadingIsMissingEvidence() {
+        Path image = Path.of("unplugged-drive", "ev", "disk.E01").toAbsolutePath();
+        RuntimeException engine = new RuntimeException(CaseSessionService.ENGINE_IMAGE_NOT_FOUND + image);
+
+        CaseOpenException failure = CaseSessionService.openFailure(engine);
+        assertEquals(Reason.EVIDENCE_NOT_FOUND, failure.getReason());
+        assertEquals(image, failure.getPath());
+        assertSame(engine, failure.getCause());
+        String label = Messages.getString("iped-engine-messages", "IPEDSource.ImageNotFound");
+        assertFalse(label.startsWith("!"), "engine catalog not found: " + label);
+        assertDescribed(Messages.getString("OpenCase.error.evidenceNotFound", (Object) (label + image)), failure);
+
+        // only that engine failure: other load failures keep the generic text
+        Reason other = CaseSessionService.openFailure(new RuntimeException("Index not found: " + image)).getReason();
+        assertEquals(Reason.LOAD_FAILED, other);
+        assertNull(CaseSessionService.missingImage(new IllegalStateException(engine.getMessage())));
+        assertNull(CaseSessionService.missingImage(new RuntimeException((String) null)));
+        assertNull(CaseSessionService.missingImage(new RuntimeException(CaseSessionService.ENGINE_IMAGE_NOT_FOUND)));
     }
 
     @Test

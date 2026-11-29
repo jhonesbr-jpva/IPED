@@ -14,6 +14,12 @@ import iped.rcp.core.i18n.Messages;
  */
 public final class CaseOpenMessages {
 
+    /** Engine catalog, which names a missing evidence image in the UI language ({@value #IMAGE_NOT_FOUND_KEY}). */
+    private static final String ENGINE_BUNDLE = "iped-engine-messages";
+
+    /** The engine's localized label of a missing image, followed by its path in the engine's own messages. */
+    private static final String IMAGE_NOT_FOUND_KEY = "IPEDSource.ImageNotFound";
+
     private CaseOpenMessages() {
     }
 
@@ -37,11 +43,27 @@ public final class CaseOpenMessages {
             case UNREADABLE_CASE_LIST -> shown == null ? null
                     : withCause(Messages.getString("OpenCase.error.unreadableList", (Object) shown),
                             cause != null ? cause : failure);
-            // the engine's own message is localized and names the missing image
-            case EVIDENCE_NOT_FOUND -> cause == null || isBlank(cause.getMessage()) ? null
-                    : Messages.getString("OpenCase.error.evidenceNotFound", (Object) cause.getMessage());
+            case EVIDENCE_NOT_FOUND -> evidenceNotFound(path, cause);
             case LOAD_FAILED -> null;
         };
+    }
+
+    /**
+     * The missing-evidence text. The line naming the image is the engine's
+     * own, in the UI language: with the image as the failure's path (the
+     * engine failed in English while loading the case), its localized label
+     * followed by that path; otherwise the message of the engine's image
+     * check, which is already localized and names the image.
+     */
+    private static String evidenceNotFound(Path image, Throwable cause) {
+        String detail;
+        if (image != null) {
+            String label = Messages.getString(ENGINE_BUNDLE, IMAGE_NOT_FOUND_KEY);
+            detail = (label.startsWith("!") ? "" : label) + image;
+        } else {
+            detail = cause != null ? cause.getMessage() : null;
+        }
+        return isBlank(detail) ? null : Messages.getString("OpenCase.error.evidenceNotFound", (Object) detail);
     }
 
     /** {@code text}, then the technical cause of {@code error}. */

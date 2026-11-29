@@ -2,6 +2,7 @@ package iped.rcp.core.processing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -17,7 +18,9 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
@@ -28,8 +31,14 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.sleuthkit.datamodel.SleuthkitCase;
+import org.sleuthkit.datamodel.TskCoreException;
+import org.sleuthkit.datamodel.TskData;
 
+import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseOpenException;
+import iped.rcp.core.session.CaseOpenMessages;
 import iped.rcp.core.session.CaseReadiness;
 import iped.rcp.core.session.CaseReadiness.Stage;
 import iped.rcp.core.session.CaseSessionService;
@@ -43,7 +52,10 @@ import iped.rcp.core.session.CaseSessionService;
  * session must be READY, the items must appear once committed (near-live
  * reload by the commit monitor, or the final index if processing completed
  * first), processing must succeed and the finished case must reopen as a
- * regular session.
+ * regular session. The finished case is then reused for the open of a case
+ * whose evidence image is gone (feature 005, US2): given a Sleuthkit database
+ * naming an image that does not exist, it must fail as missing evidence
+ * naming that image, explained in the UI language.
  *
  * <p>
  * Opt-in: requires {@code -Diped.install.dir=<processing release>} (skipped
@@ -139,6 +151,21 @@ class NearLiveProcessingTest {
             sessions.open(List.of(output));
             assertFalse(sessions.isInteractive());
             assertTrue(countItems(search) > 0);
+
+            // US2 (SC-007): a case whose evidence image is gone (drive unplugged) is
+            // explained as missing evidence, not as a generic failure with the engine's
+            // English message. The finished case is given a Sleuthkit database naming an
+            // image that does not exist; the engine fails on it while loading the case.
+            sessions.close();
+            Path image = tmp.resolve("unplugged").resolve("disk.E01");
+            addMissingImage(output.resolve("sleuth.db"), image);
+            CaseOpenException failure = assertThrows(CaseOpenException.class, () -> sessions.open(List.of(output)));
+            assertEquals(CaseOpenException.Reason.EVIDENCE_NOT_FOUND, failure.getReason(), failure.toString());
+            assertEquals(image, failure.getPath());
+            assertEquals(Messages.getString("OpenCase.error.evidenceNotFound",
+                    (Object) (Messages.getString("iped-engine-messages", "IPEDSource.ImageNotFound") + image)),
+                    CaseOpenMessages.describe(failure));
+            assertFalse(sessions.isOpen(), "a failed open must leave no session");
             passed = true;
         } finally {
             sessions.close();
@@ -158,6 +185,50 @@ class NearLiveProcessingTest {
             if (passed) {
                 // on failure the work folder (processing log, case) is kept for diagnosis
                 deleteTree(tmp);
+            }
+        }
+    }
+
+    /**
+     * Creates the Sleuthkit database {@code caseDb} with one evidence image at
+     * {@code image}, through the Sleuthkit data model like the processing of
+     * a disk image does: the case then refers to an image that is not there.
+     *
+     * <p>
+     * The first use of {@link SleuthkitCase} in a JVM replaces the system
+     * properties with a copy that only falls back to them, so that
+     * {@link System#clearProperty} no longer clears anything for the tests
+     * that run later in this JVM (IPED issue 1176). The system properties
+     * object is put back afterwards, as the engine does around its own first
+     * use ({@code SleuthkitInputStreamFactory.openSleuthkitCase}).
+     */
+    private static void addMissingImage(Path caseDb, Path image) throws TskCoreException {
+        assertFalse(Files.exists(image), "the image must be missing: " + image);
+        Properties systemProperties = System.getProperties();
+        try {
+            SleuthkitCase tsk = SleuthkitCase.newCase(caseDb.toString());
+            try {
+                SleuthkitCase.CaseDbTransaction transaction = tsk.beginTransaction();
+                try {
+                    tsk.addImage(TskData.TSK_IMG_TYPE_ENUM.TSK_IMG_TYPE_DETECT, 512, 0,
+                            image.getFileName().toString(), List.of(image.toString()), "UTC", null, null, null,
+                            UUID.randomUUID().toString(), transaction);
+                    transaction.commit();
+                } catch (TskCoreException | RuntimeException e) {
+                    transaction.rollback();
+                    throw e;
+                }
+            } finally {
+                tsk.close();
+            }
+        } finally {
+            Properties current = System.getProperties();
+            if (current != systemProperties) {
+                // keep what was set meanwhile (the data model's own entries), on the original object
+                for (Map.Entry<Object, Object> entry : current.entrySet()) {
+                    systemProperties.put(entry.getKey(), entry.getValue());
+                }
+                System.setProperties(systemProperties);
             }
         }
     }

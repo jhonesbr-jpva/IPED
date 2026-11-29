@@ -60,4 +60,8 @@ Documentar no mapa de keybindings da 004 se adicionados.
   (`resolveCaseFolders`); um destino inexistente ou sem caso mantém o caso aberto.
 - Erros de abertura são mostrados no idioma da UI, por tipo de falha
   (`CaseOpenException.Reason` → `CaseOpenMessages`); falha desconhecida mostra um texto
-  genérico localizado com a causa técnica anexada.
+  genérico localizado com a causa técnica anexada. Imagem de evidência que o engine não
+  encontra (inclusive a falha "Image not found" do construtor do `IPEDSource`, a usual com
+  a unidade da evidência desconectada) é `EVIDENCE_NOT_FOUND` e mostra
+  `OpenCase.error.evidenceNotFound` com o rótulo localizado do engine e o caminho da
+  imagem.
