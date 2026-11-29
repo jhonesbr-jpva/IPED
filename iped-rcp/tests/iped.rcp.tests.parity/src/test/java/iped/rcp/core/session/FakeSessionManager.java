@@ -87,6 +87,11 @@ public final class FakeSessionManager implements ICaseSessionManager {
     }
 
     @Override
+    public List<Path> resolveCaseFolders(List<Path> casePaths) {
+        throw new UnsupportedOperationException("no case on disk to resolve: use openSession(Path, IPEDMultiSource)");
+    }
+
+    @Override
     public void close() {
         if (session == null) {
             return;
