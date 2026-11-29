@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.SessionClosedException;
 
 /**
  * Shared refresh discipline of the filter parts (US2): every filter mutation
@@ -26,9 +27,10 @@ public final class SearchJobs {
             try {
                 searchService.refresh();
                 return Status.OK_STATUS;
-            } catch (IllegalStateException e) {
-                // no case session open: nothing to refresh
-                return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                // no case session open, or it was closed meanwhile: nothing to refresh
+                LOGGER.debug("Filtered search cancelled: {}", e.getMessage());
+                return Status.CANCEL_STATUS;
             } catch (RuntimeException e) {
                 LOGGER.error("Filtered search failed", e);
                 return Status.error(e.getMessage(), e);

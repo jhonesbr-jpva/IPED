@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.apache.lucene.document.Document;
+import org.apache.lucene.store.AlreadyClosedException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
@@ -51,7 +52,9 @@ import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
 import org.eclipse.jface.wizard.WizardDialog;
 
 import iped.rcp.core.filters.FilterStateService;
@@ -175,6 +178,10 @@ public class ResultsTablePart {
             try {
                 searchService.setTimelineView(enabled);
                 return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                // no case open, or the case was closed meanwhile: nothing to list
+                LOGGER.debug("Timeline table view not applied: {}", e.getMessage());
+                return Status.CANCEL_STATUS;
             } catch (RuntimeException e) {
                 LOGGER.error("Toggling the timeline table view failed", e);
                 return Status.error(e.getMessage(), e);
@@ -245,26 +252,37 @@ public class ResultsTablePart {
     private void fillRow(Event event) {
         TableItem item = (TableItem) event.item;
         int row = event.index;
+        // the session first: the active result set is only valid in the
+        // session it was computed on (SearchService drops it on close)
+        CaseSession session = sessionManager.getSession();
         ResultSet current = searchService.getCurrent();
-        if (current == null || row >= current.size()) {
+        if (session == null || current == null || row >= current.size()) {
             return;
         }
         IItemId itemId = current.result().getItem(row);
         item.setData(itemId);
         item.setText(0, LocalizedFormat.format(row + 1));
-        item.setChecked(bookmarkService.isChecked(toApiId(itemId)));
+        try {
+            item.setChecked(bookmarkService.isChecked(toApiId(itemId)));
+        } catch (RuntimeException e) {
+            // session closing while the row paints: the table is cleared next
+            LOGGER.debug("Checked state unavailable for row {}", row, e);
+        }
 
-        Document doc = loadDoc(itemId);
+        Document doc = loadDoc(session.getSource(), itemId);
         for (int col = 0; col < visibleFields.size(); col++) {
             item.setText(col + 1, valueOf(current, row, itemId, doc, visibleFields.get(col)));
         }
     }
 
-    private Document loadDoc(IItemId itemId) {
+    private Document loadDoc(IPEDMultiSource source, IItemId itemId) {
         try {
-            IPEDMultiSource source = source();
             Set<String> fieldsToLoad = new HashSet<>(visibleFields);
             return source.getReader().document(source.getLuceneId(itemId), fieldsToLoad);
+        } catch (AlreadyClosedException e) {
+            // session closed while the row paints: the table is cleared next
+            LOGGER.debug("Row values unavailable, the case session was closed", e);
+            return null;
         } catch (IOException e) {
             LOGGER.warn("Error loading row values", e);
             return null;
@@ -388,6 +406,10 @@ public class ResultsTablePart {
     }
 
     private void onSelection(Event event) {
+        if (searchService.getCurrent() == null) {
+            // rows left from a session that is closing: onCaseClosed clears them
+            return;
+        }
         if (event.detail == SWT.CHECK) {
             TableItem item = (TableItem) event.item;
             IItemId itemId = (IItemId) item.getData();
@@ -434,6 +456,10 @@ public class ResultsTablePart {
             try {
                 searchService.sortBy(field, ascending);
                 return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                // the case was closed while sorting: its rows are gone
+                LOGGER.debug("Sort by {} cancelled: {}", field, e.getMessage());
+                return Status.CANCEL_STATUS;
             } catch (RuntimeException e) {
                 LOGGER.error("Sort by {} failed", field, e);
                 return Status.error(e.getMessage(), e);
@@ -508,12 +534,41 @@ public class ResultsTablePart {
         }
         renderedGeneration = current.generation();
         uiSync.asyncExec(() -> {
-            if (table.isDisposed()) {
+            // superseded meanwhile: a newer result set has its own event, and
+            // a case close clears the table (onCaseClosed)
+            if (table.isDisposed() || searchService.getCurrent() != current) {
                 return;
             }
             table.setItemCount(current.size());
             table.clearAll();
         });
+    }
+
+    /**
+     * Case closed (Open Case, Recent Cases and the near-live open after New
+     * Case close the open case first): the rows hold item ids of the closed
+     * case, which would resolve to unrelated items of the next one, so the
+     * table is emptied. {@link SearchService} already dropped the result set.
+     * Nothing is listed when the next case opens until a search runs.
+     */
+    @Inject
+    @Optional
+    public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
+        if (table == null || table.isDisposed()) {
+            return;
+        }
+        renderedGeneration = -1;
+        table.setItemCount(0);
+        sortField = null;
+        sortAscending = true;
+        table.setSortColumn(null);
+        table.setSortDirection(SWT.NONE);
+        // the service resets the timeline view mode with the result set
+        timelineToggle.setSelection(searchService.isTimelineView());
+        updateTimelineIcon();
+        // drop the part's own selection too: e4 replays a part's last
+        // selection when the part is tracked again
+        selectionService.setSelection(null);
     }
 
     private void createContextMenu() {
@@ -590,10 +645,6 @@ public class ResultsTablePart {
             }
         }
         return selected;
-    }
-
-    private IPEDMultiSource source() {
-        return sessionManager.getSession().getSource();
     }
 
     private static ItemId toApiId(IItemId itemId) {

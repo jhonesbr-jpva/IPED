@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.SessionClosedException;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 
@@ -93,6 +94,17 @@ public class SearchBarPart {
                     }
                 });
                 return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                // no case open, or the case was closed or switched while the
+                // search ran (Open Case, Recent Cases, near-live open after
+                // New Case, shutdown): nothing to show, a cancellation
+                LOGGER.debug("Search '{}' cancelled: {}", queryText, e.getMessage());
+                uiSync.asyncExec(() -> {
+                    if (!runButton.isDisposed()) {
+                        runButton.setEnabled(true);
+                    }
+                });
+                return Status.CANCEL_STATUS;
             } catch (IllegalArgumentException e) {
                 uiSync.asyncExec(() -> {
                     if (!runButton.isDisposed()) {

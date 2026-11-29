@@ -1,0 +1,143 @@
+package iped.rcp.core.search;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.Test;
+
+import iped.engine.search.MultiSearchResult;
+import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.FakeSessionManager;
+import iped.rcp.core.session.SessionClosedException;
+
+/**
+ * The active result set of {@link SearchService} belongs to its case session
+ * (runtime case switches of feature 005: Open Case, Recent Cases, the
+ * near-live open after New Case). Item ids restart at 0 in every case, so a
+ * result set that outlived its session would resolve its rows to unrelated
+ * items of the next case. No case on disk is needed: the sessions are fakes,
+ * and the result sets are installed directly or fail before reaching the
+ * engine.
+ */
+class SearchServiceSessionTest {
+
+    private static final Path CASE_A = Path.of("case-a");
+    private static final Path CASE_B = Path.of("case-b");
+
+    private static ResultSet resultSet(String queryText) {
+        return new ResultSet(queryText, new MultiSearchResult(), 1, null, true);
+    }
+
+    @Test
+    void searchWithoutAnOpenSessionIsACancellation() {
+        SearchService search = new SearchService(new FakeSessionManager());
+
+        SessionClosedException e = assertThrows(SessionClosedException.class, () -> search.runSearch("x"));
+        // existing callers catch the former "no case session is open" type
+        assertInstanceOf(IllegalStateException.class, e);
+        assertNull(search.getCurrent());
+        assertNull(search.sortBy("name", true), "nothing to sort without a result set");
+    }
+
+    @Test
+    void closingTheSessionDropsTheResultSetAndTheTimelineView() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        // the timeline flag is set even though the refresh fails without a session
+        assertThrows(SessionClosedException.class, () -> search.setTimelineView(true));
+        assertTrue(search.isTimelineView());
+
+        CaseSession session = sessions.openSession(CASE_A, null);
+        ResultSet listed = resultSet("*");
+        assertTrue(search.install(session, listed));
+        assertSame(listed, search.getCurrent());
+
+        sessions.close();
+        assertNull(search.getCurrent(), "the result set must not outlive its session");
+        assertFalse(search.isTimelineView(), "the timeline view mode is reset with the result set");
+        assertTrue(search.getHighlightTerms().isEmpty(), "the closed case's query must not drive highlights");
+    }
+
+    @Test
+    void aResultSetOfAClosedSessionIsNeverInstalledInTheNextOne() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession caseA = sessions.openSession(CASE_A, null);
+        sessions.close();
+        CaseSession caseB = sessions.openSession(CASE_B, null);
+
+        // a search of case A that finishes after the switch
+        assertFalse(search.install(caseA, resultSet("from A")), "A's result set must be dropped");
+        assertNull(search.getCurrent());
+
+        ResultSet fromB = resultSet("from B");
+        assertTrue(search.install(caseB, fromB));
+        assertSame(fromB, search.getCurrent());
+    }
+
+    @Test
+    void theResultSetIsHiddenAsSoonAsItsSessionIsNoLongerTheOpenOne() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession caseA = sessions.openSession(CASE_A, null);
+        assertTrue(search.install(caseA, resultSet("from A")));
+
+        // even when the close notification was missed
+        sessions.replaceSilently(CASE_B, null);
+        assertNull(search.getCurrent(), "case B must never see case A's result set");
+        assertNull(search.sortBy("name", true), "nor sort it");
+    }
+
+    @Test
+    void aNearLiveReloadKeepsTheResultSet() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession session = sessions.openSession(CASE_A, FakeSessionManager.emptySource());
+        // no query text: the reload does not re-run a search on the source double
+        ResultSet listed = resultSet(null);
+        assertTrue(search.install(session, listed));
+
+        // a reload swaps the source but keeps the session, and item ids are
+        // stable across reloads: the result set stays valid
+        sessions.reload(FakeSessionManager.emptySource());
+        assertSame(listed, search.getCurrent());
+    }
+
+    @Test
+    void aSearchInterruptedByACloseIsACancellation() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        // the close lands while the search runs (Recent Cases, near-live
+        // open, shutdown): the filter check is the first step of the search
+        FilterStateService filters = new FilterStateService(sessions) {
+            @Override
+            public boolean hasQueryFilters() {
+                sessions.close();
+                return false;
+            }
+        };
+        SearchService search = new SearchService(sessions, filters);
+        sessions.openSession(CASE_A, null);
+
+        SessionClosedException e = assertThrows(SessionClosedException.class, () -> search.runSearch("x"));
+        assertTrue(e.getMessage().contains("closed during the search"), e.getMessage());
+        assertNull(search.getCurrent());
+    }
+
+    @Test
+    void aFailureWhileTheSessionStaysOpenIsNotHidden() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        sessions.openSession(CASE_A, null); // no engine source: the search fails
+
+        RuntimeException e = assertThrows(RuntimeException.class, () -> search.runSearch("x"));
+        assertFalse(e instanceof SessionClosedException, "a real failure must not pass for a cancellation: " + e);
+        assertNull(search.getCurrent());
+    }
+}

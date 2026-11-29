@@ -17,11 +17,10 @@ import iped.rcp.core.search.SearchService;
  *
  * <p>
  * All UI test classes share one workbench, so a test can start with rows that
- * an earlier test left in the results table, possibly from a case that was
- * closed since then (the table is not cleared when the session changes), and
- * with its query already in the query history. A wait on the row count or on
- * the history then passes before the new search has even run. This helper
- * waits on the search itself:
+ * an earlier test left in the results table (the table is only emptied when
+ * the case session closes), and with its query already in the query history.
+ * A wait on the row count or on the history then passes before the new search
+ * has even run. This helper waits on the search itself:
  * <ul>
  * <li>the run button is disabled from the click until the search job ends
  * ({@code SearchBarPart}; SWTBot delivers the click synchronously);</li>

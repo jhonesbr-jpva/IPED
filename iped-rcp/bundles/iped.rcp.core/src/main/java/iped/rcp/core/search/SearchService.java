@@ -33,6 +33,7 @@ import iped.rcp.core.events.IUiEventPublisher;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.core.session.SessionReloadListener;
 
 /**
@@ -49,6 +50,17 @@ import iped.rcp.core.session.SessionReloadListener;
  * atomically and publish {@link UiEventTopics#RESULTS_CHANGED} with the new
  * generation. Both are synchronous and potentially slow — UI callers run
  * them off the UI thread (Jobs); the parity harness calls them directly.
+ *
+ * <p>
+ * The active result set belongs to the case session it was computed on. Its
+ * item ids only mean something in that session: item ids restart at 0 in
+ * every case, so ids of a closed case resolve to unrelated items of the next
+ * one. The result set (with the last query, which also drives the highlight
+ * terms, and the timeline view mode) is therefore dropped when the session
+ * closes, {@link #getCurrent()} never returns a result set of another
+ * session, and a search or sort that finishes after its session was closed or
+ * replaced installs nothing and throws {@link SessionClosedException}.
+ * Near-live reloads keep the session, and item ids are stable across them.
  */
 @Component(service = { ISearchService.class, SearchService.class })
 public class SearchService implements ISearchService {
@@ -56,8 +68,15 @@ public class SearchService implements ISearchService {
     private static final Logger LOGGER = LoggerFactory.getLogger(SearchService.class);
 
     private final AtomicLong generation = new AtomicLong();
-    private volatile ResultSet current;
+
+    /** Guards {@link #active} and {@link #lastQueryText} against a concurrent session close. */
+    private final Object installLock = new Object();
+    private volatile Active active;
     private volatile String lastQueryText;
+
+    /** The active result set and the session it was computed on. */
+    private record Active(ResultSet resultSet, CaseSession session) {
+    }
 
     /**
      * Timeline table view (legacy {@code TimelineListener}): when on, the
@@ -83,6 +102,7 @@ public class SearchService implements ISearchService {
     private FilterStateService filterState;
 
     private Runnable reloadUnsubscriber;
+    private Runnable sessionUnsubscriber;
 
     /**
      * Near-live integration (T063, FR-029): when the commit monitor swaps the
@@ -98,6 +118,9 @@ public class SearchService implements ISearchService {
             if (lastQueryText != null) {
                 try {
                     refresh();
+                } catch (SessionClosedException e) {
+                    // the session closed while the refresh ran: nothing to refresh
+                    LOGGER.debug("Near-live result refresh skipped: {}", e.getMessage());
                 } catch (RuntimeException e) {
                     LOGGER.error("Near-live result refresh failed", e);
                 }
@@ -126,6 +149,13 @@ public class SearchService implements ISearchService {
     void activate() {
         if (sessionManager != null) {
             reloadUnsubscriber = sessionManager.addReloadListener(reloadListener);
+            // session listeners run inside close(), before case/CLOSED is
+            // published: parts handling that event already see no result set
+            sessionUnsubscriber = sessionManager.addSessionListener(open -> {
+                if (!open) {
+                    clear();
+                }
+            });
         }
     }
 
@@ -135,31 +165,47 @@ public class SearchService implements ISearchService {
             reloadUnsubscriber.run();
             reloadUnsubscriber = null;
         }
+        if (sessionUnsubscriber != null) {
+            sessionUnsubscriber.run();
+            sessionUnsubscriber = null;
+        }
     }
 
     @Override
     public long count(String query) {
-        return doSearch(query).getLength();
+        return doSearch(activeSource(), query).getLength();
     }
 
     @Override
     public List<ItemId> search(String query, int offset, int limit) {
-        MultiSearchResult result = doSearch(query);
+        MultiSearchResult result = doSearch(activeSource(), query);
         return page(result, offset, limit);
     }
 
     /**
      * Runs the query and makes the outcome the active result set, publishing
      * {@code results/CHANGED}.
+     *
+     * @throws SessionClosedException when no session is open, or when the
+     *                                session was closed or replaced before
+     *                                the search finished (nothing installed)
      */
     public ResultSet runSearch(String queryText) {
-        MultiSearchResult result = doSearch(queryText);
-        lastQueryText = queryText == null ? "" : queryText;
-        if (timelineView) {
-            result = expandTimeline(result);
+        CaseSession session = requireSession();
+        String text = queryText == null ? "" : queryText;
+        MultiSearchResult result;
+        try {
+            result = doSearch(session.getSource(), text);
+            if (timelineView) {
+                result = expandTimeline(session, result);
+            }
+        } catch (RuntimeException e) {
+            throw closedDuring(session, e, "search");
         }
-        ResultSet next = new ResultSet(lastQueryText, result, generation.incrementAndGet(), null, true);
-        current = next;
+        ResultSet next = new ResultSet(text, result, generation.incrementAndGet(), null, true);
+        if (!install(session, next)) {
+            throw new SessionClosedException("The case session was closed during the search");
+        }
         publishResultsChanged(next);
         return next;
     }
@@ -175,7 +221,7 @@ public class SearchService implements ISearchService {
      */
     public ResultSet setTimelineView(boolean enabled) {
         if (timelineView == enabled) {
-            return current;
+            return getCurrent();
         }
         timelineView = enabled;
         return refresh();
@@ -187,13 +233,16 @@ public class SearchService implements ISearchService {
      * no expansion data — fall back to the original result (logged) instead of
      * failing the listing.
      */
-    private MultiSearchResult expandTimeline(MultiSearchResult result) {
+    private MultiSearchResult expandTimeline(CaseSession session, MultiSearchResult result) {
         try {
-            IPEDMultiSource source = activeSource();
+            IPEDMultiSource source = session.getSource();
             MultiSearchResult expanded = new TimelineResults(source).expandTimestamps(result);
             expanded.setIPEDSource(source);
             return expanded;
         } catch (Exception e) {
+            if (!isCurrentSession(session)) {
+                throw new SessionClosedException("The case session was closed during the search", e);
+            }
             LOGGER.error("Could not expand the timeline table view; showing the plain result", e);
             return result;
         }
@@ -214,33 +263,77 @@ public class SearchService implements ISearchService {
      * Reorders the active result set by an indexed field (or a special
      * {@link ResultSorter} key), engine-side. No-op returning the current set
      * when no search ran yet.
+     *
+     * @throws SessionClosedException when the session was closed or replaced
+     *                                before the sort finished (nothing
+     *                                installed)
      */
     public ResultSet sortBy(String field, boolean ascending) {
-        ResultSet base = current;
-        if (base == null) {
+        Active base = active;
+        if (base == null || !isCurrentSession(base.session())) {
             return null;
         }
+        CaseSession session = base.session();
+        MultiSearchResult sorted;
         try {
-            MultiSearchResult sorted = ResultSorter.sort(activeSource(), base.result(), field, ascending);
-            sorted.setIPEDSource(activeSource());
-            ResultSet next = new ResultSet(base.queryText(), sorted, generation.incrementAndGet(), field, ascending);
-            current = next;
-            publishResultsChanged(next);
-            return next;
+            IPEDMultiSource source = session.getSource();
+            sorted = ResultSorter.sort(source, base.resultSet().result(), field, ascending);
+            sorted.setIPEDSource(source);
         } catch (IOException e) {
-            throw new IllegalStateException("Error sorting results by " + field, e);
+            throw closedDuring(session, new IllegalStateException("Error sorting results by " + field, e), "sort");
+        } catch (RuntimeException e) {
+            throw closedDuring(session, e, "sort");
+        }
+        ResultSet next = new ResultSet(base.resultSet().queryText(), sorted, generation.incrementAndGet(), field,
+                ascending);
+        if (!install(session, next)) {
+            throw new SessionClosedException("The case session was closed during the sort");
+        }
+        publishResultsChanged(next);
+        return next;
+    }
+
+    /**
+     * The active result set, or null before the first search. Also null once
+     * the session it was computed on is no longer the open one: a result set
+     * never outlives its case session.
+     */
+    public ResultSet getCurrent() {
+        Active current = active;
+        return current != null && isCurrentSession(current.session()) ? current.resultSet() : null;
+    }
+
+    /**
+     * Clears the active result set, the last query and the timeline view mode.
+     * Runs when the case session closes.
+     */
+    public void clear() {
+        synchronized (installLock) {
+            active = null;
+            lastQueryText = null;
+            timelineView = false;
         }
     }
 
-    /** The active result set, or null before the first search. */
-    public ResultSet getCurrent() {
-        return current;
-    }
-
-    /** Clears the active result set (case closed). */
-    public void clear() {
-        current = null;
-        timelineView = false;
+    /**
+     * Makes {@code next} the active result set, unless {@code session} is no
+     * longer the open session: a search or sort that finishes after its
+     * session was closed or replaced must not install its result set. The
+     * check and the install share the lock of {@link #clear()}, so a result
+     * set installed right before the session closed is still dropped by the
+     * close.
+     *
+     * @return false when the result set was dropped
+     */
+    boolean install(CaseSession session, ResultSet next) {
+        synchronized (installLock) {
+            if (!isCurrentSession(session)) {
+                return false;
+            }
+            active = new Active(next, session);
+            lastQueryText = next.queryText();
+            return true;
+        }
     }
 
     /**
@@ -262,8 +355,7 @@ public class SearchService implements ISearchService {
         }
     }
 
-    private MultiSearchResult doSearch(String queryText) {
-        IPEDMultiSource source = activeSource();
+    private MultiSearchResult doSearch(IPEDMultiSource source, String queryText) {
         String text = queryText == null ? "" : queryText;
         long start = System.currentTimeMillis();
         FilterStateService filters = filterState;
@@ -304,11 +396,33 @@ public class SearchService implements ISearchService {
     }
 
     private IPEDMultiSource activeSource() {
+        return requireSession().getSource();
+    }
+
+    private CaseSession requireSession() {
         CaseSession session = sessionManager != null ? sessionManager.getSession() : null;
         if (session == null) {
-            throw new IllegalStateException("No case session is open");
+            throw new SessionClosedException("No case session is open");
         }
-        return session.getSource();
+        return session;
+    }
+
+    private boolean isCurrentSession(CaseSession session) {
+        return session != null && sessionManager != null && sessionManager.getSession() == session;
+    }
+
+    /**
+     * A failure of an operation that ran on {@code session}: when that session
+     * was closed or replaced meanwhile, the failure is most likely the close
+     * itself (a closed index reader) and the operation is moot, so it becomes
+     * a {@link SessionClosedException}. Otherwise the failure is returned as
+     * is.
+     */
+    private RuntimeException closedDuring(CaseSession session, RuntimeException failure, String operation) {
+        if (failure instanceof SessionClosedException || isCurrentSession(session)) {
+            return failure;
+        }
+        return new SessionClosedException("The case session was closed during the " + operation, failure);
     }
 
     private static List<ItemId> page(MultiSearchResult result, int offset, int limit) {
