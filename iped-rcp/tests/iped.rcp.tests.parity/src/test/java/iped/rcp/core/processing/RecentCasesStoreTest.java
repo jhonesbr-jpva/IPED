@@ -1,12 +1,17 @@
 package iped.rcp.core.processing;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,12 +22,15 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -44,8 +52,10 @@ import iped.rcp.core.processing.RecentCasesStore.Status;
  * T023 (feature 005, US2): headless coverage of {@link RecentCasesStore}, the
  * file behind File ▸ Recent Cases (data-model §5). Covers insert/update,
  * dedupe, ordering, cap, missing paths hidden but kept, corrupt and
- * foreign-version files, the atomic rewrite, an unreadable file that must not
- * be overwritten, and two writers on the same file. Every store works on a
+ * older-version files (repaired), newer-version files (never overwritten), the
+ * atomic rewrite, an unreadable file that must not be overwritten, readers
+ * against the writers of this JVM, and writers in two processes on the same
+ * file ({@link RecentCasesWriterProcess}). Every store works on a
  * {@link TempDir}; nothing touches {@code ~/.iped}.
  *
  * <p>
@@ -278,11 +288,12 @@ class RecentCasesStoreTest {
     }
 
     @Test
-    void foreignVersionReadsAsEmptyAndIsReplacedByTheCurrentVersion(@TempDir Path tmp) throws IOException {
+    void olderVersionReadsAsEmptyAndIsReplacedByTheCurrentVersion(@TempDir Path tmp) throws IOException {
         RecentCasesStore store = store(tmp);
-        String newer = "{\"format\":\"iped-recent-cases\",\"version\":99,\"entries\":["
-                + entryJson(tmp.resolve("from-a-newer-iped"), "2026-11-01T00:00:00Z", false) + "]}";
-        writeFile(store, newer);
+        String older = "{\"format\":\"iped-recent-cases\",\"version\":" + (RecentCasesStore.FORMAT_VERSION - 1)
+                + ",\"entries\":[" + entryJson(tmp.resolve("from-an-older-format"), "2026-11-01T00:00:00Z", false)
+                + "]}";
+        writeFile(store, older);
 
         assertTrue(store.load().isEmpty());
         assertEquals(Status.FOREIGN_VERSION, store.read().status());
@@ -292,8 +303,42 @@ class RecentCasesStoreTest {
 
         assertEquals(Status.OK, store.read().status());
         assertEquals(List.of(caseA), paths(store.load()));
-        assertEquals(newer, Files.readString(store.getFile().resolveSibling(RecentCasesStore.FILE_NAME + ".bak"),
+        assertEquals(older, Files.readString(store.getFile().resolveSibling(RecentCasesStore.FILE_NAME + ".bak"),
                 StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Every case carries the UI build it was processed with, so an older build
+     * runs next to a newer one on the same {@code ~/.iped}: it must not replace
+     * the newer build's list with its own format (nor back it up and drop it).
+     */
+    @Test
+    void newerVersionReadsAsEmptyAndIsNeverOverwritten(@TempDir Path tmp) throws IOException {
+        RecentCasesStore store = store(tmp);
+        Path fromNewer = tmp.resolve("from-a-newer-iped");
+        String newer = "{\"format\":\"iped-recent-cases\",\"version\":" + (RecentCasesStore.FORMAT_VERSION + 1)
+                + ",\"entries\":[" + entryJson(fromNewer, "2026-11-01T00:00:00Z", false) + "],\"pinned\":[]}";
+        writeFile(store, newer);
+        byte[] original = Files.readAllBytes(store.getFile());
+
+        assertTrue(store.load().isEmpty(), "a newer format is not interpreted");
+        assertTrue(store.listForDisplay().isEmpty());
+        assertEquals(Status.NEWER_VERSION, store.read().status());
+
+        Path caseA = folder(tmp, "caseA");
+        assertTrue(store.record(caseA, false).isEmpty(), "nothing recorded over a newer file");
+        assertTrue(store.recordOpened(List.of(caseA), List.of(caseA)).isEmpty());
+        assertFalse(store.remove(fromNewer), "nothing removed from a newer file");
+        store.clear();
+
+        assertArrayEquals(original, Files.readAllBytes(store.getFile()), "the newer file must stay byte for byte");
+        assertEquals(Status.NEWER_VERSION, store.read().status());
+        Set<String> names;
+        try (Stream<Path> files = Files.list(tmp)) {
+            names = files.map(p -> p.getFileName().toString()).filter(n -> n.startsWith(RecentCasesStore.FILE_NAME))
+                    .collect(Collectors.toSet());
+        }
+        assertEquals(Set.of(RecentCasesStore.FILE_NAME), names, "no backup or temporary file either");
     }
 
     @Test
@@ -382,8 +427,14 @@ class RecentCasesStoreTest {
         assertEquals(paths(first.load()), paths(second.load()));
     }
 
+    /**
+     * Two stores of this JVM write while a third one reads. The JVM-wide update
+     * lock serializes the two writers, so this covers readers against writers
+     * of the same process; {@link #writersInTwoProcessesNeverCorruptTheFile}
+     * covers writers that nothing serializes.
+     */
     @Test
-    void concurrentWritersNeverExposeATornFile(@TempDir Path tmp) throws Exception {
+    void readersNeverSeeATornFileWhileThisJvmWrites(@TempDir Path tmp) throws Exception {
         Path file = tmp.resolve(RecentCasesStore.FILE_NAME);
         int perWriter = 25;
         List<Path> writerA = new ArrayList<>();
@@ -406,7 +457,7 @@ class RecentCasesStoreTest {
                 start.await();
                 while (writing.get()) {
                     Snapshot snapshot = reader.read();
-                    if (snapshot.status() == Status.CORRUPT || snapshot.status() == Status.FOREIGN_VERSION) {
+                    if (RecentCasesWriterProcess.isBad(snapshot.status())) {
                         badReads.add(snapshot.status());
                     }
                     // still hundreds of reads per write, but the file is not held
@@ -444,6 +495,151 @@ class RecentCasesStoreTest {
         assertTrue(all.containsAll(paths(finalList)), "only recorded paths");
         assertEquals(finalList.size(), new HashSet<>(paths(finalList)).size(), "no duplicates");
         assertEquals(Status.OK, reader.read().status());
+    }
+
+    /**
+     * Writers in two processes, as two IPED UI instances sharing
+     * {@code ~/.iped}: nothing serializes them, so only the unique temporary file
+     * of each write and the atomic replace keep the file whole. A second JVM
+     * ({@link RecentCasesWriterProcess}) records entries while this JVM records
+     * others and keeps reading. Neither process may ever read a torn or mixed
+     * file, and the final file must be a valid list of recorded paths. The last
+     * writer wins, so an entry recorded at the same moment by the other process
+     * may be lost (documented); that is not checked.
+     */
+    @Test
+    void writersInTwoProcessesNeverCorruptTheFile(@TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve(RecentCasesStore.FILE_NAME);
+        int perWriter = 40;
+        Set<Path> recorded = new HashSet<>();
+        for (int i = 0; i < perWriter; i++) {
+            recorded.add(tmp.resolve("parent" + i));
+            recorded.add(tmp.resolve("child" + i));
+        }
+        RecentCasesStore writer = new RecentCasesStore(file);
+        RecentCasesStore reader = new RecentCasesStore(file);
+        Path childLog = tmp.resolve("writer-process.log");
+
+        Process child = startWriterProcess(file, tmp, "child", perWriter, childLog);
+        BlockingQueue<String> childLines = new LinkedBlockingQueue<>();
+        Thread pump = pumpLines(child, childLines);
+        AtomicBoolean writing = new AtomicBoolean(true);
+        List<Status> badReads = new CopyOnWriteArrayList<>();
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            awaitLine(child, childLines, RecentCasesWriterProcess.READY, childLog);
+            Future<?> readerTask = pool.submit(() -> {
+                start.await();
+                while (writing.get()) {
+                    Status status = reader.read().status();
+                    if (RecentCasesWriterProcess.isBad(status)) {
+                        badReads.add(status);
+                    }
+                    // not held open all the time (see readersNeverSeeATornFileWhileThisJvmWrites)
+                    LockSupport.parkNanos(500_000);
+                }
+                return null;
+            });
+            Future<?> writerTask = pool.submit(() -> {
+                start.await();
+                for (int i = 0; i < perWriter; i++) {
+                    writer.record(tmp.resolve("parent" + i), i % 2 != 0);
+                }
+                return null;
+            });
+            try (Writer go = new OutputStreamWriter(child.getOutputStream(), StandardCharsets.UTF_8)) {
+                go.write(RecentCasesWriterProcess.GO + "\n");
+            }
+            start.countDown();
+
+            writerTask.get(120, TimeUnit.SECONDS);
+            assertTrue(child.waitFor(120, TimeUnit.SECONDS), "the writer process did not finish: " + log(childLog));
+            writing.set(false);
+            readerTask.get(60, TimeUnit.SECONDS);
+            pump.join(TimeUnit.SECONDS.toMillis(30));
+        } finally {
+            writing.set(false);
+            pool.shutdownNow();
+            child.destroyForcibly();
+        }
+
+        List<String> lines = new ArrayList<>(childLines);
+        String context = "writer process output " + lines + ", error log: " + log(childLog);
+        assertEquals(0, child.exitValue(), "the other process read a bad file: " + context);
+        assertTrue(lines.contains(RecentCasesWriterProcess.DONE + 0), "the other process must finish: " + context);
+        assertTrue(badReads.isEmpty(), "this process read a bad file: " + badReads);
+        Snapshot last = reader.read();
+        assertEquals(Status.OK, last.status());
+        List<Path> kept = paths(last.entries());
+        assertFalse(kept.isEmpty());
+        assertTrue(kept.size() <= RecentCasesStore.MAX_ENTRIES, "capped: " + kept);
+        assertTrue(recorded.containsAll(kept), "only recorded paths: " + kept);
+        assertEquals(kept.size(), new HashSet<>(kept).size(), "no duplicates: " + kept);
+        try (Stream<Path> files = Files.list(tmp)) {
+            assertTrue(files.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")), "no temporary file left");
+        }
+    }
+
+    /** Starts {@link RecentCasesWriterProcess} in a plain JVM with this JVM's classpath. */
+    private static Process startWriterProcess(Path file, Path folder, String prefix, int count, Path errorLog)
+            throws IOException {
+        String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java";
+        List<String> command = List.of(Path.of(System.getProperty("java.home"), "bin", exe).toString(),
+                "-Dfile.encoding=UTF-8", RecentCasesWriterProcess.class.getName(), file.toString(), folder.toString(),
+                prefix, Integer.toString(count));
+        ProcessBuilder builder = new ProcessBuilder(command).redirectError(errorLog.toFile());
+        // surefire classpaths overflow the Windows command line (error=206); the
+        // CLASSPATH environment variable has no such limit (BookmarkRoundTripTest)
+        builder.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+        return builder.start();
+    }
+
+    /** Copies the output lines of {@code process} into {@code lines} until it ends. */
+    private static Thread pumpLines(Process process, BlockingQueue<String> lines) {
+        Thread pump = new Thread(() -> {
+            try (BufferedReader output = new BufferedReader(
+                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                for (String line = output.readLine(); line != null; line = output.readLine()) {
+                    lines.add(line.strip());
+                }
+            } catch (IOException e) {
+                // the process ended or was destroyed: no more lines
+            }
+        }, "recent cases writer process output");
+        pump.setDaemon(true);
+        pump.start();
+        return pump;
+    }
+
+    /** Waits for the line {@code wanted}, failing fast when the process dies first. */
+    private static void awaitLine(Process process, BlockingQueue<String> lines, String wanted, Path errorLog)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        List<String> seen = new ArrayList<>();
+        while (System.nanoTime() - deadline < 0) {
+            String line = lines.poll(1, TimeUnit.SECONDS);
+            if (line == null) {
+                if (!process.isAlive() && lines.isEmpty()) {
+                    break;
+                }
+                continue;
+            }
+            if (wanted.equals(line)) {
+                return;
+            }
+            seen.add(line);
+        }
+        throw new AssertionError("no '" + wanted + "' from the writer process; output " + seen + ", alive "
+                + process.isAlive() + ", error log: " + log(errorLog));
+    }
+
+    private static String log(Path file) {
+        try {
+            return Files.exists(file) ? new String(Files.readAllBytes(file), StandardCharsets.UTF_8) : "(none)";
+        } catch (IOException e) {
+            return "(unreadable: " + e + ")";
+        }
     }
 
     // ------------------------------------------------------------------

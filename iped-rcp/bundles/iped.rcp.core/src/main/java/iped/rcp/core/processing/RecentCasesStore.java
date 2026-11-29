@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
@@ -79,10 +80,16 @@ import com.google.gson.JsonPrimitive;
  * entry. Entries leave the file only through the cap, {@link #remove(Path)}
  * (used when an entry still exists but no longer holds a case) or
  * {@link #clear()}.</li>
- * <li>A missing, corrupt or foreign-version file is logged and read as an
- * empty list; nothing here throws. The next update copies the bad file to
- * {@code recent-cases.json.bak} and writes a valid one. A file that exists but
- * cannot be read at all (locked) is never overwritten.</li>
+ * <li>A missing or corrupt file, or one of an older format version, is logged
+ * and read as an empty list; nothing here throws. The next update copies the
+ * bad file to {@code recent-cases.json.bak} and writes a valid one. A file that
+ * exists but cannot be read at all (locked) is never overwritten.</li>
+ * <li>A file of a newer format version is read as an empty list and is never
+ * overwritten: no update, removal or clear touches it, and it is logged once
+ * per JVM. Every case carries the UI build it was processed with
+ * ({@code <case>/iped/ui}, started by {@code IPED-SearchApp}), so older and
+ * newer builds share {@code ~/.iped}, and an older build must not replace the
+ * list of a newer one.</li>
  * <li>Writes are atomic: the new list goes to a temporary file in the same
  * folder, is forced to disk and then renamed over the target with
  * {@code ATOMIC_MOVE}, falling back to a plain replacing rename when the file
@@ -110,7 +117,10 @@ public final class RecentCasesStore {
     /** Value of the {@code format} member identifying this file. */
     public static final String FORMAT_ID = "iped-recent-cases";
 
-    /** Version written by this class; other versions read as empty. */
+    /**
+     * Version written by this class. Files of other versions read as empty;
+     * files of a newer version are never overwritten.
+     */
     public static final int FORMAT_VERSION = 1;
 
     /** Sanity bound: a larger file is treated as corrupt rather than parsed. */
@@ -120,6 +130,9 @@ public final class RecentCasesStore {
 
     /** Serializes the read-modify-write cycles of every store in this JVM. */
     private static final Object UPDATE_LOCK = new Object();
+
+    /** Files already reported as written by a newer build: logged once, not on every menu opening. */
+    private static final Set<Path> REPORTED_NEWER = ConcurrentHashMap.newKeySet();
 
     private static final boolean IGNORE_CASE = File.separatorChar == '\\';
 
@@ -151,8 +164,13 @@ public final class RecentCasesStore {
         OK,
         /** Not a recent-cases file, not JSON, or too large. */
         CORRUPT,
-        /** A recent-cases file of another format version. */
+        /** A recent-cases file of an older format version; the next update replaces it. */
         FOREIGN_VERSION,
+        /**
+         * A recent-cases file written by a newer IPED build (higher format
+         * version); read as empty and never overwritten.
+         */
+        NEWER_VERSION,
         /** The file exists but could not be read. */
         UNREADABLE
     }
@@ -324,7 +342,8 @@ public final class RecentCasesStore {
     /**
      * One update cycle under the JVM-wide lock: re-read the file, apply
      * {@code change} to a mutable copy, cap, and write atomically when the list
-     * changed or the file needs repair.
+     * changed or the file needs repair. An unreadable file and a file of a newer
+     * format version are left as they are.
      */
     private List<RecentCase> update(UnaryOperator<List<RecentCase>> change) {
         synchronized (UPDATE_LOCK) {
@@ -332,6 +351,11 @@ public final class RecentCasesStore {
             if (current.status() == Status.UNREADABLE) {
                 // writing now would replace entries this process never saw
                 LOGGER.warn("Recent cases file {} could not be read; update skipped", file);
+                return current.entries();
+            }
+            if (current.status() == Status.NEWER_VERSION) {
+                // the list of a newer IPED build (reported once by read()): never replace it
+                LOGGER.debug("Recent cases file {} belongs to a newer IPED build; update skipped", file);
                 return current.entries();
             }
             List<RecentCase> updated = List.copyOf(cap(change.apply(new ArrayList<>(current.entries()))));
@@ -394,6 +418,14 @@ public final class RecentCasesStore {
         if (version == null) {
             LOGGER.warn("Recent cases file {} has no format version; starting with an empty list", file);
             return new Snapshot(Status.CORRUPT, List.of());
+        }
+        if (version > FORMAT_VERSION) {
+            if (REPORTED_NEWER.add(file)) {
+                LOGGER.warn("Recent cases file {} has format version {}, newer than this build supports ({}); "
+                        + "Recent Cases stays empty here and the file is never overwritten", file, version,
+                        FORMAT_VERSION);
+            }
+            return new Snapshot(Status.NEWER_VERSION, List.of());
         }
         if (version != FORMAT_VERSION) {
             LOGGER.warn("Recent cases file {} has format version {} (supported: {}); starting with an empty list",

@@ -123,6 +123,16 @@ Lista de casos abertos recentemente (FR-002 SHOULD / US2).
 
 **Regras**: ao abrir um caso (Open/New/near-live), insere/atualiza a entrada; caminhos
 inexistentes são podados na exibição.
+- **Versão de formato**: um arquivo de versão **mais nova** que a deste build (gravado por
+  uma UI mais nova) é lido como lista vazia e **nunca** é sobrescrito — nem por inserção,
+  remoção ou "Clear" — e é logado uma vez. Cada caso carrega a UI com que foi processado
+  (`<caso>/iped/ui`, aberta pelo `IPED-SearchApp`), então UIs antigas e novas compartilham
+  `~/.iped`. Arquivo corrompido ou de versão mais antiga é lido como vazio e reparado na
+  próxima gravação (o anterior fica em `recent-cases.json.bak`); arquivo ilegível
+  (bloqueado) nunca é sobrescrito.
+- **Concorrência**: gravação atômica (arquivo temporário único + rename). Duas instâncias
+  da UI não se coordenam — a última gravação vence e pode descartar uma entrada gravada
+  no mesmo instante pela outra —, mas o arquivo nunca fica corrompido.
 
 ---
 
