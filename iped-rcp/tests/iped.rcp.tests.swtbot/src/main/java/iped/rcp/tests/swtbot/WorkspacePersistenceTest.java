@@ -8,14 +8,17 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -112,6 +115,7 @@ public class WorkspacePersistenceTest {
         } finally {
             System.clearProperty(WorkspaceLocationResolver.WORKSPACE_ROOT_PROP);
             Files.deleteIfExists(caseDir);
+            deleteTree(root);
         }
     }
 
@@ -122,46 +126,76 @@ public class WorkspacePersistenceTest {
     @Test
     public void freshWorkspacePassesValidationAndIsStamped() throws Exception {
         Path ws = Files.createTempDirectory("t042-fresh");
-        assertEquals(StateCheck.FRESH, WorkspaceLocationResolver.validateOrResetState(ws));
-        // second boot on the same untouched area: compatible, not reset
-        assertEquals(StateCheck.COMPATIBLE, WorkspaceLocationResolver.validateOrResetState(ws));
+        try {
+            assertEquals(StateCheck.FRESH, WorkspaceLocationResolver.validateOrResetState(ws));
+            // second boot on the same untouched area: compatible, not reset
+            assertEquals(StateCheck.COMPATIBLE, WorkspaceLocationResolver.validateOrResetState(ws));
+        } finally {
+            deleteTree(ws);
+        }
     }
 
     @Test
     public void corruptedWorkbenchXmiIsResetToDefaultLayout() throws Exception {
         Path ws = Files.createTempDirectory("t042-corrupt");
-        // a first boot stamps the area as current
-        assertEquals(StateCheck.FRESH, WorkspaceLocationResolver.validateOrResetState(ws));
+        try {
+            // a first boot stamps the area as current
+            assertEquals(StateCheck.FRESH, WorkspaceLocationResolver.validateOrResetState(ws));
 
-        Path xmi = WorkspaceLocationResolver.workbenchXmi(ws);
-        Files.createDirectories(xmi.getParent());
-        Files.writeString(xmi, "<application:Application truncated-by-a-crash", StandardCharsets.UTF_8);
+            Path xmi = WorkspaceLocationResolver.workbenchXmi(ws);
+            Files.createDirectories(xmi.getParent());
+            Files.writeString(xmi, "<application:Application truncated-by-a-crash", StandardCharsets.UTF_8);
 
-        assertEquals(StateCheck.RESET_CORRUPTED, WorkspaceLocationResolver.validateOrResetState(ws));
-        assertFalse("invalid workbench.xmi must be moved aside so e4 boots the default layout",
-                Files.exists(xmi));
-        // the bad state is preserved for diagnostics, not lost
-        assertTrue(Files.exists(xmi.resolveSibling(xmi.getFileName() + ".bak")));
-        // and the next boot is a plain compatible one
-        assertEquals(StateCheck.COMPATIBLE, WorkspaceLocationResolver.validateOrResetState(ws));
+            assertEquals(StateCheck.RESET_CORRUPTED, WorkspaceLocationResolver.validateOrResetState(ws));
+            assertFalse("invalid workbench.xmi must be moved aside so e4 boots the default layout",
+                    Files.exists(xmi));
+            // the bad state is preserved for diagnostics, not lost
+            assertTrue(Files.exists(xmi.resolveSibling(xmi.getFileName() + ".bak")));
+            // and the next boot is a plain compatible one
+            assertEquals(StateCheck.COMPATIBLE, WorkspaceLocationResolver.validateOrResetState(ws));
+        } finally {
+            deleteTree(ws);
+        }
     }
 
     @Test
     public void incompatibleLayoutVersionIsReset() throws Exception {
         Path ws = Files.createTempDirectory("t042-version");
-        assertEquals(StateCheck.FRESH, WorkspaceLocationResolver.validateOrResetState(ws));
+        try {
+            assertEquals(StateCheck.FRESH, WorkspaceLocationResolver.validateOrResetState(ws));
 
-        Path xmi = WorkspaceLocationResolver.workbenchXmi(ws);
-        Files.createDirectories(xmi.getParent());
-        Files.writeString(xmi, "<?xml version=\"1.0\"?><application/>", StandardCharsets.UTF_8);
-        // simulate state written by an older/newer product generation
-        Path stamp = WorkspaceLocationResolver.layoutVersionStamp(ws);
-        Files.writeString(stamp, "0", StandardCharsets.UTF_8);
+            Path xmi = WorkspaceLocationResolver.workbenchXmi(ws);
+            Files.createDirectories(xmi.getParent());
+            Files.writeString(xmi, "<?xml version=\"1.0\"?><application/>", StandardCharsets.UTF_8);
+            // simulate state written by an older/newer product generation
+            Path stamp = WorkspaceLocationResolver.layoutVersionStamp(ws);
+            Files.writeString(stamp, "0", StandardCharsets.UTF_8);
 
-        assertEquals(StateCheck.RESET_INCOMPATIBLE, WorkspaceLocationResolver.validateOrResetState(ws));
-        assertFalse(Files.exists(xmi));
-        assertEquals(WorkspaceLocationResolver.LAYOUT_VERSION,
-                Files.readString(stamp, StandardCharsets.UTF_8).trim());
+            assertEquals(StateCheck.RESET_INCOMPATIBLE, WorkspaceLocationResolver.validateOrResetState(ws));
+            assertFalse(Files.exists(xmi));
+            assertEquals(WorkspaceLocationResolver.LAYOUT_VERSION,
+                    Files.readString(stamp, StandardCharsets.UTF_8).trim());
+        } finally {
+            deleteTree(ws);
+        }
+    }
+
+    /** Removes a temporary folder of this class (best effort: a leftover only costs temp space). */
+    private static void deleteTree(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(root)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    // still in use: left in the temp folder
+                }
+            });
+        } catch (IOException | UncheckedIOException e) {
+            // best effort
+        }
     }
 
     // ------------------------------------------------------------------

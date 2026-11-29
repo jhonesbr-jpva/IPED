@@ -47,7 +47,27 @@
              With both set, the install leg is assumption-skipped. -->
         <dropins.dir></dropins.dir>
         <sample.jar></sample.jar>
+        <!-- Opt-in logging of the RCP code in the harness JVM: without a
+             configuration the log4j2 binding embedded in iped.rcp.libs only
+             prints errors to the console, so no INFO/WARN line of the RCP
+             code is written anywhere. Pass -Dui.log4j=<log4j2 configuration
+             file or URL> (profile ui-log4j below). -->
+        <ui.log4j.arg></ui.log4j.arg>
     </properties>
+
+    <profiles>
+        <profile>
+            <id>ui-log4j</id>
+            <activation>
+                <property>
+                    <name>ui.log4j</name>
+                </property>
+            </activation>
+            <properties>
+                <ui.log4j.arg>-Dlog4j2.configurationFile=${ui.log4j}</ui.log4j.arg>
+            </properties>
+        </profile>
+    </profiles>
 
     <dependencies>
         <!-- per-module pomDependencies=consider rule: the wrapper must join
@@ -142,7 +162,8 @@
                         --add-opens=java.base/java.io=ALL-UNNAMED
                         --add-opens=java.base/java.nio=ALL-UNNAMED
                         --add-opens=java.base/java.text=ALL-UNNAMED
-                        --add-opens=java.base/sun.nio.ch=ALL-UNNAMED</argLine>
+                        --add-opens=java.base/sun.nio.ch=ALL-UNNAMED
+                        ${ui.log4j.arg}</argLine>
                 </configuration>
             </plugin>
         </plugins>

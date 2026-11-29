@@ -87,11 +87,11 @@ public class FiltersGalleryTest {
     public void filterCombinationAndGalleryScrolling() throws Exception {
         // 1. baseline: search everything. Empty text = match-all, the SAME
         // query base of the category tree counts (T015 learning: "*" parses
-        // to a slightly different query than the empty text)
-        bot.comboBoxWithId(TriageFlowTest.SEARCH_COMBO_ID).setText("");
-        bot.buttonWithId(TriageFlowTest.SEARCH_BUTTON_ID).click();
-        SWTBotTable table = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
-        int allItems = waitForRowCount(table, count -> count > 0, "search returned no rows");
+        // to a slightly different query than the empty text). The helper
+        // waits for this search itself: rows an earlier test left in the
+        // table would pass a wait on the row count before it even ran
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
+        int allItems = table.rowCount();
         assertTrue("reference case must list items", allItems > 0);
 
         // 2. gallery mirrors the active result set (FR-008)

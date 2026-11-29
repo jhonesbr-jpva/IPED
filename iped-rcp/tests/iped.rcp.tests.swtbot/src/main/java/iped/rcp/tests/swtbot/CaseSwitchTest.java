@@ -18,11 +18,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.IJobChangeListener;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
@@ -74,9 +79,18 @@ import iped.rcp.core.session.SessionState;
  * <li>the window title follows the session (case name, then the product name
  * alone once no case is open);</li>
  * <li>a close right after an open (the roots load of the open still running)
- * leaves the tree empty, and no closed index reader is read: the workbench
- * log gets no {@code AlreadyClosedException}, the failure seen at
- * {@code EvidenceTreePart} in every full run before the fix.</li>
+ * leaves the tree empty;</li>
+ * <li>the roots load of an open never installs its model once the session it
+ * read from was closed: the model would show, and read through, a closed
+ * index reader (the failure seen at {@code EvidenceTreePart} in every full run
+ * before the fix). Timing alone rarely orders a load that way, so the test
+ * holds the UI thread from the moment the tree schedules the load until the
+ * session is closed: the install step can then only run after the close, and
+ * the tree must still be empty right after it. The tree model reads a closed
+ * reader as empty nodes, so neither an exception nor the log would show
+ * it;</li>
+ * <li>the workbench log gets no {@code AlreadyClosedException} from any part
+ * (a general guard: it does not see the tree's own reads, see above).</li>
  * </ul>
  *
  * <p>
@@ -193,13 +207,21 @@ public class CaseSwitchTest {
         assertEquals("no rows without a case", 0, table.rowCount());
         assertEquals("the window title must drop the closed case", WindowTitle.of(List.of()), title(main));
 
-        // 5. the case opens again (like the clean-up of the other UI tests) and shows up again
+        // 5. the same race, ordered on purpose: the roots load of an open ends while the
+        // UI thread is held, and its install step runs after the session was closed
+        assertEquals("the roots load of a closed session installed its model in the evidence tree", 0,
+                itemsAfterLateInstall(sessions, caseDir, tree));
+        awaitPublishedEvents();
+        drainUiQueue();
+        assertEquals("the close must leave the evidence tree empty", 0, itemCount(tree));
+
+        // 6. the case opens again (like the clean-up of the other UI tests) and shows up again
         sessions.open(List.of(caseDir));
         awaitPublishedEvents();
         assertEquals("the evidence tree must show the case again", roots, evidenceRoots(tree));
         waitFor("the window title must name the case again", () -> caseTitle.equals(title(main)), UI_TIMEOUT_MS);
 
-        // 6. no step read through a closed index reader
+        // 7. no part let an AlreadyClosedException reach the workbench log
         String logged = textSince(log, logMark);
         assertFalse("a closed index reader was read (workbench log):\n" + excerpt(logged, "AlreadyClosedException"),
                 logged.contains("AlreadyClosedException"));
@@ -281,6 +303,66 @@ public class CaseSwitchTest {
         } finally {
             registration.unregister();
         }
+    }
+
+    /**
+     * Opens {@code caseDir} and closes it again while the UI thread is held,
+     * so that the install step of the evidence tree's roots load runs after
+     * the close. The hold starts when the tree schedules that load (inside its
+     * {@code case/OPENED} handler, on the UI thread), so it is queued before
+     * the install step; the load itself runs to its end meanwhile. A probe
+     * queued once the load has ended, and before the session is closed, runs
+     * right after the install step and before the handlers of
+     * {@code case/CLOSED}. The close needs no UI thread: the session listeners
+     * only queue work there. Test thread only.
+     *
+     * @return how many root items the evidence tree held right after the
+     *         install step ran, or -1 when the tree is gone
+     */
+    private static int itemsAfterLateInstall(ICaseSessionManager sessions, Path caseDir, SWTBotTree tree)
+            throws Exception {
+        Display display = Display.getDefault();
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch loadEnded = new CountDownLatch(1);
+        AtomicReference<Job> load = new AtomicReference<>();
+        AtomicInteger probed = new AtomicInteger(-1);
+        IJobChangeListener listener = new JobChangeAdapter() {
+            @Override
+            public void scheduled(IJobChangeEvent event) {
+                if (EVIDENCE_TREE_JOB.equals(event.getJob().getName()) && load.compareAndSet(null, event.getJob())) {
+                    display.asyncExec(() -> {
+                        held.countDown();
+                        try {
+                            release.await(OPEN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                }
+            }
+
+            @Override
+            public void done(IJobChangeEvent event) {
+                if (event.getJob() == load.get()) {
+                    loadEnded.countDown();
+                }
+            }
+        };
+        Job.getJobManager().addJobChangeListener(listener);
+        try {
+            sessions.open(List.of(caseDir));
+            assertTrue("the evidence tree did not schedule the roots load of the open",
+                    held.await(OPEN_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            assertTrue("the roots load of the open did not end", loadEnded.await(OPEN_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            display.asyncExec(() -> probed.set(tree.widget.isDisposed() ? -1 : tree.widget.getItemCount()));
+            sessions.close();
+        } finally {
+            release.countDown();
+            Job.getJobManager().removeJobChangeListener(listener);
+        }
+        drainUiQueue(); // the probe has run
+        return probed.get();
     }
 
     /** Runs after every runnable already queued on the UI thread. */
