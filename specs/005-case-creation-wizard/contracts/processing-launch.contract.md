@@ -10,7 +10,9 @@ reusando o `Bootstrap`/`iped.jar` existente (R1) sem tocar o engine.
 
 | Operação | Entrada | Saída | Erros |
 |---|---|---|---|
-| `launch(NewCaseRequest)` | request congelado | `ProcessingJobHandle` | `LaunchException` (java/jar não encontrados, output inválido) |
+| `lookUpInstall()` | — | `InstallLookup` (raiz + versão do engine, ou a instalação registrada rejeitada e o motivo) | — (lê o disco: **nunca** na UI thread) |
+| `launch(NewCaseRequest, installRoot)` | request congelado + a raiz resolvida pelo wizard | `ProcessingJobHandle` | `LaunchException` (sem `iped.jar`, output inválido) |
+| `launch(NewCaseRequest)` | request congelado | `ProcessingJobHandle` | idem, resolvendo a instalação na hora (`lookUpInstall()`) |
 | `cancel(handle)` | handle | — | encerra o subprocesso (best-effort) |
 
 ## Resolução do executável
@@ -19,15 +21,35 @@ reusando o `Bootstrap`/`iped.jar` existente (R1) sem tocar o engine.
    `java.home` do sistema (Linux) — mesma lógica que o `Bootstrap` já aplica; a UI
    prefere reexecutar **`iped.jar` via `Bootstrap`** (não reimplementa classpath).
 2. **iped.jar**: `<root>/iped.jar` (entry `iped.app.bootstrap.Bootstrap`). `<root>` é a
-   raiz da instalação, resolvida nesta ordem (`resolveInstallRoot`):
-   `-Diped.install.dir` (dev/teste; pasta inexistente resolve para nada, sem fallback) →
+   raiz da instalação, resolvida nesta ordem (`lookUpInstall`/`resolveInstallRoot`):
+   `-Diped.install.dir` (dev/teste; autoritativo: pasta inexistente resolve para nada, sem
+   fallback e sem checagem de compatibilidade; caminho relativo vira absoluto) →
    `osgi.install.area` (o produto fica em `<root>/ui/`: vale o pai ou a própria área, a
    que tiver `iped.jar`) → `~/.iped/ipedRoot.txt`, a raiz que o engine grava a cada
-   processamento, aceita só se for absoluta e contiver `iped.jar` e `profiles/` (T032: é
-   assim que a UI copiada para um caso, `<caso>/iped/ui`, acha uma instalação). **Nunca**
-   resolve para um caso (casos não têm `iped.jar`). Sem instalação, o `LaunchException`
-   descreve o que foi verificado, e os handlers de New Case/Manage Profiles nem abrem o
-   wizard/gerenciador (mensagem "nenhuma instalação do IPED encontrada").
+   processamento (T032: é assim que a UI copiada para um caso, `<caso>/iped/ui`, acha uma
+   instalação). **Nunca** resolve para um caso (casos não têm `iped.jar`).
+   - A raiz registrada só é aceita se for absoluta, contiver `iped.jar` e `profiles/` **e**
+     esta janela puder lançar processamento a partir dela: qualquer processamento de
+     qualquer instalação regrava o arquivo, e o comando abaixo é específico deste engine.
+     Exige-se a **mesma versão do engine** (`lib/iped-engine-<versão>.jar` × `Version`,
+     sem diferenciar maiúsculas; versão ilegível = rejeitada) e, se a instalação embarca
+     um Java (`<root>/jre`, que o lançamento usa), a **mesma feature release do Java desta
+     janela** (`jre/release`, `JAVA_VERSION`): o `-Djava.security.manager=allow` aborta a
+     JVM no Java 11 de releases upstream (inclusive um `4.4.0-snapshot` upstream) e a
+     partir do Java 24.
+   - Sem instalação utilizável, o `LaunchException` descreve o que foi verificado (e a
+     instalação registrada rejeitada, com a versão), e os handlers de New Case/Manage
+     Profiles nem abrem o wizard/gerenciador: mensagem "nenhuma instalação do IPED
+     encontrada", que nomeia a instalação rejeitada e a versão dela.
+   - A UI resolve a instalação **uma vez por sessão** do wizard ou do gerenciador, **fora
+     da UI thread** (a raiz registrada pode estar num compartilhamento de rede
+     inacessível): o handler roda `lookUpInstall()` numa thread de trabalho atrás de um
+     `ProgressMonitorDialog` cancelável que só aparece se a busca passar de ~0,5 s. O
+     wizard lista os perfis, mostra a instalação no resumo e lança
+     (`launch(request, installRoot)`, numa runnable forked do wizard) **essa** raiz, mesmo
+     que outro processamento regrave o `ipedRoot.txt` no meio.
+   - Teste/dev: `-Diped.rcp.ipedroot.file=<arquivo>` troca o arquivo lido no lugar do
+     `~/.iped/ipedRoot.txt` (só a leitura da UI; o engine segue gravando o real).
 3. Comando = `[ java, -Djava.security.manager=allow, -jar, <root>/iped.jar, <args do new-case-wizard.contract> ]`.
    O `-Djava.security.manager=allow` é **obrigatório no Java 21+** (o engine instala um
    `SecurityManager` em `Configuration.loadConfigurables`; `System.setSecurityManager`
@@ -45,6 +67,13 @@ reusando o `Bootstrap`/`iped.jar` existente (R1) sem tocar o engine.
 - Streams stdout/stderr do filho são redirecionados/registrados (SLF4J) — o `Bootstrap`
   já emite `IpedSubProcessTempFolder:` etc.; a UI não interpreta o protocolo de
   progresso (isso é da janela SWT).
+- **Log do run** (`processingLog(handle)`, para apontar o usuário quando o run falha): o
+  `-log` explícito; senão o `IPED-*.log` mais novo desde o lançamento em `<root>/log` da
+  instalação **do job** (`handle.installRoot()`, não uma nova busca); senão na pasta
+  temporária da JVM de processamento, onde o `LogConfiguration` grava quando `<root>/log`
+  não é gravável: o `java.io.tmpdir` padrão que o `Bootstrap` repassa. Nesta janela ele
+  é o `java.io.basetmpdir` quando um caso já foi aberto (o `LocalConfig` move o
+  `java.io.tmpdir` para uma subpasta `iped-temp<n>`), senão o próprio `java.io.tmpdir`.
 - **Near-live** (R7): após `STARTING`, a UI pode chamar
   `ICaseSessionManager.openCase(outputDir/iped, nearLive=true)` (caminho da 004); a
   abertura é independente do ciclo do subprocesso.

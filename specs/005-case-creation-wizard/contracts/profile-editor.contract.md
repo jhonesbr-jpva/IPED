@@ -55,15 +55,21 @@ gravação de perfis. Implementa o "editor completo" (Q2) via grid dirigido por 
 - Perfis de usuário em **`<install>/profiles/<name>/`** — onde `Main.java:174-179`
   resolve `-profile <name>` **sem mudança no engine**. Não há segundo local: o plano-B
   `~/.iped/profiles/` foi descartado (T032, Complexity Tracking do [plan.md](../plan.md)).
-- `<install>` = `ProcessingLaunchService.resolveInstallRoot()`, nesta ordem:
+- `<install>` = `ProcessingLaunchService.lookUpInstall()`, nesta ordem:
   `-Diped.install.dir` (dev/teste; autoritativo — pasta inexistente não cai em
   fallback) → `osgi.install.area` (produto em `<install>/ui/`) →
   `~/.iped/ipedRoot.txt` (raiz gravada pelo engine a cada processamento; aceita só se
-  for absoluta e contiver `iped.jar` **e** `profiles/`). O último passo é o que permite
-  à UI copiada para um caso (`<caso>/iped/ui`, aberta pelo `IPED-SearchApp`) achar uma
-  instalação. Sem instalação, **New Case** e **Manage Profiles** mostram uma mensagem
-  localizada ("nenhuma instalação do IPED encontrada") em vez de um gerenciador vazio ou
-  de um wizard sem saída; os itens do menu continuam habilitados.
+  for absoluta, contiver `iped.jar` **e** `profiles/` e for da **mesma versão do engine**
+  desta janela, com um Java embarcado da mesma feature release — ver
+  [processing-launch.contract.md](processing-launch.contract.md)). O último passo é o que
+  permite à UI copiada para um caso (`<caso>/iped/ui`, aberta pelo `IPED-SearchApp`) achar
+  uma instalação. Sem instalação utilizável, **New Case** e **Manage Profiles** mostram
+  uma mensagem localizada ("nenhuma instalação do IPED encontrada", nomeando a instalação
+  registrada rejeitada e a versão dela) em vez de um gerenciador vazio ou de um wizard
+  sem saída; os itens do menu continuam habilitados.
+- Os handlers resolvem a instalação **fora da UI thread**, uma vez por sessão do
+  gerenciador/wizard (thread de trabalho + `ProgressMonitorDialog` cancelável, visível só
+  após ~0,5 s), e usam essa mesma pasta `profiles/` para listar, editar e lançar.
 - **Nunca** resolver a instalação nem `profiles/` para um caso, e **nunca** gravar em
   `<caso>/iped` (004 FR-004): casos não têm `iped.jar` nem `profiles/`.
 - **`profiles/` somente leitura**: `ProfileService.isWritable(profilesDir)` exige que a

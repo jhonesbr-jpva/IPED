@@ -25,9 +25,12 @@ import iped.rcp.core.processing.ProcessingLaunchService;
  * <p>
  * Also names the IPED installation that will process the case (T032): the
  * analysis UI copied into a case finds it through {@code ~/.iped/ipedRoot.txt},
- * so it may be another installation than the one this window came from; a
+ * so it may be another installation than the one this window came from. It is
+ * the installation the New Case command resolved once, off the UI thread, and
+ * the one Finish launches; showing the page reads nothing from the disk. A
  * warning is shown when its engine version differs from the one this window
- * runs.
+ * runs (only possible with the {@code -Diped.install.dir} override: a recorded
+ * installation of another version is never used).
  */
 class SummaryPage extends WizardPage {
 
@@ -77,7 +80,7 @@ class SummaryPage extends WizardPage {
         installation.setText(Messages.getString("NewCaseWizard.summary.install",
                 (Object) (root != null ? root.toString() : "?")));
         installation.getParent().layout(true, true);
-        String installed = ProcessingLaunchService.engineVersion(root);
+        String installed = wizard.installEngineVersion();
         String running = ProcessingLaunchService.runningEngineVersion();
         if (installed != null && running != null && !installed.equalsIgnoreCase(running)) {
             setMessage(Messages.getString("NewCaseWizard.summary.versionMismatch", installed, running),

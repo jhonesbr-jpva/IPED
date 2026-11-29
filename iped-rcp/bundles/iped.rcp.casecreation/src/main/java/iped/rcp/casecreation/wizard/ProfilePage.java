@@ -1,8 +1,9 @@
 package iped.rcp.casecreation.wizard;
 
-import java.io.UncheckedIOException;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jface.wizard.WizardPage;
 import org.eclipse.swt.SWT;
@@ -13,7 +14,6 @@ import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Label;
 
-import iped.rcp.casecreation.profiles.ProfileErrors;
 import iped.rcp.casecreation.profiles.ProfileManagerDialog;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.profiles.ProfileDescriptor;
@@ -27,6 +27,11 @@ import iped.rcp.core.profiles.ProfileService;
  * just created/edited is immediately selectable (FR-017, T028). When no
  * profile can be listed, the page says so instead of showing a silent empty
  * combo (T032).
+ *
+ * <p>
+ * The page never reads the installation on the UI thread (T032): it shows the
+ * listing made while the New Case command looked the installation up, and
+ * re-scans in a runnable forked by the wizard container.
  */
 class ProfilePage extends WizardPage {
 
@@ -34,12 +39,18 @@ class ProfilePage extends WizardPage {
 
     private final ProfileService service;
     private final Path profilesDir;
+    private final ProfileListing initialListing;
     private Combo combo;
 
-    ProfilePage(ProfileService service, Path profilesDir) {
+    /**
+     * @param profilesDir    the installation's {@code profiles/} folder
+     * @param initialListing its profiles, listed off the UI thread
+     */
+    ProfilePage(ProfileService service, Path profilesDir, ProfileListing initialListing) {
         super("profile");
         this.service = service;
         this.profilesDir = profilesDir;
+        this.initialListing = initialListing != null ? initialListing : new ProfileListing(List.of(), null);
         setTitle(Messages.getString("NewCaseWizard.profile.title"));
         setDescription(Messages.getString("NewCaseWizard.profile.description"));
     }
@@ -59,7 +70,7 @@ class ProfilePage extends WizardPage {
         manage.setText(Messages.getString("NewCaseWizard.profile.manage"));
         manage.addListener(SWT.Selection, e -> openManager());
 
-        reload(DEFAULT_PROFILE);
+        show(initialListing, DEFAULT_PROFILE);
 
         setControl(c);
         validate();
@@ -69,23 +80,31 @@ class ProfilePage extends WizardPage {
     private void openManager() {
         String previous = getProfileName();
         new ProfileManagerDialog(combo.getShell(), service, profilesDir).open();
-        reload(previous != null ? previous : DEFAULT_PROFILE);
+        show(rescan(), previous != null ? previous : DEFAULT_PROFILE);
         validate();
     }
 
+    /** Lists the profiles again in a runnable forked by the wizard container (never on the UI thread). */
+    private ProfileListing rescan() {
+        AtomicReference<ProfileListing> listing = new AtomicReference<>();
+        try {
+            getContainer().run(true, false, monitor -> listing.set(ProfileListing.of(service, profilesDir)));
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            return ProfileListing.failed(String.valueOf(cause.getMessage() != null ? cause.getMessage() : cause));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return listing.get() != null ? listing.get() : initialListing;
+    }
+
     /**
-     * (Re)loads the profile list into the combo, selecting {@code preferred} if
+     * Loads {@code listing} into the combo, selecting {@code preferred} if
      * present; shows an error message when no profile can be listed.
      */
-    private void reload(String preferred) {
-        List<ProfileDescriptor> profiles;
-        String error = null;
-        try {
-            profiles = service.listProfiles(profilesDir);
-        } catch (UncheckedIOException e) {
-            profiles = List.of();
-            error = ProfileErrors.describe(e);
-        }
+    private void show(ProfileListing listing, String preferred) {
+        List<ProfileDescriptor> profiles = listing.profiles();
+        String error = listing.error();
         if (error == null && profiles.isEmpty()) {
             // (Object) forces the varargs formatting overload, not getString(bundle, key)
             error = profilesDir == null ? Messages.getString("CaseCreation.noInstall.title")

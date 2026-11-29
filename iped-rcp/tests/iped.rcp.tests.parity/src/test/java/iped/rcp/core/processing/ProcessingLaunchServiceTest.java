@@ -11,8 +11,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,10 +33,13 @@ import org.junit.jupiter.api.io.TempDir;
  * <p>
  * T032 adds the install-root fallback of the analysis UI copied into a case
  * ({@code <case>/iped/ui}): the install root the engine records in
- * {@code ~/.iped/ipedRoot.txt}, accepted only when it holds {@code iped.jar}
- * and {@code profiles/}. Those tests pass their own {@code ipedRoot.txt} in a
- * temporary folder (never the real home folder) and restore the system
- * properties they change.
+ * {@code ~/.iped/ipedRoot.txt}, accepted only when it is absolute, holds
+ * {@code iped.jar} and {@code profiles/}, and this window can launch
+ * processing from it (same engine version and, when it bundles one, a Java
+ * runtime of the feature release this JVM runs). The wizard launches the
+ * installation it resolved once, never a new lookup. Those tests pass their
+ * own {@code ipedRoot.txt} in a temporary folder (never the real home folder)
+ * and restore the system properties they change.
  *
  * <p>
  * Same package as the class under test so the package-visible helpers are
@@ -75,6 +81,12 @@ class ProcessingLaunchServiceTest {
 
             System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, tmp.resolve("does-not-exist").toString());
             assertNull(ProcessingLaunchService.resolveInstallRoot(), "non-existent override resolves to null");
+
+            // the launched process runs from the install root, so its iped.jar path must not be relative
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, ".");
+            Path relative = ProcessingLaunchService.resolveInstallRoot();
+            assertNotNull(relative);
+            assertTrue(relative.isAbsolute(), "a relative override is made absolute: " + relative);
         } finally {
             restore(ProcessingLaunchService.INSTALL_DIR_PROP, previous);
         }
@@ -114,12 +126,45 @@ class ProcessingLaunchServiceTest {
         }
     }
 
+    /**
+     * V7: the wizard launches the installation it listed the profiles from and
+     * showed on its Summary page, not whatever a new lookup would find at Finish
+     * (another processing run may have rewritten {@code ipedRoot.txt} since).
+     */
+    @Test
+    void prepareProcessRunsTheGivenInstallNotANewLookup(@TempDir Path tmp) throws Exception {
+        Path reviewed = createInstall(tmp.resolve("reviewed"));
+        Path current = createInstall(tmp.resolve("found-now"));
+        Path evidence = Files.createDirectories(tmp.resolve("ev"));
+        NewCaseRequest request = minimal(evidence, tmp.resolve("case"));
+        String previous = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        try {
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, current.toString());
+            assertEquals(current, ProcessingLaunchService.resolveInstallRoot(), "a new lookup finds another install");
+
+            ProcessBuilder pb = ProcessingLaunchService.prepareProcess(request, reviewed);
+            assertEquals(reviewed.toFile(), pb.directory(), "Bootstrap must run from the reviewed install");
+            assertEquals(reviewed.resolve("iped.jar").toString(), pb.command().get(3));
+            assertEquals(ProcessingLaunchService.resolveJava(reviewed).toString(), pb.command().get(0));
+
+            assertThrows(LaunchException.class, () -> ProcessingLaunchService.prepareProcess(request, null),
+                    "no install to launch from");
+            Path noJar = Files.createDirectories(tmp.resolve("no-jar"));
+            assertThrows(LaunchException.class, () -> ProcessingLaunchService.prepareProcess(request, noJar),
+                    "the given folder must hold iped.jar");
+        } finally {
+            restore(ProcessingLaunchService.INSTALL_DIR_PROP, previous);
+        }
+    }
+
     @Test
     void launchRejectsInvalidRequest() {
         // Empty request (no sources/output) must fail fast before any process.
         NewCaseRequest invalid = new NewCaseRequest(List.of(), null, "triage", ProcessingMode.NEW, null, null,
                 CommonOptions.defaults(), AdvancedOptions.none(), Map.of());
         assertThrows(LaunchException.class, () -> new ProcessingLaunchService().launch(invalid));
+        assertThrows(LaunchException.class, () -> new ProcessingLaunchService().launch(invalid, Path.of("install")),
+                "the request is validated before the install is even looked at");
     }
 
     // ------------------------------------------------------------------
@@ -172,8 +217,6 @@ class ProcessingLaunchServiceTest {
             assertNull(ProcessingLaunchService.resolveInstallRoot(writeIpedRoot(home, caseModule.toString())),
                     "the install root must never resolve to a case folder");
             assertNull(ProcessingLaunchService.resolveInstallRoot(writeIpedRoot(home, "")), "an empty record");
-            assertNull(ProcessingLaunchService.resolveInstallRoot(writeIpedRoot(home, "relative/install")),
-                    "a relative record is not trusted");
             assertNull(ProcessingLaunchService.resolveInstallRoot(writeIpedRoot(home, tmp.resolve("gone").toString())),
                     "a record naming a missing folder");
 
@@ -185,6 +228,172 @@ class ProcessingLaunchServiceTest {
             assertFalse(ProcessingLaunchService.isInstallRoot(caseModule), "a case is never an installation");
             assertFalse(ProcessingLaunchService.isInstallRoot(null));
         } finally {
+            restoreProperties(previous);
+        }
+    }
+
+    /**
+     * The engine records an absolute path; a relative one would resolve
+     * against this UI's working folder. The record must name a usable install
+     * from that folder, so only the absolute-path rule can reject it.
+     */
+    @Test
+    void relativeRecordIsNotTrustedEvenWhenItNamesAnInstall(@TempDir Path tmp) throws IOException {
+        Path caseUi = createCaseWithEmbeddedUi(tmp.resolve("case"));
+        Path workingDir = Path.of("").toAbsolutePath();
+        Path parent = Files.isDirectory(workingDir.resolve("target")) ? workingDir.resolve("target") : workingDir;
+        Path install = createInstall(Files.createTempDirectory(parent, "t032-relative-install-"));
+        String[] previous = saveProperties();
+        try {
+            Path relative = workingDir.relativize(install);
+            assertFalse(relative.isAbsolute());
+            assertTrue(ProcessingLaunchService.isInstallRoot(relative),
+                    "precondition: the relative record names an install from the working folder");
+            System.clearProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+            System.setProperty(AREA_PROP, areaUrl(caseUi));
+            Path home = tmp.resolve("home");
+
+            assertNull(ProcessingLaunchService.resolveInstallRoot(writeIpedRoot(home, relative.toString())),
+                    "a relative record is not trusted");
+            assertEquals(install, ProcessingLaunchService.resolveInstallRoot(writeIpedRoot(home, install.toString())),
+                    "the same install recorded with its absolute path is used");
+        } finally {
+            restoreProperties(previous);
+            deleteTree(install);
+        }
+    }
+
+    /**
+     * V6: every processing run of any IPED installation rewrites
+     * {@code ipedRoot.txt}, but this window only launches processing from an
+     * installation of its own engine version; another one is reported, with
+     * its version, instead of being launched.
+     */
+    @Test
+    void recordedInstallOfAnotherEngineVersionIsNotUsed(@TempDir Path tmp) throws IOException {
+        Path caseUi = createCaseWithEmbeddedUi(tmp.resolve("case"));
+        Path older = createInstall(tmp.resolve("older"), "4.1.4");
+        Path unknown = createInstall(tmp.resolve("unknown"), null);
+        Path sameVersion = createInstall(tmp.resolve("same"),
+                ProcessingLaunchService.runningEngineVersion().toUpperCase(Locale.ROOT));
+        Path home = tmp.resolve("home");
+        String running = ProcessingLaunchService.runningEngineVersion();
+        String[] previous = saveProperties();
+        try {
+            System.clearProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+            System.setProperty(AREA_PROP, areaUrl(caseUi));
+
+            Path record = writeIpedRoot(home, older.toString());
+            InstallLookup lookup = ProcessingLaunchService.lookUpInstall(record);
+            assertFalse(lookup.isFound(), "an install of another version must not be launched: " + lookup);
+            assertNull(lookup.root());
+            assertNull(lookup.profilesDir());
+            assertEquals(new InstallLookup.Rejected(older, InstallLookup.Reason.ENGINE_VERSION, "4.1.4", running),
+                    lookup.rejected());
+            String message = ProcessingLaunchService.describeMissingInstall(record, lookup);
+            assertTrue(message.contains(older.toString()) && message.contains("4.1.4") && message.contains(running),
+                    "the launch error names the install found, its version and this window's: " + message);
+            assertNull(ProcessingLaunchService.resolveInstallRoot(record));
+
+            Path unknownRecord = writeIpedRoot(home, unknown.toString());
+            InstallLookup noVersion = ProcessingLaunchService.lookUpInstall(unknownRecord);
+            assertFalse(noVersion.isFound(), "an install whose version cannot be told is not used");
+            assertEquals(InstallLookup.Reason.ENGINE_VERSION, noVersion.rejected().reason());
+            assertNull(noVersion.rejected().found());
+            String unknownMessage = ProcessingLaunchService.describeMissingInstall(unknownRecord, noVersion);
+            assertTrue(unknownMessage.contains("unknown version") && !unknownMessage.contains("null"),
+                    "an unreadable version is said so: " + unknownMessage);
+
+            // lib/iped-engine-4.4.0-SNAPSHOT.jar against Version 4.4.0-snapshot: the case is ignored
+            InstallLookup same = ProcessingLaunchService.lookUpInstall(writeIpedRoot(home, sameVersion.toString()));
+            assertEquals(sameVersion, same.root());
+            assertEquals(sameVersion.resolve("profiles"), same.profilesDir());
+            assertNull(same.rejected());
+        } finally {
+            restoreProperties(previous);
+        }
+    }
+
+    /**
+     * V6: an install of the same version string can still bundle a Java the
+     * launch command cannot run on (an upstream {@code 4.4.0-snapshot} build
+     * bundles Java 11, which aborts on {@code -Djava.security.manager=allow}):
+     * its bundled runtime must be the Java feature release this JVM runs.
+     */
+    @Test
+    void recordedInstallBundlingAnotherJavaIsNotUsed(@TempDir Path tmp) throws IOException {
+        Path caseUi = createCaseWithEmbeddedUi(tmp.resolve("case"));
+        Path java11 = bundleJre(createInstall(tmp.resolve("java11")), "11.0.13");
+        Path noRelease = bundleJre(createInstall(tmp.resolve("no-release")), null);
+        String feature = Integer.toString(Runtime.version().feature());
+        Path sameJava = bundleJre(createInstall(tmp.resolve("same-java")), feature + ".0.1");
+        Path home = tmp.resolve("home");
+        String[] previous = saveProperties();
+        try {
+            System.clearProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+            System.setProperty(AREA_PROP, areaUrl(caseUi));
+
+            Path record = writeIpedRoot(home, java11.toString());
+            InstallLookup lookup = ProcessingLaunchService.lookUpInstall(record);
+            assertFalse(lookup.isFound(), "an install whose bundled Java cannot run the launch must not be used");
+            assertEquals(new InstallLookup.Rejected(java11, InstallLookup.Reason.JAVA_VERSION, "11.0.13", feature),
+                    lookup.rejected());
+            String message = ProcessingLaunchService.describeMissingInstall(record, lookup);
+            assertTrue(message.contains(java11.toString()) && message.contains("11.0.13"),
+                    "the launch error names the install and its Java: " + message);
+
+            InstallLookup unreadable = ProcessingLaunchService.lookUpInstall(writeIpedRoot(home, noRelease.toString()));
+            assertEquals(InstallLookup.Reason.JAVA_VERSION, unreadable.rejected().reason(),
+                    "a bundled Java whose version cannot be read is not trusted");
+            assertNull(unreadable.rejected().found());
+
+            InstallLookup accepted = ProcessingLaunchService.lookUpInstall(writeIpedRoot(home, sameJava.toString()));
+            assertEquals(sameJava, accepted.root());
+            assertEquals(ProcessingLaunchService.runningEngineVersion().toLowerCase(Locale.ROOT),
+                    accepted.engineVersion().toLowerCase(Locale.ROOT));
+            assertEquals(sameJava.resolve("jre").resolve("bin").resolve(javaExecutable()),
+                    ProcessingLaunchService.resolveJava(sameJava), "the launch runs the bundled Java checked here");
+        } finally {
+            restoreProperties(previous);
+        }
+    }
+
+    @Test
+    void javaFeatureReleaseIsParsedFromTheReleaseFileValue() {
+        assertEquals(21, ProcessingLaunchService.javaFeature("21.0.11"));
+        assertEquals(11, ProcessingLaunchService.javaFeature("11.0.13"));
+        assertEquals(8, ProcessingLaunchService.javaFeature("1.8.0_392"));
+        assertEquals(22, ProcessingLaunchService.javaFeature("22-ea"));
+        assertEquals(-1, ProcessingLaunchService.javaFeature("unknown"));
+        assertEquals(-1, ProcessingLaunchService.javaFeature(""));
+    }
+
+    /**
+     * {@link ProcessingLaunchService#IPED_ROOT_FILE_PROP} only moves where this
+     * UI reads the record from (so the UI tests never touch the real home
+     * folder); the lookup then goes through the same checks.
+     */
+    @Test
+    void recordedRootFileCanBeRedirectedForTests(@TempDir Path tmp) throws IOException {
+        Path caseUi = createCaseWithEmbeddedUi(tmp.resolve("case"));
+        Path install = createInstall(tmp.resolve("install"));
+        Path record = writeIpedRoot(tmp.resolve("elsewhere"), install.toString());
+        String previousRecord = System.getProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP);
+        String[] previous = saveProperties();
+        try {
+            System.clearProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+            System.setProperty(AREA_PROP, areaUrl(caseUi));
+            System.setProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP, record.toString());
+            assertEquals(record, ProcessingLaunchService.defaultIpedRootFile());
+            InstallLookup lookup = new ProcessingLaunchService().lookUpInstall();
+            assertEquals(install, lookup.root());
+            assertNotNull(lookup.engineVersion(), "the lookup reports the engine version of the install found");
+
+            System.setProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP, " ");
+            assertEquals(Path.of(System.getProperty("user.home"), ".iped", "ipedRoot.txt"),
+                    ProcessingLaunchService.defaultIpedRootFile(), "a blank value is ignored");
+        } finally {
+            restore(ProcessingLaunchService.IPED_ROOT_FILE_PROP, previousRecord);
             restoreProperties(previous);
         }
     }
@@ -231,9 +440,14 @@ class ProcessingLaunchServiceTest {
             System.clearProperty(AREA_PROP);
             assertTrue(ProcessingLaunchService.describeMissingInstall(recorded).contains(AREA_PROP + " is not set"));
 
-            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, tmp.resolve("missing").toString());
-            assertTrue(ProcessingLaunchService.describeMissingInstall(recorded)
-                    .contains("-D" + ProcessingLaunchService.INSTALL_DIR_PROP));
+            // the override is authoritative: the message names that folder, not the fallbacks
+            Path missing = tmp.resolve("missing");
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, missing.toString());
+            String overrideMessage = ProcessingLaunchService.describeMissingInstall(recorded);
+            assertTrue(overrideMessage.contains(missing.toString()), "the missing override is named: " + overrideMessage);
+            assertTrue(overrideMessage.contains("-D" + ProcessingLaunchService.INSTALL_DIR_PROP), overrideMessage);
+            assertFalse(overrideMessage.contains("No IPED installation found"),
+                    "no fallback is described for an authoritative override: " + overrideMessage);
         } finally {
             restoreProperties(previous);
         }
@@ -241,7 +455,7 @@ class ProcessingLaunchServiceTest {
 
     @Test
     void engineVersionComesFromTheEngineJarOfTheInstall(@TempDir Path tmp) throws IOException {
-        Path install = createInstall(tmp.resolve("install"));
+        Path install = createInstall(tmp.resolve("install"), null);
         assertNull(ProcessingLaunchService.engineVersion(install), "no lib/ folder");
         Path lib = Files.createDirectories(install.resolve("lib"));
         Files.createFile(lib.resolve("iped-engine-api-helper.jar"));
@@ -263,11 +477,55 @@ class ProcessingLaunchServiceTest {
         return Files.createDirectories(module.resolve("ui"));
     }
 
-    /** A minimal IPED installation: {@code iped.jar} and a {@code profiles/} folder. */
+    /**
+     * A minimal IPED installation this window can launch processing from:
+     * {@code iped.jar}, a {@code profiles/} folder and the engine jar of the
+     * running version (no bundled Java: the launch would run this JVM's).
+     */
     private static Path createInstall(Path root) throws IOException {
+        return createInstall(root, ProcessingLaunchService.runningEngineVersion());
+    }
+
+    /** {@link #createInstall(Path)} with {@code lib/iped-engine-<engineVersion>.jar}, or no {@code lib/} for null. */
+    private static Path createInstall(Path root, String engineVersion) throws IOException {
         Files.createDirectories(root.resolve("profiles").resolve("forensic"));
         Files.createFile(root.resolve("iped.jar"));
+        if (engineVersion != null) {
+            Files.createFile(Files.createDirectories(root.resolve("lib")).resolve("iped-engine-" + engineVersion + ".jar"));
+        }
         return root;
+    }
+
+    /**
+     * Adds a bundled Java runtime to {@code install}: the java launcher (an
+     * empty file) and, unless {@code javaVersion} is null, a {@code release}
+     * file the way JDK images write it.
+     */
+    private static Path bundleJre(Path install, String javaVersion) throws IOException {
+        Path jre = Files.createDirectories(install.resolve("jre"));
+        Files.createFile(Files.createDirectories(jre.resolve("bin")).resolve(javaExecutable()));
+        if (javaVersion != null) {
+            Files.writeString(jre.resolve("release"),
+                    "IMPLEMENTOR=\"Test\"\nJAVA_RUNTIME_VERSION=\"" + javaVersion + "+1\"\nJAVA_VERSION=\"" + javaVersion
+                            + "\"\n",
+                    StandardCharsets.UTF_8);
+        }
+        return install;
+    }
+
+    private static String javaExecutable() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java";
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        }
     }
 
     /** Writes {@code <home>/.iped/ipedRoot.txt} the way the engine does (UTF-8 bytes of the path). */

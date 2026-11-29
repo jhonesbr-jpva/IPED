@@ -26,8 +26,10 @@ import org.junit.jupiter.api.io.TempDir;
  * job: {@link ProcessingJobHandle} state and exit code derived from the
  * subprocess (never a stale RUNNING once it exited), and the best-effort
  * processing-log lookup used to point the user to the log when the run ends
- * before the case can be opened. The handle is exercised with a real, short
- * {@code java -version} subprocess (no IPED install needed).
+ * before the case can be opened: in the log folder of the installation the
+ * job was launched from, then in the temporary folder of the processing JVM
+ * (T032). The handle is exercised with real, short {@code java} subprocesses
+ * (no IPED install needed).
  */
 class ProcessingJobHandleTest {
 
@@ -80,25 +82,105 @@ class ProcessingJobHandleTest {
         assertEquals(logFile, new ProcessingLaunchService().processingLog(handle));
     }
 
+    /**
+     * The log is looked for in the installation the job was launched from,
+     * not in whatever a new lookup finds by then (V7: another processing run
+     * may have recorded another installation in the meantime).
+     */
     @Test
     void processingLogFindsTheRunLogInTheInstallLogFolder(@TempDir Path tmp) throws Exception {
         Path root = Files.createDirectories(tmp.resolve("iped-root"));
+        Path other = Files.createDirectories(tmp.resolve("other-root"));
+        Path emptyTemp = Files.createDirectories(tmp.resolve("empty-temp"));
         String previous = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        String previousBase = System.getProperty("java.io.basetmpdir");
         try {
-            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, root.toString());
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, other.toString());
+            // the temporary-folder fallback must not find a log of another run
+            System.setProperty("java.io.basetmpdir", emptyTemp.toString());
             ProcessingJobHandle handle = new ProcessingJobHandle(tmp, tmp.resolve("iped"),
-                    List.of("java", "-jar", "iped.jar"), startJava("-version"));
+                    List.of("java", "-jar", root.resolve("iped.jar").toString()), startJava("-version"), root);
             handle.onExit().get(60, TimeUnit.SECONDS);
             Path log = Files.createDirectories(root.resolve("log")).resolve("IPED-2026-11-28-10-00-00.log");
             Files.write(log, "Processing Error".getBytes(StandardCharsets.UTF_8));
+            Path foreign = Files.createDirectories(other.resolve("log")).resolve("IPED-2026-11-28-10-00-05.log");
+            Files.write(foreign, "another run".getBytes(StandardCharsets.UTF_8));
 
+            assertEquals(root, handle.installRoot());
             assertEquals(log, new ProcessingLaunchService().processingLog(handle));
+
+            Path gone = tmp.resolve("gone");
+            ProcessingJobHandle noLog = new ProcessingJobHandle(tmp, tmp.resolve("iped"), List.of("java"),
+                    startJava("-version"), gone);
+            noLog.onExit().get(60, TimeUnit.SECONDS);
+            assertEquals(gone.resolve("log"), new ProcessingLaunchService().processingLog(noLog),
+                    "without a log of the run, the log folder of the job's own install is named");
         } finally {
-            if (previous == null) {
-                System.clearProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
-            } else {
-                System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, previous);
-            }
+            restore(ProcessingLaunchService.INSTALL_DIR_PROP, previous);
+            restore("java.io.basetmpdir", previousBase);
+        }
+    }
+
+    /**
+     * U15: when {@code <root>/log} cannot be written, the processing JVM logs
+     * to its temporary folder, the JVM default Bootstrap forwards. Once a case
+     * is open, this UI's {@code java.io.tmpdir} is an {@code iped-temp<n>}
+     * subfolder ({@code LocalConfig}), which the processing JVM never uses; the
+     * original folder is kept in {@code java.io.basetmpdir}.
+     */
+    @Test
+    void processingLogFallsBackToTheTemporaryFolderOfTheProcessingJvm(@TempDir Path tmp) throws Exception {
+        Path root = Files.createDirectories(tmp.resolve("read-only-install"));
+        Path osTemp = Files.createDirectories(tmp.resolve("os-temp"));
+        Path uiTemp = Files.createDirectories(osTemp.resolve("iped-temp123"));
+        String previousTmp = System.getProperty("java.io.tmpdir");
+        String previousBase = System.getProperty("java.io.basetmpdir");
+        try {
+            System.setProperty("java.io.basetmpdir", osTemp.toString());
+            System.setProperty("java.io.tmpdir", uiTemp.toString());
+            ProcessingJobHandle handle = new ProcessingJobHandle(tmp, tmp.resolve("iped"), List.of("java"),
+                    startJava("-version"), root);
+            handle.onExit().get(60, TimeUnit.SECONDS);
+            Files.write(uiTemp.resolve("IPED-2026-11-28-10-00-09.log"), new byte[] { 1 });
+            Path log = Files.write(osTemp.resolve("IPED-2026-11-28-10-00-00.log"), new byte[] { 1 });
+
+            assertEquals(osTemp, ProcessingLaunchService.processingTempDir());
+            assertEquals(log, new ProcessingLaunchService().processingLog(handle),
+                    "the log must be looked for where the processing JVM writes it");
+
+            System.clearProperty("java.io.basetmpdir");
+            assertEquals(uiTemp, ProcessingLaunchService.processingTempDir(),
+                    "no case opened in this UI yet: java.io.tmpdir is still the original folder");
+        } finally {
+            restore("java.io.tmpdir", previousTmp);
+            restore("java.io.basetmpdir", previousBase);
+        }
+    }
+
+    @Test
+    void processTreeListsTheJobProcessesStillRunning(@TempDir Path tmp) throws Exception {
+        Path sleeper = Files.writeString(tmp.resolve("Sleeper.java"),
+                "class Sleeper { public static void main(String[] a) throws Exception { Thread.sleep(120_000); } }",
+                StandardCharsets.UTF_8);
+        Process process = startJava(sleeper.toString());
+        ProcessingJobHandle handle = new ProcessingJobHandle(tmp, tmp.resolve("iped"), List.of("java"), process,
+                tmp);
+        try {
+            List<ProcessHandle> tree = handle.processTree();
+            assertFalse(tree.isEmpty());
+            assertEquals(process.pid(), tree.get(0).pid(), "the launched process comes first");
+        } finally {
+            handle.cancel();
+            handle.onExit().get(60, TimeUnit.SECONDS);
+        }
+        assertTrue(handle.processTree().isEmpty(), "nothing is left once the job exited");
+    }
+
+    private static void restore(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, previous);
         }
     }
 

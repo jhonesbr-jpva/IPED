@@ -71,7 +71,9 @@ criar/clonar/excluir/salvar), e os perfis existentes seguem selecionáveis no wi
 nada é gravado em `~/.iped/profiles/` e o engine não muda. A UI copiada para dentro
 de um caso (`<caso>/iped/ui`) não tem `iped.jar` nem `profiles/`: resolve a
 instalação pelo `~/.iped/ipedRoot.txt` que o próprio engine grava a cada processamento
-(aceito só se contiver `iped.jar` + `profiles/`) ou explica que não há instalação.
+(aceito só se contiver `iped.jar` + `profiles/` e for da mesma versão do engine desta
+janela, com um Java embarcado da mesma feature release, pois qualquer instalação regrava
+esse arquivo) ou explica que não há instalação utilizável.
 Perfis **nunca** são gravados dentro de um caso (004 FR-004).
 
 **Rationale**: A distribuição do IPED é uma **pasta portátil** normalmente gravável

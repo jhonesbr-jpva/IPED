@@ -57,11 +57,14 @@ Representa um processamento disparado pela UI (subprocesso `Bootstrap`).
 | `outputCaseDir` | caminho | `outputDir/iped` (alvo do near-live) |
 | `state` | enum `STARTING \| RUNNING \| SUCCEEDED \| FAILED \| CANCELED` | derivado do exit code + sinais |
 | `commandLine` | lista de string | auditável/logável (sem segredos em claro) |
+| `installRoot` | caminho | instalação de onde o job foi lançado (a mesma que o wizard listou e mostrou, T032); é onde o log do run é procurado |
 
 **Ciclo**: `STARTING → RUNNING → (SUCCEEDED \| FAILED \| CANCELED)`. A janela de
 progresso SWT (módulo `iped.rcp.progress` da 004) é a superfície de acompanhamento; o
 `ProcessingJobHandle` é o vínculo da UI RCP para oferecer o near-live (R7) e refletir o
-resultado. A UI **não** comanda o pipeline — apenas observa o processo.
+resultado. A UI **não** comanda o pipeline — apenas observa o processo (`processTree()`
+lista o `Bootstrap` e seus descendentes ainda vivos, para esperar que nenhum segure a
+pasta do caso).
 
 ## 3. `ProfileDescriptor`
 

@@ -1,8 +1,10 @@
 package iped.rcp.casecreation.wizard;
 
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.wizard.Wizard;
@@ -10,6 +12,7 @@ import org.eclipse.jface.wizard.Wizard;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.processing.AdvancedOptions;
 import iped.rcp.core.processing.BootstrapCommandBuilder;
+import iped.rcp.core.processing.InstallLookup;
 import iped.rcp.core.processing.LaunchException;
 import iped.rcp.core.processing.NewCaseRequest;
 import iped.rcp.core.processing.ProcessingJobHandle;
@@ -23,6 +26,14 @@ import iped.rcp.core.profiles.ProfileService;
  * (the progress window of the processing JVM shows the run). Validation reuses
  * {@link BootstrapCommandBuilder} so the UI rejects invalid submissions before
  * any process is spawned (FR-008/SC-003).
+ *
+ * <p>
+ * The wizard works on one installation, the one the New Case command looked
+ * up before opening it ({@link InstallLookup}, T032): the profile page lists
+ * its profiles, the Summary page names it, and Finish launches it, even if
+ * another processing run records a different installation in the meantime.
+ * Nothing of the installation is read on the UI thread: the launch runs in a
+ * runnable forked by the wizard container.
  *
  * <p>
  * Finishing only launches: the launched job is exposed through
@@ -47,7 +58,8 @@ public class NewCaseWizard extends Wizard {
 
     private final ProcessingLaunchService launchService;
     private final ProfileService profileService;
-    private final Path profilesDir;
+    private final InstallLookup install;
+    private final ProfileListing profiles;
 
     private SourcesPage sourcesPage;
     private OutputPage outputPage;
@@ -56,10 +68,17 @@ public class NewCaseWizard extends Wizard {
 
     private ProcessingJobHandle launchedJob;
 
-    public NewCaseWizard(ProcessingLaunchService launchService, ProfileService profileService, Path profilesDir) {
+    /**
+     * @param install  the installation the New Case command looked up (off
+     *                 the UI thread); the wizard lists, shows and launches it
+     * @param profiles the profiles of {@code install}, listed with it
+     */
+    public NewCaseWizard(ProcessingLaunchService launchService, ProfileService profileService, InstallLookup install,
+            ProfileListing profiles) {
         this.launchService = launchService;
         this.profileService = profileService;
-        this.profilesDir = profilesDir;
+        this.install = install;
+        this.profiles = profiles;
         setWindowTitle(Messages.getString("NewCaseWizard.title"));
         setNeedsProgressMonitor(false);
     }
@@ -68,7 +87,7 @@ public class NewCaseWizard extends Wizard {
     public void addPages() {
         sourcesPage = new SourcesPage();
         outputPage = new OutputPage();
-        profilePage = new ProfilePage(profileService, profilesDir);
+        profilePage = new ProfilePage(profileService, install.profilesDir(), profiles);
         optionsPage = new OptionsPage();
         addPage(sourcesPage);
         addPage(outputPage);
@@ -79,7 +98,12 @@ public class NewCaseWizard extends Wizard {
 
     /** @return the IPED installation processing will run from, or {@code null} when none was found */
     Path installRoot() {
-        return launchService.installRoot();
+        return install.root();
+    }
+
+    /** @return the engine version of {@link #installRoot()}, or {@code null} when unknown */
+    String installEngineVersion() {
+        return install.engineVersion();
     }
 
     /** Assembles the frozen request from the page values. */
@@ -107,12 +131,26 @@ public class NewCaseWizard extends Wizard {
                     String.join("\n", errors));
             return false;
         }
+        // spawning reads the installation (possibly on a network share): forked, never on the UI thread
+        AtomicReference<ProcessingJobHandle> job = new AtomicReference<>();
         try {
-            launchedJob = launchService.launch(request);
-        } catch (LaunchException e) {
-            MessageDialog.openError(getShell(), Messages.getString("NewCaseWizard.error.title"), e.getMessage());
+            getContainer().run(true, false, monitor -> {
+                try {
+                    job.set(launchService.launch(request, install.root()));
+                } catch (LaunchException e) {
+                    throw new InvocationTargetException(e);
+                }
+            });
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            MessageDialog.openError(getShell(), Messages.getString("NewCaseWizard.error.title"),
+                    String.valueOf(cause.getMessage() != null ? cause.getMessage() : cause));
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return false;
         }
-        return true;
+        launchedJob = job.get();
+        return launchedJob != null;
     }
 }

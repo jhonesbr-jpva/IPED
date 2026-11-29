@@ -49,9 +49,18 @@ public class ProcessingLaunchService {
      */
     public static final String INSTALL_DIR_PROP = "iped.install.dir";
 
+    /**
+     * Test/dev override of the file the engine records its install root in
+     * (default {@code <user.home>/.iped/ipedRoot.txt}), so a UI test can drive
+     * the {@code ipedRoot.txt} fallback without touching the real home folder.
+     * Only changes where this UI reads the record; processing runs keep writing
+     * the real one. A blank value is ignored.
+     */
+    public static final String IPED_ROOT_FILE_PROP = "iped.rcp.ipedroot.file";
+
     private static final String OSGI_INSTALL_AREA_PROP = "osgi.install.area";
     private static final String IPED_JAR = "iped.jar";
-    private static final String PROFILES_DIR = "profiles";
+    static final String PROFILES_DIR = "profiles";
 
     /**
      * Where every regular processing run records the install root it ran from
@@ -66,9 +75,18 @@ public class ProcessingLaunchService {
     private static final String JAR_SUFFIX = ".jar";
 
     /**
+     * Bundled Java runtime of an install ({@code <root>/jre}) and its
+     * {@code release} file, which every JDK/JRE image carries
+     * ({@code JAVA_VERSION="21.0.11"}).
+     */
+    private static final String JRE_DIR = "jre";
+    private static final String JRE_RELEASE_FILE = "release";
+    private static final String JAVA_VERSION_KEY = "JAVA_VERSION=";
+
+    /**
      * Default log folder and file naming of the processing JVM
      * ({@code iped.app.config.LogConfiguration}: {@code <root>/log/IPED-<date>.log},
-     * or {@code java.io.tmpdir} when that folder is not writable).
+     * or the JVM temporary folder when that folder is not writable).
      */
     private static final String LOG_DIR = "log";
     private static final String LOG_PREFIX = "IPED-";
@@ -85,8 +103,9 @@ public class ProcessingLaunchService {
     private final Map<Path, ProcessingJobHandle> runningJobs = new ConcurrentHashMap<>();
 
     /**
-     * Validates {@code request}, resolves the install layout and spawns the
-     * processing subprocess.
+     * Validates {@code request}, looks up the installation ({@link #lookUpInstall()})
+     * and spawns the processing subprocess from it. Reads the file system: never
+     * call it on the UI thread.
      *
      * @return a handle to the running job (state {@code RUNNING})
      * @throws LaunchException if the request is invalid, the layout cannot be
@@ -94,8 +113,29 @@ public class ProcessingLaunchService {
      *             to start the process
      */
     public ProcessingJobHandle launch(NewCaseRequest request) throws LaunchException {
-        ProcessBuilder pb = prepareProcess(request);
+        return start(request, prepareProcess(request));
+    }
 
+    /**
+     * Validates {@code request} and spawns the processing subprocess from
+     * {@code installRoot}, the installation the caller resolved once with
+     * {@link #lookUpInstall()} and showed to the user (the New Case wizard
+     * lists its profiles and names it on the Summary page), so the job always
+     * runs the installation that was reviewed. Spawning reads the file system:
+     * never call it on the UI thread.
+     *
+     * @param installRoot the folder holding {@code iped.jar}
+     * @return a handle to the running job (state {@code RUNNING})
+     * @throws LaunchException if the request is invalid, {@code installRoot}
+     *             holds no {@code iped.jar}, an output conflict exists (FR-024),
+     *             or the OS fails to start the process
+     */
+    public ProcessingJobHandle launch(NewCaseRequest request, Path installRoot) throws LaunchException {
+        return start(request, prepareProcess(request, installRoot));
+    }
+
+    /** Starts the prepared process under the FR-024 output-conflict guard. */
+    private ProcessingJobHandle start(NewCaseRequest request, ProcessBuilder pb) throws LaunchException {
         Path outputKey = request.outputDir().toAbsolutePath().normalize();
         if (!activeOutputs.add(outputKey)) {
             throw new LaunchException("A processing job is already running for this output folder: " + outputKey);
@@ -110,7 +150,7 @@ public class ProcessingLaunchService {
             LOGGER.info("Launching processing for {} ({} args)", outputKey, command.size());
             Process process = pb.start();
             ProcessingJobHandle handle = new ProcessingJobHandle(request.outputDir(), request.caseDir(), command,
-                    process);
+                    process, pb.directory().toPath());
             runningJobs.put(outputKey, handle);
             process.onExit().whenComplete((p, t) -> {
                 runningJobs.remove(outputKey, handle);
@@ -143,12 +183,13 @@ public class ProcessingLaunchService {
      * {@code handle}, to point the user to it when the run fails: the explicit
      * {@code -log} file when one was passed; otherwise the newest
      * {@code IPED-*.log} written since the launch in the default log folder of
-     * the processing JVM ({@code <root>/log}, falling back to
-     * {@code java.io.tmpdir} like {@code LogConfiguration}); otherwise the
-     * {@code <root>/log} folder itself.
+     * the processing JVM ({@code <root>/log} of the installation the job was
+     * launched from, falling back to the JVM temporary folder like
+     * {@code LogConfiguration}, see {@link #processingTempDir()}); otherwise
+     * the {@code <root>/log} folder itself. Reads the file system.
      *
-     * @return the log file or folder, or {@code null} when the install root
-     *         cannot be resolved and no matching log was found
+     * @return the log file or folder, or {@code null} when the job's
+     *         installation is unknown and no matching log was found
      */
     public Path processingLog(ProcessingJobHandle handle) {
         List<String> command = handle.commandLine();
@@ -156,13 +197,30 @@ public class ProcessingLaunchService {
         if (logArg >= 0 && logArg + 1 < command.size()) {
             return Path.of(command.get(logArg + 1));
         }
-        Path root = resolveInstallRoot();
+        // the installation the job runs, not a new lookup: ipedRoot.txt may name another one by now
+        Path root = handle.installRoot();
         Path logDir = root == null ? null : root.resolve(LOG_DIR);
         Optional<Path> log = logDir == null ? Optional.empty() : newestLogSince(logDir, handle.startedAt());
         if (log.isEmpty()) {
-            log = newestLogSince(Path.of(System.getProperty("java.io.tmpdir")), handle.startedAt());
+            log = newestLogSince(processingTempDir(), handle.startedAt());
         }
         return log.orElse(logDir);
+    }
+
+    /**
+     * @return the temporary folder of the processing JVM, where
+     *         {@code LogConfiguration} writes its log when {@code <root>/log}
+     *         cannot be written (a read-only installation). Bootstrap never
+     *         loads {@code LocalConfig} and forwards its own
+     *         {@code java.io.tmpdir}, the JVM default, to the processing JVM:
+     *         the folder this UI started with too. This UI's
+     *         {@code java.io.tmpdir} may no longer be it: opening a case runs
+     *         {@code LocalConfig}, which moves it to an {@code iped-temp<n>}
+     *         subfolder and keeps the original in {@code java.io.basetmpdir}.
+     */
+    static Path processingTempDir() {
+        String base = System.getProperty("java.io.basetmpdir");
+        return Path.of(base != null && !base.isBlank() ? base : System.getProperty("java.io.tmpdir"));
     }
 
     /**
@@ -199,23 +257,43 @@ public class ProcessingLaunchService {
     }
 
     /**
+     * Looks up the IPED installation processing is launched from, in the order
+     * of {@link #resolveInstallRoot(Path)}, with its engine version. The UI
+     * calls it once per New Case wizard or Manage Profiles session and uses that
+     * result for the profile list, the Summary page and the launch
+     * ({@link #launch(NewCaseRequest, Path)}).
+     *
+     * <p>
+     * Reads the file system, possibly a network share recorded in
+     * {@code ~/.iped/ipedRoot.txt} that may not answer for the length of a
+     * network timeout: never call it on the UI thread.
+     *
+     * @return the lookup outcome; never {@code null}
+     */
+    public InstallLookup lookUpInstall() {
+        return lookUpInstall(defaultIpedRootFile());
+    }
+
+    /**
      * @return the release {@code profiles/} folder (built-in + user profiles,
      *         where {@code -profile <name>} resolves; research R3), or
-     *         {@code null} when the install root cannot be resolved. Never a
+     *         {@code null} when no usable installation can be found. Never a
      *         folder of a case: cases hold no {@code profiles/} (004 FR-004).
+     *         Shorthand for {@link #lookUpInstall()}: never call it on the UI
+     *         thread.
      */
     public Path profilesDir() {
-        Path root = resolveInstallRoot();
-        return root == null ? null : root.resolve(PROFILES_DIR);
+        return lookUpInstall().profilesDir();
     }
 
     /**
      * @return the install root processing is launched from (the folder holding
-     *         {@code iped.jar}; see {@link #resolveInstallRoot()}), or
-     *         {@code null} when no installation can be found
+     *         {@code iped.jar}; see {@link #resolveInstallRoot(Path)}), or
+     *         {@code null} when no usable installation can be found. Shorthand
+     *         for {@link #lookUpInstall()}: never call it on the UI thread.
      */
     public Path installRoot() {
-        return resolveInstallRoot();
+        return lookUpInstall().root();
     }
 
     /**
@@ -256,10 +334,29 @@ public class ProcessingLaunchService {
     }
 
     /**
-     * Validates {@code request}, resolves the install layout and prepares the
-     * Bootstrap subprocess: the full command line ({@link #buildFullCommand})
-     * and its working directory (the install root). Stream handling and the
-     * FR-024 output-conflict guard stay in {@link #launch(NewCaseRequest)}.
+     * Validates {@code request}, looks up the installation
+     * ({@link #lookUpInstall(Path)}) and prepares the Bootstrap subprocess from
+     * it: see {@link #prepareProcess(NewCaseRequest, Path)}. Spawns nothing.
+     *
+     * @throws LaunchException if the request is invalid or no usable
+     *             installation can be found
+     */
+    static ProcessBuilder prepareProcess(NewCaseRequest request) throws LaunchException {
+        validate(request);
+        Path ipedRootFile = defaultIpedRootFile();
+        InstallLookup install = lookUpInstall(ipedRootFile);
+        if (!install.isFound()) {
+            throw new LaunchException(describeMissingInstall(ipedRootFile, install));
+        }
+        return processFor(request, install.root());
+    }
+
+    /**
+     * Validates {@code request} and prepares the Bootstrap subprocess of the
+     * installation at {@code installRoot}: the full command line
+     * ({@link #buildFullCommand}) and its working directory (the install
+     * root). Stream handling and the FR-024 output-conflict guard stay in
+     * {@link #launch(NewCaseRequest, Path)}.
      *
      * <p>
      * This is the single source of the launch command: the engine-equivalence
@@ -268,25 +365,29 @@ public class ProcessingLaunchService {
      * working directory, environment) belongs here, not in {@code launch}.
      * Spawns nothing.
      *
-     * @throws LaunchException if the request is invalid or the install layout
-     *             cannot be resolved
+     * @throws LaunchException if the request is invalid, {@code installRoot}
+     *             is {@code null} or holds no {@code iped.jar}
      */
-    static ProcessBuilder prepareProcess(NewCaseRequest request) throws LaunchException {
+    static ProcessBuilder prepareProcess(NewCaseRequest request, Path installRoot) throws LaunchException {
+        validate(request);
+        if (installRoot == null) {
+            throw new LaunchException("No IPED installation to launch the processing from");
+        }
+        return processFor(request, installRoot);
+    }
+
+    private static void validate(NewCaseRequest request) throws LaunchException {
         List<String> errors = BootstrapCommandBuilder.validate(request);
         if (!errors.isEmpty()) {
             throw new LaunchException("Invalid case-creation request: " + String.join("; ", errors));
         }
+    }
 
-        Path ipedRootFile = defaultIpedRootFile();
-        Path root = resolveInstallRoot(ipedRootFile);
-        if (root == null) {
-            throw new LaunchException(describeMissingInstall(ipedRootFile));
-        }
+    private static ProcessBuilder processFor(NewCaseRequest request, Path root) throws LaunchException {
         Path ipedJar = root.resolve(IPED_JAR);
         if (!Files.isRegularFile(ipedJar)) {
             throw new LaunchException(IPED_JAR + " not found in install folder: " + root);
         }
-
         ProcessBuilder pb = new ProcessBuilder(buildFullCommand(resolveJava(root), ipedJar, request));
         pb.directory(root.toFile());
         return pb;
@@ -340,8 +441,10 @@ public class ProcessingLaunchService {
      * finds an installation: cases hold neither {@code iped.jar} nor
      * {@code profiles/} ({@code Manager.prepareOutputFolder} does not copy
      * them). The recorded folder is accepted only when it is absolute and holds
-     * both, so the resolution can never land on a case folder (004
-     * FR-004).</li>
+     * both, so the resolution can never land on a case folder (004 FR-004),
+     * and only when this window can launch processing from it
+     * ({@link #checkRecordedInstall}): every processing run of any IPED
+     * installation rewrites that file, older or other builds included.</li>
      * </ol>
      * Package-visible so tests pass their own file and never read the real
      * home folder.
@@ -350,16 +453,90 @@ public class ProcessingLaunchService {
      * @return the install root, or {@code null} when it cannot be resolved
      */
     static Path resolveInstallRoot(Path ipedRootFile) {
+        return lookUpInstall(ipedRootFile).root();
+    }
+
+    /**
+     * {@link #resolveInstallRoot(Path)} with the engine version of the root
+     * found, or the recorded installation that was rejected.
+     *
+     * @param ipedRootFile the engine's {@code ipedRoot.txt} (may be absent)
+     * @return the lookup outcome; never {@code null}
+     */
+    static InstallLookup lookUpInstall(Path ipedRootFile) {
         String override = System.getProperty(INSTALL_DIR_PROP);
         if (override != null && !override.isBlank()) {
-            Path dir = Path.of(override);
-            return Files.isDirectory(dir) ? dir : null;
+            // authoritative (tests/dev): no fallback, no compatibility check. Made
+            // absolute so the command line still names it from the install root,
+            // the working directory of the launched process
+            Path dir = absolutePath(override);
+            return dir != null && Files.isDirectory(dir) ? InstallLookup.found(dir, engineVersion(dir))
+                    : InstallLookup.notFound();
         }
         Path fromArea = installRootFromArea(System.getProperty(OSGI_INSTALL_AREA_PROP));
         if (fromArea != null) {
-            return fromArea;
+            // the release this UI was installed with: same engine by construction
+            return InstallLookup.found(fromArea, engineVersion(fromArea));
         }
-        return installRootFromFile(ipedRootFile);
+        Path recorded = installRootFromFile(ipedRootFile);
+        return recorded == null ? InstallLookup.notFound() : checkRecordedInstall(recorded);
+    }
+
+    /**
+     * Accepts an installation recorded in {@code ipedRoot.txt} only when this
+     * window can launch processing from it. The launch command
+     * ({@link #buildFullCommand}) is specific to this engine: the
+     * {@code Bootstrap} command line, the case layout the near-live open
+     * probes, and {@code -Djava.security.manager=allow}, which needs Java 12 to
+     * 23 while this engine is built for Java 21. So the installation must have:
+     * <ul>
+     * <li>the same engine version ({@code lib/iped-engine-<version>.jar},
+     * compared ignoring case with {@code iped.engine.Version}): an older
+     * release is rejected (upstream releases bundle Java 11, on which that flag
+     * aborts the JVM), and so is an installation whose version cannot be
+     * told;</li>
+     * <li>when it bundles a Java runtime ({@code <root>/jre}, which the launch
+     * runs, see {@link #resolveJava}), the Java feature release this window
+     * runs on, which is known to run this engine with that flag. A build of
+     * another branch can carry the same version string (upstream
+     * {@code 4.4.0-snapshot} still bundles Java 11). Without a bundled runtime
+     * the launch runs this window's own Java.</li>
+     * </ul>
+     *
+     * @param root an installation ({@link #isInstallRoot}) recorded by the
+     *            engine
+     * @return the lookup outcome for {@code root}
+     */
+    static InstallLookup checkRecordedInstall(Path root) {
+        String running = runningEngineVersion();
+        String version = engineVersion(root);
+        if (version == null || !version.equalsIgnoreCase(running)) {
+            LOGGER.info("Not using the recorded IPED installation {}: engine version {}, this window runs {}", root,
+                    version, running);
+            return InstallLookup.rejected(
+                    new InstallLookup.Rejected(root, InstallLookup.Reason.ENGINE_VERSION, version, running));
+        }
+        if (bundledJava(root) != null) {
+            String javaVersion = bundledJavaVersion(root);
+            int required = Runtime.version().feature();
+            if (javaVersion == null || javaFeature(javaVersion) != required) {
+                LOGGER.info("Not using the recorded IPED installation {}: bundled Java {}, this window runs Java {}",
+                        root, javaVersion, required);
+                return InstallLookup.rejected(new InstallLookup.Rejected(root, InstallLookup.Reason.JAVA_VERSION,
+                        javaVersion, Integer.toString(required)));
+            }
+        }
+        return InstallLookup.found(root, version);
+    }
+
+    /** @return {@code path} as an absolute path, or {@code null} when it is not a valid path */
+    private static Path absolutePath(String path) {
+        try {
+            return Path.of(path).toAbsolutePath();
+        } catch (InvalidPathException e) {
+            LOGGER.debug("Invalid -D{}: {}", INSTALL_DIR_PROP, path, e);
+            return null;
+        }
     }
 
     /** The product lives at {@code <root>/ui/}: checks the area's parent first, then the area. */
@@ -399,11 +576,15 @@ public class ProcessingLaunchService {
         }
         try {
             Path root = Path.of(recorded);
-            if (root.isAbsolute() && isInstallRoot(root)) {
+            if (!root.isAbsolute()) {
+                // the engine records an absolute path; a relative one would depend on this UI's working folder
+                LOGGER.debug("{} names a relative path, which is not trusted: {}", ipedRootFile, root);
+            } else if (isInstallRoot(root)) {
                 return root;
+            } else {
+                LOGGER.debug("{} names {}, which is not an IPED installation (no {} and {}/)", ipedRootFile, root,
+                        IPED_JAR, PROFILES_DIR);
             }
-            LOGGER.debug("{} names {}, which is not an IPED installation (no {} and {}/)", ipedRootFile, root,
-                    IPED_JAR, PROFILES_DIR);
         } catch (InvalidPathException e) {
             LOGGER.debug("{} does not hold a valid path: {}", ipedRootFile, recorded, e);
         }
@@ -420,8 +601,20 @@ public class ProcessingLaunchService {
                 && Files.isDirectory(dir.resolve(PROFILES_DIR));
     }
 
-    /** @return {@code <user.home>/.iped/ipedRoot.txt}, the engine's record of its last install root. */
+    /**
+     * @return the engine's record of its last install root:
+     *         {@code <user.home>/.iped/ipedRoot.txt}, or the file named by
+     *         {@link #IPED_ROOT_FILE_PROP} (tests/dev)
+     */
     static Path defaultIpedRootFile() {
+        String override = System.getProperty(IPED_ROOT_FILE_PROP);
+        if (override != null && !override.isBlank()) {
+            try {
+                return Path.of(override);
+            } catch (InvalidPathException e) {
+                LOGGER.debug("Invalid -D{}: {}", IPED_ROOT_FILE_PROP, override, e);
+            }
+        }
         return Path.of(System.getProperty("user.home"), IPED_ROOT_FILE);
     }
 
@@ -430,6 +623,15 @@ public class ProcessingLaunchService {
      * naming what was actually checked (for the {@link LaunchException}).
      */
     static String describeMissingInstall(Path ipedRootFile) {
+        return describeMissingInstall(ipedRootFile, null);
+    }
+
+    /**
+     * Describes why {@code lookup} found no installation, naming what was
+     * actually checked and, when the recorded installation was rejected, which
+     * one and why (for the {@link LaunchException}).
+     */
+    static String describeMissingInstall(Path ipedRootFile, InstallLookup lookup) {
         String override = System.getProperty(INSTALL_DIR_PROP);
         if (override != null && !override.isBlank()) {
             return "The IPED install folder set by -D" + INSTALL_DIR_PROP + " does not exist: " + override;
@@ -438,9 +640,25 @@ public class ProcessingLaunchService {
         String checkedArea = area == null ? OSGI_INSTALL_AREA_PROP + " is not set"
                 : IPED_JAR + " is neither in the application folder (" + OSGI_INSTALL_AREA_PROP + "=" + area
                         + ") nor in its parent folder";
-        return "No IPED installation found: " + checkedArea + ", and " + ipedRootFile
-                + " does not name a folder holding " + IPED_JAR + " and " + PROFILES_DIR
-                + "/. Start ui/iped-ui from the IPED installation folder, or set -D" + INSTALL_DIR_PROP + ".";
+        InstallLookup.Rejected rejected = lookup == null ? null : lookup.rejected();
+        String recorded;
+        if (rejected == null) {
+            recorded = ipedRootFile + " does not name a folder holding " + IPED_JAR + " and " + PROFILES_DIR + "/";
+        } else if (rejected.reason() == InstallLookup.Reason.JAVA_VERSION) {
+            String java = rejected.found() != null ? "bundled Java " + rejected.found()
+                    : "bundled Java of unreadable version (no " + JRE_DIR + "/" + JRE_RELEASE_FILE + ")";
+            recorded = ipedRootFile + " names " + rejected.root() + ", whose " + java
+                    + " cannot run the processing launched from this window (it needs Java " + rejected.required()
+                    + ")";
+        } else {
+            String version = rejected.found() != null ? "an IPED " + rejected.found() + " installation"
+                    : "an IPED installation of unknown version (no " + LIB_DIR + "/" + ENGINE_JAR_PREFIX + "<version>"
+                            + JAR_SUFFIX + ")";
+            recorded = ipedRootFile + " names " + rejected.root() + ", " + version + ", but this window runs IPED "
+                    + rejected.required() + " and only launches processing from the same version";
+        }
+        return "No IPED installation found: " + checkedArea + ", and " + recorded
+                + ". Start ui/iped-ui from the IPED installation folder, or set -D" + INSTALL_DIR_PROP + ".";
     }
 
     /**
@@ -448,12 +666,49 @@ public class ProcessingLaunchService {
      * falling back to the JVM running the UI ({@code java.home}).
      */
     static Path resolveJava(Path root) {
-        String exe = isWindows() ? "java.exe" : "java";
-        Path bundled = root.resolve("jre").resolve("bin").resolve(exe);
-        if (Files.isRegularFile(bundled)) {
-            return bundled;
+        Path bundled = bundledJava(root);
+        return bundled != null ? bundled : Path.of(System.getProperty("java.home"), "bin", javaExecutable());
+    }
+
+    /** @return the java launcher of the JRE bundled with the install at {@code root}, or {@code null} without one */
+    private static Path bundledJava(Path root) {
+        Path bundled = root.resolve(JRE_DIR).resolve("bin").resolve(javaExecutable());
+        return Files.isRegularFile(bundled) ? bundled : null;
+    }
+
+    private static String javaExecutable() {
+        return isWindows() ? "java.exe" : "java";
+    }
+
+    /**
+     * @return the {@code JAVA_VERSION} of the JRE bundled with the install at
+     *         {@code root} (its {@code jre/release} file, e.g.
+     *         {@code "21.0.11"}), or {@code null} when it cannot be read
+     */
+    static String bundledJavaVersion(Path root) {
+        Path release = root.resolve(JRE_DIR).resolve(JRE_RELEASE_FILE);
+        try (Stream<String> lines = Files.lines(release, StandardCharsets.UTF_8)) {
+            return lines.map(String::strip).filter(l -> l.startsWith(JAVA_VERSION_KEY))
+                    .map(l -> l.substring(JAVA_VERSION_KEY.length()).replace("\"", "").strip())
+                    .filter(v -> !v.isEmpty()).findFirst().orElse(null);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Could not read the Java version of {}", release, e);
+            return null;
         }
-        return Path.of(System.getProperty("java.home"), "bin", exe);
+    }
+
+    /**
+     * @return the feature release of a {@code JAVA_VERSION} value ({@code 21}
+     *         for {@code 21.0.11}, {@code 8} for {@code 1.8.0_392}), or -1 when
+     *         it does not start with a number
+     */
+    static int javaFeature(String version) {
+        String value = version.startsWith("1.") ? version.substring(2) : version;
+        int end = 0;
+        while (end < value.length() && end < 9 && Character.isDigit(value.charAt(end))) {
+            end++;
+        }
+        return end == 0 ? -1 : Integer.parseInt(value.substring(0, end));
     }
 
     private static boolean isWindows() {

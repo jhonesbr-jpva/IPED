@@ -112,9 +112,15 @@ porta de entrada.
    perfis seguem selecionáveis. Restaure a permissão.
 2. Abra um caso pelo `IPED-SearchApp` da raiz do caso (UI em `<caso>/iped/ui`) e use
    **File ▸ New Case**. **Esperado**: o resumo do wizard mostra a instalação achada
-   pelo `~/.iped/ipedRoot.txt` (com aviso se a versão do engine for diferente). Sem um
+   pelo `~/.iped/ipedRoot.txt`, e o Concluir lança exatamente essa. Sem um
    `ipedRoot.txt` que aponte para uma instalação, New Case e Manage Profiles mostram
-   "nenhuma instalação do IPED encontrada". Nada é gravado em `<caso>/iped`.
+   "nenhuma instalação do IPED encontrada". Se o último processamento foi de uma
+   instalação de **outra versão do engine** (ou com um Java embarcado de outra feature
+   release), ela não é usada: a mesma mensagem nomeia essa instalação e a versão dela.
+   Nada é gravado em `<caso>/iped`.
+3. Com o `ipedRoot.txt` apontando para um compartilhamento de rede inacessível, New Case
+   e Manage Profiles não congelam a janela: um diálogo "Procurando a instalação do
+   IPED..." cancelável aparece após ~0,5 s.
 
 ## Mapa cenário → requisito
 

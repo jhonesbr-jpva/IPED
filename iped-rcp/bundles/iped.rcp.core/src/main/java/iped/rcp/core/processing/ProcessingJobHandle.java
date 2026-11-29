@@ -2,6 +2,7 @@ package iped.rcp.core.processing;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
@@ -24,14 +25,27 @@ public final class ProcessingJobHandle {
     private final Path outputCaseDir;
     private final List<String> commandLine;
     private final Process process;
+    private final Path installRoot;
     private final Instant startedAt = Instant.now();
     private volatile boolean canceled;
 
+    /** A job whose installation is not known (its log is then only looked for in the temporary folder). */
     ProcessingJobHandle(Path outputDir, Path outputCaseDir, List<String> commandLine, Process process) {
+        this(outputDir, outputCaseDir, commandLine, process, null);
+    }
+
+    /**
+     * @param installRoot the installation the job was launched from (the
+     *                    folder holding {@code iped.jar}, the working folder of
+     *                    the process), or {@code null} when not known
+     */
+    ProcessingJobHandle(Path outputDir, Path outputCaseDir, List<String> commandLine, Process process,
+            Path installRoot) {
         this.outputDir = outputDir;
         this.outputCaseDir = outputCaseDir;
         this.commandLine = List.copyOf(commandLine);
         this.process = process;
+        this.installRoot = installRoot;
     }
 
     /**
@@ -51,6 +65,32 @@ public final class ProcessingJobHandle {
     /** @return the full command line (java -jar iped.jar …), for logging/audit. */
     public List<String> commandLine() {
         return commandLine;
+    }
+
+    /**
+     * @return the IPED installation the job was launched from (the folder
+     *         holding {@code iped.jar}), or {@code null} when not known
+     */
+    public Path installRoot() {
+        return installRoot;
+    }
+
+    /**
+     * @return a snapshot of the processes of this job that are still running:
+     *         the {@code Bootstrap} subprocess first, then its descendants (the
+     *         processing JVM it forks and their helper processes). Taken before
+     *         a {@link #cancel()}, it lets the caller wait until none of them
+     *         keeps the case folder open; once {@code Bootstrap} is gone, its
+     *         children can no longer be reached through it.
+     */
+    public List<ProcessHandle> processTree() {
+        List<ProcessHandle> tree = new ArrayList<>();
+        ProcessHandle bootstrap = process.toHandle();
+        if (bootstrap.isAlive()) {
+            tree.add(bootstrap);
+        }
+        bootstrap.descendants().forEach(tree::add);
+        return tree;
     }
 
     /** @return when the subprocess was started. */
