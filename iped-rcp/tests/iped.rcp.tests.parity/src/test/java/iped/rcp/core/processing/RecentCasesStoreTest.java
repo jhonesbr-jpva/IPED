@@ -54,7 +54,7 @@ import iped.rcp.core.processing.RecentCasesStore.Status;
  * dedupe, ordering, cap, missing paths hidden but kept, corrupt and
  * older-version files (repaired), newer-version files (never overwritten), the
  * atomic rewrite, an unreadable file that must not be overwritten, readers
- * against the writers of this JVM, and writers in two processes on the same
+ * against the writers of this JVM, and writers in several processes on the same
  * file ({@link RecentCasesWriterProcess}). Every store works on a
  * {@link TempDir}; nothing touches {@code ~/.iped}.
  *
@@ -430,7 +430,7 @@ class RecentCasesStoreTest {
     /**
      * Two stores of this JVM write while a third one reads. The JVM-wide update
      * lock serializes the two writers, so this covers readers against writers
-     * of the same process; {@link #writersInTwoProcessesNeverCorruptTheFile}
+     * of the same process; {@link #writersInSeveralProcessesNeverCorruptTheFile}
      * covers writers that nothing serializes.
      */
     @Test
@@ -498,37 +498,41 @@ class RecentCasesStoreTest {
     }
 
     /**
-     * Writers in two processes, as two IPED UI instances sharing
-     * {@code ~/.iped}: nothing serializes them, so only the unique temporary file
-     * of each write and the atomic replace keep the file whole. A second JVM
-     * ({@link RecentCasesWriterProcess}) records entries while this JVM records
-     * others and keeps reading. Neither process may ever read a torn or mixed
-     * file, and the final file must be a valid list of recorded paths. The last
-     * writer wins, so an entry recorded at the same moment by the other process
-     * may be lost (documented); that is not checked.
+     * Writers in several processes, as IPED UI instances sharing
+     * {@code ~/.iped}: nothing serializes them, so only the unique temporary
+     * file of each write and the atomic replace keep the file whole.
+     * {@value #WRITER_PROCESSES} other JVMs ({@link RecentCasesWriterProcess})
+     * record entries while this JVM records others and keeps reading. No process
+     * may ever read a torn or mixed file, and the final file must be a valid list
+     * of recorded paths. The last writer wins, so an entry recorded at the same
+     * moment by another process may be lost (documented); that is not checked.
      */
     @Test
-    void writersInTwoProcessesNeverCorruptTheFile(@TempDir Path tmp) throws Exception {
+    void writersInSeveralProcessesNeverCorruptTheFile(@TempDir Path tmp) throws Exception {
         Path file = tmp.resolve(RecentCasesStore.FILE_NAME);
-        int perWriter = 40;
+        int perWriter = 120;
         Set<Path> recorded = new HashSet<>();
         for (int i = 0; i < perWriter; i++) {
             recorded.add(tmp.resolve("parent" + i));
-            recorded.add(tmp.resolve("child" + i));
         }
         RecentCasesStore writer = new RecentCasesStore(file);
         RecentCasesStore reader = new RecentCasesStore(file);
-        Path childLog = tmp.resolve("writer-process.log");
-
-        Process child = startWriterProcess(file, tmp, "child", perWriter, childLog);
-        BlockingQueue<String> childLines = new LinkedBlockingQueue<>();
-        Thread pump = pumpLines(child, childLines);
         AtomicBoolean writing = new AtomicBoolean(true);
         List<Status> badReads = new CopyOnWriteArrayList<>();
         CountDownLatch start = new CountDownLatch(1);
+        List<WriterProcess> children = new ArrayList<>();
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            awaitLine(child, childLines, RecentCasesWriterProcess.READY, childLog);
+            for (int c = 0; c < WRITER_PROCESSES; c++) {
+                String prefix = "child" + c + "-";
+                for (int i = 0; i < perWriter; i++) {
+                    recorded.add(tmp.resolve(prefix + i));
+                }
+                children.add(WriterProcess.start(file, tmp, prefix, perWriter, tmp.resolve(prefix + "errors.log")));
+            }
+            for (WriterProcess child : children) {
+                child.awaitReady();
+            }
             Future<?> readerTask = pool.submit(() -> {
                 start.await();
                 while (writing.get()) {
@@ -548,26 +552,28 @@ class RecentCasesStoreTest {
                 }
                 return null;
             });
-            try (Writer go = new OutputStreamWriter(child.getOutputStream(), StandardCharsets.UTF_8)) {
-                go.write(RecentCasesWriterProcess.GO + "\n");
+            for (WriterProcess child : children) {
+                child.go();
             }
             start.countDown();
 
             writerTask.get(120, TimeUnit.SECONDS);
-            assertTrue(child.waitFor(120, TimeUnit.SECONDS), "the writer process did not finish: " + log(childLog));
+            for (WriterProcess child : children) {
+                assertTrue(child.process.waitFor(120, TimeUnit.SECONDS), "a writer process did not finish: " + child);
+            }
             writing.set(false);
             readerTask.get(60, TimeUnit.SECONDS);
-            pump.join(TimeUnit.SECONDS.toMillis(30));
         } finally {
             writing.set(false);
             pool.shutdownNow();
-            child.destroyForcibly();
+            children.forEach(child -> child.process.destroyForcibly());
         }
 
-        List<String> lines = new ArrayList<>(childLines);
-        String context = "writer process output " + lines + ", error log: " + log(childLog);
-        assertEquals(0, child.exitValue(), "the other process read a bad file: " + context);
-        assertTrue(lines.contains(RecentCasesWriterProcess.DONE + 0), "the other process must finish: " + context);
+        for (WriterProcess child : children) {
+            List<String> lines = child.finishedLines();
+            assertEquals(0, child.process.exitValue(), "another process read a bad file: " + child);
+            assertTrue(lines.contains(RecentCasesWriterProcess.DONE + 0), "a writer process must finish: " + child);
+        }
         assertTrue(badReads.isEmpty(), "this process read a bad file: " + badReads);
         Snapshot last = reader.read();
         assertEquals(Status.OK, last.status());
@@ -576,69 +582,99 @@ class RecentCasesStoreTest {
         assertTrue(kept.size() <= RecentCasesStore.MAX_ENTRIES, "capped: " + kept);
         assertTrue(recorded.containsAll(kept), "only recorded paths: " + kept);
         assertEquals(kept.size(), new HashSet<>(kept).size(), "no duplicates: " + kept);
+        // every update re-reads the file first and backs a damaged one up before
+        // repairing it, so each writer is a reader too: a backup means one saw it torn
+        assertFalse(Files.exists(file.resolveSibling(RecentCasesStore.FILE_NAME + ".bak")),
+                "an update found a torn file and repaired it");
         try (Stream<Path> files = Files.list(tmp)) {
             assertTrue(files.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")), "no temporary file left");
         }
     }
 
-    /** Starts {@link RecentCasesWriterProcess} in a plain JVM with this JVM's classpath. */
-    private static Process startWriterProcess(Path file, Path folder, String prefix, int count, Path errorLog)
-            throws IOException {
-        String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java";
-        List<String> command = List.of(Path.of(System.getProperty("java.home"), "bin", exe).toString(),
-                "-Dfile.encoding=UTF-8", RecentCasesWriterProcess.class.getName(), file.toString(), folder.toString(),
-                prefix, Integer.toString(count));
-        ProcessBuilder builder = new ProcessBuilder(command).redirectError(errorLog.toFile());
-        // surefire classpaths overflow the Windows command line (error=206); the
-        // CLASSPATH environment variable has no such limit (BookmarkRoundTripTest)
-        builder.environment().put("CLASSPATH", System.getProperty("java.class.path"));
-        return builder.start();
-    }
+    /** Other JVMs writing in {@link #writersInSeveralProcessesNeverCorruptTheFile}. */
+    private static final int WRITER_PROCESSES = 3;
 
-    /** Copies the output lines of {@code process} into {@code lines} until it ends. */
-    private static Thread pumpLines(Process process, BlockingQueue<String> lines) {
-        Thread pump = new Thread(() -> {
+    /** One {@link RecentCasesWriterProcess} in a plain JVM with this JVM's classpath, and its output. */
+    private static final class WriterProcess {
+
+        final Process process;
+        private final Path errorLog;
+        private final BlockingQueue<String> lines = new LinkedBlockingQueue<>();
+        private final List<String> seen = new CopyOnWriteArrayList<>();
+        private final Thread pump;
+
+        private WriterProcess(Process process, Path errorLog) {
+            this.process = process;
+            this.errorLog = errorLog;
+            this.pump = new Thread(this::pumpOutput, "recent cases writer process output");
+            pump.setDaemon(true);
+            pump.start();
+        }
+
+        static WriterProcess start(Path file, Path folder, String prefix, int count, Path errorLog)
+                throws IOException {
+            String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe"
+                    : "java";
+            List<String> command = List.of(Path.of(System.getProperty("java.home"), "bin", exe).toString(),
+                    "-Dfile.encoding=UTF-8", RecentCasesWriterProcess.class.getName(), file.toString(),
+                    folder.toString(), prefix, Integer.toString(count));
+            ProcessBuilder builder = new ProcessBuilder(command).redirectError(errorLog.toFile());
+            // surefire classpaths overflow the Windows command line (error=206); the
+            // CLASSPATH environment variable has no such limit (BookmarkRoundTripTest)
+            builder.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+            return new WriterProcess(builder.start(), errorLog);
+        }
+
+        private void pumpOutput() {
             try (BufferedReader output = new BufferedReader(
                     new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 for (String line = output.readLine(); line != null; line = output.readLine()) {
+                    seen.add(line.strip());
                     lines.add(line.strip());
                 }
             } catch (IOException e) {
                 // the process ended or was destroyed: no more lines
             }
-        }, "recent cases writer process output");
-        pump.setDaemon(true);
-        pump.start();
-        return pump;
-    }
+        }
 
-    /** Waits for the line {@code wanted}, failing fast when the process dies first. */
-    private static void awaitLine(Process process, BlockingQueue<String> lines, String wanted, Path errorLog)
-            throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-        List<String> seen = new ArrayList<>();
-        while (System.nanoTime() - deadline < 0) {
-            String line = lines.poll(1, TimeUnit.SECONDS);
-            if (line == null) {
-                if (!process.isAlive() && lines.isEmpty()) {
+        /** Waits for {@code READY}, failing fast when the process dies first. */
+        void awaitReady() throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (System.nanoTime() - deadline < 0) {
+                String line = lines.poll(1, TimeUnit.SECONDS);
+                if (RecentCasesWriterProcess.READY.equals(line)) {
+                    return;
+                }
+                if (line == null && !process.isAlive() && lines.isEmpty()) {
                     break;
                 }
-                continue;
             }
-            if (wanted.equals(line)) {
-                return;
-            }
-            seen.add(line);
+            throw new AssertionError("no " + RecentCasesWriterProcess.READY + " from a writer process: " + this);
         }
-        throw new AssertionError("no '" + wanted + "' from the writer process; output " + seen + ", alive "
-                + process.isAlive() + ", error log: " + log(errorLog));
-    }
 
-    private static String log(Path file) {
-        try {
-            return Files.exists(file) ? new String(Files.readAllBytes(file), StandardCharsets.UTF_8) : "(none)";
-        } catch (IOException e) {
-            return "(unreadable: " + e + ")";
+        /** Sends the start signal (and closes the process input). */
+        void go() throws IOException {
+            try (Writer input = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8)) {
+                input.write(RecentCasesWriterProcess.GO + "\n");
+            }
+        }
+
+        /** Every output line, once the process has ended. */
+        List<String> finishedLines() throws InterruptedException {
+            pump.join(TimeUnit.SECONDS.toMillis(30));
+            return List.copyOf(seen);
+        }
+
+        @Override
+        public String toString() {
+            String errors;
+            try {
+                errors = Files.exists(errorLog) ? new String(Files.readAllBytes(errorLog), StandardCharsets.UTF_8)
+                        : "(none)";
+            } catch (IOException e) {
+                errors = "(unreadable: " + e + ")";
+            }
+            return "output " + seen + ", alive " + process.isAlive() + ", error log: " + errors;
         }
     }
 
