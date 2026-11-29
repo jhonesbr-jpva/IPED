@@ -1,5 +1,6 @@
 package iped.rcp.core.profiles;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -7,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -22,7 +24,9 @@ import java.nio.file.attribute.UserPrincipal;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -32,8 +36,10 @@ import org.junit.jupiter.api.io.TempDir;
  * T030 (US3) — headless coverage of the file-driven {@link ProfileService}
  * editor operations: base+override merge, save round-trip (overrides only,
  * stale removal), built-in isolation, and name collision/validation
- * (FR-018/FR-019, contracts/profile-editor.contract.md). Pure logic over a
- * synthetic config root — no release or case data required.
+ * (FR-018/FR-019, contracts/profile-editor.contract.md), and the Save As of a
+ * built-in, whose copy must keep every file of the source, list files the
+ * model does not cover included (FR-015). Pure logic over a synthetic config
+ * root — no release or case data required.
  *
  * <p>
  * T032 adds the writability probe behind the read-only guard of the profile
@@ -180,6 +186,151 @@ class ProfileServiceTest {
 
         service.deleteProfile(profilesDir, "temp");
         assertFalse(service.profileExists(profilesDir, "temp"));
+    }
+
+    // ------------------------------------------------------------------
+    // Save As of a built-in profile (FR-015/FR-018)
+    // ------------------------------------------------------------------
+
+    /**
+     * A built-in like the shipped {@code forensic}: a key=value override, a
+     * list file without any {@code key=value} line (the model has no group for
+     * it, like {@code conf/CategoriesToExpand.txt}), an advanced-file override
+     * and a file the base config does not have.
+     */
+    private static Path setUpListBuiltIn(Path profilesDir) throws IOException {
+        Path conf = profilesDir.getParent().resolve("conf");
+        Files.writeString(conf.resolve("CategoriesToExpand.txt"), "# Categories expanded by default\nInstant Messages\n",
+                StandardCharsets.UTF_8);
+        Path forensic = Files.createDirectories(profilesDir.resolve("forensic").resolve("conf"))
+                .getParent();
+        Files.writeString(forensic.resolve("IPEDConfig.txt"), "enableCarving = true\n", StandardCharsets.UTF_8);
+        Files.writeString(forensic.resolve("conf").resolve("CategoriesToExpand.txt"),
+                "# forensic list\r\nEvent Files\r\nInstant Messages\r\n", StandardCharsets.UTF_8);
+        Files.writeString(forensic.resolve("conf").resolve("CarverConfig.xml"), "<carving>\n  <forensic/>\n</carving>\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(Files.createDirectories(forensic.resolve("notes")).resolve("ProfileOnly.txt"),
+                "kept as is\n", StandardCharsets.UTF_8);
+        return forensic;
+    }
+
+    @Test
+    void saveModelAsCopiesEveryFileOfTheSourceThenAppliesTheEdits(@TempDir Path tmp) throws IOException {
+        Path profilesDir = setUpConfigRoot(tmp);
+        Path forensic = setUpListBuiltIn(profilesDir);
+        Map<String, byte[]> builtInBefore = snapshot(forensic);
+
+        ProfileConfigModel model = service.loadModel(profilesDir, "forensic");
+        assertTrue(model.groups().stream().noneMatch(g -> g.fileName().equals("conf/CategoriesToExpand.txt")),
+                "a list file has no key=value group in the model");
+        model.findOption("IPEDConfig.txt", "enableHash").orElseThrow().setValue("false");
+
+        ProfileDescriptor saved = service.saveModelAs(profilesDir, "forensic-copy", "forensic", model);
+
+        assertEquals(ProfileDescriptor.Kind.USER, saved.kind());
+        assertEquals("forensic", saved.basedOn());
+        Path copy = profilesDir.resolve("forensic-copy");
+        Map<String, byte[]> copied = snapshot(copy);
+        assertEquals(builtInBefore.keySet(), copied.keySet(), "the copy must hold every file of the built-in");
+        for (String file : List.of("conf/CategoriesToExpand.txt", "conf/CarverConfig.xml", "notes/ProfileOnly.txt")) {
+            assertArrayEquals(builtInBefore.get(file), copied.get(file), file + " must be copied byte for byte");
+        }
+        ProfileConfigModel reloaded = service.loadModel(profilesDir, "forensic-copy");
+        assertEquals("false", reloaded.findOption("IPEDConfig.txt", "enableHash").orElseThrow().effectiveValue(),
+                "the edit must be saved");
+        assertEquals("true", reloaded.findOption("IPEDConfig.txt", "enableCarving").orElseThrow().effectiveValue(),
+                "the built-in's override must be kept");
+        assertEquals(2, reloaded.overriddenOptionCount(), "only overrides are written (lean profile)");
+        assertEquals(builtInBefore.keySet(), snapshot(forensic).keySet());
+        snapshot(forensic).forEach((file, bytes) -> assertArrayEquals(builtInBefore.get(file), bytes,
+                "the built-in must stay unchanged: " + file));
+    }
+
+    @Test
+    void saveModelAsRejectsTakenInvalidAndBuiltInNamesWithoutTouchingAnything(@TempDir Path tmp) throws IOException {
+        Path profilesDir = setUpConfigRoot(tmp);
+        setUpListBuiltIn(profilesDir);
+        ProfileConfigModel model = service.loadModel(profilesDir, "forensic");
+        Path taken = Files.createDirectories(profilesDir.resolve("taken"));
+        Files.writeString(taken.resolve("IPEDConfig.txt"), "enableHash = false\n", StandardCharsets.UTF_8);
+        Path plainFile = Files.writeString(profilesDir.resolve("plain-file"), "not a profile", StandardCharsets.UTF_8);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.saveModelAs(profilesDir, "taken", "forensic", model));
+        assertEquals("enableHash = false\n", Files.readString(taken.resolve("IPEDConfig.txt"), StandardCharsets.UTF_8));
+        try (Stream<Path> entries = Files.list(taken)) {
+            assertEquals(1, entries.count(), "nothing may be copied into an existing profile");
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> service.saveModelAs(profilesDir, "plain-file", "forensic", model));
+        assertEquals("not a profile", Files.readString(plainFile, StandardCharsets.UTF_8));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.saveModelAs(profilesDir, "bad name!", "forensic", model));
+        assertThrows(IllegalStateException.class, () -> service.saveModelAs(profilesDir, "triage", "forensic", model));
+        assertFalse(Files.exists(profilesDir.resolve("triage")), "no built-in folder may be created");
+    }
+
+    @Test
+    void saveModelAsLeavesNothingBehindWhenTheSaveFails(@TempDir Path tmp) throws IOException {
+        Path profilesDir = setUpConfigRoot(tmp);
+        Path forensic = Files.createDirectories(profilesDir.resolve("forensic"));
+        // a folder where the edited model writes IPEDConfig.txt: saving the copy fails after the copy
+        Files.writeString(Files.createDirectories(forensic.resolve("IPEDConfig.txt")).resolve("stray.txt"), "x",
+                StandardCharsets.UTF_8);
+        ProfileConfigModel model = service.loadModel(profilesDir, "forensic");
+        model.findOption("IPEDConfig.txt", "enableHash").orElseThrow().setValue("false");
+
+        assertThrows(UncheckedIOException.class,
+                () -> service.saveModelAs(profilesDir, "forensic-copy", "forensic", model));
+        assertFalse(Files.exists(profilesDir.resolve("forensic-copy")), "a failed Save As must leave no profile");
+        assertTrue(Files.isRegularFile(forensic.resolve("IPEDConfig.txt").resolve("stray.txt")),
+                "the source profile must stay untouched");
+    }
+
+    @Test
+    void copiesOfAReadOnlyBuiltInStayEditable(@TempDir Path tmp) throws IOException {
+        Path profilesDir = setUpConfigRoot(tmp);
+        Path forensic = setUpListBuiltIn(profilesDir);
+        List<Path> builtInFiles;
+        try (Stream<Path> walk = Files.walk(forensic)) {
+            builtInFiles = walk.filter(Files::isRegularFile).toList();
+        }
+        try {
+            builtInFiles.forEach(file -> file.toFile().setReadOnly()); // a built-in protected by its owner
+            assumeTrue(!Files.isWritable(forensic.resolve("IPEDConfig.txt")),
+                    "the OS still lets this user write read-only files (e.g. root)");
+            ProfileConfigModel model = service.loadModel(profilesDir, "forensic");
+            model.findOption("IPEDConfig.txt", "enableHash").orElseThrow().setValue("false");
+            model.advancedFiles().stream().filter(f -> f.fileName().equals("conf/CarverConfig.xml")).findFirst()
+                    .orElseThrow().resetToBase(); // the save must prune this copied override
+
+            service.saveModelAs(profilesDir, "forensic-copy", "forensic", model);
+
+            Path copy = profilesDir.resolve("forensic-copy");
+            assertEquals("false", service.loadModel(profilesDir, "forensic-copy")
+                    .findOption("IPEDConfig.txt", "enableHash").orElseThrow().effectiveValue());
+            assertFalse(Files.exists(copy.resolve("conf").resolve("CarverConfig.xml")), "the reset override is pruned");
+            assertTrue(Files.isWritable(copy.resolve("conf").resolve("CategoriesToExpand.txt")),
+                    "a copied list file must stay editable");
+
+            service.createProfile(profilesDir, "forensic-clone", "forensic");
+            assertTrue(Files.isWritable(profilesDir.resolve("forensic-clone").resolve("IPEDConfig.txt")),
+                    "a clone must be editable in place");
+            assertFalse(Files.isWritable(forensic.resolve("IPEDConfig.txt")), "the built-in keeps its protection");
+        } finally {
+            builtInFiles.forEach(file -> file.toFile().setWritable(true));
+        }
+    }
+
+    /** Every file under {@code dir} (relative path with '/' → bytes). */
+    private static Map<String, byte[]> snapshot(Path dir) throws IOException {
+        Map<String, byte[]> files = new TreeMap<>();
+        try (Stream<Path> walk = Files.walk(dir)) {
+            for (Path file : walk.filter(Files::isRegularFile).toList()) {
+                files.put(dir.relativize(file).toString().replace('\\', '/'), Files.readAllBytes(file));
+            }
+        }
+        return files;
     }
 
     // ------------------------------------------------------------------

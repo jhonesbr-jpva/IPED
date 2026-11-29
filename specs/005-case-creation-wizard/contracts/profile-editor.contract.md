@@ -16,6 +16,7 @@ gravação de perfis. Implementa o "editor completo" (Q2) via grid dirigido por 
 | `loadModel(name)` | nome | `ProfileConfigModel` | merge: config canônico (base) ← overrides do perfil |
 | `createProfile(name, basedOn?)` | nome único + base? | `ProfileDescriptor` (`USER`) | rejeita nome em colisão/ inválido (FR-019) |
 | `saveModel(name, model)` | nome `USER` + modelo | — | grava **só** opções `overridden` no `profiles/<name>/`; recusa `BUILT_IN` |
+| `saveModelAs(name, basedOn, model)` | nome `USER` novo + perfil de origem + modelo | `ProfileDescriptor` (`USER`) | "Salvar como": copia **todos** os arquivos de `basedOn` e então grava o modelo como `saveModel`; rejeita nome inválido, `BUILT_IN` ou já existente (arquivo ou pasta, FR-019); se falhar, remove o perfil novo |
 | `deleteProfile(name)` | nome `USER` | — | recusa `BUILT_IN` |
 
 ## Modelo de configuração (R4)
@@ -40,6 +41,14 @@ gravação de perfis. Implementa o "editor completo" (Q2) via grid dirigido por 
 - **Perfis embarcados são templates somente leitura** (FR-018): editar um `BUILT_IN`
   exige "Salvar como" novo `USER`; o serviço **recusa** `saveModel`/`deleteProfile`
   sobre `BUILT_IN`.
+- **"Salvar como" = clonar + gravar** (`saveModelAs`, FR-015): o perfil novo começa como
+  cópia de **todos** os arquivos do embarcado, inclusive os que o modelo não cobre —
+  listas sem `chave=valor` (`conf/CategoriesToExpand.txt` do forensic/pedo,
+  `conf/CategoriesToExport.txt` do blind) e overrides sem arquivo base — e só então
+  recebe as edições. Sem isso a cópia cairia nas listas da raiz (ex.: o `blind-copy` não
+  exportaria nada). Uma falha no meio remove o perfil novo. As cópias (Clone e "Salvar
+  como") ficam graváveis pelo dono mesmo quando o embarcado é protegido com arquivos
+  somente leitura (o `Files.copy` herdaria o atributo e as edições não seriam gravadas).
 
 ## Storage e resolução (R3, T032)
 
@@ -72,4 +81,4 @@ gravação de perfis. Implementa o "editor completo" (Q2) via grid dirigido por 
   com `-profile <name>` (FR-013) — o serviço grava exatamente os arquivos que o engine
   lê.
 - O serviço é **toolkit-free** (DS) e coberto por testes headless (merge, round-trip,
-  isolamento dos embarcados, colisão de nome) — R8.
+  isolamento dos embarcados, colisão de nome, cópia completa do "Salvar como") — R8.

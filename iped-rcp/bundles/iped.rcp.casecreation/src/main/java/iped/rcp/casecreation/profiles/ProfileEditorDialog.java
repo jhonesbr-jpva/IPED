@@ -46,10 +46,13 @@ import iped.rcp.core.profiles.ProfileValidation;
  *
  * <p>
  * Built-in profiles are read-only templates (FR-018): the primary action is
- * "Save As…", which writes a new user profile. User profiles save in place.
- * Only overridden options/files are persisted (lean profiles), gated by
- * {@link ProfileValidation}. The headless model/service are unchanged — this is
- * purely the presentation layer.
+ * "Save As…", which writes a new user profile: a copy of every file of the
+ * built-in, including the list files the editor does not show (such as
+ * {@code conf/CategoriesToExpand.txt}), with the edits applied
+ * ({@link ProfileService#saveModelAs}). User profiles save in place. Only
+ * overridden options/files are persisted (lean profiles), gated by
+ * {@link ProfileValidation}. This dialog is purely the presentation layer over
+ * the headless model and service.
  *
  * <p>
  * When the {@code profiles/} folder cannot take new files (read-only install,
@@ -221,7 +224,12 @@ public class ProfileEditorDialog extends PreferenceDialog {
             return; // user canceled the Save-As prompt
         }
         try {
-            service.saveModel(profilesDir, targetName, model);
+            if (descriptor.isBuiltIn()) {
+                // the copy keeps every file of the built-in, also the list files the model does not show
+                service.saveModelAs(profilesDir, targetName, descriptor.name(), model);
+            } else {
+                service.saveModel(profilesDir, targetName, model);
+            }
             savedProfileName = targetName;
         } catch (RuntimeException ex) {
             MessageDialog.openError(getShell(), Messages.getString("ProfileEditor.error.title"),

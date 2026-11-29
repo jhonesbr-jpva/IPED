@@ -88,7 +88,9 @@ porta de entrada.
 4. **Esperado**: cria `profiles/<novo>/IPEDConfig.txt` com **só** a chave alterada;
    o perfil aparece imediatamente na lista do wizard (FR-017).
 5. Tente **editar `triage` (embarcado)** → oferece "Salvar como", **não** sobrescreve o
-   embarcado (FR-018). Nome em colisão → rejeitado (FR-019).
+   embarcado (FR-018). Nome em colisão → rejeitado (FR-019). Repita com `forensic`: o
+   perfil salvo mantém, idêntico, o `conf/CategoriesToExpand.txt` do embarcado (listas
+   que o editor não mostra também são copiadas, FR-015).
 6. Crie um caso com o novo perfil → o pipeline reflete a opção alterada (SC-005).
 
 ### V5 — i18n (FR-023, SC-007)

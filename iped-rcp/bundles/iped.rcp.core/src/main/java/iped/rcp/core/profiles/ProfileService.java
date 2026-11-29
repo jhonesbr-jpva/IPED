@@ -3,8 +3,10 @@ package iped.rcp.core.profiles;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -25,11 +27,11 @@ import iped.utils.IOUtil;
  * <p>
  * Discovery ({@link #listProfiles(Path)}) feeds the New Case wizard (US1, FR-006).
  * The file-driven config model ({@link #loadModel}, {@link #createProfile},
- * {@link #saveModel}, {@link #deleteProfile}) powers the full profile editor
- * (US3): it merges the release's canonical config (base) with a profile's
- * overrides, writes back <strong>only</strong> the overridden keys to keep
- * profiles lean, and treats the five built-in profiles as read-only templates
- * (FR-018).
+ * {@link #saveModel}, {@link #saveModelAs}, {@link #deleteProfile}) powers the
+ * full profile editor (US3): it merges the release's canonical config (base)
+ * with a profile's overrides, writes back <strong>only</strong> the overridden
+ * keys to keep profiles lean, and treats the five built-in profiles as
+ * read-only templates (FR-018).
  *
  * <p>
  * Toolkit-free and engine-free: every operation takes the {@code profiles/}
@@ -231,6 +233,65 @@ public class ProfileService {
     }
 
     /**
+     * "Save As" of the profile editor (FR-015/FR-018): creates the
+     * {@link ProfileDescriptor.Kind#USER} profile {@code name} as a copy of
+     * <em>every</em> file of {@code sourceName}, then writes {@code model} over
+     * it exactly like {@link #saveModel}. The copy keeps the files the config
+     * model does not cover: list files without {@code key=value} lines (such as
+     * {@code conf/CategoriesToExpand.txt} or {@code conf/CategoriesToExport.txt})
+     * and override files that have no base counterpart. Without them the new
+     * profile would silently fall back to the root lists. The result is the
+     * same as cloning the source ({@link #createProfile}) and saving the edits
+     * into the clone.
+     *
+     * <p>
+     * The new folder is created atomically, so an existing file or folder of
+     * that name is never touched. When the copy or the save fails, the new
+     * folder is removed again, so a failed Save As leaves nothing behind.
+     *
+     * @param sourceName the profile {@code model} was loaded from (typically a
+     *                   built-in one)
+     * @throws IllegalArgumentException invalid name, or a file or folder named
+     *                                  {@code name} already exists (FR-019)
+     * @throws IllegalStateException    when {@code name} is a built-in profile
+     */
+    public ProfileDescriptor saveModelAs(Path profilesDir, String name, String sourceName, ProfileConfigModel model) {
+        if (profilesDir == null || sourceName == null || model == null) {
+            throw new IllegalArgumentException("profilesDir, sourceName and model are required");
+        }
+        if (!isValidProfileName(name)) {
+            throw new IllegalArgumentException("Invalid profile name: " + name);
+        }
+        if (ProfileDescriptor.kindOf(name) == ProfileDescriptor.Kind.BUILT_IN) {
+            throw new IllegalStateException("Built-in profiles are read-only: " + name);
+        }
+        Path profileDir = profilesDir.resolve(name);
+        try {
+            Files.createDirectories(profilesDir);
+            Files.createDirectory(profileDir); // atomic: fails when a file or folder of that name exists
+        } catch (FileAlreadyExistsException e) {
+            throw new IllegalArgumentException("Profile already exists: " + name, e);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to create profile " + name, e);
+        }
+        try {
+            Path sourceDir = profilesDir.resolve(sourceName);
+            if (Files.isDirectory(sourceDir)) {
+                copyTree(sourceDir, profileDir);
+            }
+            saveModel(profilesDir, name, model);
+        } catch (IOException e) {
+            UncheckedIOException failure = new UncheckedIOException("Failed to create profile " + name, e);
+            removeCreatedProfile(profileDir, failure);
+            throw failure;
+        } catch (RuntimeException e) {
+            removeCreatedProfile(profileDir, e);
+            throw e;
+        }
+        return new ProfileDescriptor(name, ProfileDescriptor.Kind.USER, profileDir, sourceName);
+    }
+
+    /**
      * Deletes a user profile folder and its contents. Built-in profiles are
      * read-only and rejected (FR-018).
      *
@@ -416,6 +477,14 @@ public class ProfileService {
         }
     }
 
+    /**
+     * Copies every file of {@code source} into {@code dest}. The copies are
+     * files of a user profile, so they are made writable for the owner: a
+     * built-in protected with read-only files would otherwise hand that flag on
+     * ({@code Files.copy} keeps the DOS read-only attribute on Windows and the
+     * mode bits on POSIX), and the edits of the new profile could then neither
+     * be written nor pruned.
+     */
     private static void copyTree(Path source, Path dest) throws IOException {
         Files.walkFileTree(source, new SimpleFileVisitor<>() {
             @Override
@@ -426,10 +495,26 @@ public class ProfileService {
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                Files.copy(file, dest.resolve(source.relativize(file).toString()));
+                Path copy = dest.resolve(source.relativize(file).toString());
+                Files.copy(file, copy);
+                copy.toFile().setWritable(true); // best effort: a failure shows up as an error of the next write
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    /**
+     * Best-effort removal of a profile folder that {@link #saveModelAs} created
+     * itself; a failure to remove it is attached to {@code failure}.
+     */
+    private static void removeCreatedProfile(Path profileDir, RuntimeException failure) {
+        try {
+            if (Files.exists(profileDir, LinkOption.NOFOLLOW_LINKS)) {
+                deleteTree(profileDir);
+            }
+        } catch (IOException | RuntimeException e) {
+            failure.addSuppressed(e);
+        }
     }
 
     private static void deleteTree(Path dir) throws IOException {

@@ -77,7 +77,10 @@ Um perfil selecionável/editável.
 **Regras de identidade/ciclo**:
 - Criar perfil → `kind=USER`, nome único; clona de um `ProfileDescriptor` base ou parte
   do default (FR-014/FR-015).
-- Editar `BUILT_IN` → bloqueado; oferece "Salvar como" novo `USER` (FR-018).
+- Editar `BUILT_IN` → bloqueado; oferece "Salvar como" novo `USER` (FR-018): uma cópia
+  de **todos** os arquivos do embarcado (inclusive listas como
+  `conf/CategoriesToExpand.txt`, que o `ProfileConfigModel` não cobre) com as edições
+  aplicadas — o mesmo resultado de clonar e editar o clone (FR-015).
 - Excluir → permitido só para `USER`.
 - Recém-criado/editado aparece imediatamente na lista do wizard (FR-017) —
   `ProfileService` reescaneia `profiles/`.

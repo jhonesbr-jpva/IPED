@@ -91,8 +91,10 @@ import iped.rcp.core.profiles.ProfileDescriptor;
  * source's non-default keys plus the edited one), never the whole base config
  * (lean profiles, contracts/profile-editor.contract.md);</li>
  * <li>editing a built-in profile offers only <b>Save As…</b>: the built-in's
- * name is rejected, the edits land in a new user profile and every built-in
- * profile stays byte-for-byte unchanged (FR-018);</li>
+ * name is rejected, the edits land in a new user profile that keeps every file
+ * of the built-in, including the list files the editor does not show (such as
+ * {@code conf/CategoriesToExpand.txt}) byte for byte (FR-015), and every
+ * built-in profile stays byte-for-byte unchanged (FR-018);</li>
  * <li><b>File ▸ New Case</b>: the wizard's profile combo lists the new
  * profiles and accepts one (FR-017, SC-005); the page's <b>Manage
  * Profiles…</b> shortcut creates one more profile, which the combo lists on
@@ -196,6 +198,8 @@ public class ManageProfilesTest {
 
         Map<String, byte[]> builtInsBefore = snapshotBuiltIns();
         Map<String, byte[]> builtInFiles = snapshot(profilesDir.resolve(BUILT_IN));
+        assertFalse(BUILT_IN + " must hold a list file (such as conf/CategoriesToExpand.txt) for the copy checks: "
+                + builtInFiles.keySet(), listFiles(builtInFiles).isEmpty());
         Map<String, String> defaults = readKeyValues(installDir.resolve(ROOT_CONFIG));
         Map<String, String> builtInRoot = readKeyValues(profilesDir.resolve(BUILT_IN).resolve(ROOT_CONFIG));
         String option = pickOptionToToggle(defaults, builtInRoot);
@@ -239,7 +243,7 @@ public class ManageProfilesTest {
         setRootOption(editor, option, defaultValue, editedValue);
         editor.bot().button(label("ProfileEditor.button.save")).click();
         waitUntilClosed(editor);
-        assertLeanProfile(clone, baseFiles, expectedRoot, true);
+        assertLeanProfile(clone, baseFiles, expectedRoot);
         assertSameFiles("editing a clone must not touch its source profile", baseFiles,
                 snapshot(profilesDir.resolve(base)));
 
@@ -256,7 +260,8 @@ public class ManageProfilesTest {
         assertListedAsUserProfile(table, saveAs);
         assertSameFiles("built-in profiles must stay byte-for-byte unchanged (FR-018)", builtInsBefore,
                 snapshotBuiltIns());
-        assertLeanProfile(saveAs, builtInFiles, expectedRoot, false);
+        // the Save-As copy is a clone of the built-in plus the edits: no list file may fall back to the root one
+        assertLeanProfile(saveAs, builtInFiles, expectedRoot);
 
         manager.bot().button(IDialogConstants.CLOSE_LABEL).click();
         waitUntilClosed(manager);
@@ -717,15 +722,15 @@ public class ManageProfilesTest {
      * Asserts the lean-override contract on a profile saved by the editor from a
      * model whose source profile holds {@code sourceFiles}: {@code IPEDConfig.txt}
      * holds exactly {@code expectedRoot}; the other key=value files hold no key
-     * beyond the source's and lose none of its non-default overrides; the
-     * {@code .xml}/{@code .json} overrides are kept as they were; no file appears
-     * that the source did not have. {@code listFilesKept} additionally requires
-     * the source's other files (lists such as {@code CategoriesToExpand.txt},
-     * which the editor model does not cover) to be kept, which holds for a clone
-     * edited in place; for a Save-As copy they are only compared when present.
+     * beyond the source's and lose none of its non-default overrides; every
+     * other file of the source is kept byte for byte, both the
+     * {@code .xml}/{@code .json} overrides and the list files the editor model
+     * does not cover (such as {@code conf/CategoriesToExpand.txt}); no file
+     * appears that the source did not have. It holds for a clone edited in place
+     * and for a Save-As copy of a built-in alike (FR-015).
      */
     private static void assertLeanProfile(String profile, Map<String, byte[]> sourceFiles,
-            Map<String, String> expectedRoot, boolean listFilesKept) throws IOException {
+            Map<String, String> expectedRoot) throws IOException {
         Map<String, byte[]> saved = snapshot(profilesDir.resolve(profile));
         assertNotNull(profile + " must hold an " + ROOT_CONFIG + " override", saved.get(ROOT_CONFIG));
         assertEquals(profile + "/" + ROOT_CONFIG + " must hold only the profile's overrides", expectedRoot,
@@ -744,13 +749,22 @@ public class ManageProfilesTest {
             if (!sourceKeys.isEmpty()) {
                 assertLeanCopy(profile + "/" + file, sourceKeys, defaultsOf(file),
                         savedBytes == null ? Map.of() : parseKeyValues(savedBytes));
-            } else if (isAdvancedFile(file) || listFilesKept) {
-                assertNotNull(profile + "/" + file + " override was lost", savedBytes);
-                assertArrayEquals(profile + "/" + file + " override changed", source.getValue(), savedBytes);
-            } else if (savedBytes != null) {
+            } else {
+                assertNotNull(profile + "/" + file + " of the source profile was lost", savedBytes);
                 assertArrayEquals(profile + "/" + file + " differs from the source", source.getValue(), savedBytes);
             }
         }
+    }
+
+    /**
+     * The list files of a profile: neither a key=value override (no
+     * {@code key = value} line) nor an {@code .xml}/{@code .json} file, such as
+     * {@code conf/CategoriesToExpand.txt}. The editor model does not cover them.
+     */
+    private static Set<String> listFiles(Map<String, byte[]> files) {
+        return files.entrySet().stream()
+                .filter(e -> !isAdvancedFile(e.getKey()) && parseKeyValues(e.getValue()).isEmpty())
+                .map(Map.Entry::getKey).collect(Collectors.toCollection(TreeSet::new));
     }
 
     /** A key=value override file the editor did not show: no foreign key, no non-default override lost. */
