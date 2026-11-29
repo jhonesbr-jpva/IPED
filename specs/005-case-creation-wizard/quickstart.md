@@ -65,6 +65,11 @@ porta de entrada.
 
 - Fonte inexistente, saída não gravável, ou saída = subpasta da fonte → o wizard
   **bloqueia** o avanço com mensagem clara e **não** lança processo.
+- Fonte digitada num compartilhamento que não responde (Windows, ex.:
+  `\\192.0.2.1\x\disco.E01`) → **Add** volta na hora e a janela segue respondendo: a
+  página avisa que verifica o caminho e bloqueia o avanço (editar o caminho desiste da
+  verificação). Quando o sistema de arquivos responde, ou após 60 s sem resposta, a
+  página mostra o erro e permite tentar de novo.
 - Output não vazio sem modo → oferece Append/Continue/Restart/escolher outra (FR-009).
 - **Cancelar** em qualquer página → nenhum caso criado, nenhum artefato (FR-012).
 

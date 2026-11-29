@@ -20,7 +20,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * T015/T017 (FR-023, SC-007) — the UI strings added for the typed source path
- * of the New Case wizard and for the near-live open offer exist in all six
+ * of the New Case wizard (including its check on a file system that answers
+ * slowly or not at all) and for the near-live open offer exist in all six
  * desktop catalogs, are real translations (not English copies) and survive
  * {@link MessageFormat}: values with arguments keep their placeholders (a
  * single apostrophe would quote them away, the French/Italian trap) and plain
@@ -35,6 +36,7 @@ class NewCaseNearLiveCatalogTest {
             "NewCaseWizard.sources.pathHint", "NewCaseWizard.sources.pendingPath",
             "NewCaseWizard.sources.notAbsolute", "NewCaseWizard.sources.notFound",
             "NewCaseWizard.sources.notReadable", "NewCaseWizard.sources.duplicate", "NewCaseWizard.sources.invalid",
+            "NewCaseWizard.sources.checking", "NewCaseWizard.sources.noAnswer",
             "NewCaseWizard.output.notAbsolute", "NewCaseWizard.nearLive.title", "NewCaseWizard.nearLive.message",
             "NewCaseWizard.nearLive.closeCurrent", "NewCaseWizard.nearLive.open", "NewCaseWizard.nearLive.later",
             "NewCaseWizard.nearLive.waitTitle", "NewCaseWizard.nearLive.waiting",

@@ -12,7 +12,7 @@ de `NewCaseRequest` → argumentos do `Bootstrap`. O mapeamento é a fonte da ve
 
 | # | Página | Coleta | Validação (bloqueia "Next/Finish") |
 |---|---|---|---|
-| 1 | **Sources** | 1+ `DataSourceEntry` (path, dname?, password?) | cada path existe/legível ou physical drive; nomes únicos |
+| 1 | **Sources** | 1+ `DataSourceEntry` (path, dname?, password?) | cada path existe/legível ou physical drive; nomes únicos. Caminho digitado: o teste de existência/leitura roda **fora da UI thread** (`SourcePathCheck`; espera ≤ 200 ms, depois "verificando…" + resposta via `asyncExec`, sem resposta em 60 s → erro); editar o caminho desiste |
 | 2 | **Output** | `outputDir`, `mode` (New/Append/Continue/Restart) | gravável; não ⊆ de uma fonte; Append/Continue/Restart exigem `outputDir/iped` existente |
 | 3 | **Profile** | `profileName` (lista de embarcados+usuário) + atalho "Manage Profiles…" | perfil existe em `profiles/` |
 | 4 | **Common options** | `CommonOptions` curadas (Q4) + `timezone`, `keywordsFile` | tipos/paths válidos |
