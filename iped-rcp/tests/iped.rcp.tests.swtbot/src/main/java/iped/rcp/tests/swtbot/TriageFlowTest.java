@@ -67,42 +67,18 @@ public class TriageFlowTest {
         SWTBotShell mainWindow = bot.activeShell();
         assertNotNull("main window must be open", mainWindow);
 
-        // 1. search with the current query syntax (US1 scenario 1)
-        SWTBotCombo query = bot.comboBoxWithId(SEARCH_COMBO_ID);
-        query.setText("*");
-        bot.buttonWithId(SEARCH_BUTTON_ID).click();
-
-        SWTBotTable table = bot.tableWithId(RESULTS_TABLE_ID);
-        bot.waitUntil(new DefaultCondition() {
-            @Override
-            public boolean test() {
-                return table.rowCount() > 0;
-            }
-
-            @Override
-            public String getFailureMessage() {
-                return "search returned no rows in the results table";
-            }
-        }, SEARCH_TIMEOUT_MS);
+        // 1. search with the current query syntax (US1 scenario 1). The helper
+        // waits for THIS search to finish: another UI test of the same
+        // workbench may have left rows in the table and "*" in the query
+        // history, so neither tells that this search ended.
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "*", SEARCH_TIMEOUT_MS);
         int allItems = table.rowCount();
         assertTrue("reference case must list items", allItems > 0);
 
-        // query history keeps the executed query (QueryComboBox parity).
-        // Waiting matters when another UI test ran before in the same
-        // workbench: the table may already have rows from a previous search,
-        // so the row-count wait above can pass before this search's job
-        // finishes updating the history.
-        bot.waitUntil(new DefaultCondition() {
-            @Override
-            public boolean test() {
-                return Arrays.asList(query.items()).contains("*");
-            }
-
-            @Override
-            public String getFailureMessage() {
-                return "query history must remember the executed query";
-            }
-        }, SEARCH_TIMEOUT_MS);
+        // query history keeps the executed query (QueryComboBox parity); the
+        // search bar updates it right before it re-enables the run button
+        SWTBotCombo query = bot.comboBoxWithId(SEARCH_COMBO_ID);
+        assertTrue("query history must remember the executed query", Arrays.asList(query.items()).contains("*"));
 
         // 2. sort by a column (US1 scenario 2): click the name column header
         // and check the first cell changes deterministically

@@ -207,11 +207,11 @@ public class NewCaseWizardTest {
             waitForSessionOn(sessions, output);
 
             // the results reflect the committed items; the near-live refresh
-            // re-runs this search on each new consolidation
+            // re-runs this search on each new consolidation. The helper waits
+            // for this search on the new case: until it ends, the table still
+            // shows the rows an earlier test listed for the previous case.
             SWTBot main = new SWTBotShell(mainShell()).bot();
-            main.comboBoxWithId(TriageFlowTest.SEARCH_COMBO_ID).setText("*");
-            main.buttonWithId(TriageFlowTest.SEARCH_BUTTON_ID).click();
-            SWTBotTable table = main.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+            SWTBotTable table = SearchBarDriver.runSearch(main, "*", FINAL_RELOAD_TIMEOUT_MS);
             bot.waitUntil(condition(() -> table.rowCount() > 0 || !job.isAlive(), "processing still running"),
                     PROCESSING_TIMEOUT_MS);
             if (table.rowCount() == 0) {

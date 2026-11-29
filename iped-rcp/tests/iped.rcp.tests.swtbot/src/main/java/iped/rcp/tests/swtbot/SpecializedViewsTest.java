@@ -78,10 +78,10 @@ public class SpecializedViewsTest {
 
     @Test
     public void specializedViewsSelectionSync() throws Exception {
-        // 1. baseline: match-all search so the views have a result set
-        bot.comboBoxWithId(TriageFlowTest.SEARCH_COMBO_ID).setText("");
-        bot.buttonWithId(TriageFlowTest.SEARCH_BUTTON_ID).click();
-        SWTBotTable table = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+        // 1. baseline: match-all search so the views have a result set. The
+        // helper waits for this search: an earlier UI test may have left rows
+        // in the table, even rows of a case that is closed by now.
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
         bot.waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
