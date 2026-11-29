@@ -120,6 +120,9 @@ public class NewCaseSourcesTest {
             assertFalse("Add must stay disabled while the path is checked", add.isEnabled());
             assertFalse("a path being checked must block advancing", next.isEnabled());
             assertEquals("nothing may be listed before the check answers", 0, list.itemCount());
+            long pendingMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue("the UI thread must stay free while the path is checked (" + pendingMillis + " ms)",
+                    pendingMillis < ADD_RETURNS_WITHIN_MS);
 
             // (2) editing the path abandons the check: a local folder is added at once
             path.setText(evidence.toString());
@@ -137,7 +140,10 @@ public class NewCaseSourcesTest {
             List<String> errorsSeen = new ArrayList<>();
             bot.waitUntil(condition(() -> {
                 String error = currentPage(wizard, IWizardPage::getErrorMessage);
-                if (error != null && !errorsSeen.contains(error)) {
+                if (error == null) {
+                    return false; // still being checked (Set.of rejects contains(null))
+                }
+                if (!errorsSeen.contains(error)) {
                     errorsSeen.add(error);
                 }
                 return answers.contains(error);
