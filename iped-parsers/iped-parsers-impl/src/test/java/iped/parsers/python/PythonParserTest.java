@@ -1,6 +1,7 @@
 package iped.parsers.python;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 import static org.junit.Assume.assumeTrue;
@@ -12,6 +13,7 @@ import java.io.InputStream;
 import org.apache.commons.lang3.SystemUtils;
 import org.apache.tika.exception.TikaException;
 import org.apache.tika.metadata.Metadata;
+import org.apache.tika.mime.MediaType;
 import org.apache.tika.parser.ParseContext;
 import org.apache.tika.sax.BodyContentHandler;
 import org.junit.AfterClass;
@@ -69,6 +71,22 @@ public class PythonParserTest {
             assertEquals("propertyValueExample", metadata.get("propertyNameExample"));
             assertEquals("text/plain; charset=UTF-8", metadata.get(Metadata.CONTENT_TYPE));
         }
+    }
+
+    /**
+     * A script that imports a Java class this engine does not have (the test
+     * folder's BrokenImportParser.py) is disabled, and the scan goes on with
+     * the other scripts instead of failing the parser construction, which
+     * would leave the whole Tika configuration uninitialized.
+     */
+    @Test
+    public void testScriptImportingMissingJavaClassIsDisabled() {
+        PythonParser parser = new PythonParser();
+        ParseContext context = new ParseContext();
+        assumeFalse(parser.getSupportedTypes(context).isEmpty());
+
+        assertTrue(parser.getSupportedTypes(context).contains(MediaType.TEXT_PLAIN));
+        assertFalse(parser.getSupportedTypes(context).contains(MediaType.application("x-broken-import-test")));
     }
 
 }

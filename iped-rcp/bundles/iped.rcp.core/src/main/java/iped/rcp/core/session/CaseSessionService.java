@@ -32,6 +32,7 @@ import iped.engine.data.Bookmarks;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
 import iped.engine.preview.PreviewRepositoryManager;
+import iped.engine.task.HashTask;
 import iped.engine.util.TikaInitializer;
 import iped.exception.IPEDException;
 import iped.rcp.api.ICaseSessionService;
@@ -151,6 +152,8 @@ public class CaseSessionService implements ICaseSessionManager {
                 throw new CaseOpenException("Evidence image check failed: " + e.getMessage(), e);
             }
             configurePreviewRepositories(source);
+            // hash flags first: the WhatsApp parser reads them when Tika creates it
+            initializeHashTask();
             initializeTika();
 
             List<Path> resolvedPaths = new ArrayList<>();
@@ -641,6 +644,24 @@ public class CaseSessionService implements ICaseSessionManager {
             return file.getCanonicalFile();
         } catch (IOException e) {
             return file.getAbsoluteFile();
+        }
+    }
+
+    /**
+     * Initializes a {@link HashTask} over the case configuration, as the legacy
+     * {@code App.init} does since sepinf-inc/IPED#2941. Its only effect here is
+     * to record in system properties that hashing and SHA-256 are enabled, which
+     * the WhatsApp parser checks once per process when its supported types are
+     * first asked for (while {@link #initializeTika()} creates the Tika
+     * configuration). Without it the parser logs the "HashTask is disabled" and
+     * "SHA-256 is disabled" errors as soon as Tika creates it. The properties are
+     * only ever set, never cleared, as in the legacy UI. A failure is not fatal.
+     */
+    private void initializeHashTask() {
+        try {
+            new HashTask().init(ConfigurationManager.get());
+        } catch (Exception e) {
+            LOGGER.warn("Error initializing the hash configuration; on-the-fly chat parsing may log errors", e);
         }
     }
 

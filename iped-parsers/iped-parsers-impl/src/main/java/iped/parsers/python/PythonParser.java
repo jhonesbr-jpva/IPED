@@ -116,7 +116,7 @@ public class PythonParser extends AbstractParser {
                         }
 
                     } catch (JepException e) {
-                        if (e.toString().contains("ModuleNotFoundError")) {
+                        if (isImportFailure(e)) {
                             String msg = e.getMessage() + ". " + file.getName() + DISABLED + SEE_MANUAL;
                             LOGGER.error(msg);
                             e.printStackTrace();
@@ -147,6 +147,23 @@ public class PythonParser extends AbstractParser {
 
     public static final Map<MediaType, Integer> getMediaTypesToQueueOrder() {
         return mediaTypesToQueueOrder;
+    }
+
+    /**
+     * Whether loading a parser script failed on one of its imports: a Python
+     * module that is not installed ({@code ModuleNotFoundError}) or a Java class
+     * that this engine does not have ({@code ImportError}). The second happens
+     * with a script that an older IPED version copied into a case, opened by a
+     * newer analysis UI: since #3002 {@code iped.parsers.whatsapp.Util} is
+     * {@code iped.parsers.util.ChatUtil}, so the {@code PythonParserJabber.py} of
+     * older cases no longer loads. Such a script is disabled, so the Tika
+     * configuration, and with it every other parser, can still be created; the
+     * exception would abort it and leave the analysis UI without text extraction
+     * or previews. Any other failure to load a script still aborts, as before.
+     */
+    static boolean isImportFailure(JepException e) {
+        String error = e.toString();
+        return error.contains("ModuleNotFoundError") || error.contains("ImportError");
     }
 
     public PythonParser(File script) {

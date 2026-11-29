@@ -161,6 +161,7 @@ Base: `SQLite3DBParser` → `AbstractDBParser`.
 - `RawStringParser` — extrai strings brutas por heurística de mapa de caracteres (ISO-8859-1/UTF-8/UTF-16 misturados; tamanho mínimo `minRawStringSize`, default 4); com `entropyTest` filtra trechos aleatórios/comprimidos (razão de compressão LZ4, gravada em `compressRatioLZ4`). Última linha de defesa.
 
 ### Outros
+- `PythonParser` (fork): na varredura de `scripts/parsers/`, um script cujo import falha (módulo Python não instalado, `ModuleNotFoundError`, ou classe Java que este engine não tem, `ImportError`) é desligado com log ERROR (`isImportFailure`). O caso típico do `ImportError` é uma UI nova abrindo um caso antigo: o `PythonParserJabber.py` copiado nos casos antes do upstream #3002 importa `iped.parsers.whatsapp.Util`, hoje `iped.parsers.util.ChatUtil`. Qualquer outra falha ao carregar um script aborta a criação do `TikaConfig`, como no upstream (coberto por `PythonParserTest` + `BrokenImportParser.py`).
 - `APKParser`, `VCardParser`, `OFXParser`, `GenericOLEParser`, `ExternalParser`, `PythonParser` (parsers Python via JEP), `OCRParser` (Tesseract, executável externo), `CertificateParser`/`KeystoreParser`/`CryptoAPIBlobParser` (`security`), `UfedChatParser`/`UfedMessageParser`/`UfedEmailParser`/`UfedAccountableParser` (`ufed`), `TorTcParser`, `TiffPageParser`, `EmptyVideoParser`, `FLVParserWrapper`, `MP4Detector`.
 
 ## 5. Dependências principais

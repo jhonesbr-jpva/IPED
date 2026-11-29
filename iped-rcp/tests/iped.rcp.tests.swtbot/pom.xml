@@ -51,7 +51,9 @@
              configuration the log4j2 binding embedded in iped.rcp.libs only
              prints errors to the console, so no INFO/WARN line of the RCP
              code is written anywhere. Pass -Dui.log4j=<log4j2 configuration
-             file or URL> (profile ui-log4j below). -->
+             URL> (profile ui-log4j below). On Windows use file:///C:/...:
+             log4j 2.26.1 reads C:/... as a URL with the scheme "c", rejects
+             it ("Invalid URL") and writes nothing. -->
         <ui.log4j.arg></ui.log4j.arg>
     </properties>
 

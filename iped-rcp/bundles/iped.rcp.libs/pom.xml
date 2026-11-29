@@ -124,6 +124,21 @@
                              this bundle imports nothing (!*) so the finding
                              is irrelevant - downgrade ONLY that message. -->
                         <_fixupmessages>"The default package*";is:=warning</_fixupmessages>
+                        <!-- Do not turn the OSGi bundle annotations of embedded
+                             jars into headers of this wrapper. Since 2.20,
+                             log4j-api and log4j-core carry @Header(Bundle-Activator)
+                             on their own activators (plus capability annotations),
+                             so bnd would find two Bundle-Activator types and fail
+                             the build. The wrapper has no activator and no
+                             sources of its own, so it takes no header from them.
+                             This does not cover the packages that embedded jars
+                             annotate with @Export: bnd exports them anyway, and a
+                             negation in Export-Package does not remove them.
+                             That already happened to netty's shaded jctools, and
+                             since the upstream merge also to log4j 2.26.1 (api,
+                             core, web, its org.slf4j.impl binding) and javacpp.
+                             Nothing in the product imports those packages. -->
+                        <_bundleannotations>!*</_bundleannotations>
                         <_failok>false</_failok>
                     </instructions>
                 </configuration>

@@ -18,6 +18,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import iped.content.TikaManager;
+import iped.engine.config.ConfigurationManager;
+import iped.engine.config.HashTaskConfig;
+import iped.parsers.standard.StandardParser;
+import iped.parsers.whatsapp.WhatsAppParser;
 import iped.rcp.core.session.CaseOpenException;
 import iped.rcp.core.session.CaseOpenException.Reason;
 import iped.rcp.core.session.CaseSession;
@@ -161,5 +166,36 @@ class CaseSessionHeadlessTest {
         assertEquals(SessionState.CLOSED, manager.getState());
         assertEquals(List.of(Boolean.TRUE, Boolean.FALSE), listenerEvents, "close must notify listeners");
         assertTrue(manager.getCasePaths().isEmpty());
+    }
+
+    /**
+     * Since the upstream merge (sepinf-inc/IPED#2550) the parsers, the viewers
+     * and the media type lookups need the process-global Tika configuration,
+     * which the session creates once the case configurables are loaded; before
+     * it, the session records the hash flags that the WhatsApp parser checks
+     * when Tika creates it (#2941). A reference case processed before #3002 has
+     * a {@code scripts/parsers/PythonParserJabber.py} importing a Java class
+     * this engine no longer has: that script must be disabled, not the whole
+     * configuration (the parser side is covered by {@code PythonParserTest}).
+     * The Tika state is per process, so this checks the invariant after an
+     * open, whichever test opened a case first. Requires {@code -Dcase.dir}.
+     */
+    @Test
+    void openingACaseInitializesTikaAndTheHashFlags() throws Exception {
+        String caseDir = System.getProperty("case.dir");
+        assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping reference case test");
+
+        ICaseSessionManager manager = new CaseSessionService();
+        manager.open(List.of(Path.of(caseDir)));
+        try {
+            assertNotNull(TikaManager.getTikaConfig(), "Tika must be initialized after a case open");
+            assertNotNull(new StandardParser(), "the parser used by text extraction must be creatable");
+            HashTaskConfig hashConfig = ConfigurationManager.get().findObject(HashTaskConfig.class);
+            if (hashConfig.isEnabled()) {
+                assertEquals(Boolean.TRUE.toString(), System.getProperty(WhatsAppParser.HASH_TASK_ENABLED_SYSPROP));
+            }
+        } finally {
+            manager.close();
+        }
     }
 }

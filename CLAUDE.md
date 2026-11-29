@@ -55,19 +55,20 @@ IPED/
 | Build | Maven 3+ (multi-módulo, parent pom em `pom.xml`) |
 | Indexação/busca | Apache Lucene 9.2.0 |
 | Parsing | Apache Tika 2.4.0(-p1) + parsers customizados |
-| Imagens forenses | The Sleuthkit 4.12.0.p1 (JNI + processo isolado) |
+| Imagens forenses | The Sleuthkit 4.15.0.p3 (JNI + processo isolado) |
 | UI (legada, default até o cut-over) | Swing + JavaFX (`JFXPanel`) + DockingFrames 1.1.2 |
 | UI (nova, `-P rcp`) | Eclipse RCP **e4 puro** 4.32 (2024-06) + SWT/JFace/Equinox, Tycho 4.0.10, Nebula Gallery 3.1.1, SWTBot 4.2.0. Viewers/mapa/grafo/timeline legados hospedados via `SWT_AWT` |
 | YARA | YARA-X 1.16.0 (`libyara-x-capi` via JNA 5.14, in-process) |
 | PDF | Apache PDFBox 2.0.27, IcePDF 7.0.0 |
-| SQLite | xerial-sqlite-jdbc 3.41.2.2, libfqlite 1.57.05 (undelete) |
+| SQLite | xerial-sqlite-jdbc 3.51.3.0, libfqlite 1.57.09 (undelete) |
 | Office | LibreOffice 7.2.2 via UNO bridge + NOA-Libre |
 | Graph | Neo4j 5.26.0 (engine full embarcado **out-of-process via Bolt**, isolado em `lib/neo4j/` pelo módulo `iped-graph-server`; o engine consome só `neo4j-graphdb-api` + `neo4j-java-driver`) |
 | Web API | Jersey 2.41 + Grizzly + Swagger |
-| Storage opcional | MinIO 8.3.8, OpenSearch 2.1 |
+| Storage opcional | MinIO 8.6.0 (sem o `bcprov-jdk18on` que ele puxa), OpenSearch 2.1 |
+| Cliente BFAC (upstream) | `iped-bfac`: Apache HttpClient 5.6.3 + Gson 2.13.1 (só na UI Swing) |
 | Scripting | Nashorn 15.4 (JS), JEP 4.0.3 (Python embarcado) |
 | Speech | Vosk 0.3.32, Microsoft Cognitive Speech 1.19, Google Cloud Speech 1.22 |
-| Logging | SLF4J 1.7.25 + Log4j 2.17.1 |
+| Logging | SLF4J 1.7.25 + Log4j 2.26.1 |
 | Cache/serial | Caffeine 3.2.2, Zstd-JNI (FST removido na migração Java 21) |
 | OCR | Tesseract 5 (via JEP) |
 | ML/IA | RandomForest (DIE), Yahoo OpenNSFW (Keras/TensorFlow), PhotoDNA (lib restrita) |
@@ -268,13 +269,14 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 
 ## 13. Histórico recente (alta-frequência)
 
-**Branch `004-rcp-gui-migration`** (último commit 2026-11-29; revisado em 2026-11-29). Base upstream `ff8a22d31` (2026-05-20). Contém as features 003 (Java 21), 001 (YARA) e 004+005 (GUI RCP). Em 2026-11-28 estava **115 commits à frente e 745 atrás** do `master` local, que acompanha o upstream: um merge/rebase com o upstream é pendência relevante antes do cut-over.
+**Branch `004-rcp-gui-migration`** (último commit 2026-11-29; revisado em 2026-11-29). Contém as features 003 (Java 21), 001 (YARA) e 004+005 (GUI RCP). Base upstream `7af4f001a` desde o merge de 2026-11-29 (antes `ff8a22d31`, de 2026-05-20); depois do merge o branch ficou **0 commits atrás** do `master` local, que acompanha o upstream.
+- **Merge do upstream (2026-11-29)** — o `master` @ `7af4f001a` (745 commits) entrou pelo branch `merge/upstream-20261128` (merge `8083acca2` + 15 correções) e pelo merge `250918a74`. Trouxe Sleuthkit 4.15.0.p3, o módulo `iped-bfac` (cliente BFAC, só na UI Swing), o Tika global que exige `TikaInitializer` (#2550; a RCP o chama no `CaseSessionService`), o repositório de previews vazio para caso sem `previews.mv.db` (#3071; a RCP reabre o repositório quando o banco aparece), o registry de pacotes do GitLab no `mvn-repo` (#3047; o JRE 21 do fork vem do `mvn-repo-raw`), log4j 2.26.1, sqlite-jdbc 3.51.3.0 e libfqlite 1.57.09 (antlr 4.13.2, a mesma do Neo4j 5). ⚠️ Abrir na RCP (ou em qualquer UI do release) um caso processado com o TSK 4.12 atualiza in place o schema do `sleuth.db` dele (9.3 → 9.6). Os portes de UI que o merge pede à RCP entram no re-baseline do inventário de paridade da 004 (Phase 9).
 - **RCP UI (004)** — viewers de conteúdo como 4 parts e4 de topo (Preview/Texto/Metadados/Hex) + aba **Ocorrências** (T083–T089); toggle de timeline na tabela (T081); correções da timeline bridgeada (T075–T080) e do grafo (`ensureNeo4jLibDir`, T082); zoom da galeria, ícones de categoria, menus Exit/About; alvo de produto macOS aarch64. Fechamento da 005 (2026-11-28/29): File ▸ Recent Cases, abertura near-live após o New Case e guarda de instalação (T032). Revisões de 2026-11-29: trocar de caso em runtime esvazia tabela e galeria (resultado preso à sessão; busca de sessão fechada = cancelamento) e o título segue o caso; árvores e galeria acompanham o recarregamento near-live e o painel de metadados recarrega a lista de campos (os filtros de bookmark e de valores de metadados ainda leem o source substituído). Ver [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.3/§6/§7/§11.1.
 - **005 mesclada na 004** — File ▸ New/Open Case, wizard que lança `java -jar iped.jar`, editor de perfis no idioma Preferences.
 - **003 (Java 21)** — toolchain Java 21, FST removido, Neo4j 5 out-of-process via Bolt (`iped-graph-server`), `MIN/MAX_JAVA_VER = 21`.
 - Pendências abertas: 004 T055–T061 (gates de paridade/desempenho/soak, **cut-over T059**, docs/ReleaseNotes T060, validação final T061). A 005 não tem tarefa aberta (36/36 desde 2026-11-29); as lacunas que sobraram das revisões estão em [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.3.
 
-Upstream (`master`) antes da base:
+Upstream (`master`) antes da base anterior (`ff8a22d31`):
 - **`spec 001-yara-rules-engine` (4.4.0)** — adicionada engine de regras YARA-X via `libyara-x-capi` 1.16.0 (JNA, in-process). Nova `YaraScanTask` no pipeline (entre carving e indexação), faceta UI dedicada, integração no HTML report, modo `--yara-only` para reaplicar catálogo sobre caso já processado. Ver `iped-engine/CLAUDE.md` §22 + `specs/001-yara-rules-engine/`.
 - `#2873` — fix python warnings (escapes).
 - `#2874` `#2875` — fix shutdown JavaFX (race condition em `EmbeddedScene/GlassScene`).
