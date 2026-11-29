@@ -50,6 +50,12 @@ import iped.rcp.app.DropinBundleLoader;
  * legs need the built sample jar and/or a boot-time drop-in, so they are
  * {@link org.junit.Assume assumption-guarded} — green on the real product when
  * run with the flags above (same discipline as T014/T042).
+ *
+ * <p>
+ * Both opt-in legs install the same bundle (same symbolic name and version, a
+ * singleton), and the framework holds only one copy: run them in separate
+ * harness runs. When the sample is already installed, e.g. at boot through
+ * {@code -Diped.rcp.dropins.dir}, the install leg is skipped.
  */
 public class DropinExtensionTest {
 
@@ -119,25 +125,34 @@ public class DropinExtensionTest {
         String jarPath = System.getProperty(SAMPLE_JAR_PROP);
         assumeTrue("set -D" + SAMPLE_JAR_PROP + "=<built sample jar> to run this leg",
                 jarPath != null && !jarPath.isBlank() && Files.isRegularFile(Path.of(jarPath)));
+        // the framework refuses a second copy of the sample (same symbolic name
+        // and version, and a singleton), so the loader could not install it
+        Bundle present = findBundle(SAMPLE_BSN);
+        assumeTrue("the sample bundle is already installed ("
+                + (present == null ? "" : present.getLocation())
+                + "), e.g. at boot through -Diped.rcp.dropins.dir: run this leg in a separate harness run",
+                present == null);
 
         Path dir = Files.createTempDirectory("iped-t048-install");
         Path staged = dir.resolve("iped.rcp.sample.view.jar");
         Files.copy(Path.of(jarPath), staged, StandardCopyOption.REPLACE_EXISTING);
         String location = staged.toUri().toString();
-        Bundle installed = null;
         try {
             int loaded = withDropinDirReturning(dir.toString(), () -> DropinBundleLoader.loadDropins(context()));
             assertEquals("the valid sample bundle must be loaded", 1, loaded);
 
-            installed = context().getBundle(location);
+            Bundle installed = context().getBundle(location);
             assertNotNull("sample bundle must be installed by the loader", installed);
             assertEquals(SAMPLE_BSN, installed.getSymbolicName());
             assertTrue("sample bundle must be at least resolved (started when activatable)",
                     installed.getState() >= Bundle.RESOLVED);
         } finally {
-            if (installed != null) {
+            // keep the framework clean for the other tests, also when the
+            // loader installed the jar but could not start it
+            Bundle left = context().getBundle(location);
+            if (left != null) {
                 try {
-                    installed.uninstall(); // keep the framework clean for the other tests
+                    left.uninstall();
                 } catch (Exception ignore) {
                     // best effort
                 }

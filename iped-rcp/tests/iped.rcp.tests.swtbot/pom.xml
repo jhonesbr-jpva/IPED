@@ -39,7 +39,12 @@
                DropinBundleLoader, so the sample fragment part appears in the
                model (contribution leg);
              - sample.jar: path to the built iped.rcp.sample.view jar used by
-               the runtime install leg. -->
+               the runtime install leg.
+             Both legs install the same bundle, which the framework holds only
+             once: run them in separate harness runs, e.g.
+               -Dtest=DropinExtensionTest -Dsample.jar=<sample jar>
+               -Dtest=DropinExtensionTest -Ddropins.dir=<dir holding it>
+             With both set, the install leg is assumption-skipped. -->
         <dropins.dir></dropins.dir>
         <sample.jar></sample.jar>
     </properties>
