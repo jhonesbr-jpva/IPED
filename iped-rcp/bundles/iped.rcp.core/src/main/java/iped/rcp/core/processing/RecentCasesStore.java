@@ -78,8 +78,8 @@ import com.google.gson.JsonPrimitive;
  * <li>Missing paths are hidden by {@link #listForDisplay()} but kept in the
  * file. An unplugged USB drive or an unreachable share must not erase the
  * entry. Entries leave the file only through the cap, {@link #remove(Path)}
- * (used when an entry still exists but no longer holds a case) or
- * {@link #clear()}.</li>
+ * (when the user agrees to drop an entry that still exists but no longer holds
+ * a case) or {@link #clear()}.</li>
  * <li>A missing or corrupt file, or one of an older format version, is logged
  * and read as an empty list; nothing here throws. The next update copies the
  * bad file to {@code recent-cases.json.bak} and writes a valid one. A file that

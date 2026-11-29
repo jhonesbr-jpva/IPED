@@ -100,7 +100,9 @@ public final class NearLiveOpenOffer {
         LOGGER.info("Near-live open of {}: {}", job.outputDir(), outcome);
         String title = Messages.getString("NewCaseWizard.nearLive.unavailable.title");
         switch (outcome) {
-            case READY -> CaseOpener.open(sessionManager, List.of(job.outputDir()));
+            // the workbench window, not the active shell: after a wait of up to
+            // WAIT_TIMEOUT another application may be in the foreground
+            case READY -> CaseOpener.open(parent, sessionManager, List.of(job.outputDir()));
             case CANCELED -> {
                 // the user stopped waiting; processing goes on (said in the dialog)
             }

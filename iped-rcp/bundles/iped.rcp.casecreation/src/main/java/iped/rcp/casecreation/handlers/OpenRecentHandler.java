@@ -6,6 +6,8 @@ import org.eclipse.e4.core.di.annotations.CanExecute;
 import org.eclipse.e4.core.di.annotations.Execute;
 import org.eclipse.e4.core.di.annotations.Optional;
 import org.eclipse.e4.ui.model.application.ui.menu.MDirectMenuItem;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Shell;
 
 import iped.rcp.casecreation.CaseOpener;
 import iped.rcp.casecreation.RecentCases;
@@ -21,10 +23,12 @@ import iped.rcp.core.session.ICaseSessionManager;
  *
  * <p>
  * The path is reopened through {@link CaseOpener#openRecent}, the Open Case
- * machinery, which also moves the entry to the top on success. A path that
- * still exists but no longer holds a case gets the same error dialog as Open
- * Case and is then dropped from the list. A missing path (offline drive) and
- * any other failure keep the entry.
+ * machinery, which also moves the entry to the top on success. It checks the
+ * path before closing the open case, so a missing path or one that holds no
+ * case leaves the case open. A path that still exists but no longer holds a
+ * case is dropped from the list only when the user agrees in the error dialog:
+ * the empty mount folder of a drive that is not mounted looks the same. A
+ * missing path (offline drive) and any other failure keep the entry.
  */
 public class OpenRecentHandler {
 
@@ -39,7 +43,9 @@ public class OpenRecentHandler {
         if (path == null) {
             return;
         }
-        if (CaseOpener.openRecent(sessionManager, path) == CaseOpener.Outcome.NOT_A_CASE) {
+        // the workbench window, active while its menu is clicked
+        Shell shell = Display.getDefault().getActiveShell();
+        if (CaseOpener.openRecent(shell, sessionManager, path) == CaseOpener.Outcome.NOT_A_CASE_REMOVE) {
             RecentCases.removeAsync(path);
         }
     }

@@ -27,7 +27,7 @@ import iped.rcp.core.processing.RecentCasesStore;
  * UI-side access to the {@link RecentCasesStore} (feature 005, US2, T021). It
  * keeps file system work that may be slow off the UI thread:
  * <ul>
- * <li>{@link #displayEntries()} reads the stored list, a small local file in
+ * <li>{@link #listForMenu()} reads the stored list, a small local file in
  * {@code ~/.iped}, on the caller's thread. The same bounded small-file read
  * is done on the UI thread for the theme, UI scale and profile files. The
  * existence check of each entry can hang for many seconds on an unreachable
@@ -61,6 +61,16 @@ public final class RecentCases {
     /** One probe in flight per path, shared by consecutive menu openings. */
     private static final ConcurrentMap<String, CompletableFuture<Boolean>> IN_FLIGHT = new ConcurrentHashMap<>();
 
+    /**
+     * What the Recent Cases menu shows ({@link #listForMenu()}).
+     *
+     * @param stored every stored entry, newest first, hidden ones included
+     * @param shown  the entries to list: {@code stored} minus those found
+     *               missing
+     */
+    public record Listing(List<RecentCase> stored, List<RecentCase> shown) {
+    }
+
     private RecentCases() {
     }
 
@@ -92,17 +102,39 @@ public final class RecentCases {
     }
 
     /**
-     * The entries to show in the menu, newest first: the stored list minus the
-     * entries found missing within {@value #PROBE_BUDGET_MILLIS} ms (see the
-     * class comment). Never throws.
+     * Waits until the removals and clears submitted so far are done (written,
+     * or failed and logged), for callers that must observe their result, such
+     * as UI tests. Never call on the UI thread.
+     *
+     * @return false when they were still pending after {@code timeoutMillis}
      */
-    public static List<RecentCase> displayEntries() {
+    public static boolean awaitPendingWrites(long timeoutMillis) {
+        CompletableFuture<Void> marker = new CompletableFuture<>();
+        try {
+            // the lane is serial: the marker runs after everything submitted before it
+            WRITES.execute(() -> marker.complete(null));
+            marker.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            return true;
+        } catch (RejectedExecutionException | ExecutionException | TimeoutException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * The stored list and the entries to show in the menu, both newest first.
+     * The shown ones are the stored ones minus those found missing within
+     * {@value #PROBE_BUDGET_MILLIS} ms (see the class comment). Never throws.
+     */
+    public static Listing listForMenu() {
         List<RecentCase> entries;
         try {
             entries = store().load();
         } catch (RuntimeException e) {
             LOGGER.warn("Could not load Recent Cases", e);
-            return List.of();
+            return new Listing(List.of(), List.of());
         }
         Map<String, CompletableFuture<Boolean>> probes = new HashMap<>();
         for (RecentCase entry : entries) {
@@ -119,11 +151,11 @@ public final class RecentCases {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        return RecentCasesStore.filterAvailable(entries, path -> {
+        return new Listing(entries, RecentCasesStore.filterAvailable(entries, path -> {
             CompletableFuture<Boolean> probe = probes.get(RecentCasesStore.key(path));
             // unknown yet (or failed): show it, the open re-checks the path
             return probe == null || !probe.isDone() || probe.getNow(Boolean.TRUE);
-        });
+        }));
     }
 
     /** Starts, or joins, the existence probe of {@code path}. */

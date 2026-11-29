@@ -30,9 +30,11 @@ import iped.rcp.core.processing.RecentCase;
  * {@code &1 <path>} (the multicase suffix is localized), with the full path as
  * tooltip and the path in {@link #PATH_KEY transient data}, handled by
  * {@code OpenRecentHandler};</li>
- * <li>with entries: a separator and "Clear Recent Cases"
- * ({@code ClearRecentCasesHandler});</li>
- * <li>without entries: one disabled placeholder.</li>
+ * <li>without available entries: one disabled placeholder, which tells an
+ * empty list apart from a list whose every entry is missing;</li>
+ * <li>whenever the list holds entries, shown or hidden: a separator and "Clear
+ * Recent Cases" ({@code ClearRecentCasesHandler}), so the paths on a drive or
+ * share that is offline can be cleared too.</li>
  * </ul>
  * e4 persists generated items with the rest of the model but only removes the
  * ones it generated in the current session, so the lifecycle drops leftover
@@ -57,15 +59,17 @@ public class RecentCasesMenu {
 
     @AboutToShow
     public void aboutToShow(List<MMenuElement> items, EModelService modelService) {
-        List<RecentCase> entries = RecentCases.displayEntries();
+        RecentCases.Listing listing = RecentCases.listForMenu();
+        List<RecentCase> entries = listing.shown();
         if (entries.isEmpty()) {
             // no path in its transient data: OpenRecentHandler#canExecute
             // keeps it disabled (e4 recomputes the enablement on every show)
-            MDirectMenuItem empty = directItem(modelService, ITEM_ID_PREFIX + "empty",
-                    Messages.getString("RcpMenu.RecentCases.Empty"), OPEN_RECENT_URI);
+            String label = listing.stored().isEmpty() ? "RcpMenu.RecentCases.Empty"
+                    : "RcpMenu.RecentCases.NoneAvailable";
+            MDirectMenuItem empty = directItem(modelService, ITEM_ID_PREFIX + "empty", Messages.getString(label),
+                    OPEN_RECENT_URI);
             empty.setEnabled(false);
             items.add(empty);
-            return;
         }
         for (int i = 0; i < entries.size(); i++) {
             RecentCase entry = entries.get(i);
@@ -75,6 +79,10 @@ public class RecentCasesMenu {
             item.getTransientData().put(PATH_KEY, entry.path().toString());
             items.add(item);
         }
+        if (listing.stored().isEmpty()) {
+            return;
+        }
+        // also when every entry is hidden: the list can be cleared while its drive is offline
         MMenuSeparator separator = modelService.createModelElement(MMenuSeparator.class);
         separator.setElementId(ITEM_ID_PREFIX + "separator");
         items.add(separator);

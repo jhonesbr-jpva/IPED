@@ -142,7 +142,9 @@ próprio e com aparência do SO. Alinha-se ao uso de JFace da 004.
 `ICaseSessionManager`/`CaseSessionService` da 004 (single + `-multicases`). O
 `LifeCycle` passa a permitir **subir sem caso** (perspectiva vazia com chamada à ação
 do menu) em vez de forçar `DirectoryDialog` no boot; abrir/trocar de caso em runtime =
-fechar a sessão atual e abrir a nova pelo mesmo serviço. **Casos recentes** (FR-002
+validar o destino sem abrir nada (`ICaseSessionManager.resolveCaseFolders`, a mesma
+resolução do `open`), fechar a sessão atual e abrir a nova pelo mesmo serviço — um destino
+inexistente ou que não contém caso não fecha o caso aberto. **Casos recentes** (FR-002
 SHOULD / US2) ficam num `RecentCasesStore` em `~/.iped/` (lista de caminhos + carimbo),
 exposta como submenu.
 

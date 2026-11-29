@@ -34,10 +34,28 @@ public interface ICaseSessionManager extends ICaseSessionService {
      *             is back to {@link SessionState#CLOSED} when it is thrown. It
      *             is a {@link NotACaseException} when a single existing path
      *             neither is a case folder nor holds one (empty case list
-     *             included)
+     *             included); {@link CaseOpenException#getReason()} tells the
+     *             other failures apart
      * @throws IllegalStateException if a session is already open or opening
      */
     CaseSession open(List<Path> casePaths) throws CaseOpenException;
+
+    /**
+     * Resolves {@code casePaths} into the case folders {@link #open} would
+     * load, with the same rules and the same validation failures, without
+     * opening anything: the current session, if any, is left as it is. The UI
+     * calls it before closing the open case for another one, so a path that is
+     * missing or holds no case never costs the user the case they had open
+     * (feature 005, US2). Blocking file system access (a folder that is not a
+     * case is scanned for cases): never call on the UI thread.
+     *
+     * @return the case folders, in open order
+     * @throws CaseOpenException as {@link #open} throws it while validating
+     *             these paths: {@link CaseOpenException.Reason#PATH_NOT_FOUND},
+     *             a {@link NotACaseException}, an invalid case folder named in
+     *             a case list, or an unreadable case list
+     */
+    List<Path> resolveCaseFolders(List<Path> casePaths) throws CaseOpenException;
 
     /**
      * Closes the current session and disposes the engine source. No-op when

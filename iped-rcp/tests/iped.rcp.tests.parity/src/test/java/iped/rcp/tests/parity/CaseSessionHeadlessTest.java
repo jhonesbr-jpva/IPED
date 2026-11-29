@@ -10,13 +10,16 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import iped.rcp.core.session.CaseOpenException;
+import iped.rcp.core.session.CaseOpenException.Reason;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -61,7 +64,76 @@ class CaseSessionHeadlessTest {
             ICaseSessionManager manager = new CaseSessionService();
             CaseOpenException error = assertThrows(CaseOpenException.class, () -> manager.open(List.of(path)));
             assertTrue(error instanceof NotACaseException, path + " -> " + error);
+            assertEquals(Reason.NOT_A_CASE, error.getReason());
+            assertEquals(path, error.getPath());
             assertEquals(SessionState.CLOSED, manager.getState());
+        }
+    }
+
+    /**
+     * Feature 005 (US2): the probe the UI runs before closing the open case
+     * ({@link ICaseSessionManager#resolveCaseFolders}) resolves paths as
+     * {@code open()} does and fails the same way, without opening or closing
+     * anything.
+     */
+    @Test
+    void resolveCaseFoldersFailsLikeOpenWithoutTouchingTheSession(@TempDir Path tmp) throws Exception {
+        Path missing = tmp.resolve("unplugged-drive").resolve("case");
+        Path emptyFolder = Files.createDirectories(tmp.resolve("empty-mount-point"));
+        Path emptyList = Files.writeString(tmp.resolve("none.txt"), "# no cases listed\n", StandardCharsets.UTF_8);
+        Path badList = Files.writeString(tmp.resolve("bad.txt"), emptyFolder + "\n", StandardCharsets.UTF_8);
+        Map<Path, Reason> expected = new LinkedHashMap<>();
+        expected.put(missing, Reason.PATH_NOT_FOUND);
+        expected.put(emptyFolder, Reason.NOT_A_CASE);
+        expected.put(emptyList, Reason.NOT_A_CASE);
+        expected.put(badList, Reason.INVALID_CASE_FOLDER);
+
+        ICaseSessionManager manager = new CaseSessionService();
+        List<Boolean> events = new CopyOnWriteArrayList<>();
+        manager.addSessionListener(events::add);
+        for (Map.Entry<Path, Reason> entry : expected.entrySet()) {
+            List<Path> paths = List.of(entry.getKey());
+            CaseOpenException probed = assertThrows(CaseOpenException.class, () -> manager.resolveCaseFolders(paths));
+            CaseOpenException opened = assertThrows(CaseOpenException.class, () -> manager.open(paths));
+            assertEquals(entry.getValue(), probed.getReason(), entry.getKey() + " -> " + probed);
+            assertEquals(opened.getReason(), probed.getReason(), "open() must fail like the probe: " + opened);
+            assertEquals(opened.getClass(), probed.getClass());
+            assertEquals(opened.getPath(), probed.getPath());
+            assertEquals(entry.getValue() == Reason.NOT_A_CASE, probed instanceof NotACaseException);
+        }
+        assertEquals(emptyFolder, assertThrows(CaseOpenException.class,
+                () -> manager.resolveCaseFolders(List.of(badList))).getPath(), "names the listed folder");
+        assertEquals(SessionState.CLOSED, manager.getState());
+        assertTrue(events.isEmpty(), "probing must never open nor close a session: " + events);
+    }
+
+    /**
+     * Feature 005 (US2): with a case open, probing another path, valid or not,
+     * leaves the session READY on the same case; the reference case resolves to
+     * itself. Requires {@code -Dcase.dir}.
+     */
+    @Test
+    void probingOtherPathsLeavesTheOpenSessionAlone(@TempDir Path tmp) throws Exception {
+        String caseDir = System.getProperty("case.dir");
+        assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping reference case test");
+
+        ICaseSessionManager manager = new CaseSessionService();
+        CaseSession session = manager.open(List.of(Path.of(caseDir)));
+        try {
+            List<Boolean> events = new CopyOnWriteArrayList<>();
+            manager.addSessionListener(events::add);
+            Path stale = Files.createDirectories(tmp.resolve("stale-entry"));
+
+            assertThrows(NotACaseException.class, () -> manager.resolveCaseFolders(List.of(stale)));
+            assertThrows(CaseOpenException.class, () -> manager.resolveCaseFolders(List.of(tmp.resolve("gone"))));
+            assertEquals(session.getCasePaths(), manager.resolveCaseFolders(List.of(Path.of(caseDir))));
+
+            assertEquals(SessionState.READY, manager.getState());
+            assertTrue(manager.getSession() == session, "the open session must be the same object");
+            assertEquals(session.getCasePaths(), manager.getCasePaths());
+            assertTrue(events.isEmpty(), "probing must never close the open session: " + events);
+        } finally {
+            manager.close();
         }
     }
 

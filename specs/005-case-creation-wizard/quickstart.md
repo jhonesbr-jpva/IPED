@@ -71,8 +71,13 @@ porta de entrada.
 ### V3 — Open Case + recentes (US2, FR-002)
 
 1. **File ▸ Open Case** → selecione um caso processado → abre na UI (paridade 004).
-2. Pasta inválida → mensagem clara, sem travar.
+2. Pasta inválida (que não contém caso) → mensagem clara, no idioma da UI, sem travar; o
+   caso que estava aberto continua aberto.
 3. **File ▸ Recent Cases** lista o caso aberto em V1/V3 para reabertura.
+4. Entrada cujo caminho sumiu (unidade desconectada) → mensagem "indisponível"; a entrada
+   fica (oculta enquanto o caminho não existir; "Clear Recent Cases" continua disponível).
+   Entrada que existe mas não contém caso → a mensagem pergunta se deve ser removida
+   (Manter é o padrão). Em ambos os casos o caso aberto continua aberto.
 
 ### V4 — Criar/editar perfil (US3, FR-014…FR-019, SC-005)
 

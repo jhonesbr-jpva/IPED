@@ -28,11 +28,22 @@ pelo `LifeCycle` (catálogos centrais, R-004.R7), como os itens de View já são
 | Command id | Handler (contributionURI) | Ação |
 |---|---|---|
 | `iped.rcp.command.newcase` | `bundleclass://iped.rcp.casecreation/iped.rcp.casecreation.handlers.NewCaseHandler` | abre o `NewCaseWizard` |
-| `iped.rcp.command.opencase` | `…handlers.OpenCaseHandler` | `DirectoryDialog` → `ICaseSessionManager.openCase(...)` |
+| `iped.rcp.command.opencase` | `…handlers.OpenCaseHandler` | `DirectoryDialog` → `CaseOpener`: `ICaseSessionManager.resolveCaseFolders(...)`, depois `close()` + `open(...)` |
 | `iped.rcp.command.manageprofiles` | `…handlers.ManageProfilesHandler` | abre o `ProfileManagerDialog` |
 
 O submenu **Recent Cases** é populado dinamicamente a partir do `RecentCasesStore`
-(itens diretos chamando `OpenRecentHandler` com o caminho).
+(itens diretos chamando `OpenRecentHandler` com o caminho; "Clear Recent Cases" chama
+`ClearRecentCasesHandler`):
+- Itens só para as entradas cujo caminho existe; entradas com caminho inexistente ficam
+  ocultas, mas continuam guardadas.
+- Sem item visível, um placeholder desabilitado distingue lista vazia de lista sem caso
+  disponível no momento. "Clear Recent Cases" aparece sempre que houver entradas guardadas,
+  mesmo ocultas.
+- Ao escolher uma entrada, o destino é validado antes de fechar o caso aberto. Caminho
+  inexistente → mensagem "indisponível", entrada mantida. Caminho que existe mas não
+  contém caso → mensagem que pergunta se a entrada deve ser removida (Remover/Manter,
+  padrão Manter); só é removida se o usuário confirmar. Em ambos os casos o caso aberto
+  continua aberto.
 
 ## Keybindings (opcional, FR-021/paridade)
 
@@ -44,4 +55,9 @@ Documentar no mapa de keybindings da 004 se adicionados.
 - IDs acima são **aditivos** ao modelo da 004; não renomeiam âncoras existentes
   (`ModelAnchors`) nem quebram layouts persistidos.
 - Itens habilitados conforme estado: "Open/New/Manage Profiles" sempre; "Recent" só com
-  entradas válidas. Com um caso aberto, "Open/New" fecham/trocam a sessão (R6).
+  entradas válidas. Com um caso aberto, "Open/New" fecham/trocam a sessão (R6). Open Case
+  e Recent Cases só fecham a sessão depois que o destino resolve para pelo menos um caso
+  (`resolveCaseFolders`); um destino inexistente ou sem caso mantém o caso aberto.
+- Erros de abertura são mostrados no idioma da UI, por tipo de falha
+  (`CaseOpenException.Reason` → `CaseOpenMessages`); falha desconhecida mostra um texto
+  genérico localizado com a causa técnica anexada.

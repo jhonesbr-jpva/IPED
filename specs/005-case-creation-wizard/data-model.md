@@ -123,6 +123,19 @@ Lista de casos abertos recentemente (FR-002 SHOULD / US2).
 
 **Regras**: ao abrir um caso (Open/New/near-live), insere/atualiza a entrada; caminhos
 inexistentes são podados na exibição.
+- **Reabrir uma entrada** valida o destino **antes** de fechar o caso aberto
+  (`ICaseSessionManager.resolveCaseFolders`, a mesma resolução do `open`, sem abrir nada):
+  caminho inexistente ou que não contém caso **não** fecha o caso aberto.
+  - Caminho inexistente (unidade desconectada, compartilhamento offline): mensagem
+    "indisponível"; a entrada **fica**.
+  - Caminho que existe mas não contém caso: a mensagem explica e pergunta se a entrada deve
+    ser removida (**Remover**/**Manter**, padrão Manter). Só sai da lista se o usuário
+    confirmar: o ponto de montagem de um disco desmontado é uma pasta vazia e parece igual.
+  - As mensagens de erro de Open Case e Recent Cases são localizadas por tipo de falha
+    (`CaseOpenException.Reason`); a mensagem técnica (inglês) vai para o log.
+- **Clear Recent Cases** aparece sempre que a lista guardada tem entradas, mesmo que todas
+  estejam ocultas (caminhos inexistentes). Sem entrada visível, o placeholder distingue
+  lista vazia de lista sem caso disponível no momento.
 - **Versão de formato**: um arquivo de versão **mais nova** que a deste build (gravado por
   uma UI mais nova) é lido como lista vazia e **nunca** é sobrescrito — nem por inserção,
   remoção ou "Clear" — e é logado uma vez. Cada caso carrega a UI com que foi processado

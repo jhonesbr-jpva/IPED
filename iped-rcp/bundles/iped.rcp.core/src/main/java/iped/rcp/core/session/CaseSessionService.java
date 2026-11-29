@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,7 @@ import iped.engine.data.Bookmarks;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
 import iped.engine.preview.PreviewRepositoryManager;
+import iped.exception.IPEDException;
 import iped.rcp.api.ICaseSessionService;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.IUiEventPublisher;
@@ -84,9 +86,7 @@ public class CaseSessionService implements ICaseSessionManager {
 
     @Override
     public CaseSession open(List<Path> casePaths) throws CaseOpenException {
-        if (casePaths == null || casePaths.isEmpty()) {
-            throw new CaseOpenException("At least one case path is required");
-        }
+        requirePaths(casePaths);
         synchronized (lock) {
             if (state != SessionState.CLOSED) {
                 throw new IllegalStateException("A case session is already " + state);
@@ -120,6 +120,10 @@ public class CaseSessionService implements ICaseSessionManager {
                 // Same post-open validation as the current UI: fail fast if
                 // evidence images referenced by the TSK DB are gone.
                 source.checkImagePaths();
+            } catch (IPEDException e) {
+                // the engine's (localized) message names the missing image
+                throw new CaseOpenException(CaseOpenException.Reason.EVIDENCE_NOT_FOUND, null,
+                        "Evidence image check failed: " + e.getMessage(), e);
             } catch (Exception e) {
                 throw new CaseOpenException("Evidence image check failed: " + e.getMessage(), e);
             }
@@ -169,6 +173,23 @@ public class CaseSessionService implements ICaseSessionManager {
                     state = SessionState.CLOSED;
                 }
             }
+        }
+    }
+
+    @Override
+    public List<Path> resolveCaseFolders(List<Path> casePaths) throws CaseOpenException {
+        requirePaths(casePaths);
+        try {
+            return resolveCaseDirs(casePaths).stream().map(File::toPath).toList();
+        } catch (RuntimeException e) {
+            // unchecked file system errors (SecurityException...), wrapped as open() does
+            throw new CaseOpenException("Error resolving case folders: " + e.getMessage(), e);
+        }
+    }
+
+    private static void requirePaths(List<Path> casePaths) throws CaseOpenException {
+        if (casePaths == null || casePaths.isEmpty()) {
+            throw new CaseOpenException("At least one case path is required");
         }
     }
 
@@ -347,7 +368,9 @@ public class CaseSessionService implements ICaseSessionManager {
 
     /**
      * Expands the input paths into concrete case folders (see
-     * {@link ICaseSessionManager#open(List)} for the accepted shapes).
+     * {@link ICaseSessionManager#open(List)} for the accepted shapes). Shared
+     * by {@link #open} and {@link #resolveCaseFolders}, so the probe the UI
+     * runs before closing the open case fails exactly as the open would.
      * Discovery of folder trees and txt lists mirrors the private logic of
      * {@link IPEDMultiSource}'s File constructor, which cannot be reused
      * because it would reopen the engine's Swing repath dialog.
@@ -357,14 +380,15 @@ public class CaseSessionService implements ICaseSessionManager {
         if (casePaths.size() == 1) {
             File file = casePaths.get(0).toFile().getAbsoluteFile();
             if (!file.exists()) {
-                throw new CaseOpenException("Case path not found: " + file);
+                throw new CaseOpenException(CaseOpenException.Reason.PATH_NOT_FOUND, file.toPath(),
+                        "Case path not found: " + file);
             }
             if (IPEDSource.checkIfIsCaseFolder(file)) {
                 caseDirs.add(file);
             } else if (file.isDirectory()) {
                 searchCasesInFolder(file, caseDirs);
                 if (caseDirs.isEmpty()) {
-                    throw new NotACaseException("No case folders found under: " + file);
+                    throw new NotACaseException(file.toPath(), "No case folders found under: " + file);
                 }
             } else {
                 caseDirs.addAll(loadCasesFromTxtFile(file));
@@ -373,7 +397,8 @@ public class CaseSessionService implements ICaseSessionManager {
             for (Path path : casePaths) {
                 File file = path.toFile().getAbsoluteFile();
                 if (!IPEDSource.checkIfIsCaseFolder(file)) {
-                    throw new CaseOpenException("Invalid case path: " + file);
+                    throw new CaseOpenException(CaseOpenException.Reason.INVALID_CASE_FOLDER, file.toPath(),
+                            "Invalid case path: " + file);
                 }
                 caseDirs.add(file);
             }
@@ -412,17 +437,28 @@ public class CaseSessionService implements ICaseSessionManager {
                 }
                 File caseDir = new File(line).getAbsoluteFile();
                 if (!IPEDSource.checkIfIsCaseFolder(caseDir)) {
-                    throw new CaseOpenException("Invalid case path: " + caseDir);
+                    throw new CaseOpenException(CaseOpenException.Reason.INVALID_CASE_FOLDER, pathOrNull(caseDir),
+                            "Invalid case path: " + caseDir);
                 }
                 caseDirs.add(caseDir);
             }
         } catch (IOException e) {
-            throw new CaseOpenException("Error reading multicase list: " + file, e);
+            throw new CaseOpenException(CaseOpenException.Reason.UNREADABLE_CASE_LIST, file.toPath(),
+                    "Error reading multicase list: " + file, e);
         }
         if (caseDirs.isEmpty()) {
-            throw new NotACaseException("No case folders listed in: " + file);
+            throw new NotACaseException(file.toPath(), "No case folders listed in: " + file);
         }
         return caseDirs;
+    }
+
+    /** {@code file} as a path, or null when a garbled case list line is not a valid path. */
+    private static Path pathOrNull(File file) {
+        try {
+            return file.toPath();
+        } catch (InvalidPathException e) {
+            return null;
+        }
     }
 
     /**
