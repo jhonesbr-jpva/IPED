@@ -572,7 +572,7 @@ Regras:
 - Esses tipos são **API de fato** da GUI nova. Renomear ou mudar assinatura quebra o build Tycho do `iped-rcp`, que consome o engine do `.m2`. Depois de mudanças aqui, rode `mvn install` + `mvn -f iped-rcp/pom.xml clean verify`. A janela de progresso SWT lê campos/estáticos de `Worker`, `Statistics`, `BaseCarveTask`, `ExportFileTask` e `ParsingTask`, assim como o `ProgressFrame`, e quebra em **runtime**.
 - **Estado global** que a RCP assume:
   - o construtor do `IPEDSource` chama `Configuration.getInstance().loadConfigurables(<caso>/iped, true)`;
-  - `PreviewRepositoryManager` é process-global;
+  - `PreviewRepositoryManager` é process-global e, desde o #3071, serve um repositório vazio, guardado até `close()`, para um caso read-only sem `previews.mv.db`. O `CaseSessionService` reabre o repositório quando o banco aparece (caso aberto durante o processamento) e fecha os repositórios ao fechar a sessão; o `PreviewRepositoryReopenTest` fixa esse contrato;
   - `CategoryLocalization.getInstance()` e `Statistics.get()` são singletons;
   - `SleuthkitReader.sleuthCase` é estático;
   - `TikaManager` (`iped-api`) guarda o `TikaConfig` num estático process-global (desde o #2550): parsers (`StandardParser`), viewers e `MediaTypes` lançam `IllegalStateException` até `TikaInitializer.init(ConfigurationManager.get())` rodar depois de carregar os configurables (o `CaseSessionService.initializeTika()` faz isso; chamadas seguintes são no-op);
