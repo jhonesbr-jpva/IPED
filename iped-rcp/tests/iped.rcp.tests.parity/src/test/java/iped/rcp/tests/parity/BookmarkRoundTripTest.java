@@ -57,8 +57,11 @@ import iped.search.IMultiSearchResult;
  *
  * <p>
  * The reference case is left as found: every bookmark created here carries
- * the {@code T064} prefix and is deleted (with a synchronous state save) at
- * the end.
+ * the {@code T064} prefix and is deleted at the end, and once the session is
+ * closed the bookmark files the legs rewrote ({@code iped/bookmarks.iped} and
+ * the backups the engine rotates into {@code iped/bkp/}, of both cases) are
+ * put back byte for byte ({@link CaseBookmarkFiles}), which also brings back
+ * the checked items the legs clear.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class BookmarkRoundTripTest {
@@ -78,6 +81,7 @@ class BookmarkRoundTripTest {
     private static BookmarkService bookmarkService;
     private static SearchService searchService;
     private static String caseDir;
+    private static CaseBookmarkFiles caseBookmarks;
 
     @BeforeAll
     static void openCase() throws Exception {
@@ -85,26 +89,39 @@ class BookmarkRoundTripTest {
         assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping bookmark round-trip tests");
         manager = new CaseSessionService();
         session = manager.open(List.of(Path.of(caseDir)));
+        // opening writes nothing; every leg below rewrites the bookmark files
+        List<Path> cases = new ArrayList<>(session.getCasePaths());
+        String caseDir2 = System.getProperty("case.dir2");
+        if (caseDir2 != null && !caseDir2.isBlank()) {
+            cases.add(Path.of(caseDir2)); // written by the multicase leg
+        }
+        caseBookmarks = CaseBookmarkFiles.snapshot(cases);
         bookmarkService = new BookmarkService(manager);
         searchService = new SearchService(manager);
     }
 
     @AfterAll
-    static void cleanup() {
+    static void cleanup() throws Exception {
         if (session == null) {
             return;
         }
         try {
-            for (String name : List.of(IDA_NAME, IDA_BIG_NAME, VOLTA_NAME, CONC_NAME_A, CONC_NAME_B)) {
-                if (bookmarkService.getBookmarkNames().contains(name)) {
-                    bookmarkService.deleteBookmark(name);
+            try {
+                for (String name : List.of(IDA_NAME, IDA_BIG_NAME, VOLTA_NAME, CONC_NAME_A, CONC_NAME_B)) {
+                    if (bookmarkService.getBookmarkNames().contains(name)) {
+                        bookmarkService.deleteBookmark(name);
+                    }
                 }
+                // also drop the checked marks created by the legs above
+                session.getSource().getMultiBookmarks().clearChecked();
+                session.getSource().getMultiBookmarks().saveState(true);
+            } finally {
+                manager.close();
             }
-            // also drop the checked marks created by the legs above
-            session.getSource().getMultiBookmarks().clearChecked();
-            session.getSource().getMultiBookmarks().saveState(true);
         } finally {
-            manager.close();
+            if (caseBookmarks != null) {
+                caseBookmarks.restore();
+            }
         }
     }
 

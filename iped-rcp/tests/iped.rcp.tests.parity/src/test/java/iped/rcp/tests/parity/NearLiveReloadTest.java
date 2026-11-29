@@ -33,11 +33,18 @@ import iped.rcp.core.session.SessionReloadListener;
  * listeners (bookmark flush before, result refresh after), result-set
  * equality across the swap, grace-period retirement of the old source and a
  * clean close. Requires {@code -Dcase.dir}.
+ *
+ * <p>
+ * Each reload saves the bookmarks first (the bookmark service flushes them
+ * before the new source loads them), which rewrites the case's
+ * {@code iped/bookmarks.iped}: the bookmark files are put back byte for byte
+ * once the session is closed ({@link CaseBookmarkFiles}).
  */
 class NearLiveReloadTest {
 
     private static CaseSessionService sessions;
     private static SearchService search;
+    private static CaseBookmarkFiles caseBookmarks;
 
     @BeforeAll
     static void openCase() throws Exception {
@@ -48,12 +55,19 @@ class NearLiveReloadTest {
         search = new SearchService(sessions);
         new BookmarkService(sessions);
         sessions.open(List.of(Path.of(caseDir)));
+        caseBookmarks = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
     }
 
     @AfterAll
-    static void closeCase() {
-        if (sessions != null) {
-            sessions.close();
+    static void closeCase() throws Exception {
+        try {
+            if (sessions != null) {
+                sessions.close();
+            }
+        } finally {
+            if (caseBookmarks != null) {
+                caseBookmarks.restore();
+            }
         }
     }
 
