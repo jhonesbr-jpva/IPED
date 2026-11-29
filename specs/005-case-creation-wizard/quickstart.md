@@ -91,6 +91,19 @@ porta de entrada.
 - Suba com `-nl pt_BR` e com `-nl en`: menu, wizard e editor 100% localizados; nos
   demais locales, **sem chaves cruas** (fallback EN).
 
+### V6 — Instalação somente leitura e UI embarcada no caso (T032)
+
+1. Torne `<root>/profiles/` somente leitura (Linux: `chmod a-w`; Windows: negar
+   "Criar arquivos / Gravar dados" na pasta) e abra **File ▸ Manage Profiles**.
+   **Esperado**: aviso nomeando a pasta; New/Clone/Delete desabilitados; Edit abre o
+   editor só para consulta (Save/Save As desabilitados, com aviso); no wizard, os
+   perfis seguem selecionáveis. Restaure a permissão.
+2. Abra um caso pelo `IPED-SearchApp` da raiz do caso (UI em `<caso>/iped/ui`) e use
+   **File ▸ New Case**. **Esperado**: o resumo do wizard mostra a instalação achada
+   pelo `~/.iped/ipedRoot.txt` (com aviso se a versão do engine for diferente). Sem um
+   `ipedRoot.txt` que aponte para uma instalação, New Case e Manage Profiles mostram
+   "nenhuma instalação do IPED encontrada". Nada é gravado em `<caso>/iped`.
+
 ## Mapa cenário → requisito
 
 | Cenário | Cobre |
@@ -100,11 +113,13 @@ porta de entrada.
 | V3 | US2; FR-002 |
 | V4 | US3; FR-014/015/016/017/018/019; SC-005 |
 | V5 | FR-023; SC-007 |
+| V6 | T032; FR-018 (degradação read-only), 004 FR-004 (caso imutável) |
 
 ## Não esquecer (gates de PR)
 
 - Serviços novos em `iped.rcp.core` são **DS headless** e têm teste headless.
 - Strings via `iped.rcp.core.i18n.Messages` + chaves nos 6 locales.
 - `iped.rcp.casecreation` registrado em `feature.xml` + `iped-ui.product`.
-- **Nenhum** arquivo do engine modificado no caminho default (FR-028); plano-B de
-  resolução de perfil só se a instalação for read-only (Complexity Tracking).
+- **Nenhum** arquivo do engine modificado (FR-028); o plano-B de resolução de perfil
+  foi descartado (T032, Complexity Tracking): `profiles/` somente leitura → editor só de
+  consulta, sem tocar o engine.

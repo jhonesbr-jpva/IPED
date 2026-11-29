@@ -24,9 +24,11 @@ com perfis de usuário gravados em `<install>/profiles/<nome>` (onde `-profile` 
 encontra) e perfis embarcados tratados como templates somente leitura.
 
 Divergência contida fora da camada de apresentação (FR-028): **zero mudança no
-engine** no caminho default; o único toque possível (resolução de perfil em diretório
-de usuário) é um plano-B condicional registrado em Complexity Tracking. Decisões
-completas em [research.md](research.md).
+engine**. O plano-B (resolução de perfil em diretório de usuário) foi avaliado e
+descartado (T032, Complexity Tracking): `profiles/` somente leitura → edição
+desabilitada na UI; a UI embarcada no caso acha a instalação pelo
+`~/.iped/ipedRoot.txt` ou explica a indisponibilidade. Decisões completas em
+[research.md](research.md).
 
 ## Technical Context
 
@@ -43,7 +45,9 @@ inalterado; `CmdLineArgsImpl`/JCommander como contrato de argumentos.
 - Perfis embarcados: `<install>/profiles/{forensic,pedo,triage,fastmode,blind}/`
   (somente leitura — templates).
 - Perfis de usuário: `<install>/profiles/<nome>/` (R3 — onde `Main` resolve
-  `-profile <nome>`; plano-B: `~/.iped/profiles/` + extensão de resolução).
+  `-profile <nome>`). Plano-B avaliado e descartado (T032); `profiles/` somente
+  leitura → edição desabilitada na UI; zero mudança no engine. Nunca dentro de um
+  caso (004 FR-004).
 - Casos recentes / preferências do wizard: área de usuário (`~/.iped/`, padrão da 004).
 - Caso (saída do processamento): criado pelo engine; **a UI não escreve evidência**.
 
@@ -81,15 +85,15 @@ config, não 55 telas à mão — R4); ~15–20 parâmetros de criação no wiza
 | Princípio | Avaliação | Resultado |
 |---|---|---|
 | **I. Estabilidade da API Pública** | Nada toca `iped-api`, chaves Lucene, `AppAnalyzer` ou formatos de bookmark. O editor de perfis escreve **arquivos de config existentes** (formatos `Configurable` atuais) em pastas de perfil; não altera schema de índice. `iped.rcp.api` (provisória) não muda — criação de caso não é parte da API de extensão. | ✅ PASS |
-| **II. Extensão Modular** | Tudo novo vive em módulos novos/da 004: novo bundle `iped.rcp.casecreation` (wizard + editor + handlers), serviços headless em `iped.rcp.core`, itens de menu em `iped.rcp.app`. Processamento reusa `Bootstrap` **como subprocesso** (zero mudança). Único toque possível no engine = resolução de perfil em dir de usuário (plano-B condicional, Complexity Tracking). | ✅ PASS |
+| **II. Extensão Modular** | Tudo novo vive em módulos novos/da 004: novo bundle `iped.rcp.casecreation` (wizard + editor + handlers), serviços headless em `iped.rcp.core`, itens de menu em `iped.rcp.app`. Processamento reusa `Bootstrap` **como subprocesso** (zero mudança). Nenhum toque no engine: o plano-B de resolução de perfil em dir de usuário foi descartado (T032, Complexity Tracking). | ✅ PASS |
 | **III. Configuração antes de Código** | O editor de perfis é, por definição, uma UI sobre o padrão `Configurable<T>`/arquivos de config (Princípio III materializado). Nenhum threshold hardcoded; perfis dirigem variações de pipeline (sem ramos condicionais). Strings em `localization/` (FR-023). | ✅ PASS |
 | **IV. Integridade Forense e Determinismo** | Criar um caso = invocar o **mesmo motor determinístico** com as mesmas configs (FR-013/SC-004 = gate de equivalência). UI read-only sobre evidência. Config files lidos/escritos via `UTF8Properties` (charset explícito). Sem `System.out` (SLF4J). | ✅ PASS |
 | **V. Concorrência e Isolamento** | Processamento roda **out-of-process** (subprocesso `Bootstrap` → JVM filha), preservando o isolamento que motivou a separação. Wizard/editor na UI thread SWT (`Display.asyncExec`); lançamento/validação/IO em Jobs API. Near-live = `CommitMonitor` cross-process da 004 (sem handshake in-process). | ✅ PASS |
 | **Build/Distribuição** | Código novo no reactor Tycho; novo bundle registrado em `feature.xml` + `.product`. **Sem dependência de terceiros nova** (JFace Wizards já está na plataforma EPL-2.0 registrada na 004). CI: o job `rcp` existente cobre os novos SWTBot. | ✅ PASS |
 
-**Re-check pós-Phase 1**: o design não introduziu violação nova. O único toque
-potencial no engine (resolução de perfil em dir de usuário) permanece **condicional**
-(plano-B) e está na tabela de complexidade. ✅
+**Re-check pós-Phase 1**: o design não introduziu violação nova e não resta nenhum
+toque possível no engine: o plano-B (resolução de perfil em dir de usuário) foi
+descartado na T032 (tabela de complexidade). ✅
 
 ## Project Structure
 
@@ -146,10 +150,10 @@ iped-app/resources/config/profiles/*       # perfis embarcados (templates) + des
 iped-app/resources/config/IPEDConfig.txt + conf/*   # fonte do modelo de config do editor (com comentários # como descrição)
 iped-app/resources/localization/*.properties        # chaves novas (menu, wizard, editor) nos 6 locales
 
-# Toque CONDICIONAL (plano-B, gate R3): resolução de -profile em diretório de usuário
-iped-engine/.../config/Configuration.java OU iped-app/.../processing/Main.java:174
-# — só se a instalação for read-only impossibilitando <install>/profiles/<nome>;
-#   justificar via Princípio II e registrar no Complexity Tracking.
+# Plano-B (resolução de -profile em diretório de usuário, gate R3) avaliado e DESCARTADO
+# na T032: Configuration.java e Main.java seguem intactos. profiles/ somente leitura →
+# edição desabilitada na UI; a UI embarcada no caso acha a instalação pelo
+# ~/.iped/ipedRoot.txt (gravado pelo engine) ou explica a indisponibilidade.
 ```
 
 **Structure Decision**: seguir a separação da 004 — **serviços headless** (sem
@@ -162,10 +166,10 @@ do engine é modificado no caminho default.
 
 ## Complexity Tracking
 
-> Itens que exigem justificativa explícita em PR (Princípio II) ou que ficam como
-> plano-B condicional. Nenhum é violação no caminho default.
+> Itens que exigem justificativa explícita em PR (Princípio II), e alternativas
+> avaliadas e descartadas. Nenhum é violação.
 
 | Item | Why Needed | Simpler Alternative Rejected Because |
 |---|---|---|
 | `iped.rcp.app/LifeCycle` passa a permitir **subir sem caso aberto** (estado vazio dirigido pelo menu) | "Open Case"/"New Case" são pontos de entrada em runtime; hoje o `LifeCycle` força um caso no startup (args ou `DirectoryDialog`) | Manter o `DirectoryDialog` obrigatório no boot tornaria "Open/New Case" redundantes e impediria criar um caso sem antes abrir outro |
-| **Plano-B condicional** — resolução de `-profile <nome>` passa a buscar também `~/.iped/profiles/` (toque mínimo em `Main`/`Configuration`) | Só se a instalação for somente-leitura, impedindo gravar perfis de usuário em `<install>/profiles/` (R3) | O default (gravar em `<install>/profiles/`, onde `Main:176` já resolve) é zero-mudança; a distribuição do IPED é uma pasta portátil normalmente gravável — o plano-B só dispara em instalações travadas |
+| **Plano-B DESCARTADO (2026-11-28, T032)**: resolução de `-profile <nome>` também em `~/.iped/profiles/` | Não é necessário. (a) A UI do release (`ui/iped-ui`) grava em `<release>/profiles/`, numa pasta portátil normalmente gravável (o repositório não tem instalador nem pacote de SO). Numa instalação somente leitura só criar/editar perfis falha. O processamento com os perfis embarcados segue funcionando: o log cai no tmp e os caches ficam em `~/.iped`. (b) A UI embarcada no caso (`<caso>/iped/ui`) não tem `iped.jar` nem `profiles/`, porque o `Manager.prepareOutputFolder` não os copia. O problema ali é a falta de instalação, e o plano-B não o resolveria. (c) Dev/teste usa `-Diped.install.dir`, que é gravável. | O plano-B não seria um "toque mínimo". O `Configuration.getAppRoot` deduz o appRoot por `contains("profiles")`, então `~/.iped/profiles/<nome>` viraria appRoot `~/.iped` e o Bootstrap falharia ao ler o `LocalConfig.txt`. Ele exigiria ainda mudar o `Main.setConfigPath` (caminho default de todo processamento, FR-028), refatorar o `ProfileService` para duas raízes e mudar o `-profile` do `iped.exe` (FR-021), deixando o perfil visível só para um usuário do SO. Fica substituído por degradação **só na UI** (T032 re-escopada, concluída em 2026-11-29): detectar `profiles/` sem permissão de escrita e desabilitar a edição com mensagem. Na UI embarcada no caso, resolver a instalação pelo `~/.iped/ipedRoot.txt` (gravado pelo próprio engine) ou explicar a indisponibilidade. **Nunca** gravar perfis dentro do caso (004 FR-004, casos autocontidos imutáveis). |

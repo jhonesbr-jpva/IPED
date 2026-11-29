@@ -41,12 +41,28 @@ gravação de perfis. Implementa o "editor completo" (Q2) via grid dirigido por 
   exige "Salvar como" novo `USER`; o serviço **recusa** `saveModel`/`deleteProfile`
   sobre `BUILT_IN`.
 
-## Storage e resolução (R3)
+## Storage e resolução (R3, T032)
 
-- Default: perfis de usuário em **`<install>/profiles/<name>/`** — onde
-  `Main.java:174-179` resolve `-profile <name>` **sem mudança no engine**.
-- Plano-B (instalação read-only): `~/.iped/profiles/<name>/` + extensão de resolução de
-  `-profile` (toque mínimo justificado — Complexity Tracking do [plan.md](../plan.md)).
+- Perfis de usuário em **`<install>/profiles/<name>/`** — onde `Main.java:174-179`
+  resolve `-profile <name>` **sem mudança no engine**. Não há segundo local: o plano-B
+  `~/.iped/profiles/` foi descartado (T032, Complexity Tracking do [plan.md](../plan.md)).
+- `<install>` = `ProcessingLaunchService.resolveInstallRoot()`, nesta ordem:
+  `-Diped.install.dir` (dev/teste; autoritativo — pasta inexistente não cai em
+  fallback) → `osgi.install.area` (produto em `<install>/ui/`) →
+  `~/.iped/ipedRoot.txt` (raiz gravada pelo engine a cada processamento; aceita só se
+  for absoluta e contiver `iped.jar` **e** `profiles/`). O último passo é o que permite
+  à UI copiada para um caso (`<caso>/iped/ui`, aberta pelo `IPED-SearchApp`) achar uma
+  instalação. Sem instalação, **New Case** e **Manage Profiles** mostram uma mensagem
+  localizada ("nenhuma instalação do IPED encontrada") em vez de um gerenciador vazio ou
+  de um wizard sem saída; os itens do menu continuam habilitados.
+- **Nunca** resolver a instalação nem `profiles/` para um caso, e **nunca** gravar em
+  `<caso>/iped` (004 FR-004): casos não têm `iped.jar` nem `profiles/`.
+- **`profiles/` somente leitura**: `ProfileService.isWritable(profilesDir)` exige que a
+  primeira pasta existente do caminho aceite um arquivo novo (mesmo teste do
+  `CaseSessionService` para mídia read-only). Se falhar, o `ProfileManagerDialog` avisa
+  nomeando a pasta e desabilita New/Clone/Delete; Edit abre o `ProfileEditorDialog` só
+  para consulta (Save/Save As desabilitados, com aviso). Perfis embarcados e existentes
+  seguem selecionáveis no wizard. Os erros de E/S restantes mostram a causa.
 
 ## Invariantes
 

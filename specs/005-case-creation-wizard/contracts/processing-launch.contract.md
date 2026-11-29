@@ -19,8 +19,15 @@ reusando o `Bootstrap`/`iped.jar` existente (R1) sem tocar o engine.
    `java.home` do sistema (Linux) — mesma lógica que o `Bootstrap` já aplica; a UI
    prefere reexecutar **`iped.jar` via `Bootstrap`** (não reimplementa classpath).
 2. **iped.jar**: `<root>/iped.jar` (entry `iped.app.bootstrap.Bootstrap`). `<root>` é a
-   raiz da instalação (descoberta a partir da localização do produto RCP; o produto fica
-   em `<root>/ui/`).
+   raiz da instalação, resolvida nesta ordem (`resolveInstallRoot`):
+   `-Diped.install.dir` (dev/teste; pasta inexistente resolve para nada, sem fallback) →
+   `osgi.install.area` (o produto fica em `<root>/ui/`: vale o pai ou a própria área, a
+   que tiver `iped.jar`) → `~/.iped/ipedRoot.txt`, a raiz que o engine grava a cada
+   processamento, aceita só se for absoluta e contiver `iped.jar` e `profiles/` (T032: é
+   assim que a UI copiada para um caso, `<caso>/iped/ui`, acha uma instalação). **Nunca**
+   resolve para um caso (casos não têm `iped.jar`). Sem instalação, o `LaunchException`
+   descreve o que foi verificado, e os handlers de New Case/Manage Profiles nem abrem o
+   wizard/gerenciador (mensagem "nenhuma instalação do IPED encontrada").
 3. Comando = `[ java, -Djava.security.manager=allow, -jar, <root>/iped.jar, <args do new-case-wizard.contract> ]`.
    O `-Djava.security.manager=allow` é **obrigatório no Java 21+** (o engine instala um
    `SecurityManager` em `Configuration.loadConfigurables`; `System.setSecurityManager`

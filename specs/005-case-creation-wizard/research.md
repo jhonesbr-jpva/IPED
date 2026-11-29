@@ -64,9 +64,15 @@ em `<install>/profiles/<nome>/`**, no mesmo formato dos embarcados (um `IPEDConf
 e/ou `conf/*` com **apenas os overrides**). Assim `Main` resolve `-profile <nome>`
 nativamente (`Main.java:174-179` → `<rootPath>/profiles/<nome>`), **sem mudança no
 engine**. Perfis embarcados são templates **somente leitura**: editar um embarcado
-exige "Salvar como" um novo nome (FR-018). **Plano-B condicional** (instalação
-read-only): gravar em `~/.iped/profiles/` e estender a resolução de `-profile` para
-buscar também esse diretório — toque mínimo justificado (Complexity Tracking).
+exige "Salvar como" um novo nome (FR-018). **Plano-B descartado** (T032,
+2026-11-28; Complexity Tracking): numa instalação somente leitura a UI degrada — o
+editor detecta `profiles/` sem permissão de escrita e fica só de consulta (sem
+criar/clonar/excluir/salvar), e os perfis existentes seguem selecionáveis no wizard;
+nada é gravado em `~/.iped/profiles/` e o engine não muda. A UI copiada para dentro
+de um caso (`<caso>/iped/ui`) não tem `iped.jar` nem `profiles/`: resolve a
+instalação pelo `~/.iped/ipedRoot.txt` que o próprio engine grava a cada processamento
+(aceito só se contiver `iped.jar` + `profiles/`) ou explica que não há instalação.
+Perfis **nunca** são gravados dentro de um caso (004 FR-004).
 
 **Rationale**: A distribuição do IPED é uma **pasta portátil** normalmente gravável
 (não instala em `Program Files`); o default zero-mudança honra o contrato `-profile`
@@ -75,8 +81,15 @@ mecanismo de profile do CLI. Resolve o item "Deferred" do `/speckit-clarify` (on
 ficam os perfis de usuário).
 
 **Alternatives considered**:
-- *Sempre `~/.iped/profiles/` + extensão de resolução* — adia para o engine um toque
-  que o caminho default dispensa; vira plano-B.
+- *`~/.iped/profiles/` + extensão de resolução de `-profile` (plano-B, sempre ou só em
+  instalação read-only)* — descartado na T032: exigiria mudar `Main.setConfigPath` e
+  `Configuration` (o `getAppRoot` deduz o appRoot por `contains("profiles")`, então
+  `~/.iped/profiles/<nome>` viraria appRoot `~/.iped`), um `ProfileService` com duas
+  raízes e o `-profile` do `iped.exe` (FR-021/FR-028), e deixaria o perfil visível só
+  para um usuário do SO. Também não resolveria a UI embarcada no caso, cujo problema é
+  a falta de instalação.
+- *Gravar perfis dentro do caso* (`<caso>/iped`) — rejeitado: casos são autocontidos e
+  imutáveis (004 FR-004).
 - *Passar config por caminho absoluto em vez de nome* — exigiria mudar `-profile` (que
   aceita nome, não path) no engine; rejeitado por FR-028.
 
@@ -187,7 +200,7 @@ aparecem na consolidação seguinte). Atende Q3 sem novo mecanismo.
 |---|---|
 | Como a UI RCP dispara o processamento | R1 — subprocesso `Bootstrap`, engine intacto |
 | Escopo de "aposentar iped.exe" (FR-020 × FR-021) | R2 — porta de criação aposentada; motor headless mantido |
-| Onde/como ficam os perfis de usuário (item Deferred) | R3 — `<install>/profiles/<nome>`; plano-B `~/.iped/profiles/` |
+| Onde/como ficam os perfis de usuário (item Deferred) | R3 — `<install>/profiles/<nome>`; plano-B `~/.iped/profiles/` descartado (T032): `profiles/` read-only → editor só de consulta; UI no caso → instalação pelo `~/.iped/ipedRoot.txt` |
 | Editor de perfis "completo" sem 55 telas | R4 — grid dirigido pelos arquivos de config + comentários |
 | Tecnologia do wizard | R5 — JFace Wizards (já na plataforma) |
 | Open Case + estado sem caso + recentes | R6 — `CaseSessionService` + LifeCycle sem caso + RecentCasesStore |
