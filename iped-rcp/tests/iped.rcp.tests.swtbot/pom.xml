@@ -110,7 +110,18 @@
                     <application>org.eclipse.e4.ui.workbench.swt.E4Application</application>
                     <product>iped.rcp.app.product</product>
                     <appArgLine>${case.dir}</appArgLine>
+                    <!-- osgi.bundlefile.limit: same value as the product vmArgs
+                         (iped-ui.product). Under the Equinox default MRU limit
+                         the ~475 nested jars of iped.rcp.libs are evicted and
+                         reopened during class loading, so the first case open
+                         in the harness JVM took 40-50 s instead of seconds (the
+                         New Case near-live open then missed the processing
+                         window when started from an empty workbench), and the
+                         constant reopening of bundle jars let a reactor jar
+                         re-packaged mid-run (e.g. by an IDE builder) fail to
+                         load (NoSuchFileException, parts not created). -->
                     <argLine>-Xmx4g
+                        -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
                         -Diped.rcp.dropins.dir=${dropins.dir}
                         -Diped.rcp.sample.jar=${sample.jar}
