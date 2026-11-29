@@ -25,6 +25,7 @@ Import-Package: javax.xml,
  javax.xml.parsers,
  org.eclipse.osgi.service.datalocation,
  org.osgi.framework,
+ org.osgi.service.event,
  org.osgi.service.prefs
 Export-Package: iped.rcp.app;x-internal:=true,
  iped.rcp.app.theme;x-internal:=true

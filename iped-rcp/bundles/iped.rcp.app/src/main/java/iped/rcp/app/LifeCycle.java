@@ -7,9 +7,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 import org.eclipse.e4.core.contexts.IEclipseContext;
+import org.eclipse.e4.core.di.annotations.Optional;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.MUILabel;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
@@ -29,11 +30,13 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.MessageBox;
 import org.eclipse.swt.widgets.Shell;
 import org.osgi.framework.FrameworkUtil;
+import org.osgi.service.event.EventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.app.ui.utils.UiScale;
 import iped.engine.Version;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.processing.RecentCasesStore;
@@ -75,6 +78,10 @@ public class LifeCycle {
      */
     private static final String[] APP_ICON_NAMES = { "search16.png", "search20.png", "search24.png", "search32.png",
             "search48.png", "search64.png" };
+
+    /** Case event subscription that keeps the window title on the open case. */
+    private IEventBroker titleBroker;
+    private EventHandler titleHandler;
 
     @PostContextCreate
     void postContextCreate(IApplicationContext appContext, IEclipseContext context) {
@@ -191,7 +198,8 @@ public class LifeCycle {
     }
 
     @ProcessAdditions
-    void processAdditions(MApplication application, EModelService modelService) {
+    void processAdditions(MApplication application, EModelService modelService,
+            @Optional IEventBroker eventBroker) {
         purgeGeneratedRecentCaseItems(application, modelService);
         localizeModelLabels(application, modelService);
         ThemeManager.syncMenuSelection(application, modelService);
@@ -205,14 +213,40 @@ public class LifeCycle {
             LOGGER.error("ICaseSessionManager not available (OSGi DS not registered?); skipping window title setup");
             return;
         }
-        CaseSession session = sessionManager.getSession();
-        if (session == null) {
+        // also replaces a title restored from a previous run's workbench.xmi
+        updateWindowTitle(application, sessionManager);
+        followCaseSession(application, sessionManager, eventBroker);
+    }
+
+    /**
+     * Keeps the window title on the open case: the case can change at runtime
+     * (File ▸ Open Case, Recent Cases, the near-live open after New Case).
+     * The broker delivers these subscriptions on the UI thread. The handler
+     * reads the session state instead of the event payload, so the title ends
+     * on the current case whatever the delivery order.
+     */
+    private void followCaseSession(MApplication application, ICaseSessionManager sessionManager,
+            IEventBroker eventBroker) {
+        if (eventBroker == null) {
+            LOGGER.warn("No event broker: the window title will not follow case changes");
             return;
         }
-        String cases = session.getCasePaths().stream().map(p -> p.getFileName().toString())
-                .collect(Collectors.joining(", "));
+        EventHandler handler = event -> updateWindowTitle(application, sessionManager);
+        for (String topic : List.of(UiEventTopics.CASE_OPENED, UiEventTopics.CASE_CLOSED,
+                UiEventTopics.CASE_RELOADED)) {
+            eventBroker.subscribe(topic, handler);
+        }
+        titleBroker = eventBroker;
+        titleHandler = handler;
+    }
+
+    private static void updateWindowTitle(MApplication application, ICaseSessionManager sessionManager) {
+        CaseSession session = sessionManager.getSession();
+        String title = WindowTitle.of(session != null ? session.getCasePaths() : List.of());
         for (MWindow window : application.getChildren()) {
-            window.setLabel(Version.APP_NAME + " - " + cases);
+            if (!title.equals(window.getLabel())) {
+                window.setLabel(title);
+            }
         }
     }
 
@@ -341,6 +375,12 @@ public class LifeCycle {
 
     @PreSave
     void preSave(IEclipseContext context) {
+        // the workbench is going away: the closing session must not retitle it
+        if (titleBroker != null) {
+            titleBroker.unsubscribe(titleHandler);
+            titleBroker = null;
+            titleHandler = null;
+        }
         // Runs when the model is persisted on shutdown. Good enough while no
         // part holds the session; T012 moves disposal after workbench stop
         // with the case/CLOSED event ordering.
