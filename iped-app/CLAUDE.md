@@ -97,7 +97,7 @@ Lança uma **JVM filha** com classpath e flags montados dinamicamente. Responsab
    --add-opens=java.base/java.text=ALL-UNNAMED
    --add-opens=java.base/sun.nio.ch=ALL-UNNAMED
    ```
-   No Windows: `-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT` (issue #1719) + `-Djava.net.useSystemProxies=true` (#1446).
+   No Windows, `-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT` (issue #1719). Em todos os SOs, `-Djava.net.useSystemProxies=true` (#1446) e `-Dsun.net.http.allowRestrictedHeaders=true` (upstream #3041, cabeçalhos CORS do Google Maps no WebView). Esta última **não tem efeito no Java 21 do fork**: desde o Java 12 o WebView do JavaFX manda as requisições http(s) pelo `HTTP2Loader` (`java.net.http`), não pelo `HttpURLConnection`, e o `GoogleTileURLConnection` (protocolo `ipedgoogletile:`) só repassa cabeçalhos não restritos. Ela fica no `Bootstrap` para seguir o upstream (um TODO de lá a remove na migração para o Java 25, #1522); não a copie para os `vmArgs` do `iped-ui.product`.
 6. **Workaround JDWP** (debug) — se a JVM pai está com `agentlib:jdwp ... server=y`, incrementa a porta para evitar conflito (PR #1119).
 7. **Redirect de streams** — `redirectStream()` daemon threads copiam stdin/stdout/stderr entre pai e filho. Linhas iniciadas com `IpedSubProcessTempFolder: ` são capturadas para limpeza de temp em shutdown.
 8. **Splash** — `configLoaded()` (overridável) chama `new SplashScreenManager().start()`.
