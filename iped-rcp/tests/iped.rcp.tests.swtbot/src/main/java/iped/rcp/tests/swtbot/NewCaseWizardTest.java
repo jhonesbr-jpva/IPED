@@ -12,6 +12,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -20,6 +23,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -49,13 +53,14 @@ import org.osgi.framework.ServiceReference;
 
 import iped.rcp.casecreation.wizard.NewCaseWizard;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.processing.InstallLookup;
 import iped.rcp.core.processing.ProcessingJobHandle;
 import iped.rcp.core.processing.ProcessingLaunchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 
 /**
- * SWTBot New Case flow (feature 005, task T017, US1; quickstart V1/V2):
+ * SWTBot New Case flow (feature 005, task T017, US1; quickstart V1/V2/V6):
  * File ▸ New Case drives the wizard pages through their typed-path fields
  * (the native file/folder dialogs of FR-004 cannot be driven by SWTBot).
  *
@@ -64,18 +69,26 @@ import iped.rcp.core.session.SessionState;
  * valid values, then Cancel — no output folder, no processing job, no
  * processing log, no near-live offer, session untouched. Also checks the
  * per-page FR-008 blocks of typed paths (missing source, relative output).
- * Runs without {@code -Diped.install.dir} too: the install is then resolved
- * like in the product ({@code osgi.install.area}, then
- * {@code ~/.iped/ipedRoot.txt}); when none is found, New Case must show the
- * "no IPED installation" message instead of a wizard (T032) and nothing else
- * happens.</li>
+ * Runs on every desktop: the install is resolved like in the product
+ * ({@code -Diped.install.dir}, {@code osgi.install.area}, then
+ * {@code ~/.iped/ipedRoot.txt}), and when none is found a throw-away install
+ * in the temp folder is used (never launched: the wizard is cancelled).</li>
  * <li>{@link #b_fullFlowOpensTheCaseNearLive()} (FR-010/FR-011, V1): a tiny
  * generated evidence folder processed with the {@value #PROFILE} profile;
- * the near-live offer is accepted, the case opens in the UI while processing
- * (session READY on the output folder), the results table eventually lists
- * the items, processing succeeds and the case still opens normally
- * afterwards. Assumption-skipped unless {@code -Diped.install.dir} names a
- * processing release.</li>
+ * the near-live offer is accepted and the case must open in the UI in
+ * near-live mode, while processing runs (a session opened only after the end
+ * is static and fails the leg); the results table eventually lists the items,
+ * processing succeeds and the case still opens normally afterwards.
+ * Assumption-skipped unless {@code -Diped.install.dir} names a processing
+ * release.</li>
+ * <li>{@link #c_withoutUsableInstallationTheCommandsExplainWhy()} (T032, V6):
+ * File ▸ New Case and File ▸ Manage Profiles show the "no IPED installation"
+ * message instead of a wizard or a manager, both with no installation at all
+ * (a {@code -Diped.install.dir} that does not exist, which is authoritative)
+ * and with a recorded installation of another engine version (the recorded
+ * root is read from a temporary file through
+ * {@link ProcessingLaunchService#IPED_ROOT_FILE_PROP}, never from the real
+ * home folder), which the message must name. Runs on every desktop.</li>
  * </ul>
  *
  * <p>
@@ -83,9 +96,13 @@ import iped.rcp.core.session.SessionState;
  * the wizard ({@link NewCaseWizard}) and dialog buttons by the
  * {@link Messages}/JFace labels. The full flow leaves the session as it found
  * it (the reference case other UI tests expect is reopened), stops the
- * processing it started if it is still running, deletes its temporary folders
- * and removes what the run wrote into the release (the processing log under
- * {@code log/} and the Python bytecode caches under {@code scripts/}).
+ * processing it started if it is still running (waiting for the whole process
+ * tree), deletes its temporary folders and removes what the run wrote into the
+ * release (the processing log under {@code log/} and the Python bytecode
+ * caches under {@code scripts/}). Opening the temporary case loads its
+ * Sleuthkit native libraries ({@code iped/tools/tsk}) into this JVM, and
+ * Windows keeps them locked until the JVM exits: those few files are left in
+ * the temp folder and swept by the next run of this class.
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 public class NewCaseWizardTest {
@@ -93,11 +110,31 @@ public class NewCaseWizardTest {
     /** Fastest built-in profile; explicitly keeps the index in the case folder (no indexTempOnSSD). */
     static final String PROFILE = "fastmode";
 
+    /** Name prefix of every temporary folder of this class (swept by later runs). */
+    private static final String WORK_PREFIX = "iped-rcp-t017-";
+
+    /** Engine version of the throw-away installation the recorded root names in the V6 leg. */
+    private static final String OTHER_ENGINE_VERSION = "0.0.1-t032";
+
     private static final long UI_TIMEOUT_MS = 30_000;
     private static final long PROCESSING_TIMEOUT_MS = 15 * 60_000;
     private static final long FINAL_RELOAD_TIMEOUT_MS = 2 * 60_000;
     private static final long NO_ARTIFACT_GRACE_MS = 3_000;
     private static final long CLEANUP_RETRY_MS = 2 * 60_000;
+
+    /**
+     * Retry window of the temp-folder deletion once the processing tree is
+     * gone: what stays locked then is held by this JVM (the loaded native
+     * libraries), apart from brief handles such as an antivirus scan.
+     */
+    private static final long PINNED_RETRY_MS = 10_000;
+
+    /**
+     * Minimum age of a temporary folder of an earlier run before it is swept:
+     * well above the length of a run, so the folder of a run still going on in
+     * another JVM is never touched.
+     */
+    private static final Duration SWEEP_MIN_AGE = Duration.ofHours(1);
 
     /** 1x1 PNG, so the evidence has an image item. */
     private static final String PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -114,16 +151,21 @@ public class NewCaseWizardTest {
         ICaseSessionManager sessions = service(ICaseSessionManager.class);
         List<Path> casesBefore = sessions.getCasePaths();
         int jobsBefore = launcher.runningJobs().size();
-        if (launcher.profilesDir() == null) {
-            assertNoInstallationNotice(launcher, sessions, casesBefore, jobsBefore);
-            return;
-        }
-        Path logDir = installLogDir();
-        boolean logDirExisted = logDir != null && Files.isDirectory(logDir);
-        Set<String> logsBefore = listLogs(logDir);
-
-        Path work = Files.createTempDirectory("iped-rcp-t017-cancel");
+        String previousInstall = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        Path work = Files.createTempDirectory(WORK_PREFIX + "cancel");
         try {
+            InstallLookup install = launcher.lookUpInstall();
+            if (!install.isFound()) {
+                // FR-008/FR-012 need the wizard; it is cancelled, so this install never runs
+                System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP,
+                        createThrowAwayInstall(work.resolve("install"), null).toString());
+                install = launcher.lookUpInstall();
+                assertTrue("the throw-away install must be used: " + install, install.isFound());
+            }
+            Path logDir = install.root().resolve("log");
+            boolean logDirExisted = Files.isDirectory(logDir);
+            Set<String> logsBefore = listLogs(logDir);
+
             Path evidence = createEvidence(work.resolve("evidence"));
             List<String> evidenceBefore = listTree(evidence);
             Path outputParent = work.resolve("out");
@@ -135,14 +177,13 @@ public class NewCaseWizardTest {
             next(w);
             fillOutput(w, output);
             next(w);
-            if (selectProfile(w, PROFILE)) {
-                next(w); // options: all optional
-                next(w); // summary
-                String summary = w.textWithId(NewCaseWizard.SUMMARY_WIDGET_ID).getText();
-                assertTrue("the summary must show the command line: " + summary, summary.contains("-o"));
-                assertTrue("all pages valid: Finish must be enabled",
-                        w.button(label(IDialogConstants.FINISH_LABEL)).isEnabled());
-            }
+            assertTrue("no profile listed although the install has profiles", selectProfile(w, PROFILE));
+            next(w); // options: all optional
+            next(w); // summary
+            String summary = w.textWithId(NewCaseWizard.SUMMARY_WIDGET_ID).getText();
+            assertTrue("the summary must show the command line: " + summary, summary.contains("-o"));
+            assertTrue("all pages valid: Finish must be enabled",
+                    w.button(label(IDialogConstants.FINISH_LABEL)).isEnabled());
             w.button(label(IDialogConstants.CANCEL_LABEL)).click();
             bot.waitUntil(Conditions.shellCloses(wizard), UI_TIMEOUT_MS);
 
@@ -152,39 +193,13 @@ public class NewCaseWizardTest {
             assertEquals("no processing job may be started", jobsBefore, launcher.runningJobs().size());
             assertNull("no near-live offer after a cancel", findShell(Messages.getString("NewCaseWizard.nearLive.title")));
             assertEquals("the open session must be untouched", casesBefore, sessions.getCasePaths());
-            if (logDir != null) {
-                assertEquals("no processing log may be written", logsBefore, listLogs(logDir));
-                assertEquals(logDirExisted, Files.isDirectory(logDir));
-            }
+            assertEquals("no processing log may be written", logsBefore, listLogs(logDir));
+            assertEquals(logDirExisted, Files.isDirectory(logDir));
         } finally {
             closeLeftoverDialogs();
             reactivateMainWindow();
+            restoreProperty(ProcessingLaunchService.INSTALL_DIR_PROP, previousInstall);
             deleteTree(work, 0);
-        }
-    }
-
-    /**
-     * No IPED installation could be resolved (T032): File ▸ New Case explains
-     * it with a message instead of opening a wizard that could never launch
-     * anything, and dismissing it leaves no job and the session untouched.
-     */
-    private void assertNoInstallationNotice(ProcessingLaunchService launcher, ICaseSessionManager sessions,
-            List<Path> casesBefore, int jobsBefore) {
-        try {
-            Shell main = mainShell();
-            assertNotNull("main window not found", main);
-            new SWTBotShell(main).menu()
-                    .menu(Messages.getString("RcpMenu.File"), Messages.getString("RcpMenu.NewCase")).click();
-            SWTBotShell notice = waitForShell(Messages.getString("CaseCreation.noInstall.title"), UI_TIMEOUT_MS);
-            assertNull("no wizard may open without an IPED installation",
-                    findShell(Messages.getString("NewCaseWizard.title")));
-            notice.bot().button(label(IDialogConstants.OK_LABEL)).click();
-            bot.waitUntil(Conditions.shellCloses(notice), UI_TIMEOUT_MS);
-            assertEquals("no processing job may be started", jobsBefore, launcher.runningJobs().size());
-            assertEquals("the open session must be untouched", casesBefore, sessions.getCasePaths());
-        } finally {
-            closeLeftoverDialogs();
-            reactivateMainWindow();
         }
     }
 
@@ -209,7 +224,8 @@ public class NewCaseWizardTest {
         Set<String> logsBefore = listLogs(logDir);
         Set<Path> pycacheBefore = pycacheDirs(installDir);
 
-        Path work = Files.createTempDirectory("iped-rcp-t017-flow");
+        Path work = Files.createTempDirectory(WORK_PREFIX + "flow");
+        sweepEarlierRuns(work);
         Path output = work.resolve("case");
         Throwable failure = null;
         try {
@@ -233,10 +249,26 @@ public class NewCaseWizardTest {
             SWTBotShell offer = waitForShell(Messages.getString("NewCaseWizard.nearLive.title"), UI_TIMEOUT_MS);
             ProcessingJobHandle job = findJob(launcher, output);
             assertNotNull("processing was not started (or ended at once) for " + output, job);
-            offer.bot().button(Messages.getString("NewCaseWizard.nearLive.open")).click();
 
-            // the case opens in the UI while processing (or right after it ended)
-            waitForSessionOn(sessions, output);
+            // what processing was doing at the very moment the session became READY on the new case
+            AtomicReference<String> atOpen = new AtomicReference<>();
+            Runnable stopWatching = sessions.addSessionListener(open -> {
+                if (Boolean.TRUE.equals(open) && isOpenOn(sessions, output)) {
+                    atOpen.compareAndSet(null, "processing " + job.state() + ", near-live " + sessions.isInteractive());
+                }
+            });
+            try {
+                offer.bot().button(Messages.getString("NewCaseWizard.nearLive.open")).click();
+                waitForSessionOn(sessions, output);
+            } finally {
+                stopWatching.run();
+            }
+            // FR-011: the case opens while processing runs, in near-live mode. A
+            // session opened once processing ended (the offer's fallback for a
+            // finished run) is static: this leg must not pass through it. The
+            // mode is fixed when the session opens, so the check is race-free.
+            assertTrue("the case must open in near-live mode while processing runs (at the open: " + atOpen.get()
+                    + "; processing now " + job.state() + ")", sessions.isInteractive());
 
             // the results reflect the committed items; the near-live refresh
             // re-runs this search on each new consolidation. The helper waits
@@ -271,6 +303,90 @@ public class NewCaseWizardTest {
                 fail("clean-up failed: " + problems);
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // T032 — no usable installation (V6)
+    // ------------------------------------------------------------------
+
+    /**
+     * Without a usable IPED installation, File ▸ New Case and File ▸ Manage
+     * Profiles explain it instead of opening a wizard that could never launch
+     * anything or an empty manager, and nothing else happens. Both states are
+     * forced, so the leg runs on any desktop: no installation at all, then a
+     * recorded installation of another engine version, which the message names
+     * with its version. The system properties are restored and nothing is
+     * written outside the temp folder.
+     */
+    @Test
+    public void c_withoutUsableInstallationTheCommandsExplainWhy() throws Exception {
+        ProcessingLaunchService launcher = service(ProcessingLaunchService.class);
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        List<Path> casesBefore = sessions.getCasePaths();
+        int jobsBefore = launcher.runningJobs().size();
+        String previousInstall = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        String previousRecord = System.getProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP);
+        Path work = Files.createTempDirectory(WORK_PREFIX + "noinstall");
+        try {
+            // (1) no installation: a missing -Diped.install.dir is authoritative (no
+            // osgi.install.area, no ipedRoot.txt fallback, whatever this desktop holds)
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, work.resolve("no-such-install").toString());
+            assertFalse("a missing -Diped.install.dir must resolve to no installation",
+                    launcher.lookUpInstall().isFound());
+            for (String command : List.of("RcpMenu.NewCase", "RcpMenu.ManageProfiles")) {
+                noInstallationNotice(command);
+            }
+
+            // (2) the only installation found is the recorded one, of another engine version
+            Path other = createThrowAwayInstall(work.resolve("other-version"), OTHER_ENGINE_VERSION);
+            Path record = Files.write(work.resolve("ipedRoot.txt"), other.toString().getBytes(StandardCharsets.UTF_8));
+            System.clearProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+            System.setProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP, record.toString());
+            InstallLookup lookup = launcher.lookUpInstall();
+            assertNotNull("the harness install area holds no iped.jar, so the recorded installation must be checked "
+                    + "and rejected: " + lookup, lookup.rejected());
+            assertEquals(other, lookup.rejected().root());
+            for (String command : List.of("RcpMenu.NewCase", "RcpMenu.ManageProfiles")) {
+                String text = noInstallationNotice(command);
+                assertTrue("the message must name the installation found: " + text, text.contains(other.toString()));
+                assertTrue("the message must name its version: " + text, text.contains(OTHER_ENGINE_VERSION));
+            }
+
+            assertEquals("no processing job may be started", jobsBefore, launcher.runningJobs().size());
+            assertEquals("the open session must be untouched", casesBefore, sessions.getCasePaths());
+        } finally {
+            closeLeftoverDialogs();
+            restoreProperty(ProcessingLaunchService.INSTALL_DIR_PROP, previousInstall);
+            restoreProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP, previousRecord);
+            reactivateMainWindow();
+            deleteTree(work, 0);
+        }
+    }
+
+    /**
+     * Runs File ▸ {@code commandKey}, which must show the "no IPED
+     * installation" message (and neither the wizard nor the profile manager),
+     * then dismisses it.
+     *
+     * @return the text of the message dialog
+     */
+    private String noInstallationNotice(String commandKey) {
+        Shell main = mainShell();
+        assertNotNull("main window not found", main);
+        new SWTBotShell(main).menu().menu(Messages.getString("RcpMenu.File"), Messages.getString(commandKey)).click();
+        SWTBotShell notice = waitForShell(Messages.getString("CaseCreation.noInstall.title"), UI_TIMEOUT_MS);
+        String text = describe(notice.widget);
+        List<String> forbidden = List.of(Messages.getString("NewCaseWizard.title"),
+                Messages.getString("ProfileManager.shell.title"));
+        for (String title : forbidden) {
+            assertNull(commandKey + ": '" + title + "' may not open without a usable installation", findShell(title));
+        }
+        notice.bot().button(label(IDialogConstants.OK_LABEL)).click();
+        bot.waitUntil(Conditions.shellCloses(notice), UI_TIMEOUT_MS);
+        for (String title : forbidden) {
+            assertNull(commandKey + ": '" + title + "' opened after the message", findShell(title));
+        }
+        return text;
     }
 
     // ------------------------------------------------------------------
@@ -379,12 +495,11 @@ public class NewCaseWizardTest {
         List<String> problems = new ArrayList<>();
         for (ProcessingJobHandle job : launcher.runningJobs()) {
             if (isSame(job.outputDir(), output)) {
+                // snapshot first: once Bootstrap is destroyed, the processing JVM it
+                // forked can no longer be reached through it, and it exits a moment later
+                List<ProcessHandle> tree = job.processTree();
                 launcher.cancel(job);
-                try {
-                    job.onExit().get(CLEANUP_RETRY_MS, TimeUnit.MILLISECONDS);
-                } catch (Exception e) {
-                    problems.add("processing still running: " + e);
-                }
+                problems.addAll(awaitExit(tree, CLEANUP_RETRY_MS));
             }
         }
         // a stopped run ends any pending wait; an open in progress ends by itself
@@ -394,8 +509,9 @@ public class NewCaseWizardTest {
         if (sessions.getCasePaths().stream().anyMatch(p -> isSame(p, output))) {
             sessions.close();
         }
-        // the processing JVM forked by Bootstrap may need a moment to release its files
-        deleteTree(work, CLEANUP_RETRY_MS / 4);
+        // no process of the run is left: what stays locked is held by this JVM (the case's
+        // Sleuthkit native libraries it loaded), so a long retry would only wait in vain
+        deleteTree(work, PINNED_RETRY_MS);
         problems.addAll(deleteNewLogs(logDir, logsBefore, logDirExisted));
         if (!previousCases.isEmpty() && sessions.getState() == SessionState.CLOSED) {
             try {
@@ -406,6 +522,64 @@ public class NewCaseWizardTest {
         }
         reactivateMainWindow();
         return problems;
+    }
+
+    /**
+     * Waits until every process of {@code tree} has exited, killing the ones
+     * still alive once {@code timeoutMillis} is over.
+     *
+     * @return the processes that could not be stopped
+     */
+    private static List<String> awaitExit(List<ProcessHandle> tree, long timeoutMillis) {
+        List<String> problems = new ArrayList<>();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        for (ProcessHandle process : tree) {
+            try {
+                process.onExit().get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            } catch (Exception e) {
+                process.destroyForcibly();
+                try {
+                    process.onExit().get(UI_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                } catch (Exception stillAlive) {
+                    problems.add("processing process " + process.pid() + " still running");
+                }
+            }
+        }
+        return problems;
+    }
+
+    /**
+     * Removes the temporary folders earlier runs of this class left next to
+     * {@code current} (the native libraries a JVM loaded from its temporary
+     * case are released once that JVM exits). Only folders untouched for
+     * {@link #SWEEP_MIN_AGE} are swept, so a run going on in another JVM keeps
+     * its files.
+     */
+    private static void sweepEarlierRuns(Path current) {
+        Path temp = current.getParent();
+        if (temp == null) {
+            return;
+        }
+        Instant cutoff = Instant.now().minus(SWEEP_MIN_AGE);
+        try (Stream<Path> entries = Files.list(temp)) {
+            for (Path dir : entries.filter(p -> !p.equals(current))
+                    .filter(p -> String.valueOf(p.getFileName()).startsWith(WORK_PREFIX)).toList()) {
+                FileTime modified = Files.getLastModifiedTime(dir);
+                if (Files.isDirectory(dir) && modified.toInstant().isBefore(cutoff)) {
+                    deleteTree(dir, 0);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            // best effort: a folder still locked is swept by a later run
+        }
+    }
+
+    private static void restoreProperty(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, previous);
+        }
     }
 
     /** The next UI tests look widgets up through the active shell: give the focus back to the main window. */
@@ -594,10 +768,20 @@ public class NewCaseWizardTest {
         return names;
     }
 
-    /** The release log folder ({@code <iped.install.dir>/log}), or null without an install. */
-    private static Path installLogDir() {
-        String install = System.getProperty("iped.install.dir", "").trim();
-        return install.isEmpty() ? null : Path.of(install).resolve("log");
+    /**
+     * A throw-away IPED installation in the temp folder: an empty
+     * {@code iped.jar} and empty {@value #PROFILE} and {@code forensic}
+     * profiles, plus {@code lib/iped-engine-<engineVersion>.jar} when a version
+     * is given. Never launched.
+     */
+    private static Path createThrowAwayInstall(Path root, String engineVersion) throws IOException {
+        Files.createDirectories(root.resolve("profiles").resolve(PROFILE));
+        Files.createDirectories(root.resolve("profiles").resolve("forensic"));
+        Files.createFile(root.resolve("iped.jar"));
+        if (engineVersion != null) {
+            Files.createFile(Files.createDirectories(root.resolve("lib")).resolve("iped-engine-" + engineVersion + ".jar"));
+        }
+        return root;
     }
 
     private void assertStaysAbsent(Path path, long millis) {
