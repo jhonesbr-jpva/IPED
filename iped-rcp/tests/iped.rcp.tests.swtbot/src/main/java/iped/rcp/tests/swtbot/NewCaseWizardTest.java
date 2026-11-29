@@ -64,8 +64,11 @@ import iped.rcp.core.session.SessionState;
  * valid values, then Cancel — no output folder, no processing job, no
  * processing log, no near-live offer, session untouched. Also checks the
  * per-page FR-008 blocks of typed paths (missing source, relative output).
- * Runs without an install: the profile page then has no profile and the
- * cancel happens there.</li>
+ * Runs without {@code -Diped.install.dir} too: the install is then resolved
+ * like in the product ({@code osgi.install.area}, then
+ * {@code ~/.iped/ipedRoot.txt}); when none is found, New Case must show the
+ * "no IPED installation" message instead of a wizard (T032) and nothing else
+ * happens.</li>
  * <li>{@link #b_fullFlowOpensTheCaseNearLive()} (FR-010/FR-011, V1): a tiny
  * generated evidence folder processed with the {@value #PROFILE} profile;
  * the near-live offer is accepted, the case opens in the UI while processing
@@ -111,6 +114,10 @@ public class NewCaseWizardTest {
         ICaseSessionManager sessions = service(ICaseSessionManager.class);
         List<Path> casesBefore = sessions.getCasePaths();
         int jobsBefore = launcher.runningJobs().size();
+        if (launcher.profilesDir() == null) {
+            assertNoInstallationNotice(launcher, sessions, casesBefore, jobsBefore);
+            return;
+        }
         Path logDir = installLogDir();
         boolean logDirExisted = logDir != null && Files.isDirectory(logDir);
         Set<String> logsBefore = listLogs(logDir);
@@ -153,6 +160,31 @@ public class NewCaseWizardTest {
             closeLeftoverDialogs();
             reactivateMainWindow();
             deleteTree(work, 0);
+        }
+    }
+
+    /**
+     * No IPED installation could be resolved (T032): File ▸ New Case explains
+     * it with a message instead of opening a wizard that could never launch
+     * anything, and dismissing it leaves no job and the session untouched.
+     */
+    private void assertNoInstallationNotice(ProcessingLaunchService launcher, ICaseSessionManager sessions,
+            List<Path> casesBefore, int jobsBefore) {
+        try {
+            Shell main = mainShell();
+            assertNotNull("main window not found", main);
+            new SWTBotShell(main).menu()
+                    .menu(Messages.getString("RcpMenu.File"), Messages.getString("RcpMenu.NewCase")).click();
+            SWTBotShell notice = waitForShell(Messages.getString("CaseCreation.noInstall.title"), UI_TIMEOUT_MS);
+            assertNull("no wizard may open without an IPED installation",
+                    findShell(Messages.getString("NewCaseWizard.title")));
+            notice.bot().button(label(IDialogConstants.OK_LABEL)).click();
+            bot.waitUntil(Conditions.shellCloses(notice), UI_TIMEOUT_MS);
+            assertEquals("no processing job may be started", jobsBefore, launcher.runningJobs().size());
+            assertEquals("the open session must be untouched", casesBefore, sessions.getCasePaths());
+        } finally {
+            closeLeftoverDialogs();
+            reactivateMainWindow();
         }
     }
 

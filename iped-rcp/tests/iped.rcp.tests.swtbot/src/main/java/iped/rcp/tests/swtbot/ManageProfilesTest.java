@@ -11,10 +11,22 @@ import static org.junit.Assume.assumeTrue;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,8 +43,12 @@ import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.window.Window;
 import org.eclipse.jface.wizard.IWizardPage;
 import org.eclipse.jface.wizard.WizardDialog;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Text;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
@@ -83,6 +99,13 @@ import iped.rcp.core.profiles.ProfileDescriptor;
  * return while keeping the current choice (FR-014/FR-017); the wizard is then
  * canceled.</li>
  * </ol>
+ *
+ * <p>
+ * {@link #readOnlyProfilesFolderIsBrowseOnly()} (T032) points the UI at a
+ * throw-away install in the temp folder whose {@code profiles/} folder rejects
+ * new files: the manager must warn and disable New/Clone/Delete, the editor
+ * must open without Save, and the wizard must still list the profiles. The
+ * real release is never made read-only.
  *
  * <p>
  * <b>Opt-in</b>: user profiles are written to {@code <install>/profiles/<name>/}
@@ -271,6 +294,229 @@ public class ManageProfilesTest {
 
         assertSameFiles("built-in profiles must stay byte-for-byte unchanged (FR-018)", builtInsBefore,
                 snapshotBuiltIns());
+    }
+
+    /**
+     * T032 — read-only install: a {@code profiles/} folder that rejects new
+     * files makes the manager and the editor browse-only, while the profiles
+     * stay selectable in the New Case wizard. Runs on a copy of the release's
+     * base config in the temp folder ({@code iped.install.dir} is switched for
+     * the test and restored), so nothing is ever made read-only in, or written
+     * to, the real release.
+     */
+    @Test
+    public void readOnlyProfilesFolderIsBrowseOnly() throws IOException {
+        String userProfile = runPrefix + "ro-user";
+        Path fakeInstall = Files.createTempDirectory("iped-rcp-t032-readonly");
+        String previousInstall = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        try {
+            Path fakeProfiles = createThrowAwayInstall(fakeInstall, userProfile);
+            Map<String, byte[]> profilesBefore = snapshot(fakeProfiles);
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, fakeInstall.toString());
+            try (ReadOnlyFolder readOnly = ReadOnlyFolder.apply(fakeProfiles)) {
+                SWTBotShell manager = openFromFileMenu("RcpMenu.ManageProfiles", label("ProfileManager.shell.title"));
+                assertTrue("the manager must warn that " + fakeProfiles + " is read-only: " + shellTexts(manager),
+                        shellTexts(manager).contains(fakeProfiles.toString()));
+                SWTBotTable table = manager.bot().table();
+                SWTBotButton newButton = manager.bot().button(label("ProfileManager.button.new"));
+                SWTBotButton editButton = manager.bot().button(label("ProfileManager.button.edit"));
+                SWTBotButton cloneButton = manager.bot().button(label("ProfileManager.button.clone"));
+                SWTBotButton deleteButton = manager.bot().button(label("ProfileManager.button.delete"));
+                assertFalse("New must be disabled on a read-only profiles folder", newButton.isEnabled());
+
+                for (String name : List.of(BUILT_IN, userProfile)) {
+                    selectProfile(table, name);
+                    waitUntil("Edit must stay available for browsing " + name, editButton::isEnabled);
+                    assertFalse("Clone must be disabled on a read-only profiles folder", cloneButton.isEnabled());
+                    assertFalse("Delete must be disabled on a read-only profiles folder", deleteButton.isEnabled());
+                }
+
+                // the editor opens browse-only: Save stays disabled on every page
+                editButton.click();
+                SWTBotShell editor = waitForShell(
+                        Messages.getString("ProfileEditor.shell.title.builtin", (Object) userProfile));
+                SWTBotButton save = editor.bot().button(label("ProfileEditor.button.save"));
+                assertFalse("Save must be disabled in a read-only editor", save.isEnabled());
+                editor.bot().tree().getTreeItem(label("ProfileEditor.category.conf")).select();
+                assertFalse("switching pages must not re-enable Save", save.isEnabled());
+                editor.bot().tree().getTreeItem(ROOT_CONFIG).select();
+                assertFalse("switching pages must not re-enable Save", save.isEnabled());
+                assertTrue("the editor must say why it cannot save: " + shellTexts(editor),
+                        shellTexts(editor).contains(fakeProfiles.toString()));
+                editor.bot().button(IDialogConstants.CANCEL_LABEL).click();
+                waitUntilClosed(editor);
+                manager.bot().button(IDialogConstants.CLOSE_LABEL).click();
+                waitUntilClosed(manager);
+
+                // the existing profiles stay selectable for a new case
+                SWTBotShell wizard = openFromFileMenu("RcpMenu.NewCase", label("NewCaseWizard.title"));
+                showWizardPage(wizard, PROFILE_PAGE);
+                SWTBotCombo combo = wizard.bot().comboBoxWithLabel(label("NewCaseWizard.profile.label"));
+                List<String> listed = Arrays.asList(combo.items());
+                assertTrue("the wizard must list " + BUILT_IN + " and " + userProfile + ": " + listed,
+                        listed.contains(BUILT_IN) && listed.contains(userProfile));
+                combo.setSelection(userProfile);
+                assertTrue("a profile of a read-only folder must complete the profile page",
+                        wizard.bot().button(IDialogConstants.NEXT_LABEL).isEnabled());
+                wizard.bot().button(IDialogConstants.CANCEL_LABEL).click();
+                waitUntilClosed(wizard);
+            }
+            assertSameFiles("nothing may be written into a read-only profiles folder", profilesBefore,
+                    snapshot(fakeProfiles));
+        } finally {
+            closeOpenDialogs();
+            if (previousInstall == null) {
+                System.clearProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+            } else {
+                System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, previousInstall);
+            }
+            deleteTree(fakeInstall);
+        }
+    }
+
+    /**
+     * A throw-away install: an empty {@code iped.jar}, the release's base
+     * {@value #ROOT_CONFIG}, one small {@code conf/} file (so the editor has a
+     * second page), a copy of the built-in {@value #BUILT_IN} profile and an
+     * empty user profile.
+     *
+     * @return its {@code profiles/} folder
+     */
+    private static Path createThrowAwayInstall(Path root, String userProfile) throws IOException {
+        Files.createFile(root.resolve("iped.jar"));
+        Files.copy(installDir.resolve(ROOT_CONFIG), root.resolve(ROOT_CONFIG), StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(Files.createDirectories(root.resolve("conf")).resolve("T032Config.txt"),
+                "# Throw-away option of the read-only profile editor test.\nt032Option = true\n",
+                StandardCharsets.UTF_8);
+        Path profiles = Files.createDirectories(root.resolve("profiles"));
+        Path builtIn = Files.createDirectories(profiles.resolve(BUILT_IN));
+        Files.copy(profilesDir.resolve(BUILT_IN).resolve(ROOT_CONFIG), builtIn.resolve(ROOT_CONFIG));
+        Files.createDirectories(profiles.resolve(userProfile));
+        return profiles;
+    }
+
+    /**
+     * Text and tooltip of every label and text field of a dialog: the
+     * TitleAreaDialog/PreferenceDialog message areas are text fields, and a
+     * PreferenceDialog shortens a long message but keeps it whole in the tooltip.
+     */
+    private static String shellTexts(SWTBotShell shell) {
+        return UIThreadRunnable.syncExec((StringResult) () -> {
+            StringBuilder texts = new StringBuilder(shell.widget.getText());
+            collectTexts(shell.widget, texts);
+            return texts.toString();
+        });
+    }
+
+    private static void collectTexts(Control control, StringBuilder texts) {
+        if (control instanceof Label label) {
+            texts.append(" | ").append(label.getText());
+        } else if (control instanceof Text text) {
+            texts.append(" | ").append(text.getText());
+        }
+        if (control.getToolTipText() != null) {
+            texts.append(" | ").append(control.getToolTipText());
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                collectTexts(child, texts);
+            }
+        }
+    }
+
+    private static void deleteTree(Path root) {
+        if (!Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException e) {
+            // best effort: a leftover stays in the temp folder, never in the release
+        }
+    }
+
+    /**
+     * Makes a folder reject new files for the current user and restores it on
+     * {@link #close()}: POSIX permissions where supported, otherwise a Windows
+     * deny ACL (the DOS read-only attribute does not stop file creation in a
+     * folder). Skips the test when the OS still lets the user write (e.g. root).
+     */
+    private static final class ReadOnlyFolder implements AutoCloseable {
+
+        private final Path dir;
+        private final Set<PosixFilePermission> posixBefore;
+        private final List<AclEntry> aclBefore;
+
+        private ReadOnlyFolder(Path dir, Set<PosixFilePermission> posixBefore, List<AclEntry> aclBefore) {
+            this.dir = dir;
+            this.posixBefore = posixBefore;
+            this.aclBefore = aclBefore;
+        }
+
+        static ReadOnlyFolder apply(Path dir) throws IOException {
+            ReadOnlyFolder folder;
+            if (Files.getFileAttributeView(dir, PosixFileAttributeView.class) != null) {
+                Set<PosixFilePermission> before = Files.getPosixFilePermissions(dir);
+                Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-xr-xr-x"));
+                folder = new ReadOnlyFolder(dir, before, null);
+            } else {
+                AclFileAttributeView acl = Files.getFileAttributeView(dir, AclFileAttributeView.class);
+                assumeTrue("no POSIX nor ACL view to make " + dir + " read-only", acl != null);
+                List<AclEntry> before = acl.getAcl();
+                AclEntry deny = AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(currentUser(dir))
+                        .setPermissions(EnumSet.of(AclEntryPermission.ADD_FILE, AclEntryPermission.ADD_SUBDIRECTORY,
+                                AclEntryPermission.WRITE_DATA, AclEntryPermission.APPEND_DATA))
+                        .build();
+                List<AclEntry> denied = new ArrayList<>();
+                denied.add(deny);
+                denied.addAll(before);
+                acl.setAcl(denied);
+                folder = new ReadOnlyFolder(dir, null, before);
+            }
+            boolean writable;
+            try {
+                writable = folder.stillWritable();
+            } catch (IOException | RuntimeException e) {
+                folder.close(); // never leave a read-only folder behind
+                throw e;
+            }
+            if (writable) {
+                folder.close();
+                assumeTrue("the OS still lets this user write into " + dir + " (e.g. root)", false);
+            }
+            return folder;
+        }
+
+        private static UserPrincipal currentUser(Path dir) throws IOException {
+            try {
+                return dir.getFileSystem().getUserPrincipalLookupService()
+                        .lookupPrincipalByName(System.getProperty("user.name"));
+            } catch (IOException e) {
+                return Files.getOwner(dir); // the creator of the temporary folder
+            }
+        }
+
+        private boolean stillWritable() throws IOException {
+            Path probe = dir.resolve("write-probe.tmp");
+            try {
+                Files.createFile(probe);
+            } catch (FileSystemException e) {
+                return false; // AccessDeniedException and the like: the folder is read-only
+            }
+            Files.delete(probe);
+            return true;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (posixBefore != null) {
+                Files.setPosixFilePermissions(dir, posixBefore);
+            } else {
+                Files.getFileAttributeView(dir, AclFileAttributeView.class).setAcl(aclBefore);
+            }
+        }
     }
 
     // ------------------------------------------------------------------

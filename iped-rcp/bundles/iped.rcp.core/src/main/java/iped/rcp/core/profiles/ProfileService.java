@@ -16,6 +16,8 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import iped.utils.IOUtil;
+
 /**
  * Discovers and edits processing profiles under a release {@code profiles/}
  * directory (feature 005, contracts/profile-editor.contract.md).
@@ -72,6 +74,34 @@ public class ProfileService {
                 .comparing((ProfileDescriptor p) -> p.isBuiltIn() ? 0 : 1)
                 .thenComparing(p -> p.name().toLowerCase()));
         return profiles;
+    }
+
+    /**
+     * Probes whether profiles can be written under {@code profilesDir}
+     * (feature 005, T032): the first folder of its path that exists must accept
+     * a new file. Same probe as the case session's read-only media check
+     * ({@code IOUtil.canCreateFile}: creates and deletes a temporary file, since
+     * {@code File.canWrite} is unreliable on Windows). When it fails, the
+     * profile manager and editor become browse-only; profiles are never written
+     * anywhere else (in particular, never into a case).
+     *
+     * @param profilesDir the release {@code profiles/} folder (it need not exist yet)
+     * @return false when {@code profilesDir} is {@code null}, lies under a
+     *         regular file, or its first existing ancestor rejects new files
+     */
+    public boolean isWritable(Path profilesDir) {
+        if (profilesDir == null) {
+            return false;
+        }
+        Path probe = profilesDir.toAbsolutePath();
+        while (probe != null && !Files.exists(probe)) {
+            probe = probe.getParent();
+        }
+        try {
+            return probe != null && Files.isDirectory(probe) && IOUtil.canCreateFile(probe.toFile());
+        } catch (RuntimeException e) {
+            return false; // e.g. a SecurityException: not writable for this process
+        }
     }
 
     /** @return true when {@code name} is a syntactically valid, non-blank profile name (FR-019). */

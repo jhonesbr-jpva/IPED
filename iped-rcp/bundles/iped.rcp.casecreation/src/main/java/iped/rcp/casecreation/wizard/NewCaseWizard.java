@@ -77,6 +77,11 @@ public class NewCaseWizard extends Wizard {
         addPage(new SummaryPage(this));
     }
 
+    /** @return the IPED installation processing will run from, or {@code null} when none was found */
+    Path installRoot() {
+        return launchService.installRoot();
+    }
+
     /** Assembles the frozen request from the page values. */
     NewCaseRequest buildRequest() {
         return new NewCaseRequest(sourcesPage.getSources(), outputPage.getOutputDir(), profilePage.getProfileName(),

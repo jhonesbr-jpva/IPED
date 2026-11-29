@@ -5,9 +5,11 @@ import java.util.List;
 
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.dialogs.IInputValidator;
+import org.eclipse.jface.dialogs.IMessageProvider;
 import org.eclipse.jface.dialogs.InputDialog;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.preference.IPreferenceNode;
+import org.eclipse.jface.preference.IPreferencePage;
 import org.eclipse.jface.preference.PreferenceDialog;
 import org.eclipse.jface.preference.PreferenceManager;
 import org.eclipse.jface.preference.PreferenceNode;
@@ -48,6 +50,11 @@ import iped.rcp.core.profiles.ProfileValidation;
  * Only overridden options/files are persisted (lean profiles), gated by
  * {@link ProfileValidation}. The headless model/service are unchanged — this is
  * purely the presentation layer.
+ *
+ * <p>
+ * When the {@code profiles/} folder cannot take new files (read-only install,
+ * T032) the editor is browse-only: Save / Save As stays disabled and a warning
+ * names the folder.
  */
 public class ProfileEditorDialog extends PreferenceDialog {
 
@@ -55,6 +62,8 @@ public class ProfileEditorDialog extends PreferenceDialog {
     private final Path profilesDir;
     private final ProfileDescriptor descriptor;
     private final ProfileConfigModel model;
+    /** Browse-only editor: the profiles folder rejects new files (T032). */
+    private final boolean readOnly;
     private String savedProfileName;
 
     public ProfileEditorDialog(Shell parentShell, ProfileService service, Path profilesDir,
@@ -69,6 +78,7 @@ public class ProfileEditorDialog extends PreferenceDialog {
         this.profilesDir = profilesDir;
         this.descriptor = descriptor;
         this.model = model;
+        this.readOnly = !service.isWritable(profilesDir);
     }
 
     /** @return the profile written on a successful save (the same name, or the Save-As name). */
@@ -122,8 +132,30 @@ public class ProfileEditorDialog extends PreferenceDialog {
         super.configureShell(shell);
         // (Object) forces the varargs formatting overload, not getString(bundle, key)
         shell.setText(Messages.getString(
-                descriptor.isBuiltIn() ? "ProfileEditor.shell.title.builtin" : "ProfileEditor.shell.title",
+                descriptor.isBuiltIn() || readOnly ? "ProfileEditor.shell.title.builtin" : "ProfileEditor.shell.title",
                 (Object) descriptor.name()));
+    }
+
+    /** Keeps Save / Save As disabled in a browse-only editor (every page switch re-enables it). */
+    @Override
+    public void updateButtons() {
+        super.updateButtons();
+        Button ok = getButton(IDialogConstants.OK_ID);
+        if (readOnly && ok != null && !ok.isDisposed()) {
+            ok.setEnabled(false);
+        }
+    }
+
+    /** Shows why a browse-only editor cannot save, unless the current page reports its own message. */
+    @Override
+    public void updateMessage() {
+        super.updateMessage();
+        IPreferencePage page = getCurrentPage();
+        if (readOnly && (page == null || (page.getErrorMessage() == null && page.getMessage() == null))) {
+            // (Object) forces the varargs formatting overload, not getString(bundle, key)
+            setMessage(Messages.getString("ProfileEditor.readOnly", (Object) String.valueOf(profilesDir)),
+                    IMessageProvider.WARNING);
+        }
     }
 
     @Override
@@ -169,6 +201,7 @@ public class ProfileEditorDialog extends PreferenceDialog {
         if (ok != null) {
             ok.setText(Messages.getString(
                     descriptor.isBuiltIn() ? "ProfileEditor.button.saveAs" : "ProfileEditor.button.save"));
+            ok.setEnabled(!readOnly);
         }
     }
 
@@ -192,7 +225,7 @@ public class ProfileEditorDialog extends PreferenceDialog {
             savedProfileName = targetName;
         } catch (RuntimeException ex) {
             MessageDialog.openError(getShell(), Messages.getString("ProfileEditor.error.title"),
-                    ex.getMessage() != null ? ex.getMessage() : ex.toString());
+                    ProfileErrors.describe(ex));
             return;
         }
         setReturnCode(Window.OK);

@@ -2,7 +2,9 @@ package iped.rcp.core.processing;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
@@ -18,6 +20,8 @@ import java.util.stream.Stream;
 import org.osgi.service.component.annotations.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import iped.engine.Version;
 
 /**
  * Launches a processing job out-of-process by spawning the same
@@ -39,11 +43,27 @@ public class ProcessingLaunchService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ProcessingLaunchService.class);
 
-    /** Explicit install-root override (release root containing {@code iped.jar}); tests/dev. */
+    /**
+     * Explicit install-root override (release root containing {@code iped.jar});
+     * tests/dev. A blank value is ignored.
+     */
     public static final String INSTALL_DIR_PROP = "iped.install.dir";
 
     private static final String OSGI_INSTALL_AREA_PROP = "osgi.install.area";
     private static final String IPED_JAR = "iped.jar";
+    private static final String PROFILES_DIR = "profiles";
+
+    /**
+     * Where every regular processing run records the install root it ran from
+     * ({@code iped.app.processing.Main} calls {@code Configuration.saveIpedRoot}):
+     * {@code <user.home>/.iped/ipedRoot.txt}, a UTF-8 path. Only read here.
+     */
+    private static final String[] IPED_ROOT_FILE = { ".iped", "ipedRoot.txt" };
+
+    /** Engine jar of an install, named {@code lib/iped-engine-<version>.jar}. */
+    private static final String LIB_DIR = "lib";
+    private static final String ENGINE_JAR_PREFIX = "iped-engine-";
+    private static final String JAR_SUFFIX = ".jar";
 
     /**
      * Default log folder and file naming of the processing JVM
@@ -181,11 +201,58 @@ public class ProcessingLaunchService {
     /**
      * @return the release {@code profiles/} folder (built-in + user profiles,
      *         where {@code -profile <name>} resolves; research R3), or
-     *         {@code null} when the install root cannot be resolved
+     *         {@code null} when the install root cannot be resolved. Never a
+     *         folder of a case: cases hold no {@code profiles/} (004 FR-004).
      */
     public Path profilesDir() {
         Path root = resolveInstallRoot();
-        return root == null ? null : root.resolve("profiles");
+        return root == null ? null : root.resolve(PROFILES_DIR);
+    }
+
+    /**
+     * @return the install root processing is launched from (the folder holding
+     *         {@code iped.jar}; see {@link #resolveInstallRoot()}), or
+     *         {@code null} when no installation can be found
+     */
+    public Path installRoot() {
+        return resolveInstallRoot();
+    }
+
+    /**
+     * @return the engine version of the install at {@code root}, read from the
+     *         name of its {@code lib/iped-engine-<version>.jar}, or {@code null}
+     *         when it cannot be told. Only reads the folder listing.
+     */
+    public static String engineVersion(Path root) {
+        Path lib = root == null ? null : root.resolve(LIB_DIR);
+        if (lib == null || !Files.isDirectory(lib)) {
+            return null;
+        }
+        try (Stream<Path> files = Files.list(lib)) {
+            return files.map(ProcessingLaunchService::fileName).filter(ProcessingLaunchService::isEngineJarName)
+                    .sorted().findFirst()
+                    .map(n -> n.substring(ENGINE_JAR_PREFIX.length(), n.length() - JAR_SUFFIX.length()))
+                    .orElse(null);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Could not list the engine jar of {}", root, e);
+            return null;
+        }
+    }
+
+    /** @return the engine version this UI process runs ({@code iped.engine.Version}). */
+    public static String runningEngineVersion() {
+        return Version.APP_VERSION;
+    }
+
+    private static boolean isEngineJarName(String name) {
+        return name.startsWith(ENGINE_JAR_PREFIX) && name.endsWith(JAR_SUFFIX)
+                && name.length() > ENGINE_JAR_PREFIX.length() + JAR_SUFFIX.length()
+                && Character.isDigit(name.charAt(ENGINE_JAR_PREFIX.length()));
+    }
+
+    private static String fileName(Path path) {
+        Path name = path.getFileName();
+        return name == null ? "" : name.toString();
     }
 
     /**
@@ -210,10 +277,10 @@ public class ProcessingLaunchService {
             throw new LaunchException("Invalid case-creation request: " + String.join("; ", errors));
         }
 
-        Path root = resolveInstallRoot();
+        Path ipedRootFile = defaultIpedRootFile();
+        Path root = resolveInstallRoot(ipedRootFile);
         if (root == null) {
-            throw new LaunchException("Could not resolve the IPED install folder (no " + INSTALL_DIR_PROP
-                    + ", no " + OSGI_INSTALL_AREA_PROP + ", and " + IPED_JAR + " not found).");
+            throw new LaunchException(describeMissingInstall(ipedRootFile));
         }
         Path ipedJar = root.resolve(IPED_JAR);
         if (!Files.isRegularFile(ipedJar)) {
@@ -246,30 +313,134 @@ public class ProcessingLaunchService {
     }
 
     /**
-     * Resolves the release root (the folder containing {@code iped.jar}) from,
-     * in order: the {@link #INSTALL_DIR_PROP} override, then the Equinox
-     * {@code osgi.install.area} (product at {@code <root>/ui/}, so the root is
-     * the area's parent or the area itself — whichever holds {@code iped.jar}).
+     * Resolves the release root (the folder containing {@code iped.jar}),
+     * reading the install root the engine records in
+     * {@code ~/.iped/ipedRoot.txt} as the last resort. See
+     * {@link #resolveInstallRoot(Path)}.
      *
      * @return the install root, or {@code null} when it cannot be resolved
      */
     static Path resolveInstallRoot() {
+        return resolveInstallRoot(defaultIpedRootFile());
+    }
+
+    /**
+     * Resolves the release root (the folder containing {@code iped.jar}) from,
+     * in order:
+     * <ol>
+     * <li>the {@link #INSTALL_DIR_PROP} override (tests/dev). It is
+     * authoritative: a folder that does not exist resolves to {@code null},
+     * never to a fallback;</li>
+     * <li>the Equinox {@code osgi.install.area}: the release UI lives at
+     * {@code <root>/ui/}, so the root is the area's parent or the area itself,
+     * whichever holds {@code iped.jar};</li>
+     * <li>the install root recorded in {@code ipedRootFile} by the last
+     * processing run (feature 005, T032). This is how the analysis UI copied
+     * into a case ({@code <case>/iped/ui}, started by {@code IPED-SearchApp})
+     * finds an installation: cases hold neither {@code iped.jar} nor
+     * {@code profiles/} ({@code Manager.prepareOutputFolder} does not copy
+     * them). The recorded folder is accepted only when it is absolute and holds
+     * both, so the resolution can never land on a case folder (004
+     * FR-004).</li>
+     * </ol>
+     * Package-visible so tests pass their own file and never read the real
+     * home folder.
+     *
+     * @param ipedRootFile the engine's {@code ipedRoot.txt} (may be absent)
+     * @return the install root, or {@code null} when it cannot be resolved
+     */
+    static Path resolveInstallRoot(Path ipedRootFile) {
         String override = System.getProperty(INSTALL_DIR_PROP);
         if (override != null && !override.isBlank()) {
             Path dir = Path.of(override);
             return Files.isDirectory(dir) ? dir : null;
         }
-        String area = System.getProperty(OSGI_INSTALL_AREA_PROP);
+        Path fromArea = installRootFromArea(System.getProperty(OSGI_INSTALL_AREA_PROP));
+        if (fromArea != null) {
+            return fromArea;
+        }
+        return installRootFromFile(ipedRootFile);
+    }
+
+    /** The product lives at {@code <root>/ui/}: checks the area's parent first, then the area. */
+    private static Path installRootFromArea(String area) {
         File areaDir = area == null ? null : areaUrlToFile(area);
-        if (areaDir != null) {
-            // Product lives at <root>/ui/ — check the parent first, then the area.
-            for (File candidate : new File[] { areaDir.getParentFile(), areaDir }) {
-                if (candidate != null && new File(candidate, IPED_JAR).isFile()) {
-                    return candidate.toPath();
-                }
+        if (areaDir == null) {
+            return null;
+        }
+        for (File candidate : new File[] { areaDir.getParentFile(), areaDir }) {
+            if (candidate != null && new File(candidate, IPED_JAR).isFile()) {
+                return candidate.toPath();
             }
         }
         return null;
+    }
+
+    /**
+     * Reads the install root recorded by the engine ({@code ipedRoot.txt}: the
+     * UTF-8 path of the folder the last processing run started from).
+     *
+     * @return the recorded folder when it is an IPED installation
+     *         ({@link #isInstallRoot}), otherwise {@code null}
+     */
+    static Path installRootFromFile(Path ipedRootFile) {
+        if (ipedRootFile == null || !Files.isRegularFile(ipedRootFile)) {
+            return null;
+        }
+        String recorded;
+        try {
+            recorded = Files.readString(ipedRootFile, StandardCharsets.UTF_8).replace("\uFEFF", "").strip();
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Could not read the recorded IPED install root {}", ipedRootFile, e);
+            return null;
+        }
+        if (recorded.isEmpty()) {
+            return null;
+        }
+        try {
+            Path root = Path.of(recorded);
+            if (root.isAbsolute() && isInstallRoot(root)) {
+                return root;
+            }
+            LOGGER.debug("{} names {}, which is not an IPED installation (no {} and {}/)", ipedRootFile, root,
+                    IPED_JAR, PROFILES_DIR);
+        } catch (InvalidPathException e) {
+            LOGGER.debug("{} does not hold a valid path: {}", ipedRootFile, recorded, e);
+        }
+        return null;
+    }
+
+    /**
+     * @return true when {@code dir} is an IPED installation: it holds
+     *         {@code iped.jar} and a {@code profiles/} folder. A case never
+     *         does, so this never accepts a case folder.
+     */
+    static boolean isInstallRoot(Path dir) {
+        return dir != null && Files.isRegularFile(dir.resolve(IPED_JAR))
+                && Files.isDirectory(dir.resolve(PROFILES_DIR));
+    }
+
+    /** @return {@code <user.home>/.iped/ipedRoot.txt}, the engine's record of its last install root. */
+    static Path defaultIpedRootFile() {
+        return Path.of(System.getProperty("user.home"), IPED_ROOT_FILE);
+    }
+
+    /**
+     * Describes why {@link #resolveInstallRoot(Path)} found no installation,
+     * naming what was actually checked (for the {@link LaunchException}).
+     */
+    static String describeMissingInstall(Path ipedRootFile) {
+        String override = System.getProperty(INSTALL_DIR_PROP);
+        if (override != null && !override.isBlank()) {
+            return "The IPED install folder set by -D" + INSTALL_DIR_PROP + " does not exist: " + override;
+        }
+        String area = System.getProperty(OSGI_INSTALL_AREA_PROP);
+        String checkedArea = area == null ? OSGI_INSTALL_AREA_PROP + " is not set"
+                : IPED_JAR + " is neither in the application folder (" + OSGI_INSTALL_AREA_PROP + "=" + area
+                        + ") nor in its parent folder";
+        return "No IPED installation found: " + checkedArea + ", and " + ipedRootFile
+                + " does not name a folder holding " + IPED_JAR + " and " + PROFILES_DIR
+                + "/. Start ui/iped-ui from the IPED installation folder, or set -D" + INSTALL_DIR_PROP + ".";
     }
 
     /**

@@ -1,10 +1,12 @@
 package iped.rcp.casecreation.profiles;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
 
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.dialogs.IInputValidator;
+import org.eclipse.jface.dialogs.IMessageProvider;
 import org.eclipse.jface.dialogs.InputDialog;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.dialogs.TitleAreaDialog;
@@ -39,13 +41,22 @@ import iped.rcp.core.profiles.ProfileService;
  * <p>
  * Editing a profile's options is the {@code ProfileEditorDialog} (T027); this
  * dialog is the entry point that lists and manages the profile set.
+ *
+ * <p>
+ * A {@code profiles/} folder that cannot take new files (read-only install,
+ * T032) makes the dialog browse-only: a warning names the folder, New, Clone
+ * and Delete are disabled, and Edit opens the editor without Save. The
+ * profiles stay selectable in the New Case wizard.
  */
 public class ProfileManagerDialog extends TitleAreaDialog {
 
     private final ProfileService service;
     private final Path profilesDir;
+    /** Probed once per dialog: false makes the dialog browse-only (T032). */
+    private final boolean writable;
 
     private TableViewer viewer;
+    private Button newButton;
     private Button editButton;
     private Button cloneButton;
     private Button deleteButton;
@@ -54,6 +65,7 @@ public class ProfileManagerDialog extends TitleAreaDialog {
         super(parentShell);
         this.service = service;
         this.profilesDir = profilesDir;
+        this.writable = service.isWritable(profilesDir);
         setHelpAvailable(false);
     }
 
@@ -76,7 +88,13 @@ public class ProfileManagerDialog extends TitleAreaDialog {
     @Override
     protected Control createDialogArea(Composite parent) {
         setTitle(Messages.getString("ProfileManager.title"));
-        setMessage(Messages.getString("ProfileManager.message"));
+        if (writable) {
+            setMessage(Messages.getString("ProfileManager.message"));
+        } else {
+            // (Object) forces the varargs formatting overload, not getString(bundle, key)
+            setMessage(Messages.getString("ProfileManager.readOnly", (Object) String.valueOf(profilesDir)),
+                    IMessageProvider.WARNING);
+        }
 
         Composite area = (Composite) super.createDialogArea(parent);
         Composite content = new Composite(area, SWT.NONE);
@@ -128,10 +146,11 @@ public class ProfileManagerDialog extends TitleAreaDialog {
         buttons.setLayoutData(new GridData(SWT.FILL, SWT.TOP, false, true));
         buttons.setLayout(new GridLayout(1, false));
 
-        Button newButton = new Button(buttons, SWT.PUSH);
+        newButton = new Button(buttons, SWT.PUSH);
         newButton.setText(Messages.getString("ProfileManager.button.new"));
         newButton.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         newButton.addListener(SWT.Selection, e -> onNew());
+        newButton.setEnabled(writable);
 
         editButton = new Button(buttons, SWT.PUSH);
         editButton.setText(Messages.getString("ProfileManager.button.edit"));
@@ -166,6 +185,9 @@ public class ProfileManagerDialog extends TitleAreaDialog {
     }
 
     private void onNew() {
+        if (!writable) {
+            return;
+        }
         String name = promptName(Messages.getString("ProfileManager.new.title"),
                 Messages.getString("ProfileManager.new.message"), "");
         if (name != null) {
@@ -178,7 +200,13 @@ public class ProfileManagerDialog extends TitleAreaDialog {
         if (selected == null) {
             return;
         }
-        ProfileEditorDialog editor = new ProfileEditorDialog(getShell(), service, profilesDir, selected);
+        ProfileEditorDialog editor;
+        try {
+            editor = new ProfileEditorDialog(getShell(), service, profilesDir, selected);
+        } catch (RuntimeException ex) {
+            showError(ex); // e.g. an unreadable base config file
+            return;
+        }
         editor.open();
         String saved = editor.savedProfileName();
         if (saved != null) {
@@ -189,7 +217,7 @@ public class ProfileManagerDialog extends TitleAreaDialog {
 
     private void onClone() {
         ProfileDescriptor selected = selectedProfile();
-        if (selected == null) {
+        if (selected == null || !writable) {
             return;
         }
         String name = promptName(Messages.getString("ProfileManager.clone.title"),
@@ -201,7 +229,7 @@ public class ProfileManagerDialog extends TitleAreaDialog {
 
     private void onDelete() {
         ProfileDescriptor selected = selectedProfile();
-        if (selected == null || selected.isBuiltIn()) {
+        if (selected == null || selected.isBuiltIn() || !writable) {
             return;
         }
         boolean confirmed = MessageDialog.openConfirm(getShell(),
@@ -248,7 +276,14 @@ public class ProfileManagerDialog extends TitleAreaDialog {
     }
 
     private void refresh() {
-        List<ProfileDescriptor> profiles = service.listProfiles(profilesDir);
+        List<ProfileDescriptor> profiles;
+        try {
+            profiles = service.listProfiles(profilesDir);
+            setErrorMessage(null);
+        } catch (UncheckedIOException ex) {
+            profiles = List.of();
+            setErrorMessage(ProfileErrors.describe(ex));
+        }
         viewer.setInput(profiles);
         updateButtonsState();
     }
@@ -269,15 +304,15 @@ public class ProfileManagerDialog extends TitleAreaDialog {
             editButton.setEnabled(selected != null);
         }
         if (cloneButton != null && !cloneButton.isDisposed()) {
-            cloneButton.setEnabled(selected != null);
+            cloneButton.setEnabled(selected != null && writable);
         }
         if (deleteButton != null && !deleteButton.isDisposed()) {
-            deleteButton.setEnabled(selected != null && !selected.isBuiltIn());
+            deleteButton.setEnabled(selected != null && !selected.isBuiltIn() && writable);
         }
     }
 
     private void showError(RuntimeException ex) {
         MessageDialog.openError(getShell(), Messages.getString("ProfileManager.error.title"),
-                ex.getMessage() != null ? ex.getMessage() : ex.toString());
+                ProfileErrors.describe(ex));
     }
 }

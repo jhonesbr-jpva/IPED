@@ -1,5 +1,6 @@
 package iped.rcp.casecreation.wizard;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -12,6 +13,7 @@ import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Label;
 
+import iped.rcp.casecreation.profiles.ProfileErrors;
 import iped.rcp.casecreation.profiles.ProfileManagerDialog;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.profiles.ProfileDescriptor;
@@ -22,7 +24,9 @@ import iped.rcp.core.profiles.ProfileService;
  * profiles discovered under {@code profiles/}; {@code forensic} is preselected
  * (the current default). A "Manage Profiles…" shortcut opens the
  * {@link ProfileManagerDialog} and re-scans the list on close, so a profile
- * just created/edited is immediately selectable (FR-017, T028).
+ * just created/edited is immediately selectable (FR-017, T028). When no
+ * profile can be listed, the page says so instead of showing a silent empty
+ * combo (T032).
  */
 class ProfilePage extends WizardPage {
 
@@ -69,9 +73,25 @@ class ProfilePage extends WizardPage {
         validate();
     }
 
-    /** (Re)loads the profile list into the combo, selecting {@code preferred} if present. */
+    /**
+     * (Re)loads the profile list into the combo, selecting {@code preferred} if
+     * present; shows an error message when no profile can be listed.
+     */
     private void reload(String preferred) {
-        List<ProfileDescriptor> profiles = service.listProfiles(profilesDir);
+        List<ProfileDescriptor> profiles;
+        String error = null;
+        try {
+            profiles = service.listProfiles(profilesDir);
+        } catch (UncheckedIOException e) {
+            profiles = List.of();
+            error = ProfileErrors.describe(e);
+        }
+        if (error == null && profiles.isEmpty()) {
+            // (Object) forces the varargs formatting overload, not getString(bundle, key)
+            error = profilesDir == null ? Messages.getString("CaseCreation.noInstall.title")
+                    : Messages.getString("NewCaseWizard.profile.none", (Object) profilesDir.toString());
+        }
+        setErrorMessage(error);
         combo.removeAll();
         int preferredIndex = -1;
         for (int i = 0; i < profiles.size(); i++) {
