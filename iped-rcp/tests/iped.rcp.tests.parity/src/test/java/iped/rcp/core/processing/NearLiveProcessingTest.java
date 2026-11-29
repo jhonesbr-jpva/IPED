@@ -9,7 +9,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -18,10 +20,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongPredicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseReadiness;
@@ -52,12 +58,26 @@ import iped.rcp.core.session.CaseSessionService;
  * The work folder is managed by the test, not by {@code @TempDir}: opening the
  * first case of a JVM loads the Sleuthkit native libraries from the case's
  * {@code iped/tools/tsk}, which Windows keeps locked until the JVM exits. Those
- * few files are left behind and swept by the next run.
+ * few files are left behind and swept by a later run once this JVM has exited.
+ * The folder name carries the PID of the JVM that created it, because runs in
+ * other worktrees share {@code java.io.tmpdir}: a run never sweeps the folder
+ * of one still running.
  */
 class NearLiveProcessingTest {
 
     private static final String PROFILE = "fastmode";
     private static final String WORK_PREFIX = "iped-rcp-nearlive-it-";
+
+    /** Work folder name: prefix, PID of the creating JVM, random suffix of {@code createTempDirectory}. */
+    private static final Pattern WORK_FOLDER = Pattern.compile(Pattern.quote(WORK_PREFIX) + "(\\d{1,18})-\\d+");
+
+    /**
+     * Age after which a work folder is swept whatever its name says: folders
+     * of older test versions carry no PID, and a PID can be reused. Far longer
+     * than a run (at most the two timeouts below).
+     */
+    private static final Duration LEFTOVER_AGE = Duration.ofDays(1);
+
     private static final Duration READY_TIMEOUT = Duration.ofMinutes(10);
     private static final Duration PROCESSING_TIMEOUT = Duration.ofMinutes(15);
     private static final long PROBE_INTERVAL_MS = 100;
@@ -71,9 +91,10 @@ class NearLiveProcessingTest {
         assumeTrue(Files.isRegularFile(root.resolve("iped.jar")), "iped.jar not found in " + root);
         assumeTrue(Files.isDirectory(root.resolve("profiles").resolve(PROFILE)), PROFILE + " profile not found");
 
-        sweepPreviousRuns();
+        sweepLeftovers(Path.of(System.getProperty("java.io.tmpdir")), NearLiveProcessingTest::isRunning,
+                Instant.now());
         Set<Path> pycacheBefore = pycacheDirs(root);
-        Path tmp = Files.createTempDirectory(WORK_PREFIX);
+        Path tmp = Files.createTempDirectory(workFolderPrefix());
         Path evidence = createEvidence(tmp.resolve("evidence"));
         Path output = tmp.resolve("case");
         Path log = tmp.resolve("processing.log");
@@ -141,6 +162,50 @@ class NearLiveProcessingTest {
         }
     }
 
+    /**
+     * The sweep at the start of a run spares the work folders of runs that
+     * are still going (another worktree running this test at the same time)
+     * and removes only those of ended runs, plus any folder older than
+     * {@link #LEFTOVER_AGE}. Headless: needs no processing release.
+     */
+    @Test
+    void sweepRemovesOnlyTheWorkFoldersOfEndedRuns(@TempDir Path temp) throws IOException {
+        long runningPid = 4242;
+        long endedPid = 4343;
+        Instant now = Instant.now();
+        Path running = workFolder(temp, WORK_PREFIX + runningPid + "-1", now.minus(Duration.ofMinutes(20)));
+        Path ended = workFolder(temp, WORK_PREFIX + endedPid + "-2", now.minus(Duration.ofMinutes(20)));
+        Path reusedPid = workFolder(temp, WORK_PREFIX + runningPid + "-3", now.minus(Duration.ofDays(2)));
+        Path oldWithoutPid = workFolder(temp, WORK_PREFIX + "4", now.minus(Duration.ofDays(2)));
+        Path recentWithoutPid = workFolder(temp, WORK_PREFIX + "5", now.minus(Duration.ofHours(1)));
+        Path foreign = workFolder(temp, "iped-rcp-other-6", now.minus(Duration.ofDays(2)));
+
+        sweepLeftovers(temp, pid -> pid == runningPid, now);
+
+        assertTrue(Files.exists(running), "the work folder of a running instance must be kept");
+        assertFalse(Files.exists(ended), "the work folder of an ended run must be swept");
+        assertFalse(Files.exists(reusedPid), "a work folder older than a day must be swept");
+        assertFalse(Files.exists(oldWithoutPid), "an old work folder without a PID must be swept");
+        assertTrue(Files.exists(recentWithoutPid), "a recent work folder without a PID must be kept");
+        assertTrue(Files.exists(foreign), "folders of other tests must be kept");
+    }
+
+    /** The folder a run creates names this JVM, so the sweep of another run keeps it. */
+    @Test
+    void sweepKeepsTheWorkFolderOfALiveJvm(@TempDir Path temp) throws IOException {
+        Path mine = Files.createTempDirectory(temp, workFolderPrefix());
+        sweepLeftovers(temp, NearLiveProcessingTest::isRunning, Instant.now());
+        assertTrue(Files.exists(mine), "the work folder of a running JVM was swept: " + mine);
+    }
+
+    /** A work folder holding a file, as a run leaves it, last modified at {@code modified}. */
+    private static Path workFolder(Path temp, String name, Instant modified) throws IOException {
+        Path folder = Files.createDirectory(temp.resolve(name));
+        Files.writeString(folder.resolve("processing.log"), "log", StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(folder, FileTime.from(modified));
+        return folder;
+    }
+
     /** Polls the readiness probe like the wizard flow does, recording the stage changes. */
     private static Stage awaitNearLive(ProcessingJobHandle job, Path output, List<Stage> seen)
             throws InterruptedException {
@@ -200,15 +265,43 @@ class NearLiveProcessingTest {
         }
     }
 
-    /** Removes work folders of earlier runs (their locked native libraries are released by now). */
-    private static void sweepPreviousRuns() {
-        Path temp = Path.of(System.getProperty("java.io.tmpdir"));
+    /** Name prefix of the work folders this JVM creates. */
+    private static String workFolderPrefix() {
+        return WORK_PREFIX + ProcessHandle.current().pid() + "-";
+    }
+
+    /**
+     * Removes the work folders that ended runs left in {@code temp} (their
+     * locked native libraries are released once their JVM has exited). Runs
+     * in parallel share {@code java.io.tmpdir}, so a folder is removed only
+     * when the JVM named in it is no longer running, or when it is older than
+     * {@link #LEFTOVER_AGE}.
+     *
+     * @param isRunning tells whether the JVM with a given PID still runs
+     */
+    static void sweepLeftovers(Path temp, LongPredicate isRunning, Instant now) {
         try (Stream<Path> entries = Files.list(temp)) {
             entries.filter(p -> String.valueOf(p.getFileName()).startsWith(WORK_PREFIX))
-                    .forEach(NearLiveProcessingTest::deleteTree);
+                    .filter(p -> isLeftover(p, isRunning, now)).forEach(NearLiveProcessingTest::deleteTree);
         } catch (IOException | RuntimeException e) {
             // best effort
         }
+    }
+
+    private static boolean isLeftover(Path folder, LongPredicate isRunning, Instant now) {
+        try {
+            if (Files.getLastModifiedTime(folder).toInstant().isBefore(now.minus(LEFTOVER_AGE))) {
+                return true;
+            }
+        } catch (IOException e) {
+            return false; // gone or unreadable: nothing to sweep now
+        }
+        Matcher name = WORK_FOLDER.matcher(String.valueOf(folder.getFileName()));
+        return name.matches() && !isRunning.test(Long.parseLong(name.group(1)));
+    }
+
+    private static boolean isRunning(long pid) {
+        return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
     }
 
     /** Best-effort recursive delete: files still locked by this JVM are left behind. */
