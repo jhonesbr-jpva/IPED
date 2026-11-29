@@ -31,7 +31,7 @@
         <!-- Kept in lockstep with the root iped-parent pom (property
              sleuthkit.version there). The iped.rcp.sleuthkit host bundle
              wraps exactly this artifact. -->
-        <sleuthkit.version>4.12.0.p1</sleuthkit.version>
+        <sleuthkit.version>4.15.0.p3</sleuthkit.version>
     </properties>
 
     <!-- Mirror the root iped-parent repositories. Needed standalone because
@@ -48,7 +48,7 @@
         </repository>
         <repository>
             <id>mvn-repo</id>
-            <url>https://gitlab.com/iped-project/iped-maven/raw/master</url>
+            <url>https://gitlab.com/api/v4/projects/16064308/packages/maven</url>
             <releases>
                 <enabled>true</enabled>
             </releases>

@@ -18,12 +18,12 @@ import org.neo4j.graphdb.GraphDatabaseService;
  * Standalone launcher for an out-of-process Neo4j 5 database exposed over Bolt.
  *
  * <p>
- * The main IPED process keeps antlr4-runtime 4.9.2 (required by libfqlite). The
- * Neo4j 5 Cypher engine needs antlr 4.13.x, whose ATN serialization is incompatible
- * with 4.9.x. To avoid that hard classpath clash, the embedded engine runs here, in a
- * dedicated JVM whose classpath ({@code lib/neo4j/}) carries antlr 4.13.x and no
- * libfqlite. The IPED UI talks to this process through the Neo4j Bolt driver
- * (see {@code iped.engine.graph.GraphServiceImpl}).
+ * The embedded Neo4j 5 engine runs here, in a dedicated JVM whose classpath
+ * ({@code lib/neo4j/}) carries the engine and its dependency stack (antlr 4.13.x
+ * included), keeping them off the main IPED classpath. It was split out because
+ * libfqlite then required antlr4-runtime 4.9.2, whose ATN serialization is incompatible
+ * with 4.13.x; libfqlite 1.57.09 moved to antlr 4.13.2. The IPED UI talks to this
+ * process through the Neo4j Bolt driver (see {@code iped.engine.graph.GraphServiceImpl}).
  * </p>
  *
  * <p>

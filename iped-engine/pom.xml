@@ -9,24 +9,12 @@
     
     <artifactId>iped-engine</artifactId>
     <packaging>jar</packaging>
-    
+
     <properties>
-    	<release.dir>${project.parent.build.directory}/release/iped-${project.version}</release.dir>
+        <release.dir>${project.parent.build.directory}/release/iped-${project.version}</release.dir>
+        <javacpp.ffmpeg.version>8.1.2-1.5.14</javacpp.ffmpeg.version>
     </properties>
-    
-    <repositories>
-	    <repository>
-	      <id>maven-cognitiveservices-speech</id>
-	      <name>Microsoft Cognitive Services Speech Maven Repository</name>
-	      <url>https://csspeechstorage.blob.core.windows.net/maven/</url>
-	    </repository>
-	    <repository>
-	      <id>maven-vosk</id>
-	      <name>Alphaceph Vosk Java Maven Repo</name>
-	      <url>https://alphacephei.com/maven/</url>
-	    </repository>
-    </repositories>
-    
+
     <dependencies>
 		<dependency>
 		    <groupId>org.apache.httpcomponents</groupId>
@@ -183,8 +171,24 @@
         <dependency>
             <groupId>io.minio</groupId>
             <artifactId>minio</artifactId>
-            <version>8.3.8</version>
+            <version>8.6.0</version>
+            <!-- Fork decision (003 Java 21 migration, implementation-report 4.3): stay on the
+                 BouncyCastle jdk15on line, which icepdf-core and tika-parser-crypto-module bring
+                 with bcpkix/bcutil/bcmail 1.70. minio 8.6.0 pulls bcprov-jdk18on 1.81 but uses no
+                 BouncyCastle class; shipping both providers splits org.bouncycastle.* across two
+                 jars signed by different certificates, so leave jdk15on 1.70 as the only one. -->
+            <exclusions>
+                <exclusion>
+                    <groupId>org.bouncycastle</groupId>
+                    <artifactId>bcprov-jdk18on</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp</artifactId>
+            <version>4.12.1</version>
+        </dependency>        
         <dependency>
             <groupId>postgresql</groupId>
             <artifactId>postgresql</artifactId>
@@ -204,13 +208,8 @@
 		</dependency>
         <dependency>
             <groupId>com.mchange</groupId>
-            <artifactId>mchange-commons-java</artifactId>
-            <version>0.2.20</version>
-        </dependency>
-        <dependency>
-            <groupId>com.mchange</groupId>
             <artifactId>c3p0</artifactId>
-            <version>0.9.5.5</version>
+            <version>0.15.1</version>
         </dependency>
         <dependency>
   			<groupId>org.apache.pdfbox</groupId>
@@ -278,8 +277,9 @@
         <!-- Java 21 migration (003): the embedded Neo4j 5 engine runs out-of-process (module
              iped-graph-server, isolated antlr 4.13.x). This process only needs the graphdb-api
              interfaces (the Bolt-snapshot boundary type, see BoltNode/BoltRelationship/BoltPath)
-             and the Bolt driver to talk to GraphServer. It must NOT pull the full engine, which
-             would drag antlr 4.13.x onto this classpath and clash with libfqlite's antlr 4.9.2. -->
+             and the Bolt driver to talk to GraphServer. It must NOT pull the full engine and its
+             dependency stack onto this classpath. (It was first isolated because its antlr 4.13.x
+             clashed with libfqlite's antlr 4.9.2; libfqlite 1.57.09 moved to antlr 4.13.2.) -->
         <dependency>
             <groupId>org.neo4j</groupId>
             <artifactId>neo4j-graphdb-api</artifactId>
@@ -331,6 +331,24 @@
             <groupId>com.zaxxer</groupId>
             <artifactId>HikariCP</artifactId>
             <version>7.0.2</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>ffmpeg</artifactId>
+            <version>${javacpp.ffmpeg.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>ffmpeg</artifactId>
+            <version>${javacpp.ffmpeg.version}</version>
+            <classifier>windows-x86_64</classifier>
+		</dependency>
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>ffmpeg</artifactId>
+            <version>${javacpp.ffmpeg.version}</version>
+            <classifier>linux-x86_64</classifier>
         </dependency>
      </dependencies>
 </project>

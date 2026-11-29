@@ -245,7 +245,7 @@ public class FiltersPanelPart {
             SearchJobs.refresh(searchService);
         } catch (Exception e) {
             MessageDialog.openError(savedList.getShell(), Messages.getString("UISearcher.Error.Title"),
-                    Messages.getString("UISearcher.Error.Msg") + e.getMessage());
+                    Messages.getString("UISearcher.Error.Msg") + " " + e.getMessage());
         }
     }
 

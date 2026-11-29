@@ -8,6 +8,8 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -24,11 +26,13 @@ import org.slf4j.LoggerFactory;
 
 import iped.data.IIPEDSource;
 import iped.engine.config.Configuration;
+import iped.engine.config.ConfigurationManager;
 import iped.engine.core.EvidenceStatus;
 import iped.engine.data.Bookmarks;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
 import iped.engine.preview.PreviewRepositoryManager;
+import iped.engine.util.TikaInitializer;
 import iped.exception.IPEDException;
 import iped.rcp.api.ICaseSessionService;
 import iped.rcp.api.UiEventTopics;
@@ -70,6 +74,18 @@ public class CaseSessionService implements ICaseSessionManager {
      * {@link #missingImage}). Hard-coded English in the engine.
      */
     static final String ENGINE_IMAGE_NOT_FOUND = "Image not found: ";
+
+    /**
+     * Preview database file inside a case module dir; mirrors the private
+     * DB_NAME + DB_FILE_EXT of the engine's {@link PreviewRepositoryManager}.
+     */
+    private static final String PREVIEW_DB_FILE = "previews.mv.db";
+
+    /**
+     * Canonical module dirs whose preview database did not exist when their
+     * repository was configured (see {@link #configurePreviewRepositories}).
+     */
+    private final Set<File> previewDbMissingDirs = ConcurrentHashMap.newKeySet();
 
     private final Object lock = new Object();
     private volatile SessionState state = SessionState.CLOSED;
@@ -135,6 +151,7 @@ public class CaseSessionService implements ICaseSessionManager {
                 throw new CaseOpenException("Evidence image check failed: " + e.getMessage(), e);
             }
             configurePreviewRepositories(source);
+            initializeTika();
 
             List<Path> resolvedPaths = new ArrayList<>();
             List<Path> readOnlyPaths = new ArrayList<>();
@@ -175,6 +192,7 @@ public class CaseSessionService implements ICaseSessionManager {
         } finally {
             if (!ready) {
                 closeQuietly(source);
+                releasePreviewRepositories(source);
                 synchronized (lock) {
                     session = null;
                     state = SessionState.CLOSED;
@@ -221,6 +239,8 @@ public class CaseSessionService implements ICaseSessionManager {
                 retiredSource = null;
             }
         } finally {
+            // the retired source covers the same case folders as the current one
+            releasePreviewRepositories(source);
             synchronized (lock) {
                 session = null;
                 state = SessionState.CLOSED;
@@ -555,18 +575,91 @@ public class CaseSessionService implements ICaseSessionManager {
      * Configures preview repositories in read-only mode, as the standalone
      * analysis UI does. Failures are not fatal: previews degrade, the case
      * still opens (parity with the current UI behavior).
+     *
+     * <p>
+     * Since sepinf-inc/IPED#3071 the engine serves a read-only repository
+     * whose database does not exist as an empty one, and keeps that empty
+     * repository for the whole process. A case opened while it is still being
+     * processed (near-live mode) gets its database later, so module dirs
+     * without a database are tracked here; once the database shows up (next
+     * reload cycle or reopen), the repository is closed and configured again,
+     * so the next lookup opens the database. Closing drops an empty repository
+     * (it has no data source), is a no-op when no lookup happened in the
+     * meantime, and otherwise only costs reopening the pool: the items visible
+     * before the database appeared have no preview in it.
      */
     private void configurePreviewRepositories(IPEDMultiSource source) {
         for (IPEDSource atomic : source.getAtomicSources()) {
+            File moduleDir = atomic.getModuleDir();
+            File key = canonicalFile(moduleDir);
+            boolean databaseExists = new File(moduleDir, PREVIEW_DB_FILE).exists();
             try {
-                PreviewRepositoryManager.configureReadOnly(atomic.getModuleDir());
+                if (databaseExists && previewDbMissingDirs.remove(key)) {
+                    LOGGER.info("Preview database created after the case was opened, reopening its repository: {}",
+                            moduleDir);
+                    PreviewRepositoryManager.close(moduleDir);
+                }
+                PreviewRepositoryManager.configureReadOnly(moduleDir);
             } catch (IOException e) {
                 LOGGER.error("Error configuring preview repository for {}", atomic.getCaseDir(), e);
             } catch (IllegalStateException e) {
-                // the manager is process-global: reopening the same case in
-                // this JVM (close/open cycles, test harness) is legitimate
+                // the manager is process-global: an already configured
+                // repository (reload cycles, test harness) is legitimate
                 LOGGER.debug("Preview repository already configured for {}", atomic.getCaseDir());
             }
+            if (!databaseExists) {
+                previewDbMissingDirs.add(key);
+            }
+        }
+    }
+
+    /**
+     * Closes the preview repositories of the given source's cases. The engine
+     * manager is process-global and keeps every repository until it is closed:
+     * without this, reopening a case in the same process (File &gt; Open Case)
+     * would reuse the previous session's repository, including an empty one
+     * cached while the database did not exist, and the read-only H2 pool would
+     * keep the database file open after the case was closed.
+     */
+    private void releasePreviewRepositories(IPEDMultiSource source) {
+        if (source == null) {
+            return;
+        }
+        for (IPEDSource atomic : source.getAtomicSources()) {
+            File moduleDir = atomic.getModuleDir();
+            try {
+                PreviewRepositoryManager.close(moduleDir);
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn("Error closing preview repository for {}", atomic.getCaseDir(), e);
+            }
+            previewDbMissingDirs.remove(canonicalFile(moduleDir));
+        }
+    }
+
+    private static File canonicalFile(File file) {
+        try {
+            return file.getCanonicalFile();
+        } catch (IOException e) {
+            return file.getAbsoluteFile();
+        }
+    }
+
+    /**
+     * Sets up the process-global Tika state after the case configurables were
+     * loaded by the {@link IPEDSource} constructor, as the legacy
+     * {@code UICaseDataLoader} does: custom signatures, parsing options and the
+     * shared {@code TikaConfig} of {@code TikaManager}. Since sepinf-inc/IPED#2550
+     * the parsers ({@code StandardParser}), the viewers and the media type lookups
+     * ({@code MediaTypes}) throw {@link IllegalStateException} until it is done.
+     * It runs once per process (later calls are no-ops). A failure is not fatal:
+     * the case still opens, only parsing-based features (text, previews) degrade.
+     */
+    private void initializeTika() {
+        try {
+            TikaInitializer.init(ConfigurationManager.get());
+        } catch (RuntimeException e) {
+            LOGGER.error("Error initializing Tika (custom signatures, parsing options); "
+                    + "text extraction and previews may not work", e);
         }
     }
 

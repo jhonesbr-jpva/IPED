@@ -40,7 +40,7 @@ import org.slf4j.LoggerFactory;
  * <p>
  * {@link #start(File)} spawns the {@code GraphServer} child (isolated {@code lib/neo4j/}
  * classpath with antlr 4.13.x), reads back its Bolt port and opens a {@link Driver}. The
- * Cypher engine therefore never loads in this JVM, which keeps antlr 4.9.2 for libfqlite.
+ * Cypher engine therefore never loads in this JVM.
  * Driver results are wrapped in {@link BoltNode}/{@link BoltRelationship}/{@link BoltPath}
  * (which implement the {@code org.neo4j.graphdb} interfaces) so the graph UI is unchanged.
  * Java 21 migration (003).

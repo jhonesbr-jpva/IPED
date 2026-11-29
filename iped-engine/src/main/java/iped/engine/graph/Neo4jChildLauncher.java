@@ -16,10 +16,11 @@ import iped.io.URLUtil;
  *
  * <p>
  * Those children run with the isolated {@code lib/neo4j/} classpath, which carries
- * the embedded Neo4j 5 engine and antlr4-runtime 4.13.x. The main IPED process keeps
- * antlr 4.9.2 (required by libfqlite) and never loads the embedded engine, avoiding
- * the incompatible-ATN clash between the two antlr versions. See {@code GraphServer}
- * and {@code GraphServiceImpl}. Part of the Java 21 migration (003).
+ * the embedded Neo4j 5 engine and antlr4-runtime 4.13.x. The main IPED process never
+ * loads the embedded engine. It was isolated because libfqlite then required antlr
+ * 4.9.2, whose ATN serialization is incompatible with 4.13.x; libfqlite 1.57.09 moved to
+ * antlr 4.13.2. See {@code GraphServer} and {@code GraphServiceImpl}. Part of the Java 21
+ * migration (003).
  * </p>
  */
 public class Neo4jChildLauncher {

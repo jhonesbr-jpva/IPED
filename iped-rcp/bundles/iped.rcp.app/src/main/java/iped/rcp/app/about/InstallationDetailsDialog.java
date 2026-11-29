@@ -220,7 +220,7 @@ public class InstallationDetailsDialog extends Dialog {
         String nl = System.lineSeparator();
         StringBuilder sb = new StringBuilder();
         sb.append(Version.APP_EXT).append(' ').append(Version.APP_VERSION).append(nl);
-        sb.append(Version.APP_NAME_PREFIX).append(nl).append(nl);
+        sb.append(AboutDialog.PRODUCT_FULL_NAME).append(nl).append(nl);
         sb.append("-- System Properties --").append(nl);
         Properties props = System.getProperties();
         TreeMap<String, String> sorted = new TreeMap<>();

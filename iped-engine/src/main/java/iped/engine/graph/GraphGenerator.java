@@ -24,7 +24,7 @@ import iped.engine.graph.GraphImportRunner.ImportListener;
  * <p>
  * Both the bulk import and the post-import operations (config post-generation Cypher statements +
  * contact grouping) run in child JVMs with the isolated {@code lib/neo4j/} stack (embedded engine
- * + antlr 4.13.x). They must not run in this process, which keeps antlr 4.9.2 for libfqlite.
+ * + antlr 4.13.x). They must not run in this process, which never loads the embedded engine.
  * See {@link GraphImportRunner} and {@code iped.engine.graph.server.GraphPostImport}.
  * </p>
  */

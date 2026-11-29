@@ -15,10 +15,11 @@
     <description>
         Out-of-process Neo4j graph server (Java 21 migration, 003). Runs the embedded
         Neo4j 5 engine + Bolt connector in its own JVM, where the Cypher parser resolves
-        its required antlr4-runtime 4.13.x naturally (this module does NOT depend on
-        libfqlite, which pins antlr 4.9.2 and conflicts with it). The main IPED process
-        keeps antlr 4.9.2 for libfqlite and talks to this server via the Neo4j Bolt
-        driver. Assembled as a self-contained zip and unpacked into the release lib/neo4j/.
+        its required antlr4-runtime 4.13.x naturally. It was split out because libfqlite
+        pinned the incompatible antlr 4.9.2 (libfqlite 1.57.09 now uses antlr 4.13.2); it
+        still keeps the embedded engine and its dependency stack off the main classpath.
+        The main IPED process talks to this server via the Neo4j Bolt driver. Assembled
+        as a self-contained zip and unpacked into the release lib/neo4j/.
     </description>
 
     <dependencies>

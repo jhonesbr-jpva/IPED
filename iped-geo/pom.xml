@@ -52,6 +52,11 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <groupId>com.twelvemonkeys.imageio</groupId>
+            <artifactId>imageio-webp</artifactId>
+            <version>${twelvemonkeys.version}</version>
+        </dependency>
+        <dependency>
             <groupId>junit</groupId>
             <artifactId>junit</artifactId>
             <version>${junit.version}</version>
@@ -109,6 +114,14 @@
             <plugin>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.4</version>
+                <configuration>
+                    <!-- GoogleTileURLConnectionTest reads PNGs with ImageIO, which picks the bundled
+                         patched PNG reader (png-reader-*.jar, package com.sun.imageio.plugins.png2).
+                         It reaches into JDK-internal java.desktop packages that Java 17+ strongly
+                         encapsulates, so the test JVM needs the same exports that
+                         Bootstrap.getCustomJVMArgs() gives the product (see iped-parsers-impl). -->
+                    <argLine>--add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED --add-exports=java.desktop/sun.awt.image=ALL-UNNAMED</argLine>
+                </configuration>
             </plugin>
             <plugin>
                 <artifactId>maven-jar-plugin</artifactId>
