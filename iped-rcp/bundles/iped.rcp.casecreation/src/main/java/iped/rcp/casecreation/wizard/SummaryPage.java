@@ -23,13 +23,21 @@ import iped.rcp.core.processing.ProcessingLaunchService;
  * displayed, so the investigator sees why Finish would fail.
  *
  * <p>
+ * The validation reads the file system (the evidence sources, the output
+ * folder and its parents, the keyword list), possibly a network share that
+ * does not answer for the length of a network timeout. It runs each time the
+ * page is shown, in a runnable forked by the wizard container
+ * ({@link NewCaseWizard#validate}), never on the UI thread; the command line
+ * appears once it ends.
+ *
+ * <p>
  * Also names the IPED installation that will process the case (T032): the
  * analysis UI copied into a case finds it through {@code ~/.iped/ipedRoot.txt},
  * so it may be another installation than the one this window came from. It is
  * the installation the New Case command resolved once, off the UI thread, and
- * the one Finish launches; showing the page reads nothing from the disk. A
- * warning is shown when its engine version differs from the one this window
- * runs (only possible with the {@code -Diped.install.dir} override: a recorded
+ * the one Finish launches; naming it reads nothing from the disk. A warning is
+ * shown when its engine version differs from the one this window runs (only
+ * possible with the {@code -Diped.install.dir} override: a recorded
  * installation of another version is never used).
  */
 class SummaryPage extends WizardPage {
@@ -63,8 +71,10 @@ class SummaryPage extends WizardPage {
         super.setVisible(visible);
         if (visible) {
             showInstallation();
+            // the text of an earlier visit would describe the request before the latest edits
+            preview.setText("");
             NewCaseRequest request = wizard.buildRequest();
-            List<String> errors = BootstrapCommandBuilder.validate(request);
+            List<String> errors = wizard.validate(request);
             if (errors.isEmpty()) {
                 preview.setText(String.join(" ", BootstrapCommandBuilder.buildArgs(request)));
             } else {

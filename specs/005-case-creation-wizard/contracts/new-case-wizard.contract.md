@@ -17,9 +17,16 @@ de `NewCaseRequest` → argumentos do `Bootstrap`. O mapeamento é a fonte da ve
 | 3 | **Profile** | `profileName` (lista de embarcados+usuário) + atalho "Manage Profiles…" | perfil existe em `profiles/` |
 | 4 | **Common options** | `CommonOptions` curadas (Q4) + `timezone`, `keywordsFile` | tipos/paths válidos |
 | 5 | **Advanced** (opcional) | `advancedParams` (`-X k=v`, flags raras) | sintaxe `k=v` |
-| 6 | **Summary** | revisão read-only + linha de comando resultante | — |
+| 6 | **Summary** | revisão read-only + linha de comando resultante (ou os erros de validação) | — |
 
 Cancelar/fechar em qualquer página: **nenhum** efeito colateral (FR-012).
+
+A validação completa do pedido (`BootstrapCommandBuilder.validate`: existência/leitura das
+fontes, pasta de saída e ancestrais, lista de palavras-chave) lê o sistema de arquivos,
+possivelmente um compartilhamento que não responde. Ela roda a cada exibição do Summary e
+no Finish (antes do lançamento) num runnable forked pelo container do wizard, **nunca** na
+UI thread: o wizard fica desabilitado, mas a janela continua respondendo, e o texto do
+Summary aparece quando a validação termina.
 
 ## Mapeamento `NewCaseRequest` → args do Bootstrap
 

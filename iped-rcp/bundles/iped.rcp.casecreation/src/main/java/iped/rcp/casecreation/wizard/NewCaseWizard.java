@@ -32,8 +32,9 @@ import iped.rcp.core.profiles.ProfileService;
  * up before opening it ({@link InstallLookup}, T032): the profile page lists
  * its profiles, the Summary page names it, and Finish launches it, even if
  * another processing run records a different installation in the meantime.
- * Nothing of the installation is read on the UI thread: the launch runs in a
- * runnable forked by the wizard container.
+ * Nothing of the installation or of the request's paths is read on the UI
+ * thread: the validation of the Summary page and of Finish, and the launch,
+ * run in runnables forked by the wizard container.
  *
  * <p>
  * Finishing only launches: the launched job is exposed through
@@ -122,19 +123,42 @@ public class NewCaseWizard extends Wizard {
         return launchedJob;
     }
 
+    /**
+     * Validates {@code request} (FR-008, {@link BootstrapCommandBuilder#validate})
+     * in a runnable forked by the wizard container: the checks read the file
+     * system (evidence sources, the output folder and its parents, the keyword
+     * list), possibly a network share that does not answer for the length of a
+     * network timeout. The wizard's controls are disabled meanwhile; its window
+     * keeps painting. UI thread.
+     *
+     * @return the validation errors, empty when the request is valid
+     */
+    List<String> validate(NewCaseRequest request) {
+        AtomicReference<List<String>> errors = new AtomicReference<>();
+        try {
+            getContainer().run(true, false, monitor -> errors.set(BootstrapCommandBuilder.validate(request)));
+        } catch (InvocationTargetException e) {
+            return List.of(failureText(e));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        // null only when the check never ran (interrupted): never report such a request as valid
+        return errors.get() != null ? errors.get() : List.of(Messages.getString("NewCaseWizard.invalid.title"));
+    }
+
     @Override
     public boolean performFinish() {
         NewCaseRequest request = buildRequest();
-        List<String> errors = BootstrapCommandBuilder.validate(request);
-        if (!errors.isEmpty()) {
-            MessageDialog.openError(getShell(), Messages.getString("NewCaseWizard.invalid.title"),
-                    String.join("\n", errors));
-            return false;
-        }
-        // spawning reads the installation (possibly on a network share): forked, never on the UI thread
+        // validating and spawning read the request's paths and the installation (possibly on a
+        // network share): forked, never on the UI thread
+        AtomicReference<List<String>> errors = new AtomicReference<>(List.of());
         AtomicReference<ProcessingJobHandle> job = new AtomicReference<>();
         try {
             getContainer().run(true, false, monitor -> {
+                errors.set(BootstrapCommandBuilder.validate(request));
+                if (!errors.get().isEmpty()) {
+                    return;
+                }
                 try {
                     job.set(launchService.launch(request, install.root()));
                 } catch (LaunchException e) {
@@ -142,15 +166,24 @@ public class NewCaseWizard extends Wizard {
                 }
             });
         } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause() != null ? e.getCause() : e;
-            MessageDialog.openError(getShell(), Messages.getString("NewCaseWizard.error.title"),
-                    String.valueOf(cause.getMessage() != null ? cause.getMessage() : cause));
+            MessageDialog.openError(getShell(), Messages.getString("NewCaseWizard.error.title"), failureText(e));
             return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
         }
+        if (!errors.get().isEmpty()) {
+            MessageDialog.openError(getShell(), Messages.getString("NewCaseWizard.invalid.title"),
+                    String.join("\n", errors.get()));
+            return false;
+        }
         launchedJob = job.get();
         return launchedJob != null;
+    }
+
+    /** The message of the failure a forked runnable ended with. */
+    private static String failureText(InvocationTargetException e) {
+        Throwable cause = e.getCause() != null ? e.getCause() : e;
+        return String.valueOf(cause.getMessage() != null ? cause.getMessage() : cause);
     }
 }

@@ -30,13 +30,17 @@ import java.util.stream.Stream;
 
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
+import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Tree;
+import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.results.BoolResult;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
@@ -78,9 +82,11 @@ import iped.rcp.core.session.SessionState;
  * the near-live offer is accepted and the case must open in the UI in
  * near-live mode, while processing runs (a session opened only after the end
  * is static and fails the leg); the results table eventually lists the items,
- * processing succeeds and the case still opens normally afterwards.
- * Assumption-skipped unless {@code -Diped.install.dir} names a processing
- * release.</li>
+ * the trees rebuilt by the near-live reload show them under expanded roots
+ * (the session opens on the first, empty commit, where the roots have nothing
+ * to expand), processing succeeds and the case still opens normally
+ * afterwards. Assumption-skipped unless {@code -Diped.install.dir} names a
+ * processing release.</li>
  * <li>{@link #c_withoutUsableInstallationTheCommandsExplainWhy()} (T032, V6):
  * File ▸ New Case and File ▸ Manage Profiles show the "no IPED installation"
  * message instead of a wizard or a manager, both with no installation at all
@@ -89,6 +95,14 @@ import iped.rcp.core.session.SessionState;
  * root is read from a temporary file through
  * {@link ProcessingLaunchService#IPED_ROOT_FILE_PROP}, never from the real
  * home folder), which the message must name. Runs on every desktop.</li>
+ * <li>{@link #d_finishLaunchesTheInstallationTheWizardShowed()} (T032, V7):
+ * the installation is looked up once, when New Case runs. A throw-away
+ * installation A, with a profile only A has, is the recorded one then; the
+ * record is rewritten to another installation B of the same version while
+ * the wizard is open. The wizard must still list A's profiles, name A on the
+ * Summary page and launch A: the job runs A's {@code iped.jar}. That jar is
+ * empty, so the launched JVM exits at once and nothing is processed. Runs on
+ * every desktop.</li>
  * </ul>
  *
  * <p>
@@ -115,6 +129,17 @@ public class NewCaseWizardTest {
 
     /** Engine version of the throw-away installation the recorded root names in the V6 leg. */
     private static final String OTHER_ENGINE_VERSION = "0.0.1-t032";
+
+    /** Profile that only the installation reviewed in the V7 leg has. */
+    private static final String REVIEWED_ONLY_PROFILE = "swtbot-v7-reviewed-only";
+
+    /**
+     * SWTBot ids of the tree parts rebuilt on a near-live reload (published by
+     * {@code iped.rcp.views}, which this bundle does not depend on): evidence
+     * tree and category tree.
+     */
+    private static final List<String> RELOADED_TREE_IDS = List.of("iped.rcp.views.evidence.tree",
+            "iped.rcp.views.categories.tree");
 
     private static final long UI_TIMEOUT_MS = 30_000;
     private static final long PROCESSING_TIMEOUT_MS = 15 * 60_000;
@@ -180,7 +205,7 @@ public class NewCaseWizardTest {
             assertTrue("no profile listed although the install has profiles", selectProfile(w, PROFILE));
             next(w); // options: all optional
             next(w); // summary
-            String summary = w.textWithId(NewCaseWizard.SUMMARY_WIDGET_ID).getText();
+            String summary = awaitSummary(w);
             assertTrue("the summary must show the command line: " + summary, summary.contains("-o"));
             assertTrue("all pages valid: Finish must be enabled",
                     w.button(label(IDialogConstants.FINISH_LABEL)).isEnabled());
@@ -240,7 +265,7 @@ public class NewCaseWizardTest {
             assertTrue("no profile listed although the install has profiles", selectProfile(w, PROFILE));
             next(w);
             next(w);
-            String summary = w.textWithId(NewCaseWizard.SUMMARY_WIDGET_ID).getText();
+            String summary = awaitSummary(w);
             assertTrue("the summary must show the chosen profile: " + summary, summary.contains("-profile " + PROFILE));
             w.button(label(IDialogConstants.FINISH_LABEL)).click();
             bot.waitUntil(Conditions.shellCloses(wizard), UI_TIMEOUT_MS);
@@ -284,6 +309,8 @@ public class NewCaseWizardTest {
                         "no rows after processing ended (" + job.state() + ", exit " + job.exitCode() + ")"),
                         FINAL_RELOAD_TIMEOUT_MS);
             }
+            // FR-029 (U4): the reload that brought the rows also rebuilt the trees
+            assertTreesOpenAfterReload();
 
             // processing completes and the case stays openable normally (FR-011)
             assertEquals(ProcessingJobHandle.State.SUCCEEDED,
@@ -390,6 +417,118 @@ public class NewCaseWizardTest {
     }
 
     // ------------------------------------------------------------------
+    // T032 — Finish launches the reviewed installation (V7)
+    // ------------------------------------------------------------------
+
+    /**
+     * The wizard works on the installation New Case looked up, even when
+     * another processing run records a different one while the wizard is open
+     * ({@code ~/.iped/ipedRoot.txt} names the installation of the last run).
+     * Both installations are throw-away ones of this engine version, so both
+     * would be accepted by a new lookup: only the one looked up first may be
+     * listed, shown and launched. The recorded root is read from a temporary
+     * file ({@link ProcessingLaunchService#IPED_ROOT_FILE_PROP}); the launched
+     * JVM fails on the empty {@code iped.jar} at once, so nothing is processed
+     * and nothing is written outside the temp folder.
+     */
+    @Test
+    public void d_finishLaunchesTheInstallationTheWizardShowed() throws Exception {
+        ProcessingLaunchService launcher = service(ProcessingLaunchService.class);
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        List<Path> casesBefore = sessions.getCasePaths();
+        String previousInstall = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        String previousRecord = System.getProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP);
+        Path work = Files.createTempDirectory(WORK_PREFIX + "reviewed");
+        ProcessingJobHandle job = null;
+        try {
+            String version = ProcessingLaunchService.runningEngineVersion();
+            Path reviewed = createThrowAwayInstall(work.resolve("reviewed"), version);
+            Files.createDirectories(reviewed.resolve("profiles").resolve(REVIEWED_ONLY_PROFILE));
+            Path other = createThrowAwayInstall(work.resolve("other"), version);
+            Path record = Files.write(work.resolve("ipedRoot.txt"),
+                    reviewed.toString().getBytes(StandardCharsets.UTF_8));
+            System.clearProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+            System.setProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP, record.toString());
+            InstallLookup lookup = launcher.lookUpInstall();
+            assertEquals("the harness install area holds no iped.jar, so the recorded installation must be found: "
+                    + lookup, reviewed, lookup.root());
+
+            Path evidence = createEvidence(work.resolve("evidence"));
+            Path outputParent = work.resolve("out");
+            Path output = outputParent.resolve("case");
+            SWTBotShell wizardShell = openNewCaseWizard();
+            NewCaseWizard wizard = wizardOf(wizardShell);
+            // another processing run records another installation while the wizard is open
+            Files.write(record, other.toString().getBytes(StandardCharsets.UTF_8));
+            assertEquals("a new lookup would now find the other installation", other, launcher.lookUpInstall().root());
+
+            SWTBot w = wizardShell.bot();
+            fillSources(w, work, evidence);
+            next(w);
+            fillOutput(w, output);
+            next(w);
+            SWTBotCombo profiles = w.comboBoxWithId(NewCaseWizard.PROFILE_WIDGET_ID);
+            assertTrue("the profile page must list the profiles of the installation looked up: "
+                    + Arrays.toString(profiles.items()), Arrays.asList(profiles.items()).contains(REVIEWED_ONLY_PROFILE));
+            profiles.setSelection(REVIEWED_ONLY_PROFILE);
+            next(w);
+            next(w);
+            String summary = awaitSummary(w);
+            assertTrue("the summary must show the chosen profile: " + summary,
+                    summary.contains("-profile " + REVIEWED_ONLY_PROFILE));
+            String page = describe(wizardShell.widget);
+            assertTrue("the Summary page must name the installation looked up: " + page,
+                    page.contains(reviewed.toString()));
+            assertFalse("the Summary page names the installation recorded afterwards: " + page,
+                    page.contains(other.toString()));
+            w.button(label(IDialogConstants.FINISH_LABEL)).click();
+            bot.waitUntil(Conditions.shellCloses(wizardShell), UI_TIMEOUT_MS);
+
+            job = wizard.getLaunchedJob();
+            assertNotNull("Finish launched nothing", job);
+            assertEquals("Finish must launch the installation the wizard showed", reviewed, job.installRoot());
+            assertTrue("the job must run the iped.jar of that installation: " + job.commandLine(),
+                    job.commandLine().contains(reviewed.resolve("iped.jar").toString()));
+
+            // the near-live offer still comes: decline it, then dismiss the "processing started" note
+            SWTBotShell offer = waitForShell(Messages.getString("NewCaseWizard.nearLive.title"), UI_TIMEOUT_MS);
+            offer.bot().button(Messages.getString("NewCaseWizard.nearLive.later")).click();
+            SWTBotShell started = waitForShell(Messages.getString("NewCaseWizard.started.title"), UI_TIMEOUT_MS);
+            started.bot().button(label(IDialogConstants.OK_LABEL)).click();
+            bot.waitUntil(Conditions.shellCloses(started), UI_TIMEOUT_MS);
+
+            assertEquals("the empty iped.jar must end the launched JVM at once", ProcessingJobHandle.State.FAILED,
+                    job.onExit().get(UI_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            assertFalse("nothing may be processed: unexpected " + outputParent, Files.exists(outputParent));
+            assertEquals("the open session must be untouched", casesBefore, sessions.getCasePaths());
+        } finally {
+            if (job != null && job.isAlive()) {
+                List<ProcessHandle> tree = job.processTree();
+                launcher.cancel(job);
+                awaitExit(tree, UI_TIMEOUT_MS);
+            }
+            closeLeftoverDialogs();
+            restoreProperty(ProcessingLaunchService.INSTALL_DIR_PROP, previousInstall);
+            restoreProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP, previousRecord);
+            reactivateMainWindow();
+            deleteTree(work, PINNED_RETRY_MS);
+        }
+    }
+
+    /** The wizard shown by {@code wizardShell} (JFace keeps the dialog in its shell's data). */
+    private static NewCaseWizard wizardOf(SWTBotShell wizardShell) {
+        NewCaseWizard wizard = UIThreadRunnable.syncExec((Result<NewCaseWizard>) () -> {
+            if (wizardShell.widget.getData() instanceof WizardDialog dialog
+                    && dialog.getCurrentPage().getWizard() instanceof NewCaseWizard found) {
+                return found;
+            }
+            return null;
+        });
+        assertNotNull("the New Case dialog does not show a NewCaseWizard", wizard);
+        return wizard;
+    }
+
+    // ------------------------------------------------------------------
     // wizard driving
     // ------------------------------------------------------------------
 
@@ -443,6 +582,21 @@ public class NewCaseWizardTest {
         w.button(label(IDialogConstants.NEXT_LABEL)).click();
     }
 
+    /**
+     * Waits until the Summary page shows the outcome of its validation and
+     * returns that text. The page validates in a runnable forked by the wizard
+     * container (the checks read the file system), and the event loop the
+     * container runs meanwhile also runs SWTBot's own steps: the click on Next
+     * can return while the page is still validating, its text empty and the
+     * wizard buttons disabled.
+     */
+    private String awaitSummary(SWTBot w) {
+        SWTBotText summary = w.textWithId(NewCaseWizard.SUMMARY_WIDGET_ID);
+        bot.waitUntil(condition(() -> !summary.getText().isEmpty(), "the Summary page never showed its validation"),
+                UI_TIMEOUT_MS);
+        return summary.getText();
+    }
+
     /** JFace labels carry mnemonics; SWTBot matches the text without them. */
     private static String label(String jfaceLabel) {
         return jfaceLabel.replace("&", "");
@@ -477,6 +631,80 @@ public class NewCaseWizardTest {
 
     private static ProcessingJobHandle findJob(ProcessingLaunchService launcher, Path output) {
         return launcher.runningJobs().stream().filter(j -> isSame(j.outputDir(), output)).findFirst().orElse(null);
+    }
+
+    /**
+     * FR-029 (U4): waits until each tree part rebuilt by the near-live reload
+     * shows the reloaded case like a fresh open does, its root expanded over
+     * the new children. The session opened on the first, empty commit, where
+     * the roots had no children and could not be expanded; a rebuild that
+     * carried that state over left the evidence and the categories hidden
+     * behind collapsed roots. A tree part that was never shown has no tree yet
+     * (e4 creates parts lazily) and loads fresh when first shown: skipped.
+     */
+    private void assertTreesOpenAfterReload() {
+        for (String id : RELOADED_TREE_IDS) {
+            Tree tree = findTree(id);
+            if (tree != null) {
+                bot.waitUntil(condition(() -> rootOpen(tree),
+                        id + ": the root of the tree rebuilt by the near-live reload is not expanded over its children ("
+                                + describeTree(tree) + ")"),
+                        FINAL_RELOAD_TIMEOUT_MS);
+            }
+        }
+    }
+
+    /** The tree with SWTBot id {@code id} in the main window, shown or not; null when its part was never created. */
+    private static Tree findTree(String id) {
+        return UIThreadRunnable.syncExec((Result<Tree>) () -> {
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (shell.getData("modelElement") instanceof MWindow) {
+                    return findTree(shell, id);
+                }
+            }
+            return null;
+        });
+    }
+
+    private static Tree findTree(Control control, String id) {
+        if (control instanceof Tree tree && id.equals(tree.getData(NewCaseWizard.SWTBOT_KEY))) {
+            return tree;
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                Tree found = findTree(child, id);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** True when the single root item of {@code tree} is expanded over child items with a label. */
+    private static boolean rootOpen(Tree tree) {
+        return UIThreadRunnable.syncExec((BoolResult) () -> {
+            if (tree.isDisposed() || tree.getItemCount() != 1) {
+                return false;
+            }
+            TreeItem root = tree.getItem(0);
+            return root.getExpanded() && root.getItemCount() > 0 && !root.getItem(0).getText().isEmpty();
+        });
+    }
+
+    /** Root label, expansion and child count of {@code tree}, for failure messages. */
+    private static String describeTree(Tree tree) {
+        return UIThreadRunnable.syncExec((Result<String>) () -> {
+            if (tree.isDisposed()) {
+                return "disposed";
+            }
+            if (tree.getItemCount() == 0) {
+                return "no root";
+            }
+            TreeItem root = tree.getItem(0);
+            return "root '" + root.getText() + "', expanded " + root.getExpanded() + ", " + root.getItemCount()
+                    + " child item(s)";
+        });
     }
 
     // ------------------------------------------------------------------
