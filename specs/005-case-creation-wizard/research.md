@@ -77,7 +77,7 @@ esse arquivo) ou explica que não há instalação utilizável.
 Perfis **nunca** são gravados dentro de um caso (004 FR-004).
 
 **Rationale**: A distribuição do IPED é uma **pasta portátil** normalmente gravável
-(não instala em `Program Files`); o default zero-mudança honra o contrato `-profile`
+(não instala em `Program Files`); a decisão zero-mudança honra o contrato `-profile`
 existente e a equivalência forense (FR-013) — o caso criado usa exatamente o mesmo
 mecanismo de profile do CLI. Resolve o item "Deferred" do `/speckit-clarify` (onde
 ficam os perfis de usuário).

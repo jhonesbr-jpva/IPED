@@ -162,7 +162,7 @@ diálogos, handlers) num **novo bundle `iped.rcp.casecreation`**; **menu/comando
 `iped.rcp.app` (que já é dono do `LifeCycle` e da resolução de caso). O processamento
 **não** é reescrito nem embutido: a UI monta a linha de comando do `Bootstrap` e o
 lança como processo separado, reusando 100% da launch path existente. Nenhum arquivo
-do engine é modificado no caminho default.
+do engine é modificado.
 
 ## Complexity Tracking
 
