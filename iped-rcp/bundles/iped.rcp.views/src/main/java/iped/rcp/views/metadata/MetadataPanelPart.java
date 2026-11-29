@@ -234,6 +234,24 @@ public class MetadataPanelPart {
         });
     }
 
+    /**
+     * Near-live reload (FR-029): fields first indexed by the commits since the
+     * last load join the field list; the chosen field stays selected.
+     */
+    @Inject
+    @Optional
+    public void onCaseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
+        if (fieldCombo == null || fieldCombo.isDisposed() || sessionManager.getSession() == null) {
+            return;
+        }
+        String selected = fieldCombo.getText();
+        loadFields();
+        int index = fieldCombo.indexOf(selected);
+        if (index >= 0) {
+            fieldCombo.select(index);
+        }
+    }
+
     @Inject
     @Optional
     public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {

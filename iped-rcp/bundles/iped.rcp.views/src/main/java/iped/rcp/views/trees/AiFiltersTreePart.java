@@ -22,8 +22,8 @@ import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
-import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SourceSnapshot;
 import iped.rcp.core.trees.AiFiltersModel;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
@@ -62,6 +62,15 @@ public class AiFiltersTreePart {
     private AiFiltersModel model;
     private boolean filterApplied;
 
+    /**
+     * Bumped by every load and by a case close (UI thread only): a background
+     * load installs its model only while this still holds the value it got.
+     */
+    private long loadGeneration;
+
+    /** True while the part re-applies a tree state: those selection events are not user choices. */
+    private boolean restoringState;
+
     @PostConstruct
     public void createComposite(Composite parent) {
         parent.setLayout(new FillLayout());
@@ -80,35 +89,74 @@ public class AiFiltersTreePart {
         viewer.addSelectionChangedListener(event -> onSelectionChanged());
 
         if (sessionManager.getSession() != null) {
-            loadModel();
+            loadModel(null);
         }
     }
 
-    /** Counting/expanding the configured tree runs engine queries: Job. */
-    private void loadModel() {
+    /**
+     * Counting/expanding the configured tree runs engine queries: Job. The
+     * model is installed only if no case event came in meanwhile and the
+     * session still reads from the source it was counted on; the event that
+     * invalidated it schedules the next load or clears the tree.
+     *
+     * @param state the tree state to carry over to the new model (near-live
+     *              reload), or {@code null} for a fresh tree
+     */
+    private void loadModel(TreeViewState state) {
+        long generation = ++loadGeneration;
         Job job = Job.create("Loading AI filters", (IProgressMonitor monitor) -> {
-            CaseSession session = sessionManager.getSession();
-            if (session == null) {
+            SourceSnapshot snapshot = SourceSnapshot.current(sessionManager);
+            if (snapshot == null) {
                 return Status.OK_STATUS;
             }
-            AiFiltersModel newModel = new AiFiltersModel(session.getSource());
-            uiSync.asyncExec(() -> {
-                if (!viewer.getTree().isDisposed()) {
-                    model = newModel;
-                    filterApplied = false;
-                    // input wraps the root element (it must not BE the
-                    // input, see CategoryTreePart.setInput)
-                    viewer.setInput(newModel.getRoot() != null ? new Object[] { newModel.getRoot() } : null);
-                    viewer.expandToLevel(2);
-                }
-            });
+            AiFiltersModel newModel = new AiFiltersModel(snapshot.source());
+            uiSync.asyncExec(() -> install(generation, snapshot, newModel, state));
             return Status.OK_STATUS;
         });
         job.schedule();
     }
 
+    private void install(long generation, SourceSnapshot snapshot, AiFiltersModel newModel, TreeViewState state) {
+        if (viewer.getTree().isDisposed() || generation != loadGeneration || !snapshot.isCurrent(sessionManager)) {
+            return;
+        }
+        model = newModel;
+        restoringState = true;
+        try {
+            // input wraps the root element (it must not BE the input, see
+            // CategoryTreePart.setInput)
+            viewer.setInput(newModel.getRoot() != null ? new Object[] { newModel.getRoot() } : null);
+            if (state != null) {
+                // the AI filter is built from the node definitions, not from
+                // the source, so it stays valid on the reloaded source: keep it
+                state.restore(viewer);
+            } else {
+                filterApplied = false;
+                viewer.expandToLevel(2);
+            }
+        } finally {
+            restoringState = false;
+        }
+    }
+
+    /**
+     * Key of a filter node in a {@link TreeViewState}: the path of full node
+     * names from the root, so dynamic children (one per indexed value) keep
+     * their identity across models.
+     */
+    private static String keyOf(Object element) {
+        if (!(element instanceof SimpleFilterNode node)) {
+            return null;
+        }
+        StringBuilder key = new StringBuilder();
+        for (SimpleFilterNode n = node; n != null; n = n.getParent()) {
+            key.insert(0, n.getFullName()).insert(0, '/');
+        }
+        return key.toString();
+    }
+
     private void onSelectionChanged() {
-        if (model == null || model.getRoot() == null) {
+        if (model == null || model.getRoot() == null || restoringState) {
             return;
         }
         List<SimpleFilterNode> selected = new ArrayList<>();
@@ -156,20 +204,34 @@ public class AiFiltersTreePart {
     @Optional
     public void onCaseOpened(@UIEventTopic(UiEventTopics.CASE_OPENED) Object payload) {
         if (viewer != null && !viewer.getTree().isDisposed()) {
-            loadModel();
+            loadModel(null);
         }
     }
 
+    /** Case closed: clears the tree and invalidates the loads still running. */
     @Inject
     @Optional
     public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
-        uiSync.asyncExec(() -> {
-            if (viewer != null && !viewer.getTree().isDisposed()) {
-                model = null;
-                filterApplied = false;
-                viewer.setInput(null);
-            }
-        });
+        if (viewer == null || viewer.getTree().isDisposed()) {
+            return;
+        }
+        loadGeneration++;
+        model = null;
+        filterApplied = false;
+        viewer.setInput(null);
+    }
+
+    /**
+     * Near-live reload (FR-029): recounts the configured tree on the reopened
+     * source, keeping the expansion and the selection.
+     */
+    @Inject
+    @Optional
+    public void onCaseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
+        if (viewer == null || viewer.getTree().isDisposed() || sessionManager.getSession() == null) {
+            return;
+        }
+        loadModel(model != null ? TreeViewState.capture(viewer, AiFiltersTreePart::keyOf) : null);
     }
 
     private static class NodeContentProvider implements ITreeContentProvider {

@@ -33,6 +33,7 @@ import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SourceSnapshot;
 import iped.rcp.core.trees.EvidenceTreeModel;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
@@ -53,6 +54,9 @@ public class EvidenceTreePart {
 
     /** SWTBot widget id. */
     public static final String TREE_WIDGET_ID = "iped.rcp.views.evidence.tree";
+
+    /** Key of {@link #treeRoot} in a {@link TreeViewState}. */
+    private static final String ROOT_KEY = "\u0000root";
 
     @Inject
     private FilterStateService filterState;
@@ -87,6 +91,16 @@ public class EvidenceTreePart {
     };
     private boolean filterApplied;
 
+    /**
+     * Bumped by every load and by a case close (UI thread only): a background
+     * load installs its model only while this still holds the value it got,
+     * so an older load never overwrites the tree of a later case event.
+     */
+    private long loadGeneration;
+
+    /** True while the part re-applies a tree state: those selection events are not user choices. */
+    private boolean restoringState;
+
     @PostConstruct
     public void createComposite(Composite parent) {
         Composite area = new Composite(parent, SWT.NONE);
@@ -114,38 +128,83 @@ public class EvidenceTreePart {
         viewer.addSelectionChangedListener(event -> onSelectionChanged());
 
         if (sessionManager.getSession() != null) {
-            loadRoots();
+            loadRoots(null);
         }
     }
 
-    /** Roots query runs off the UI thread (engine search). */
-    private void loadRoots() {
+    /**
+     * Builds the tree model off the UI thread (engine search) and installs it
+     * on the UI thread. The model reads its source lazily, so it is installed
+     * only if no case event came in meanwhile and the session still reads
+     * from the source it was built on: otherwise it would show, and later
+     * read through, a closed or replaced source. The event that invalidated
+     * it schedules the next load or clears the tree.
+     *
+     * @param state the tree state to carry over to the new model (near-live
+     *              reload), or {@code null} for a fresh tree
+     */
+    private void loadRoots(TreeViewState state) {
+        long generation = ++loadGeneration;
         Job job = Job.create("Loading evidence tree", (IProgressMonitor monitor) -> {
-            CaseSession session = sessionManager.getSession();
-            if (session == null) {
+            SourceSnapshot snapshot = SourceSnapshot.current(sessionManager);
+            if (snapshot == null) {
                 return Status.OK_STATUS;
             }
-            EvidenceTreeModel newModel = new EvidenceTreeModel(session.getSource());
+            EvidenceTreeModel newModel = new EvidenceTreeModel(snapshot.source());
             List<EvidenceTreeModel.Node> newRoots = newModel.getRoots();
-            uiSync.asyncExec(() -> {
-                if (viewer.getTree().isDisposed()) {
-                    return;
-                }
-                model = newModel;
-                roots = newRoots;
-                filterApplied = false;
-                // input wraps the root element (it must not BE the input,
-                // see CategoryTreePart.setInput)
-                viewer.setInput(new Object[] { treeRoot });
-                viewer.expandToLevel(2);
-            });
+            if (state != null) {
+                // list the children the user had open now, not on the UI thread
+                prefetchExpanded(state, newRoots);
+            }
+            uiSync.asyncExec(() -> install(generation, snapshot, newModel, newRoots, state));
             return Status.OK_STATUS;
         });
         job.schedule();
     }
 
+    private void install(long generation, SourceSnapshot snapshot, EvidenceTreeModel newModel,
+            List<EvidenceTreeModel.Node> newRoots, TreeViewState state) {
+        if (viewer.getTree().isDisposed() || generation != loadGeneration || !snapshot.isCurrent(sessionManager)) {
+            return;
+        }
+        model = newModel;
+        roots = newRoots;
+        restoringState = true;
+        try {
+            // input wraps the root element (it must not BE the input, see
+            // CategoryTreePart.setInput)
+            viewer.setInput(new Object[] { treeRoot });
+            if (state != null) {
+                // the evidence tree filter is built from stored item fields,
+                // so it stays valid on the reloaded source: keep it
+                state.restore(viewer);
+            } else {
+                filterApplied = false;
+                viewer.expandToLevel(2);
+            }
+        } finally {
+            restoringState = false;
+        }
+    }
+
+    private static void prefetchExpanded(TreeViewState state, List<EvidenceTreeModel.Node> nodes) {
+        for (EvidenceTreeModel.Node node : nodes) {
+            if (state.wasExpanded(node)) {
+                prefetchExpanded(state, node.getChildren());
+            }
+        }
+    }
+
+    /** Key of a tree element in a {@link TreeViewState}: stable across reloads of the source. */
+    private String keyOf(Object element) {
+        if (element == treeRoot) {
+            return ROOT_KEY;
+        }
+        return element instanceof EvidenceTreeModel.Node node ? node.key() : null;
+    }
+
     private void onSelectionChanged() {
-        if (model == null) {
+        if (model == null || restoringState) {
             return;
         }
         List<EvidenceTreeModel.Node> selected = new ArrayList<>();
@@ -193,7 +252,9 @@ public class EvidenceTreePart {
             return;
         }
         try {
-            IItemId itemId = session.getSource().getItemId(node.docId);
+            // through the node's own source: its doc id may belong to another
+            // document in a source reopened by a near-live reload
+            IItemId itemId = node.getItemId();
             if (itemId != null) {
                 ItemId apiId = new ItemId(itemId.getSourceId(), itemId.getId());
                 SelectionContext context = new SelectionContext(apiId, List.of(apiId), part.getElementId());
@@ -224,24 +285,45 @@ public class EvidenceTreePart {
     @Optional
     public void onCaseOpened(@UIEventTopic(UiEventTopics.CASE_OPENED) Object payload) {
         if (viewer != null && !viewer.getTree().isDisposed()) {
-            loadRoots();
+            loadRoots(null);
         }
     }
 
+    /**
+     * Case closed: clears the tree right away (UI-event handlers run on the
+     * UI thread) and invalidates the loads still running, which would
+     * otherwise install a model over the closed source.
+     */
     @Inject
     @Optional
     public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
         if (viewer == null || viewer.getTree().isDisposed()) {
             return;
         }
-        uiSync.asyncExec(() -> {
-            if (!viewer.getTree().isDisposed()) {
-                model = null;
-                roots = List.of();
-                filterApplied = false;
-                viewer.setInput(null);
-            }
-        });
+        loadGeneration++;
+        model = null;
+        roots = List.of();
+        filterApplied = false;
+        viewer.setInput(null);
+        // drop the part's own selection too: e4 replays a part's last
+        // selection when the part is tracked again
+        selectionService.setSelection(null);
+    }
+
+    /**
+     * Near-live reload (FR-029): the session swapped its engine source, so the
+     * tree is rebuilt on the new source, which also shows the folders
+     * committed since (the replaced source is closed at the next reload). The
+     * expansion and the selection carry over; the evidence tree filter, built
+     * from stored item fields, stays as it was.
+     */
+    @Inject
+    @Optional
+    public void onCaseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
+        if (viewer == null || viewer.getTree().isDisposed() || sessionManager.getSession() == null) {
+            return;
+        }
+        loadRoots(model != null ? TreeViewState.capture(viewer, this::keyOf) : null);
     }
 
     private class NodeContentProvider implements ITreeContentProvider {

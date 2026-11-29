@@ -48,6 +48,9 @@ public class CategoryTreePart {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CategoryTreePart.class);
 
+    /** Key of the root category in a {@link TreeViewState}. */
+    private static final String ROOT_KEY = "\u0000root";
+
     @Inject
     private FilterStateService filterState;
 
@@ -62,6 +65,9 @@ public class CategoryTreePart {
 
     private TreeViewer viewer;
     private Query lastApplied;
+
+    /** True while the part re-applies a tree state: those selection events are not user choices. */
+    private boolean restoringState;
 
     @PostConstruct
     public void createComposite(Composite parent) {
@@ -107,6 +113,9 @@ public class CategoryTreePart {
     }
 
     private void onSelectionChanged() {
+        if (restoringState) {
+            return;
+        }
         List<Category> selected = new ArrayList<>();
         boolean rootSelected = false;
         for (Object element : viewer.getStructuredSelection().toList()) {
@@ -178,6 +187,37 @@ public class CategoryTreePart {
                 viewer.setInput(null);
             }
         });
+    }
+
+    /**
+     * Near-live reload (FR-029): the reopened source has a new category tree
+     * with the counts of the items committed since. The expansion and the
+     * selection carry over; the category filter, built from category names,
+     * stays as it was.
+     */
+    @Inject
+    @Optional
+    public void onCaseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
+        CaseSession session = sessionManager.getSession();
+        if (viewer == null || viewer.getTree().isDisposed() || session == null) {
+            return;
+        }
+        TreeViewState state = TreeViewState.capture(viewer, CategoryTreePart::keyOf);
+        restoringState = true;
+        try {
+            setInput(session);
+            state.restore(viewer);
+        } finally {
+            restoringState = false;
+        }
+    }
+
+    /** Key of a category in a {@link TreeViewState}: its name, unique in the tree. */
+    private static String keyOf(Object element) {
+        if (!(element instanceof Category category)) {
+            return null;
+        }
+        return category.getParent() == null ? ROOT_KEY : category.getName();
     }
 
     /**

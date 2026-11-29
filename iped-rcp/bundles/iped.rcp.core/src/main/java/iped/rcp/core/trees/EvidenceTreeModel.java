@@ -14,6 +14,7 @@ import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.store.AlreadyClosedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,10 +51,19 @@ public class EvidenceTreeModel {
             this.docId = docId;
         }
 
+        /**
+         * The stored document, loaded on first use. Once the source is closed
+         * (case closed or switched, or a near-live reload retired it) the
+         * document cannot be read; the node then reads as empty instead of
+         * failing the tree that renders it.
+         */
         public Document getDoc() {
             if (doc == null) {
                 try {
                     doc = source.getReader().document(docId);
+                } catch (AlreadyClosedException e) {
+                    LOGGER.debug("Tree node doc {} not loaded, its source was closed", docId);
+                    doc = new Document();
                 } catch (IOException e) {
                     LOGGER.warn("Error loading tree node doc {}", docId, e);
                     doc = new Document();
@@ -65,6 +75,32 @@ public class EvidenceTreeModel {
         public String getName() {
             String name = getDoc().get(IndexItem.NAME);
             return name != null ? name : "";
+        }
+
+        /**
+         * The node's item, resolved through the source this node was listed
+         * from: {@link #docId} is a doc id of that source's reader and may
+         * point to another document in a source reopened by a near-live
+         * reload. The returned id itself is stable across reloads.
+         */
+        public IItemId getItemId() {
+            return source.getItemId(docId);
+        }
+
+        /**
+         * Identity of the node's item that survives a reopen of the source
+         * (unlike {@link #docId}, a Lucene doc id that segment merges
+         * renumber): the evidence UUID and the item id, which together also
+         * tell apart the items of a multicase. Used to keep the expansion and
+         * the selection of a tree rebuilt on a near-live reload.
+         *
+         * @return the key, or null when the document lacks these fields
+         */
+        public String key() {
+            Document document = getDoc();
+            String evidence = document.get(IndexItem.EVIDENCE_UUID);
+            String id = document.get(IndexItem.ID);
+            return evidence == null || id == null ? null : evidence + '/' + id;
         }
 
         /** Lazy children (legacy listSubItens query), computed once. */
@@ -146,9 +182,26 @@ public class EvidenceTreeModel {
             }
             return nodes;
         } catch (Exception e) {
-            LOGGER.error("Error listing evidence tree nodes", e);
+            if (isClosedSource(e)) {
+                // case closed or switched, or the source retired by a
+                // near-live reload: the part replaces this model
+                LOGGER.debug("Evidence tree nodes not listed, the source was closed");
+            } else {
+                LOGGER.error("Error listing evidence tree nodes", e);
+            }
             return List.of();
         }
+    }
+
+    /** True when {@code failure} comes from reading an already closed index reader. */
+    private static boolean isClosedSource(Throwable failure) {
+        Throwable t = failure;
+        for (int depth = 0; t != null && depth < 16; depth++, t = t.getCause()) {
+            if (t instanceof AlreadyClosedException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Comparator<Integer> nameComparator() {

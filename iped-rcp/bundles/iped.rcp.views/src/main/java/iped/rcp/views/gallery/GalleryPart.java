@@ -363,7 +363,9 @@ public class GalleryPart {
         }
         renderedGeneration = current.generation();
         uiSync.asyncExec(() -> {
-            if (gallery.isDisposed()) {
+            // superseded meanwhile: a newer result set has its own event, and
+            // a case close empties the gallery (onCaseClosed)
+            if (gallery.isDisposed() || searchService.getCurrent() != current) {
                 return;
             }
             galleryEpoch++;
@@ -385,9 +387,35 @@ public class GalleryPart {
                 galleryEpoch++;
                 disposeAllImages();
                 gallery.setItemCount(0);
+                renderedGeneration = -1;
+                // drop the part's own selection too: e4 replays a part's last
+                // selection when the part is tracked again
+                selectionService.setSelection(null);
             }
             shutdownDecoder();
         });
+    }
+
+    /**
+     * Near-live reload (FR-029): the session swapped its engine source and
+     * closes the replaced one at the next reload. The thumbnail provider reads
+     * through the source it was built on, so it is rebuilt on the current
+     * source by the next decode. Item ids are stable across reloads, so tiles
+     * and cached images stay valid; decodes already queued finish on the
+     * replaced source, which stays open until the next reload. The refreshed
+     * result set, if any, arrives through {@code results/CHANGED}.
+     */
+    @Inject
+    @Optional
+    public void onCaseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
+        if (gallery == null || gallery.isDisposed()) {
+            return;
+        }
+        if (executor != null) {
+            executor.shutdown();
+            executor = null;
+        }
+        thumbProvider = null;
     }
 
     private void disposeAllImages() {
