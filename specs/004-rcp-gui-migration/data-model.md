@@ -87,7 +87,11 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 > esvaziam e **o próximo caso abre sem listagem até rodar uma busca**.
 > `getCurrent()` nunca devolve o resultado de outra sessão, e uma busca ou
 > ordenação que termina depois de a sessão fechar ou ser trocada não instala
-> nada (`SessionClosedException`, tratada como cancelamento). Recarregamentos
+> nada (`SessionClosedException`). A barra de busca, o `SearchJobs` e os jobs
+> de ordenação e de modo timeline da tabela tratam essa exceção como
+> cancelamento; o job do filtro da timeline (`TimelinePart`) e as
+> `SimilarityActions` ainda a logam como ERROR (lacuna do
+> [iped-rcp/CLAUDE.md](../../iped-rcp/CLAUDE.md) §4.3). Recarregamentos
 > near-live mantêm a sessão e o resultado (ids estáveis) e reexecutam a última
 > consulta.
 
