@@ -13,21 +13,28 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 - `Evidência`: `SWTBot` | `harness` | `manual` (checklist com screenshots).
   Itens `manual` são verificados em **Windows e Linux**.
 
-> **Re-baseline pendente (merge upstream 2026-11)**: o fork está 745 commits
-> atrás do `upstream/master` (`7af4f001a`; base de merge `ff8a22d31`, de
-> 2026-05-20). Desde a base, o upstream mudou 32 arquivos da UI Swing
-> (`iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}`: 5 novos, 27
-> alterados) e 17 de `iped-viewers`/`iped-geo`, que os bridges herdam. O
-> baseline `514485a9d` só volta a representar a UI atual quando o **T090**
-> ([tasks.md](tasks.md), merge + re-baseline controlado) classificar cada
-> mudança do upstream numa de quatro classes e registrar a entrada
-> correspondente no log de re-baseline: `port` (linha nova `pendente` + tarefa);
-> `herdada` (efeito visível que o código bridgeado já traz: linha em `paridade`
-> depois de conferência pontual na RCP, evidência "herdado pelo código
-> bridgeado"); `divergência justificada` (linha + aprovação); `sem efeito
-> visível` (sem linha; só listada no log de re-baseline). As linhas novas da
-> revisão de 2026-11-28 (VW-11..VW-14, MD-05, MD-06, TB-07, PG-12, PG-13, GR-03,
-> GR-04, TL-03, MP-02) citam o legado pré-merge e são revalidadas no mesmo T090.
+> **Re-baseline proposto (merge do upstream, 2026-11-29) — pendente de
+> aprovação do usuário**: o merge `250918a74` trouxe ao fork o
+> `upstream/master` `7af4f001a` (745 commits desde a base `ff8a22d31`, de
+> 2026-05-20). Na triagem do **T090** ([tasks.md](tasks.md)), cada mudança do
+> upstream na UI Swing
+> (`iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}`: 32 arquivos
+> Java, 5 novos e 27 alterados, mais os 15 PNGs de `iped/app/ui`) e em
+> `iped-viewers`/`iped-geo` (17 arquivos), e o que toca a UI fora desses
+> caminhos, foi classificada por PR numa das quatro classes: 32 entradas, com
+> 12 `port` (tarefas T112–T118; 2 já atendidos e 2 absorvidos por tarefas
+> existentes), 7 `herdada`, 2 `divergência justificada` propostas (WS-06, tema
+> Dracula; FI-07, arrastar e soltar na árvore de filtros combinados) e 11 `sem
+> efeito visível`. Linhas novas: TA-05, FI-05..FI-08, VW-15..VW-20,
+> MP-03..MP-05, GR-05, EX-05, EX-06, WS-06..WS-08 e PG-14 (a FI-08 é correção
+> de extração; a VW-20 é a lacuna T119, que o merge deixou visível). Aprovada
+> a proposta, o baseline acima passa a ser a UI Swing do fork em `250918a74`.
+> Tabela completa e evidências: linha de 2026-11-29 do [Log de
+> re-baseline](#log-de-re-baseline) e entrada "2026-11-29 (2)" do [Log de
+> atualizações](#log-de-atualizações). As referências ao legado das linhas da
+> revisão de 2026-11-28 (VW-11..VW-14, MD-05, MD-06, TB-07, PG-12, PG-13,
+> GR-03, GR-04, TL-03, MP-02) foram revalidadas no tree mesclado em
+> `2960f1997`.
 
 ## 1. Busca (FR-006)
 
@@ -58,6 +65,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | TA-02 | Aba do item pai | `parentItemTable` | pendente | SWTBot |
 | TA-03 | Aba de duplicatas (por hash) | `duplicatesTable` | pendente | SWTBot |
 | TA-04 | Abas de referências / referenciado-por | `referencesTable`, `referencedByTable` | pendente | SWTBot |
+| TA-05 | Abas de referências e de "referenciado por" de arquivos `known.met` do eMule com o tipo novo `application/x-emule-known-met` (upstream #2424/#3076) e com o legado `application/x-emule` (casos processados antes): os itens relacionados saem do hash eDonkey | `ReferencingTableModel.java:86`, `ReferencedByTableModel.java:62` (`KnownMetParser.isKnownMetMimeType`) | **paridade** (2026-11-29, re-baseline T090) | código: `RelatedItemsQueries.java:108` usa o mesmo `KnownMetParser.isKnownMetMimeType` (adaptação `fea23d972`); sem teste dedicado |
 
 ## 4. Galeria (FR-008)
 
@@ -97,6 +105,10 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | FI-02 | Filtros salvos: criar, aplicar, persistir no formato atual | `FiltersPanel` | pendente | SWTBot + harness (parcial: harness T025 carrega/compõe o formato atual; perna SWTBot do diálogo pendente) |
 | FI-03 | Filtros default pré-instalados | `conf/DefaultFilters.txt` | **paridade** (2026-06-12) | harness (T025 — DefaultFilters.txt do caso carregado, OBSOLETE removido, expressões compostas == baseline) |
 | FI-04 | Filtro de duplicatas | `DuplicatesFilterer` | **paridade** (2026-06-12) | harness (T025 — porte do `DynamicDuplicateFilter`) + SWTBot (T024 — toggle no produto combinado com categoria) |
+| FI-05 | Entrada especial `[Chats with Selected Messages]` do combo de filtros: só os chats com mensagens marcadas no viewer de chat (upstream #3018/#3027) | `FilterManager.ChatsSelMessagesFilter` (`FilterManager.java:504-513`, entrada em `:169`; rótulo em `App.java:290`) → `IMultiBookmarks.filterChatsWithSelectedMessages` (`IMultiBookmarks.java:120`) | pendente (porte T112 — a RCP não tem as entradas especiais do combo de filtros) | harness + SWTBot (T112) |
+| FI-06 | Filtro padrão "Possibly Produced" (`modToInternalTimeDiff:[-60 TO 60]`, metadado calculado no processamento pelo `RefineMetadataTask.js`; upstream #2934/#2935), listado com o nome localizado | `conf/DefaultFilters.txt` + `iped-filters*.properties` | **paridade** (2026-11-29, re-baseline T090) | herdado pela configuração do caso: o `SavedFiltersStore` lê o `<caso>/iped/conf/DefaultFilters.txt` (`SavedFiltersStore.java:48`) e localiza o nome pelo `iped-filters` (`:109-110`), e o `FiltersPanelPart` lista o resultado (`FiltersPanelPart.java:206-208`); conferência pontual no código, sem exercitar a GUI. Só existe em casos processados com o release mesclado, na RCP e no Swing (a cópia do caso de referência, pré-merge, não tem o filtro nem o metadado) |
+| FI-07 | Árvore de filtros combinados montada por arrastar e soltar (Ctrl+arrastar copia o nó), com a dica "arraste e solte filtros…" quando vazia e um nó selecionado por vez (o arrastar e soltar já existia no baseline; a dica, a seleção única e a cópia vêm do upstream #2256) | `FiltersPanel.java:134-167,246,275-283`, `FilterTransferHandler`; chave `iped.app.ui.filterdecisiontree.CombinedFilterer.dragAndDropTooltip` | divergência justificada — pendente de aprovação do usuário: a RCP monta a árvore pelos botões AND/OR/+/NOT/X/Atualizar, sem arrastar e soltar (`FiltersPanelPart.java:144-168`), e a dica descreve um gesto que ela não tem; a seleção única já é igual (`SWT.SINGLE`, `:132`); alternativa: portar o arrastar e soltar com o DnD do JFace | código (a FI-01 cobre a semântica da combinação) |
+| FI-08 | Entrada especial `[Checked]` do combo de filtros: só os itens marcados | `FilterManager.CheckedFilter` (`FilterManager.java:493-502`, entrada em `:168`; rótulo em `App.java:289`) → `IMultiBookmarks.filterChecked` | pendente (porte T112; correção de extração do re-baseline T090: o filtro já existia no baseline `514485a9d` e não tinha linha) | harness + SWTBot (T112) |
 | SI-01 | Busca por imagens similares (a partir de item/arquivo externo) | `SimilarImagesFilterer` | pendente ("arquivo externo": lacuna T107) | harness (T025) (leg implementada e guardada por capacidade: skip no caso de referência sem `imageSimilarity`; rodar contra caso com a task habilitada; "arquivo externo" pendente) |
 | SI-02 | Busca por faces similares | `SimilarFacesSearchFilterer` | pendente (a partir de arquivo externo: lacuna T107, depende do JEP/Python no launcher) | harness (leg implementada e guardada: skip sem `face_encodings` no caso) |
 | SI-03 | Busca por documentos similares | `SimilarDocumentFilterer` | **paridade** (2026-06-12) | harness (T025 — query do `SimilarDocumentSearch` (70%) composta == baseline) |
@@ -119,6 +131,12 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | VW-12 | Realce das faces similares na imagem após busca por faces similares | `FileProcessor.java:178-183` (`ImageViewer.HIGHLIGHT_LOCATION`) | pendente (lacuna T094) | manual (caso com `face_encodings`) |
 | VW-13 | Carga do conteúdo nos viewers fora da EDT (o conteúdo bridgeado não congela durante a carga) | `FileProcessor` (`CancelableWorker`, `FileProcessor.java:118-143,185`) | pendente (lacuna T092 — `AbstractBridgedViewerPart.renderNow` carrega na EDT) | SWTBot (sonda de latência da EDT) + manual |
 | VW-14 | Toolkit JavaFX sobrevive a fechar/reabrir parts FX em qualquer ordem (mapa, HTML, metadados) | `HtmlViewer.java:102` (`Platform.setImplicitExit(false)`), executado na subida da UI Swing, quando o `ViewerController` (`App.java:654`) constrói todos os viewers — a primeira vez nos `HtmlViewer` internos do `MetadataViewer` (`ViewerController.java:91`, `MetadataViewer.java:79-81`) | pendente (lacuna T093) | SWTBot + log |
+| VW-15 | Seleção de mensagens individuais nos chats: caixa de seleção por mensagem no viewer de chat, gravada no estado de bookmarks do caso (`chatsMsgs` do `bookmarks.iped`) e mostrada de novo ao reabrir o chat (upstream #3018/#3027) | `MessageSelectorImpl.java:8-31`, `ViewerController.java:110`, `HtmlLinkViewer.java:68-76,148-194`, `IMultiBookmarks.setChatMessageSelected`/`isChatMessageSelected` (`IMultiBookmarks.java:116-118`) | pendente (porte T112; o viewer de chat é o `HtmlLinkViewer` que o T095 registra, sobre o preview do T094) | harness (round-trip do T064) + manual (T112) |
+| VW-16 | Os viewers ficam vazios quando nenhum item fica selecionado na tabela, sem manter o último item (upstream #3027: os cliques de seleção de mensagem não se perdem num chat que continua exibido) | `ResultTableListener.java:82-89` (`getViewerController().clear()`) | **paridade** (2026-11-29, re-baseline T090) | código: a seleção vazia da tabela publica `activeItem` nulo (`ResultsTablePart.java:433-434`) e cada part de viewer limpa o conteúdo (`AbstractBridgedViewerPart.java:178-184,240-241`); a RCP já fazia assim antes do merge; sem teste dedicado |
+| VW-17 | Parsing sob demanda dos viewers (Texto, Ocorrências) sempre no processo da UI, sem subir processo externo de parsing, mesmo com o parsing externo habilitado no caso (upstream #2561/#3101) | `UICaseDataLoader.java:120-124` (`autoParser.setForkParserAllowed(false)`) | pendente (porte T116 — o `TextExtraction` cria o `StandardParser` sem a trava, `TextExtraction.java:36`) | harness + manual (T116) |
+| VW-18 | E-mail: acentuação correta em cabeçalhos e corpos UTF-8 rotulados como windows-1252/ISO-8859-1 ou sem rótulo (validação UTF-8 estrita do início do corpo; preview gravado em UTF-8; upstream #2908/#2916) | `EmailViewer` (`iped-viewers`) | **paridade** (2026-11-29, re-baseline T090) | herdado pelo código bridgeado: o `EmailViewer` mesclado está registrado na Pré-visualização (`PreviewViewerPart.java:65`); conferência pontual no código, sem exercitar a GUI |
+| VW-19 | Imagem inválida não deixa a imagem anterior na tela: o painel do viewer de imagem é atualizado mesmo quando a carga falha (upstream #3088/#3099) | `ImageViewer.loadFile` (`ImageViewer.java:221-230`) | **paridade** (2026-11-29, re-baseline T090) | herdado pelo código bridgeado: `ImageViewer` registrado na Pré-visualização (`PreviewViewerPart.java:62`); conferência pontual no código, sem exercitar a GUI |
+| VW-20 | Parsing sob demanda (Texto, Ocorrências, Pré-visualização) com os plugins da pasta de plugins do engine (ex.: `java-dbx` para caixas DBX do Outlook Express, a implementação do `telegram-decoder`, `jai-imageio-jpeg2000` para imagens JPX em PDF), e a falta de um plugin logada no nível da UI de análise (INFO/WARN, não ERROR) | `Bootstrap.java:143-145` (`<pasta de plugins>/*` no classpath da JVM da UI), `AppMain.java:84` (`iped.javaVersionChecked`) | pendente (lacuna T119 — a pasta de plugins não entra no class space da RCP; o log da UI na cópia do caso de referência mostra `DBX parser not found` e `Plugin JPEG2000 not found`) | manual + log (T119) |
 
 ## 9. Views especializadas (FR-012)
 
@@ -126,10 +144,14 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 |---|---|---|---|---|
 | MP-01 | Mapa com itens georreferenciados; seleção bidirecional | `MapViewer` (iped-geo) | paridade (plumbing) | SWTBot (T033); clique de marker = manual |
 | MP-02 | Viewers de result set configuráveis por `conf/ResultSetViewersConf.xml` (classes `ResultSetViewer` carregadas por nome — no release, `MapViewer` e `IpedChartsPanel` —, inclusive de terceiros; tirar uma classe do XML esconde a view) | `XMLResultSetViewerConfiguration` (`XMLResultSetViewerConfiguration.java:61-74`), lido só pelo `App` (`App.java:1061-1076,1265-1272`) | pendente (lacuna T111 — sem leitor na RCP: `MapPart`/`TimelinePart` fixos; port ou divergência justificada, Princípio I) | manual / SWTBot (T111) |
+| MP-03 | Mapa com Leaflet 1.9.4, sem o `mix-blend-mode` que fazia o WebView do JavaFX pintar os tiles só em parte do mapa, e GoogleMutant fixado em 0.15.0 (upstream #3040/#3096) | `main.html:6-16`, `MapCanvasOpenStreet.java:259-261` | **paridade** (2026-11-29, re-baseline T090) | herdado pelo código bridgeado: o `MapViewer` hospedado pela `MapPart` (`MapPart.java:39-40`) usa o `MapCanvasOpenStreet` e o `main.html` mesclados; conferência pontual no código, sem exercitar a GUI |
+| MP-04 | Tiles do Google Maps (roadmap, terrain e hybrid) visíveis: o WebView carrega os tiles WebP pelo esquema `ipedgoogletile:`, que os converte em PNG (upstream #3041/#3096) | `GoogleTileURLStreamHandlerProvider` (via `META-INF/services/java.net.spi.URLStreamHandlerProvider`), `GoogleTileURLConnection.java:87-92`, reescrita das URLs em `MapCanvasOpenStreet.java:259` | pendente (porte T117 — por leitura de código: o `java.net.URL` acha o provider pelo `ServiceLoader` no class loader do sistema, e o `iped-geo` está embutido no `iped.rcp.libs`; os modos do Google seguem em branco na RCP, como antes do merge) | manual (com chave de API) + teste do handler no produto (T117) |
+| MP-05 | Contagem de itens mapeados atualizada quando nenhum item do resultado tem geolocalização (upstream #2237, PR #2970) | `MapCanvasOpenStreet.java:586,609` (`doFullyLoaded()` com a lista vazia) | **paridade** (2026-11-29, re-baseline T090) | herdado pelo código bridgeado (`MapPart.java:39-40`); conferência pontual no código, sem exercitar a GUI |
 | GR-01 | Grafo: expansão de nós, busca de caminhos, layouts | `AppGraphAnalytics` + GraphViz | pendente (desbloqueado no T082 — hook `iped.neo4j.lib.dir` aponta o `lib/neo4j/` do caso; falta a evidência manual) | manual |
 | GR-02 | Grafo: exportar imagem e links | `ExportImageAction`, `ExportLinksAction` | pendente (idem GR-01) | manual |
 | GR-03 | Grafo: "mostrar evidência" de um nó carrega o item nos viewers | `AppGraphAnalytics.openEvidence` → `ShowEvidenceNodeWorker` (`ShowEvidenceNodeWorker.java:49-54`, via `FileProcessor`) | pendente (lacuna T099 — degrada com erro logado sem o `App` completo) | manual |
 | GR-04 | Grafo: seleção de arestas filtra a tabela de resultados | `FilterSelectedEdges` (registrado como filterer em `App.java:848`) | pendente (lacuna T099 — achado de 2026-11-28 por leitura do código: `updateResults` chama `App.get().setGraphDefaultColor`/`getAppListener()`, nulos no RCP) | manual + harness |
+| GR-05 | Durante o processamento, a aba de grafo não tenta carregar o banco, que o `GraphTask` só monta no fim, e mostra `GraphAnalysis.AwaitingProcessing` ("O grafo estará disponível após o término do processamento. Reabra o caso." no pt_BR; upstream #3054) | `LoadGraphDatabaseWorker.java:44-50,208-211` | pendente (porte T113 — a checagem é `App.get().getProcessingManager()`, sempre nulo na RCP; numa sessão quase-ao-vivo a aba loga "Graph database not found" e termina com o status `GraphAnalysis.Ready` e o painel desabilitado) | SWTBot ou manual (T113) |
 | TL-01 | Timeline: zoom, pan, granularidade temporal | `IpedChartsPanel` | pendente | manual |
 | TL-02 | Timeline: seleção de intervalo filtra a tabela | `IpedTimelineMouseWheelHandler` etc. | paridade (plumbing) | SWTBot (T033); gesto de drag = manual |
 | TL-03 | Timeline: uma série por bookmark/categoria selecionado ("dividir por") | `IpedChartsPanel.createDataSets` (`IpedChartsPanel.java:394-411`) + `App.getSelectedBookmarks/getSelectedCategories` (`App.java:1690-1703`) | pendente (lacuna T100 — `RcpLegacyProviders` devolve seleção vazia) | harness + manual |
@@ -152,6 +174,8 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | EX-02 | Exportar árvore de pastas / manter estrutura | export actions | pendente | manual |
 | EX-03 | Wizard de relatório HTML (seleção de bookmarks, propriedades, thumbs) | `ReportDialog` | pendente | SWTBot (T023) + manual |
 | EX-04 | Copiar propriedades/células para a área de transferência | `MenuClass` | pendente | manual |
+| EX-05 | Cliente BFAC: o item "Open BFAC Client" do menu de contexto (só com o `enableBFACClient` do `conf/BFACConfig.txt`, padrão `true`) abre o diálogo que envia hashes e arquivos dos itens com bookmark a um servidor BFAC; fechar a janela principal com upload em andamento pede confirmação (upstream #2836) | `MenuClass.java:337-343`, `MenuListener.java:445-455` (`iped.bfac.BfacDialog`), `App.java:516,1555-1558` | pendente (T114 — decisão do usuário: porte ou divergência justificada; o cliente HTTP do `iped-bfac` aceita qualquer certificado TLS, sem opção de verificar o servidor, `BfacApiClient.java:207-238`, e o `baseUrl` padrão é um endereço IP de rede interna) | manual (T114) |
+| EX-06 | Exportação de arquivos com a cópia rápida do upstream (canal NIO com buffer direto de 1 MiB reutilizado por thread, `IOUtil.copyInputStreamToPath`; upstream #3064/#3065) | `CopyFiles.java:98`, `ExportFileTree.java:210` | pendente (porte T115 — o `ExportActions.copyItems` copia por `InputStream.transferTo` sobre `BufferedOutputStream`, `ExportActions.java:128-130`) | harness + medição de tempo (T115/T056) |
 
 ## 12. Atalhos de teclado (FR-021 — mapa completo em T046/keybindings-map.md)
 
@@ -172,6 +196,9 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | WS-03 | Temas claro/escuro consistentes | `ThemeManager` (legado: nativo Swing) | paridade (superset) | T044: nativo por padrão (FR-025), escuro segue o SO + toggle manual `View → Theme` (`~/.iped/UiTheme.txt`); CSS mínimo só no dark; troca em runtime aplica CSS e avisa restart p/ chrome nativo; inspeção visual AN-06 (T058) |
 | WS-04 | Escala de UI (uiScale/HiDPI) | `UiScale` (`~/.iped/UiScale.txt`) | paridade | T045: mesmo arquivo/formato do legado; SWT via `swt.autoScale` (activator early SL4), AWT bridgeado via `UiScale.loadUserSetting`; diálogo `View → UI Scale...` (chave legada `MenuListener.UiScaleDialog`); nota: tasks.md citava `LocalConfig`, mas o legado lê `~/.iped/UiScale.txt` — paridade mantida com a fonte real; verificação multi-monitor manual (T058) |
 | WS-05 | Locale da UI segue `iped-locale` com fallback EN | `iped-app.properties` (6 locales) | paridade | T009 (adaptador) + T047 (varredura: 142 chaves adicionadas, PT-BR/EN 100%, de/es/fr/it completos p/ chaves novas); labels de parts/menus do modelo e4 localizados em runtime (catálogos centrais, R7); teste anti-`!key!` em `WorkspacePersistenceTest.noRawI18nKeysOnWorkbenchSurfaces` (SC-006) |
+| WS-06 | Tema Dracula, terceiro tema do menu de temas da UI Swing (chave `Theme.Dracula`; upstream #3070) | `DraculaTheme`, `ThemeManager.java:61`, `MenuClass.java:251` | divergência justificada — pendente de aprovação do usuário: a RCP usa widgets nativos por padrão e escuro seguindo o SO, com toggle em `View → Theme` (WS-03; research R8, FR-025), e não aplica temas de cores próprios ao chrome; alternativa: uma variante CSS "Dracula" do tema escuro | — |
+| WS-07 | Ícones legados que a RCP exibe, com a arte redesenhada no upstream #3070: `time.png` no toggle de timeline da tabela, `down.png` na timeline e os 5 ícones da toolbar do viewer de imagem (`highlight-faces`, `rotate-left`, `rotate-right`, `zoom-in`, `zoom-out`) | `iped-app/src/main/resources/iped/app/ui/{time,down}.png`, `iped-viewers/iped-viewers-impl/src/main/resources/iped/viewers/res/` | **paridade** (2026-11-29, re-baseline T090) | herdado pelo código bridgeado e pelos recursos compartilhados: `ResultsTablePart.java:158-159,207-208` lê `/iped/app/ui/time.png` (o `timeon.png` não mudou, nem no Swing), o `IpedChartPanel.java:161` da `TimelinePart` (`TimelinePart.java:50`) lê o `down.png`, e o `ImageViewer` da `PreviewViewerPart.java:62` lê os 5 da toolbar; os outros 13 PNGs do #3070 só aparecem em toolbars Swing; conferência pontual no código, sem exercitar a GUI |
+| WS-08 | Nome curto "IPED <versão>" nos títulos das janelas principal e de progresso (upstream #3072/#3073, `Version.APP_NAME`) | `App.java:513`, `ProgressFrame.java:136` | **paridade** (2026-11-29, re-baseline T090) | herdado pela constante do engine: `WindowTitle.java:28-30` e `ProgressWindow.java:277` usam `Version.APP_NAME`; o diálogo About da RCP mantém o nome completo por constante local (`AboutDialog.java:36`, adaptação `fea23d972`, porque o `Version.APP_NAME_PREFIX` ficou privado) |
 
 ## 14. Progresso do processamento (FR-026 — contrato progress-ui-events)
 
@@ -190,12 +217,16 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | PG-11 | Fallback automático sem display | novo (contrato) | **paridade** (2026-06-12) | harness T037 (matriz do chooser + janela recusa headless); perna real sem display = CI Linux/Xvfb |
 | PG-12 | Janela SWT empacotada no release (`ui/progress/`) e carregada sem variável de ambiente | novo (contrato) — no legado o `ProgressFrame` está sempre presente | pendente (lacuna T098 — nenhum pom popula `ui/progress/`; os smokes de PG-01..07 usaram `IPED_PROGRESS_UI_DIR`) | smoke real no release (Windows e Linux) |
 | PG-13 | Feedback de inicialização (FR-027): splash com versão, `customMessage` de `conf/SplashScreenConfig.txt` e progresso, ao abrir a UI de análise e ao iniciar o processamento | `SplashScreenManager`/`StartUpControl` (`Bootstrap.configLoaded`, `Bootstrap.java:233-234`; a UI de análise passa pelo mesmo `Bootstrap` via `BootstrapUI`) | pendente (lacuna T104 — a UI de análise sobe sem splash: `-nosplash` em `iped-ui.product:31-40`; no processamento, a janela SWT aberta cedo do T041) | manual (Windows e Linux) + inspeção AN-05 |
+| PG-14 | Título da janela de progresso com a pasta de saída ("IPED <versão> - [<pasta>]"), pelo evento `output` que o `Manager` dispara antes do `openIndex`; esse evento não inicia o cronômetro das taxas (upstream #3072/#3073) | `ProgressFrame.java:258-262`, `Manager.java:274-275` | pendente (porte T118 — a janela SWT ignora o `output` e o usa para iniciar o `processingStart`, `ProgressWindow.java:438-466`) | harness (`HeadlessProgressTest`) + smoke (T118) |
 
 > Conjunto de propriedades CONGELADO (publicadas via
 > `UIPropertyListenerProvider`, consumidas por `ProgressWindow`,
 > `ProgressFrame` e `ProgressConsole`): `discoverEnded`, `update`,
-> `decodingDir`, `mensagem`, `workers` (payload `Worker[]`). O publicador
-> não muda (FR-028); a janela SWT registra-se como listener NÃO-UI e faz o
+> `decodingDir`, `mensagem`, `workers` (payload `Worker[]`) e, desde o
+> upstream #3072 (re-baseline proposto de 2026-11-29), `output` (pasta do
+> caso, disparado pelo `Manager` antes do `openIndex`; o `ProgressFrame` o põe
+> no título, e a janela SWT ainda o ignora — PG-14/T118). O fork não muda o
+> publicador (FR-028); a janela SWT registra-se como listener NÃO-UI e faz o
 > próprio marshaling via `Display.asyncExec`.
 
 ## 15. Interoperabilidade de bookmarks (SC-009 — T064)
@@ -241,6 +272,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | 2026-06-10 | Congelamento inicial | — (baseline `514485a9d`) | — |
 | 2026-06-10 | Remediação I1 (analyze) | PG-09 reescrito: modo interativo → quase-ao-vivo (FR-029); visibilidade NRT de itens não consolidados registrada como **divergência justificada** | usuário (opção A) |
 | 2026-11-28 | Revisão de código (correção de extração) | Linhas VW-11, VW-12, VW-13, VW-14, MD-05, TB-07, PG-12, GR-03, GR-04 e TL-03 adicionadas como `pendente` (lacunas T092–T100 de [tasks.md](tasks.md); fonte: [iped-rcp/CLAUDE.md](../../iped-rcp/CLAUDE.md) §4.3 + GR-04, achado novo); VW-04/05/06/08 passam a citar o T095; GR-01 desbloqueado pelo T082. As divergências provisórias da passada US3 "Grafo 'mostrar evidência'" e "Timeline split por bookmark/categoria" viram as lacunas GR-03 (T099) e TL-03 (T100) e saem da lista a aprovar no T058. Na revisão das tarefas (mesma data): linhas MD-06, PG-13 e MP-02 adicionadas como `pendente` (T109, T104, T111) — a MD-06 substitui a divergência provisória "MetadataPanel" da passada US2 —, e GA-02, GA-04, SI-01/SI-02 (arquivo externo), KB-01, KB-03 (galeria), KB-04, TB-05 e AR-03 (cores) passam a citar as lacunas T105–T110. O re-baseline do merge upstream 2026-11 segue **pendente** (T090) | pendente (usuário) |
+| 2026-11-29 | Merge do upstream (T090): `250918a74` (upstream `7af4f001a`, base `ff8a22d31`) | Triagem de 32 entradas por PR (12 `port`, 7 `herdada`, 2 `divergência justificada`, 11 `sem efeito visível`; tabela na entrada "2026-11-29 (2)" do Log de atualizações). Linhas adicionadas: TA-05, FI-06, VW-16, VW-18, VW-19, MP-03, MP-05, WS-07 e WS-08 em `paridade`; FI-05, FI-08, VW-15, VW-17, VW-20, MP-04, GR-05, EX-05, EX-06 e PG-14 como `pendente` (T112–T119); FI-07 e WS-06 como `divergência justificada` a aprovar. Correções de extração: FI-08 (`[Checked]`) e FI-07 (o arrastar e soltar já existia no baseline). §14: propriedade `output`. Proposta de baseline: UI Swing do fork em `250918a74` | pendente (proposta de 2026-11-29) |
 
 ---
 
@@ -599,3 +631,125 @@ harness de paridade com 127 testes, 0 falhas (4 skips de ambiente: sem
 - **i18n (FR-020)**: as chaves `RcpAbout.*`, `RcpMenu.Exit/Help/About` e
   `RcpGallery.ZoomIn/ZoomOut` existem só em EN + pt_BR;
   de_DE/es_AR/fr_FR/it_IT caem no inglês.
+
+### 2026-11-29 (2) — Merge do upstream e re-baseline proposto (T090/T091)
+
+**Proposta — pendente de aprovação do usuário** (linha de 2026-11-29 do [Log
+de re-baseline](#log-de-re-baseline)). Merge `250918a74` (upstream
+`7af4f001a`, 745 commits desde a base `ff8a22d31`) e correções de integração
+`04686702c`; estado e evidências no T090 e no T091 do [tasks.md](tasks.md).
+Nenhum status de linha existente mudou; 21 linhas novas.
+
+**Escopo**: `git diff ff8a22d31 7af4f001a` em
+`iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}` (32 arquivos Java:
+5 novos — `MessageSelectorImpl`, `themes/DraculaTheme` e
+`utils/{CCustomButton,CCustomCheckBox,TranslucentIcon}` — e 27 alterados), em
+`iped-app/src/main/resources/iped/app/ui` (15 PNGs, todos do #3070) e em
+`iped-viewers`/`iped-geo` (17 arquivos), mais o que toca a UI fora desses
+caminhos (catálogos de `localization/`, `conf/DefaultFilters.txt`,
+`conf/BFACConfig.txt`, `ProgressFrame`/`Version`/`Manager`, templates de chat
+do `iped-parsers`). Ponto de partida: o relatório do merge de 2026-11-28 (25
+entradas da UI Swing e 20 de impacto na RCP), com cada entrada rechecada no
+tree mesclado: a RCP hospeda o código legado sem mudança (viewers, mapa, grafo
+e timeline bridgeados → `herdada`) ou reimplementa a superfície em SWT (→
+`port`). A conferência foi só no código: a GUI não foi exercitada nesta
+triagem (a passada visual é do T058).
+
+| # | Upstream (PR, commit) | Mudança | Arquivos | Classe | Linha / tarefa |
+|---|---|---|---|---|---|
+| 1 | #3018 (`e3212cb8d`; issue #3027) | Seleção de mensagens individuais no viewer de chat, gravada no estado de bookmarks (`chatsMsgs`) | `ui/MessageSelectorImpl.java` (novo), `ui/ViewerController.java`, `iped-viewers-api/.../MessageSelector.java` (novo), `HtmlLinkViewer.java` | `port` | VW-15 / T112 (o `HtmlLinkViewer` vem do T095) |
+| 2 | #3018 | Entrada `[Chats with Selected Messages]` no combo de filtros | `ui/App.java`, `ui/FilterManager.java`; chave `App.ChatsWithSelectedMessages` | `port` | FI-05 / T112 |
+| 3 | #3018 (`bbdc688f6`) | Os viewers esvaziam quando nenhum item fica selecionado na tabela | `ui/ResultTableListener.java` | `port` — já atendido pela RCP, sem tarefa | VW-16 (`paridade`) |
+| 4 | #3018 (`e3b7333e8`, `fd255e318`) | Reset ou troca de layout limpa os viewers; `getLastSelectedDoc` reaproveitado | `ui/App.java` | `sem efeito visível` (a RCP não tem reset nem troca de layout em runtime, nem dockables DockingFrames) | — |
+| 5 | #3018 (#3001, #3002, #3003, #3010) e #3125 (`7af4f001a`) | HTML de chat unificado (`chat.css`/`chat.js`) para WhatsApp, Telegram, UFED, Threema e Discord; imagens de emoji 18.0 | `iped-parsers` (fora dos caminhos da triagem) | `port` — absorvido: a RCP ainda não exibe o preview de chats, e VW-05/VW-11 já exigem o mesmo HTML do Swing | VW-05, VW-11 / T095, T094 |
+| 6 | #2836 (`d752eeb32`) | Cliente BFAC: item "Open BFAC Client" no menu de contexto (`enableBFACClient`, padrão `true`) e confirmação ao fechar com upload em andamento | `ui/App.java`, `ui/MenuClass.java`, `ui/MenuListener.java`; módulo `iped-bfac`, `conf/BFACConfig.txt`, `iped-bfac-messages*` | `port` — decisão do usuário (porte ou divergência; o cliente TLS não verifica o certificado do servidor) | EX-05 / T114 |
+| 7 | #2836 (`81b7a7326`) e `7404523ca` | Brancos iniciais e finais tirados de 18 valores EN dos catálogos (menos nos outros idiomas) | `iped-desktop-messages*.properties` | `sem efeito visível` na RCP: das chaves mudadas ela só usa `UISearcher.Error.Msg`, e o `fea23d972` põe o separador no código (`SearchBarPart.java:114`, `FiltersPanelPart.java:248`) | — |
+| 8 | #3070 (`b5714e958`) | Tema Dracula no menu de temas | `ui/themes/DraculaTheme.java` (novo), `ui/themes/ThemeManager.java`, `ui/MenuClass.java`; chave `Theme.Dracula` | `divergência justificada` (proposta) | WS-06 |
+| 9 | #3070 | Ícones redesenhados que a RCP exibe: `time.png`, `down.png` e os 5 da toolbar do `ImageViewer` | `resources/iped/app/ui/{time,down}.png`, `iped-viewers-impl/.../res/{highlight-faces,rotate-left,rotate-right,zoom-in,zoom-out}.png` | `herdada` | WS-07 (`paridade`) |
+| 10 | #3070 | Botões e checkboxes das toolbars DockingFrames repintados (desabilitado translúcido, fundo do selecionado), ícones do painel de metadados de 16 para 18 px, borda do painel superior, tema salvo só quando o usuário o escolhe, e os outros 13 PNGs (`clear`, `copy`, `face`, `find`, `minus`, `next`, `pin`, `plus`, `prev`, `refresh`, `search`, `up`, `video`) | `ui/utils/{CCustomButton,CCustomCheckBox,TranslucentIcon}.java` (novos), `ui/controls/CSelButton.java`, `ui/App.java`, `ui/MetadataPanel.java`, `ui/themes/ThemeManager.java`, 13 PNGs | `sem efeito visível` na RCP (só toolbars e painéis Swing; a RCP tem toolbars SWT próprias) | — |
+| 11 | #2256 (`2524de55b`) | Árvore de filtros combinados: dica de arrastar e soltar quando vazia, seleção única, Ctrl+arrastar copia o nó | `ui/FiltersPanel.java`, `ui/filters/FilterTransferHandler.java`; chave `iped.app.ui.filterdecisiontree.CombinedFilterer.dragAndDropTooltip` | `divergência justificada` (proposta): a RCP monta a árvore por botões, sem arrastar e soltar (já no baseline) | FI-07 |
+| 12 | #2256 | NPEs do arrastar e soltar, `clone` dos nós, mapa filtro → nós | `ui/CombinedFilterTreeModel.java`, `ui/filterdecisiontree/{CombinedFilterer,DecisionNode,FilterNode,OperandNode,OperandPopupMenu}.java`, `ui/filters/FilterTransferHandler.java`, `ui/FiltersPanel.java` | `sem efeito visível` na RCP (correções do caminho de arrastar e soltar; a árvore da RCP é o `FilterTreeNode` próprio) | — |
+| 13 | #2935 (`db2b02ee6`; issue #2934) | Filtro padrão "Possibly Produced" (`modToInternalTimeDiff:[-60 TO 60]`, metadado do `RefineMetadataTask.js`) | `conf/DefaultFilters.txt`, `iped-filters*.properties` | `herdada` (configuração do caso lida pelo `SavedFiltersStore`) | FI-06 (`paridade`) |
+| 14 | #2935 | Os colchetes de `[No filter]`/`[Checked]` saem do catálogo e vão para o código | `ui/App.java`, `ui/FilterManager.java`; `App.NoFilter`/`App.Checked` | `sem efeito visível` (mesmo rótulo); achado: a RCP não tem o `[Checked]` | FI-08 (correção de extração) / T112 |
+| 15 | #3053 (`25f1f4c7e`) | Sem NPE ao fechar a prévia do processamento antes de os docks iniciarem | `ui/App.java`, `ui/columns/ColumnsManager.java` | `sem efeito visível` (a RCP não tem prévia em processo) | — |
+| 16 | #2958/#2960 (`7346f541b`; o mesmo hunk está no `53befde25` do #3053) | Coluna de bookmarks no grupo "All" do gerenciador de colunas | `ui/columns/ColumnsManager.java` | `port` — absorvido pelo T097 (a RCP ainda não tem grupos) | TB-07 / T097 |
+| 17 | #3054 (`31c59f414`) | Aba de grafo durante o processamento: status `GraphAnalysis.AwaitingProcessing` no lugar da carga do banco | `graph/LoadGraphDatabaseWorker.java` | `port` | GR-05 / T113 |
+| 18 | #3086 (`ca2447d6f`; issue #2941) | `HashTask` inicializado na subida da UI, para o `WhatsAppParser` sob demanda não logar erro | `ui/App.java` | `sem efeito visível` (só log); portado em `04686702c` (`CaseSessionService.initializeHashTask`, coberto pelo `CaseSessionHeadlessTest.openingACaseInitializesTikaAndTheHashFlags`) | — |
+| 19 | #3065 (`f10fe54ed`; issue #3064) | Exportação de arquivos e da árvore mais rápida (`IOUtil.copyInputStreamToPath`) | `ui/CopyFiles.java`, `ui/ExportFileTree.java` | `port` | EX-06 / T115 |
+| 20 | #3076 (`1281ed2c1`; issue #2424) | `known.met` com o tipo próprio `application/x-emule-known-met` e o ícone do eMule; as tabelas de referência aceitam o tipo novo e o legado | `ui/IconManager.java`, `ui/ReferencingTableModel.java`, `ui/ReferencedByTableModel.java`, `ReferencedFileViewer.java` | `port` — já feito nas referências em `fea23d972` (`RelatedItemsQueries.java:108`); o ícone e o `ReferencedFileViewer` ficam com as tarefas que os portam | TA-05 (`paridade`); TB-05 / T110; VW-08 / T095 |
+| 21 | #2550 (`f593f46ed`; issue #2543) | Tika inicializado num ponto central (`TikaInitializer`); parsers e viewers falham sem ele | `ui/UICaseDataLoader.java` | `sem efeito visível` (adaptação interna `fea23d972`: o `CaseSessionService` chama o `TikaInitializer.init`; mais a correção do `PythonParser` em `04686702c`) | — |
+| 22 | #3101 (`4fedfe425`; issue #2561) | Parsing sob demanda da UI sempre no processo, sem processo externo | `ui/UICaseDataLoader.java` | `port` | VW-17 / T116 |
+| 23 | #3111 (`75f7e0e35`) e `7404523ca` | Espaços da nota de progresso "Found N hits" do `TextParser` (e o título "Nhits" da aba Hits, regressão do upstream) | `ui/TextParserListener.java` | `sem efeito visível` na RCP (o `RcpTextViewer` e o `HitsViewerPart` não usam essas chaves) | — |
+| 24 | #3079 (`32b59cdac`) | Nome do logger da galeria (no PR do log4j 2.26.1) | `ui/GalleryListener.java` | `sem efeito visível` (o log4j 2.26.1 pediu o `_bundleannotations` do `04686702c`) | — |
+| 25 | #2916 (`06cb2ff31`; issue #2908) | Acentuação de e-mails com UTF-8 mal rotulado | `EmailViewer.java` | `herdada` | VW-18 (`paridade`) |
+| 26 | #3099 (`ae9ee23d5`; issue #3088) | Imagem inválida não deixa a anterior na tela | `ImageViewer.java` | `herdada` | VW-19 (`paridade`) |
+| 27 | #3096 (`05640f2f2`; issues #3040/#3041) | Leaflet 1.9.4 com a correção do `mix-blend-mode` dos tiles; GoogleMutant fixado em 0.15.0 | `main.html`, `MapCanvasOpenStreet.java` | `herdada` | MP-03 (`paridade`) |
+| 28 | #3096 | Tiles do Google (roadmap, terrain, hybrid) pelo esquema `ipedgoogletile:`, com WebP → PNG | `GoogleTileURLConnection.java` (novo), `GoogleTileURLStreamHandlerProvider.java` (novo), `META-INF/services/java.net.spi.URLStreamHandlerProvider` (novo), `MapCanvasOpenStreet.java`, `iped-geo/pom.xml` (dependência `imageio-webp`) | `port` | MP-04 / T117 |
+| 29 | #3096 | Teste do conversor; `maven-surefire-plugin` local removido do `iped-geo/pom.xml` | `GoogleTileURLConnectionTest.java` (novo), `iped-geo/pom.xml` | `sem efeito visível` (build; o teste exigiu os `--add-exports` do `af60eaa10`) | — |
+| 30 | #2970 (`42a268476`; issue #2237) | Contagem de itens mapeados atualizada quando nada tem geolocalização | `MapCanvasOpenStreet.java` | `herdada` | MP-05 (`paridade`) |
+| 31 | #3073 (`c35f94822`; issue #3072) | Nome curto "IPED <versão>" nos títulos | `Version.java` (`iped-engine`), `ProgressFrame.java` (fora dos caminhos da triagem) | `herdada` (constante do engine) | WS-08 (`paridade`) |
+| 32 | #3073 | Título da janela de progresso com a pasta de saída (evento `output`) | `ProgressFrame.java`, `Manager.java` (fora dos caminhos da triagem) | `port` | PG-14 / T118 |
+
+**Contagem**: 32 entradas — 12 `port` (8 com tarefa nova: as entradas 1 e 2 no
+T112, 17 no T113, 6 no T114, 19 no T115, 22 no T116, 28 no T117 e 32 no T118;
+2 já atendidas, 3 e 20; 2 absorvidas por tarefas existentes, 5 e 16), 7
+`herdada`, 2 `divergência justificada` (propostas; a aprovação vem com a desta
+entrada) e 11 `sem efeito visível`. Todos os 64 arquivos do diff aparecem em
+pelo menos uma entrada.
+
+**Linhas novas** (21): em `paridade`, TA-05, FI-06, VW-16, VW-18, VW-19,
+MP-03, MP-05, WS-07 e WS-08; `pendente`, FI-05, FI-08, VW-15, VW-17, VW-20,
+MP-04, GR-05, EX-05, EX-06 e PG-14; `divergência justificada` pendente de
+aprovação, FI-07 e WS-06. As `herdada` têm conferência pontual só no código. O
+conjunto congelado de propriedades da §14 ganhou o `output` (#3072).
+
+**Correções de extração** (achados da triagem, registrados com este
+re-baseline): FI-08 — o `[Checked]` do combo de filtros já existia no baseline
+`514485a9d` (`FilterManager.CheckedFilter`) e não tinha linha; FI-07 — o
+arrastar e soltar da árvore de filtros combinados também já existia no
+baseline (`FiltersPanel` com `FilterTransferHandler`), e a RCP o trocou por
+botões sem registrar divergência (a FI-01 cobre só a semântica da combinação).
+
+**Regressões do upstream não reproduzidas** (para relatar ao upstream): sem os
+brancos dos catálogos (entrada 7), a UI Swing mostra "Copying12 of100",
+"Exported12 of…", "Query syntax error:<msg>" e o título "Nhits" da aba Hits
+(`TextParser.java:166`, `TextParserListener.java:65`); no
+`iped-desktop-messages_fr_FR.properties` o `KeywordListImporter.Msg.2` termina
+em barra invertida e engole o `KeywordListImporter.SyntaxError`. A RCP não usa
+essas chaves, salvo o `UISearcher.Error.Msg`, que ela formata no código.
+
+**Correções de integração** ligadas ao inventário: `fea23d972` —
+`Version.APP_NAME_PREFIX` privado → `AboutDialog`/`InstallationDetailsDialog`
+com constante local (WS-08); `KnownMetParser.isKnownMetMimeType` no
+`RelatedItemsQueries` (TA-05); `TikaInitializer.init` no `CaseSessionService`
+(entrada 21); separador do `UISearcher.Error.Msg` (entrada 7). `64251e21e` — a
+RCP reabre o repositório de preview quando o `previews.mv.db` aparece (desde o
+#3071 um banco ausente vira repositório vazio). `04686702c` —
+`_bundleannotations` no `iped.rcp.libs` (entrada 24),
+`PythonParser.isImportFailure` (sem ela, a RCP ficava sem texto nem preview em
+casos pré-merge até a segunda abertura de caso),
+`CaseSessionService.initializeHashTask` (entrada 18), `RcpReactorLockstepTest`
+(guarda do lockstep (a)) e docs.
+
+**Evidências pós-merge** (2026-11-29): build raiz e reactor RCP verdes
+(números no T090); harness de paridade com 129 testes (0 falhas, 4 skips de
+ambiente) e SWTBot com 29 (0 falhas, 2 skips opt-in), na cópia descartável
+`F:\test_yara_java21_uitest`. O caso de referência não foi aberto, porque o
+engine mesclado atualiza no lugar o schema do `sleuth.db` de um caso pré-merge
+(9.3 → 9.6 na cópia). Seguem válidas, sem mudança de status: IB-01/IB-02
+(`BookmarkRoundTripTest` verde com o formato de estado que ganhou o
+`chatsMsgs` no #3027; o round-trip do `chatsMsgs` em si entra no T112), BU-01
+(`SearchParityTest`), FI-01, FI-03, FI-04, MD-01..MD-03 e SI-03
+(`FilterParityTest`), PG-10/PG-11 (`HeadlessProgressTest`) e a equivalência
+wizard × CLI da 005 (`CaseCreationEquivalenceTest`). T091 concluído: Sleuthkit
+4.15 no `iped.rcp.sleuthkit`; a árvore de evidências navegável no produto vem
+do SWTBot `CaseSwitchTest`, evidência parcial do AR-01, que segue `pendente`
+pelo filtro por subárvore. No log de runtime da UI restam o ERROR esperado do
+`PythonParserJabber.py` desligado no caso pré-merge e as mensagens de plugin
+do DBX e do JPEG 2000 (VW-20/T119).
+
+**Lacunas novas**: VW-20/T119 (plugins do engine fora do class space da RCP) e
+T120 (a configuração do primeiro caso vale para o processo inteiro depois de
+uma troca de caso; sem linha, decisão do usuário). A checagem de versão do
+`--append` do #3072 ainda roda o `<caso>/iped/lib/iped-search-app.jar` e já
+está no item (2) do T059.
