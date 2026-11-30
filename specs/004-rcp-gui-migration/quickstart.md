@@ -84,6 +84,25 @@ xvfb-run mvn -P rcp -pl :iped.rcp.tests.swtbot verify
 mvn -P rcp -pl :iped.rcp.tests.parity verify -Dcase.dir=H:/casos/caso-referencia
 ```
 
+Suíte completa (paridade + SWTBot), como no gate da revisão de 2026-11-29
+(`f6a70836f`, ~9–10 min). Use uma **cópia descartável** do caso de referência:
+o produto grava no caso aberto (timeline → `iped/data/timecache`, grafo →
+`iped/neo4j`).
+
+```bash
+mvn -B -f iped-rcp/pom.xml clean verify -DskipUiTests=false \
+    -Dcase.dir=<cópia do caso de referência> \
+    -Diped.install.dir=<repo>/target/release/iped-4.4.0-SNAPSHOT \
+    -Dui.log4j=file:///C:/<pasta>/log4j2.xml   # opcional; sem ela o harness não grava INFO/WARN do código RCP
+```
+
+`-Dui.log4j` recebe a URL da configuração log4j2; no Windows use
+`file:///C:/...`: o log4j 2.26.1 lê `C:/...` como uma URL de esquema `c:`,
+recusa com "Invalid URL" e não grava nada.
+
+Opt-ins, pernas do `DropinExtensionTest` em execuções separadas e limpeza dos
+testes: `iped-rcp/CLAUDE.md` §12.1.
+
 ## Gates de aceitação (antes do cut-over)
 
 1. `parity-inventory.md` 100% com status `paridade` ou `divergência

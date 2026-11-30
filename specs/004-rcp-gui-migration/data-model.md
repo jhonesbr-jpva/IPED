@@ -42,6 +42,16 @@ admite ciclos de recarga disparados pelo `CommitMonitor` (a UI permanece
 responsiva durante a recarga; a troca do resultado é atômica — ver
 `ResultSetModel`).
 
+Consumidores do recarregamento quase-ao-vivo (feature 005, revisão de
+2026-11-29, `18b97f33b` + `f87a1f946`): as árvores de evidências, categorias e
+filtros de IA, a galeria e o painel de metadados se reconstroem no
+`case/RELOADED` sobre o source novo. As árvores mantêm expansão e seleção por
+chaves estáveis (UUID da evidência + id, nome da categoria, caminho do nó de
+filtro) e abrem expandidas as raízes de topo que o usuário não recolheu. Loads
+em Job capturam um `SourceSnapshot` (sessão + source) e só instalam o modelo
+enquanto ele vale. O source substituído só fecha no recarregamento seguinte ou
+ao fechar a sessão.
+
 > Nota de migração: a UI atual recebia o `Manager` vivo no mesmo processo
 > (leitura em tempo real via `IndexWriter` + handshake `setSearchAppOpen`/
 > `deleteTempDir`). Esses mecanismos in-process deixam de existir: cada processo
@@ -67,6 +77,19 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 | `sortKey` | coluna + direção | Ordenação executada fora da UI thread (engine/parallelsorter). |
 | `visibleColumns` | lista ordenada | Persistida em preferências do usuário (paridade `ColumnsManager`). |
 | `checkedItems` | conjunto de `ItemId` | Estado de marcação (checkbox) — semântica atual. |
+
+> **Ciclo de vida (feature 005, revisão de 2026-11-29, `52ac0faea`)**: o
+> resultado ativo pertence à `CaseSession` em que foi calculado, porque os ids
+> de item recomeçam em 0 a cada caso. Ao fechar a sessão (Open Case, Recent
+> Cases e a abertura near-live após o New Case fecham o caso aberto antes de
+> abrir outro), o `SearchService` descarta o resultado, a última consulta
+> (termos de realce) e o modo timeline antes de `case/CLOSED`; tabela e galeria
+> esvaziam e **o próximo caso abre sem listagem até rodar uma busca**.
+> `getCurrent()` nunca devolve o resultado de outra sessão, e uma busca ou
+> ordenação que termina depois de a sessão fechar ou ser trocada não instala
+> nada (`SessionClosedException`, tratada como cancelamento). Recarregamentos
+> near-live mantêm a sessão e o resultado (ids estáveis) e reexecutam a última
+> consulta.
 
 ### FilterState (`iped.rcp.core`)
 

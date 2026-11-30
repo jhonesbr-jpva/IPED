@@ -48,7 +48,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | TB-04 | Colunas visíveis/ordem/largura configuráveis e persistidas | `ColumnsManager` | pendente | SWTBot (T018) |
 | TB-05 | Renderização especial (ícones por tipo, realce de hits, cores de bookmark) | renderers em `ui/` | pendente (lacuna T110 — a tabela RCP só mostra texto) | manual |
 | TB-06 | Rolagem fluida com milhões de linhas (virtual) | `HitsTable` | pendente | harness/smoke (T056) |
-| TB-07 | Diálogo de colunas agrupado como o legado (grupos `ColumnsManager.{Basic,HashDB,Advanced,Common,Communication,Audio,Image,Video,PDF,Office,HTML,Regex,Language,NamedEntity,PeerToPeer,UFED,WindowsEvt,Yara,Other,All}`, com os campos do caso; o grupo YARA lista os `yara:*`) | `ColumnsManager.groupNames`/`updateDinamicFields` (`ColumnsManager.java:54-65,275-380`), `ColumnsSelectUI` | pendente (lacuna T097 — `ResultColumns.availableFields` é lista plana) | harness + SWTBot (T097) |
+| TB-07 | Diálogo de colunas agrupado como o legado (grupos `ColumnsManager.{Basic,HashDB,Advanced,Common,Communication,Audio,Image,Video,PDF,Office,HTML,Regex,Language,NamedEntity,PeerToPeer,UFED,WindowsEvt,Yara,Other,All}`, com os campos do caso; o grupo YARA lista os `yara:*`) | `ColumnsManager.groupNames`/`updateDinamicFields` (`ColumnsManager.java:53-64,274-380`), `ColumnsSelectUI` | pendente (lacuna T097 — `ResultColumns.availableFields` é lista plana) | harness + SWTBot (T097) |
 
 ## 3. Tabelas auxiliares (FR-007)
 
@@ -118,21 +118,21 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | VW-11 | Pré-visualização usa o arquivo de visualização/preview gerado no processamento (`viewItem`, tipo detectado pelo Tika); Texto/Metadados/Hex usam o item original | `FileProcessor.java:167-171`, `ViewerController.loadInViewer`/`updateViewType` (`ViewerController.java:333-375`) | pendente (lacuna T094 — a RCP sempre carrega o item bruto) | harness + manual (T094) |
 | VW-12 | Realce das faces similares na imagem após busca por faces similares | `FileProcessor.java:178-183` (`ImageViewer.HIGHLIGHT_LOCATION`) | pendente (lacuna T094) | manual (caso com `face_encodings`) |
 | VW-13 | Carga do conteúdo nos viewers fora da EDT (o conteúdo bridgeado não congela durante a carga) | `FileProcessor` (`CancelableWorker`, `FileProcessor.java:118-143,185`) | pendente (lacuna T092 — `AbstractBridgedViewerPart.renderNow` carrega na EDT) | SWTBot (sonda de latência da EDT) + manual |
-| VW-14 | Toolkit JavaFX sobrevive a fechar/reabrir parts FX em qualquer ordem (mapa, HTML, metadados) | `HtmlViewer.java:102` (`Platform.setImplicitExit(false)`), executado na subida da UI Swing, quando o `ViewerController` (`App.java:640`) constrói todos os viewers — a primeira vez nos `HtmlViewer` internos do `MetadataViewer` (`ViewerController.java:91`, `MetadataViewer.java:79-81`) | pendente (lacuna T093) | SWTBot + log |
+| VW-14 | Toolkit JavaFX sobrevive a fechar/reabrir parts FX em qualquer ordem (mapa, HTML, metadados) | `HtmlViewer.java:102` (`Platform.setImplicitExit(false)`), executado na subida da UI Swing, quando o `ViewerController` (`App.java:654`) constrói todos os viewers — a primeira vez nos `HtmlViewer` internos do `MetadataViewer` (`ViewerController.java:91`, `MetadataViewer.java:79-81`) | pendente (lacuna T093) | SWTBot + log |
 
 ## 9. Views especializadas (FR-012)
 
 | ID | Comportamento | Referência UI atual | Status | Evidência |
 |---|---|---|---|---|
 | MP-01 | Mapa com itens georreferenciados; seleção bidirecional | `MapViewer` (iped-geo) | paridade (plumbing) | SWTBot (T033); clique de marker = manual |
-| MP-02 | Viewers de result set configuráveis por `conf/ResultSetViewersConf.xml` (classes `ResultSetViewer` carregadas por nome — no release, `MapViewer` e `IpedChartsPanel` —, inclusive de terceiros; tirar uma classe do XML esconde a view) | `XMLResultSetViewerConfiguration` (`XMLResultSetViewerConfiguration.java:61-74`), lido só pelo `App` (`App.java:1047-1062,1251-1258`) | pendente (lacuna T111 — sem leitor na RCP: `MapPart`/`TimelinePart` fixos; port ou divergência justificada, Princípio I) | manual / SWTBot (T111) |
+| MP-02 | Viewers de result set configuráveis por `conf/ResultSetViewersConf.xml` (classes `ResultSetViewer` carregadas por nome — no release, `MapViewer` e `IpedChartsPanel` —, inclusive de terceiros; tirar uma classe do XML esconde a view) | `XMLResultSetViewerConfiguration` (`XMLResultSetViewerConfiguration.java:61-74`), lido só pelo `App` (`App.java:1061-1076,1265-1272`) | pendente (lacuna T111 — sem leitor na RCP: `MapPart`/`TimelinePart` fixos; port ou divergência justificada, Princípio I) | manual / SWTBot (T111) |
 | GR-01 | Grafo: expansão de nós, busca de caminhos, layouts | `AppGraphAnalytics` + GraphViz | pendente (desbloqueado no T082 — hook `iped.neo4j.lib.dir` aponta o `lib/neo4j/` do caso; falta a evidência manual) | manual |
 | GR-02 | Grafo: exportar imagem e links | `ExportImageAction`, `ExportLinksAction` | pendente (idem GR-01) | manual |
 | GR-03 | Grafo: "mostrar evidência" de um nó carrega o item nos viewers | `AppGraphAnalytics.openEvidence` → `ShowEvidenceNodeWorker` (`ShowEvidenceNodeWorker.java:49-54`, via `FileProcessor`) | pendente (lacuna T099 — degrada com erro logado sem o `App` completo) | manual |
-| GR-04 | Grafo: seleção de arestas filtra a tabela de resultados | `FilterSelectedEdges` (registrado como filterer em `App.java:834`) | pendente (lacuna T099 — achado de 2026-11-28 por leitura do código: `updateResults` chama `App.get().setGraphDefaultColor`/`getAppListener()`, nulos no RCP) | manual + harness |
+| GR-04 | Grafo: seleção de arestas filtra a tabela de resultados | `FilterSelectedEdges` (registrado como filterer em `App.java:848`) | pendente (lacuna T099 — achado de 2026-11-28 por leitura do código: `updateResults` chama `App.get().setGraphDefaultColor`/`getAppListener()`, nulos no RCP) | manual + harness |
 | TL-01 | Timeline: zoom, pan, granularidade temporal | `IpedChartsPanel` | pendente | manual |
 | TL-02 | Timeline: seleção de intervalo filtra a tabela | `IpedTimelineMouseWheelHandler` etc. | paridade (plumbing) | SWTBot (T033); gesto de drag = manual |
-| TL-03 | Timeline: uma série por bookmark/categoria selecionado ("dividir por") | `IpedChartsPanel.createDataSets` (`IpedChartsPanel.java:394-411`) + `App.getSelectedBookmarks/getSelectedCategories` (`App.java:1659-1672`) | pendente (lacuna T100 — `RcpLegacyProviders` devolve seleção vazia) | harness + manual |
+| TL-03 | Timeline: uma série por bookmark/categoria selecionado ("dividir por") | `IpedChartsPanel.createDataSets` (`IpedChartsPanel.java:394-411`) + `App.getSelectedBookmarks/getSelectedCategories` (`App.java:1690-1703`) | pendente (lacuna T100 — `RcpLegacyProviders` devolve seleção vazia) | harness + manual |
 
 ## 10. Bookmarks (FR-005/014)
 
@@ -189,7 +189,7 @@ feature), versão `4.4.0-SNAPSHOT`. **Congelado em 2026-06-10.**
 | PG-10 | `--nogui` → saída de console idêntica | `ProgressConsole` | **paridade** (2026-06-12) | código intacto + smoke real no release (console legado, exit 0) + harness T037 |
 | PG-11 | Fallback automático sem display | novo (contrato) | **paridade** (2026-06-12) | harness T037 (matriz do chooser + janela recusa headless); perna real sem display = CI Linux/Xvfb |
 | PG-12 | Janela SWT empacotada no release (`ui/progress/`) e carregada sem variável de ambiente | novo (contrato) — no legado o `ProgressFrame` está sempre presente | pendente (lacuna T098 — nenhum pom popula `ui/progress/`; os smokes de PG-01..07 usaram `IPED_PROGRESS_UI_DIR`) | smoke real no release (Windows e Linux) |
-| PG-13 | Feedback de inicialização (FR-027): splash com versão, `customMessage` de `conf/SplashScreenConfig.txt` e progresso, ao abrir a UI de análise e ao iniciar o processamento | `SplashScreenManager`/`StartUpControl` (`Bootstrap.configLoaded`, `Bootstrap.java:227-228`; a UI de análise passa pelo mesmo `Bootstrap` via `BootstrapUI`) | pendente (lacuna T104 — a UI de análise sobe sem splash: `-nosplash` em `iped-ui.product:31-40`; no processamento, a janela SWT aberta cedo do T041) | manual (Windows e Linux) + inspeção AN-05 |
+| PG-13 | Feedback de inicialização (FR-027): splash com versão, `customMessage` de `conf/SplashScreenConfig.txt` e progresso, ao abrir a UI de análise e ao iniciar o processamento | `SplashScreenManager`/`StartUpControl` (`Bootstrap.configLoaded`, `Bootstrap.java:233-234`; a UI de análise passa pelo mesmo `Bootstrap` via `BootstrapUI`) | pendente (lacuna T104 — a UI de análise sobe sem splash: `-nosplash` em `iped-ui.product:31-40`; no processamento, a janela SWT aberta cedo do T041) | manual (Windows e Linux) + inspeção AN-05 |
 
 > Conjunto de propriedades CONGELADO (publicadas via
 > `UIPropertyListenerProvider`, consumidas por `ProgressWindow`,
@@ -548,3 +548,54 @@ justificada de local de persistência — R5). Evidências: harness de paridade
   `-pl tests/iped.rcp.tests.swtbot` (provisiona do `.m2`); rebuilds parciais
   de bundle exigem rebuildar `iped.rcp.feature` junto (pina qualifiers
   exatos).
+
+### 2026-11-29 — Revisão da feature 005 (correções que tocam a 004)
+
+Sem mudança de status. Evidências da suíte completa em `f6a70836f` (Windows,
+cópia descartável do caso de referência, `F:\test_yara_java21_uitest`):
+harness de paridade com 127 testes, 0 falhas (4 skips de ambiente: sem
+`-Dcase.dir2`; caso sem features de similaridade de imagem/face); SWTBot com
+29 testes, 0 falhas (2 skips opt-in do `DropinExtensionTest`).
+
+- **TB-01 / T014 (correção de evidência)**: a etapa de ordenação do
+  `TriageFlowTest` clicava a coluna de índice 2, que é a de bookmark (a tabela
+  começa com nº da linha, score e bookmark), e a checagem de ordem passava
+  vácua (log "Sorted ... by $bookmark"). Desde `94fd4a7cd` ela acha a coluna
+  Nome pelo campo (`BasicProps.NAME`), espera o result set ordenado e confere
+  a ordem com a chave de sort do engine (`IndexItem.normalize` + ordem de
+  `BytesRef`) nas primeiras linhas e numa amostra da tabela inteira; o
+  primeiro e o último nome amostrados têm de diferir (log "Sorted 502281 items
+  by name"). TB-01 segue `paridade` (o harness T015 também cobre a ordenação).
+- **Caso de referência deixado como encontrado**: `TriageFlowTest`,
+  `BookmarkRoundTripTest` (T064) e `NearLiveReloadTest` gravavam
+  `iped/bookmarks.iped` e, pela rotação de backups do `SaveStateThread`,
+  sobrescreviam o backup mais antigo de `iped/bkp/`; o T064 ainda zerava os
+  itens checked do caso. Desde `71c2dbbc3` + `94fd4a7cd` os testes repõem
+  esses arquivos byte a byte (`CaseBookmarkFiles`: conteúdo e timestamps) e o
+  `TriageFlowTest` apaga a cópia exportada em `%TEMP%`. Conferido na suíte
+  final: `bookmarks.iped` e `bkp/` idênticos (sha256 e mtime) antes e depois.
+- **Troca de caso em runtime** (005): ao fechar o caso, tabela e galeria
+  esvaziam e o resultado ativo é descartado junto com a última consulta e o
+  modo timeline (`52ac0faea`, `18b97f33b`); ao abrir outro caso nada é listado
+  até rodar uma busca — o cenário 1 da US1 e o **BU-04** ficam para o gate
+  T058. O título da janela segue o caso (`a231d8661`). Evidência: SWTBot
+  `CaseSwitchTest`.
+- **Quase-ao-vivo (FR-029)**: no `case/RELOADED` as árvores de evidências,
+  categorias e filtros de IA se reconstroem mantendo expansão e seleção, com
+  as raízes de topo expandidas (`18b97f33b`, `f87a1f946`); a galeria refaz o
+  provider de miniaturas e o painel de metadados recarrega os campos.
+  Evidência: SWTBot `NewCaseWizardTest.b_` (o caso abre em near-live durante o
+  processamento). Lacunas que seguem: `BookmarkFilters`/`ValueCountFilter`
+  guardam o source substituído; `LegacyApp.bind` não refaz o `App.appCase` no
+  recarregamento (grafo e timeline bridgeados, GR/TL).
+- **Escrita no caso (FR-004)**: abrir a timeline bridgeada cria
+  `iped/data/timecache/` pelo `CachePersistance` legado, e a aba de grafo sobe
+  o Neo4j sobre `iped/neo4j` (store, lock e logs), como na UI Swing.
+  Considerar na verificação de imutabilidade do T057 e no gate T058.
+- **Drop-ins (T048)**: as pernas opt-in rodaram verdes no harness SWTBot em
+  `a903d1bc3`, em execuções separadas (só `-Dsample.jar`; só `-Ddropins.dir`;
+  as duas, em que a perna de instalação é pulada por assumption desde
+  `e308256b7`).
+- **i18n (FR-020)**: as chaves `RcpAbout.*`, `RcpMenu.Exit/Help/About` e
+  `RcpGallery.ZoomIn/ZoomOut` existem só em EN + pt_BR;
+  de_DE/es_AR/fr_FR/it_IT caem no inglês.
