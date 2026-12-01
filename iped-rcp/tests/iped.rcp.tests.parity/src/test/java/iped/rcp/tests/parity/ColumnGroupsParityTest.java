@@ -52,6 +52,8 @@ class ColumnGroupsParityTest {
         List<String> lines = runChild(caseDir);
         assumeFalse(lines.contains("HEADLESS"), "no display: the legacy ColumnsManager needs the App JFrame");
         dump = Dump.parse(lines);
+        // evidence in the surefire report (the test output is kept there)
+        System.out.println(dump.summary());
     }
 
     @Test
@@ -100,6 +102,7 @@ class ColumnGroupsParityTest {
         final Map<Integer, List<String>> rcpFields = new TreeMap<>();
         final Map<Integer, List<String>> rcpDisplay = new TreeMap<>();
         final TreeSet<String> caseYara = new TreeSet<>();
+        String locale;
         String scoreHeader;
         String bookmarkHeader;
 
@@ -110,6 +113,7 @@ class ColumnGroupsParityTest {
                 // the last value is kept whole: a field name may hold '|'
                 String tag = line.indexOf('|') < 0 ? line : line.substring(0, line.indexOf('|'));
                 switch (tag) {
+                    case "LOCALE" -> dump.locale = line.split("\\|", 2)[1];
                     case "PSEUDO" -> {
                         String[] parts = line.split("\\|", 3);
                         if ("score".equals(parts[1])) {
@@ -148,6 +152,22 @@ class ColumnGroupsParityTest {
         private static void add(Map<Integer, List<String>> groups, String line) {
             String[] parts = line.split("\\|", 3);
             groups.computeIfAbsent(Integer.parseInt(parts[1]), key -> new ArrayList<>()).add(parts[2]);
+        }
+
+        /** One line with the group sizes of both UIs, for the test report. */
+        String summary() {
+            int legacyEntries = 0;
+            int rcpEntries = 0;
+            StringBuilder sizes = new StringBuilder();
+            for (int i = 0; i < legacyGroupNames.size(); i++) {
+                legacyEntries += legacyFields.get(i).size();
+                rcpEntries += rcpFields.get(i).size();
+                sizes.append(i == 0 ? "" : ", ").append(legacyGroupNames.get(i)).append('=')
+                        .append(legacyFields.get(i).size());
+            }
+            return "T097 column groups (locale " + locale + "): " + legacyGroupNames.size() + " legacy groups, "
+                    + legacyEntries + " legacy entries, " + rcpEntries + " RCP entries, " + caseYara.size()
+                    + " yara:* fields in the case; legacy sizes: " + sizes;
         }
 
         /** Legacy members of a group, with the column headers as RCP pseudo-fields. */
