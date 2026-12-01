@@ -135,7 +135,7 @@ class AwtBookmarkValuesTest {
     // Keys
     // ------------------------------------------------------------------
 
-    /** The key stroke the Swing bookmark manager stores for a key event (BookmarksManager.java:637). */
+    /** The key stroke the Swing bookmark manager stores for a key event (BookmarksManager.java:641). */
     private static KeyStroke swing(int keyCode, int modifiersEx) {
         return KeyStroke.getKeyStroke(keyCode, modifiersEx, true);
     }

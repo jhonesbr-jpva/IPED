@@ -50,7 +50,7 @@ iped/rcp/core/awt/AwtImages -> javax/imageio/ImageIO ; decoding with the reader 
 iped/rcp/core/awt/AwtImages -> iped/viewers/util/ImageMetadataUtil ; EXIF thumbnail and orientation reader of the image viewers, headless (metadata-extractor and ImageIO) ; boundary
 iped/rcp/core/awt/AwtBookmarkValues -> java/awt/Color ; bookmark colors of the engine bookmark API (IMultiBookmarks) and of the legacy color memory, converted to RGB ints ; boundary
 iped/rcp/core/awt/AwtBookmarkValues -> javax/swing/KeyStroke ; bookmark keys of the engine bookmark API (IMultiBookmarks), a value converted to SWT accelerators ; boundary
-iped/rcp/core/awt/AwtBookmarkValues -> java/awt/event/KeyEvent ; virtual key and modifier constants of the SWT to KeyStroke key mapping, inlined by javac, which records the class without loading it ; boundary
+iped/rcp/core/awt/AwtBookmarkValues -> java/awt/event/KeyEvent ; virtual key constants (VK_*) of the SWT to KeyStroke key mapping, inlined by javac, which records the class without loading it (the modifier masks are mirrored literals) ; boundary
 
 # --- migration seeds: references that exist today, removed by the cited task -------------
 
