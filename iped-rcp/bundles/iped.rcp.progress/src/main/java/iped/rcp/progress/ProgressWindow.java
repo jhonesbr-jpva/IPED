@@ -65,12 +65,13 @@ import iped.utils.LocalizedFormat;
  *
  * <p>
  * Field-by-field parity with {@code ProgressFrame} (parity inventory
- * PG-01..PG-08): global progress + message/ETA, per-worker task/item table,
- * task and parser time tables, statistics and environment counters, mean and
- * current rates, pause/continue. Additions over the legacy window, allowed by
- * the progress-ui-events contract: an explicit abort button with confirmation
- * (closing the window no longer aborts the processing — registered
- * divergence), a mean items/s row and a throughput history sparkline.
+ * PG-01..PG-08, PG-14): global progress + message/ETA, per-worker task/item
+ * table, task and parser time tables, statistics and environment counters,
+ * mean and current rates, pause/continue, case folder in the title. Additions
+ * over the legacy window, allowed by the progress-ui-events contract: an
+ * explicit abort button with confirmation (closing the window no longer
+ * aborts the processing — registered divergence), a mean items/s row and a
+ * throughput history sparkline.
  *
  * <p>
  * This is a plain-classpath component (no OSGi): the processing JVM stays a
@@ -87,9 +88,18 @@ public class ProgressWindow implements AutoCloseable {
      */
     public static final String FORCE_HEADLESS_PROP = "iped.rcp.progress.headless";
 
+    /**
+     * Property the {@code Manager} fires with the case folder right before it
+     * opens the index (upstream #3072/#3073, parity inventory PG-14).
+     */
+    static final String OUTPUT_PROPERTY = "output";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(ProgressWindow.class);
 
     private static final int MAX_PROGRESS_BAR = 10000;
+
+    /** Upper bound of the wait in {@link #close()} for the display disposal. */
+    private static final long CLOSE_WAIT_MILLIS = 5000;
 
     private final UIPropertyListenerProvider provider;
 
@@ -231,23 +241,49 @@ public class ProgressWindow implements AutoCloseable {
         provider.addPropertyChangeListener(this::onEvent, false);
     }
 
-    /** Disposes the window; never aborts the processing. */
+    /**
+     * Disposes the window; never aborts the processing. Returns once the UI
+     * thread has disposed the display too (bounded wait): SWT on GTK allows one
+     * display per process, so a window or dialog opened next in the same
+     * process must not race that disposal.
+     */
     @Override
     public void close() {
         Display d = display;
-        if (d == null || d.isDisposed()) {
+        if (d != null && !d.isDisposed()) {
+            try {
+                d.syncExec(() -> {
+                    if (shell != null && !shell.isDisposed()) {
+                        // bypass the close-confirmation listener: this is the
+                        // programmatic shutdown at the end of the processing
+                        shell.dispose();
+                    }
+                });
+            } catch (SWTException e) {
+                // display disposed concurrently by the user closing the window
+            }
+        }
+        awaitUiThreadEnd();
+    }
+
+    /**
+     * Waits, at most {@link #CLOSE_WAIT_MILLIS}, for the UI thread to leave its
+     * event loop and dispose the display (it does so right after the shell is
+     * disposed).
+     */
+    private void awaitUiThreadEnd() {
+        Thread t = uiThread;
+        if (t == null || t == Thread.currentThread()) {
             return;
         }
         try {
-            d.syncExec(() -> {
-                if (shell != null && !shell.isDisposed()) {
-                    // bypass the close-confirmation listener: this is the
-                    // programmatic shutdown at the end of the processing
-                    shell.dispose();
-                }
-            });
-        } catch (SWTException e) {
-            // display disposed concurrently by the user closing the window
+            t.join(CLOSE_WAIT_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        if (t.isAlive()) {
+            LOGGER.warn("Progress window UI thread still running {} ms after close", CLOSE_WAIT_MILLIS);
         }
     }
 
@@ -263,6 +299,54 @@ public class ProgressWindow implements AutoCloseable {
             });
         }
         return text.get();
+    }
+
+    /**
+     * Test probe (T118): current window title, read on the UI thread after
+     * the events already dispatched to it.
+     */
+    public String probeTitle() {
+        AtomicReference<String> text = new AtomicReference<>("");
+        Display d = display;
+        if (d != null && !d.isDisposed()) {
+            d.syncExec(() -> {
+                if (shell != null && !shell.isDisposed()) {
+                    text.set(shell.getText());
+                }
+            });
+        }
+        return text.get();
+    }
+
+    /**
+     * Test probe (T118): whether the stopwatch of the rates and of the ETA
+     * ({@code processingStart}) has started, read on the UI thread after the
+     * events already dispatched to it.
+     */
+    public boolean probeStopwatchStarted() {
+        AtomicReference<Boolean> started = new AtomicReference<>(false);
+        Display d = display;
+        if (d != null && !d.isDisposed()) {
+            d.syncExec(() -> started.set(processingStart != 0));
+        }
+        return started.get();
+    }
+
+    /**
+     * Test probe (T118): whether the display of the window is gone, which
+     * {@link #close()} waits for. Safe from any thread.
+     */
+    public boolean probeDisplayDisposed() {
+        Display d = display;
+        return d == null || d.isDisposed();
+    }
+
+    /**
+     * Title shown once the {@code output} event names the case folder: the
+     * same text as the legacy {@code ProgressFrame} (parity inventory PG-14).
+     */
+    public static String titleFor(String caseFolder) {
+        return Version.APP_NAME + " - [" + caseFolder + "]";
     }
 
     // ------------------------------------------------------------------
@@ -437,6 +521,16 @@ public class ProgressWindow implements AutoCloseable {
     }
 
     private void handleEvent(PropertyChangeEvent evt) {
+        // PG-14 (upstream #3072/#3073): the case folder goes to the title, and
+        // the event returns before the stopwatch below starts, like the legacy
+        // ProgressFrame. The Manager fires it before it opens the index, so
+        // starting the clock here would advance the GB/h and ETA figures
+        // (PG-03/PG-07) by the index opening time.
+        if (OUTPUT_PROPERTY.equals(evt.getPropertyName())) {
+            shell.setText(titleFor((String) evt.getNewValue()));
+            return;
+        }
+
         if (processingStart == 0) {
             processingStart = System.currentTimeMillis();
             physicalMemory = Util.getPhysicalMemorySize();

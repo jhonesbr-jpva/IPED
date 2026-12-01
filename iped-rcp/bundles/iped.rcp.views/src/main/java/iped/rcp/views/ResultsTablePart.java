@@ -50,6 +50,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -595,7 +596,11 @@ public class ResultsTablePart {
         MenuItem manageColumns = new MenuItem(menu, SWT.PUSH);
         manageColumns.setText(Messages.getString("MenuClass.ManageColumns"));
         manageColumns.addListener(SWT.Selection, event -> {
-            ColumnsConfigDialog dialog = new ColumnsConfigDialog(table.getShell(), columns);
+            // field groups of the open case, as the legacy dialog computes them
+            // when it opens (index metadata already in memory)
+            CaseSession session = sessionManager.getSession();
+            ColumnsConfigDialog dialog = new ColumnsConfigDialog(table.getShell(), columns,
+                    FieldGroups.of(session == null ? null : session.getSource()));
             if (dialog.open() == ColumnsConfigDialog.OK) {
                 rebuildColumns();
             }

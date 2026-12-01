@@ -13,9 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.task.index.IndexItem;
-import iped.localization.LocalizedProperties;
-import iped.properties.BasicProps;
-import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.ResultSorter;
 
 /**
@@ -23,7 +21,9 @@ import iped.rcp.core.search.ResultSorter;
  * {@code ColumnsManager}): visible fields and their order, persisted in the
  * user's workspace preferences (e4 instance scope under
  * {@code ~/.iped/ui-workspaces/...} - R5; divergence from the legacy
- * {@code visibleCols.dat} location is recorded in the parity inventory).
+ * {@code visibleCols.dat} location is recorded in the parity inventory). The
+ * columns dialog offers the fields grouped as the legacy dialog does
+ * ({@link FieldGroups}, task T097).
  */
 public final class ResultColumns {
 
@@ -32,10 +32,7 @@ public final class ResultColumns {
     public static final String BOOKMARK = ResultSorter.FIELD_BOOKMARK;
 
     /** Same default fields and order as {@code ColumnsManager.defaultFields}. */
-    public static final List<String> DEFAULT_FIELDS = List.of(SCORE, BOOKMARK, BasicProps.NAME, BasicProps.EXT,
-            BasicProps.TYPE, BasicProps.LENGTH, BasicProps.DELETED, BasicProps.CATEGORY, BasicProps.CREATED,
-            BasicProps.MODIFIED, BasicProps.ACCESSED, BasicProps.CHANGED, BasicProps.TIMESTAMP, BasicProps.TIME_EVENT,
-            BasicProps.HASH, BasicProps.PATH);
+    public static final List<String> DEFAULT_FIELDS = FieldGroups.DEFAULT_FIELDS;
 
     /** Same default widths as {@code ColumnsManager.defaultWidths}. */
     public static final List<Integer> DEFAULT_WIDTHS = List.of(50, 100, 200, 50, 50, 100, 60, 150, 155, 155, 155, 155,
@@ -74,20 +71,15 @@ public final class ResultColumns {
 
     /** Localized column header of a field (legacy header parity). */
     public static String labelOf(String field) {
-        if (SCORE.equals(field)) {
-            return Messages.getString("ResultTableModel.score");
-        }
-        if (BOOKMARK.equals(field)) {
-            return Messages.getString("ResultTableModel.bookmark");
-        }
-        return LocalizedProperties.getLocalizedField(field);
+        return FieldGroups.labelOf(field);
     }
 
     /**
-     * All fields offered by the columns dialog: pseudo-columns, legacy
-     * defaults and every indexed metadata field known to the engine,
-     * alphabetically after the defaults (the legacy {@code ColumnsManager}
-     * group tree is simplified to one flat list in this increment).
+     * Flat field list of the facet panel ({@code MetadataPanelPart}):
+     * pseudo-columns, legacy defaults and every metadata field type known to
+     * the engine, alphabetically after the defaults. The columns dialog lists
+     * the legacy groups instead ({@link FieldGroups}, T097); the facet panel
+     * moves to the same groups in T109.
      */
     public static List<String> availableFields() {
         Set<String> fields = new LinkedHashSet<>(DEFAULT_FIELDS);
