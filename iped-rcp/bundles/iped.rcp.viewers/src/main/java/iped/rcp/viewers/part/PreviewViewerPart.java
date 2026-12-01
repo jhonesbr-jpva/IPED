@@ -1,112 +1,48 @@
 package iped.rcp.viewers.part;
 
-import java.util.Set;
-
-import javax.swing.JComponent;
-import javax.swing.SwingUtilities;
-
-import org.eclipse.swt.SWT;
-import org.eclipse.swt.layout.GridData;
-import org.eclipse.swt.layout.GridLayout;
-import org.eclipse.swt.widgets.Button;
-import org.eclipse.swt.widgets.Composite;
-
-import iped.data.IItem;
-import iped.engine.data.IPEDSource;
-import iped.rcp.core.i18n.Messages;
-import iped.rcp.core.session.ICaseSessionManager;
-import iped.rcp.viewers.bridge.SwtAwtBridgeHost;
-import iped.viewers.EmailViewer;
-import iped.viewers.HtmlViewer;
-import iped.viewers.IcePDFViewer;
-import iped.viewers.ImageViewer;
-import iped.viewers.MultiViewer;
-import iped.viewers.TiffViewer;
-import jakarta.inject.Inject;
+import iped.rcp.viewers.SwtMultiViewer;
 
 /**
- * Preview part (legacy "Pré-visualização"): hosts the {@link MultiViewer},
- * which picks the best format-specific viewer by MIME type (image, TIFF, HTML,
- * e-mail with case attachment resolution, PDF). Unlike the previous combined
- * content part, the metadata fallback viewer is NOT registered here — item
- * metadata now has its own {@link MetadataViewerPart} tab, so the preview is
- * blank for types no format viewer renders (matching the legacy dock, where
- * "Pré-visualização" never showed the metadata table).
+ * Preview part (legacy "Pré-visualização" dock, the {@code MultiViewer} of the
+ * {@code ViewerController}): a {@link SwtMultiViewer} that elects, for the
+ * view type of the selected item, the last registered viewer that supports it
+ * (task T126, inventory VW-09). Unlike the legacy dock, the metadata viewer is
+ * not a fallback here: item metadata has its own {@link MetadataViewerPart}
+ * tab, so the preview is blank for types no format viewer renders, as in the
+ * legacy dock.
+ *
+ * <p>
+ * Chrome (inventory VW-25): in-viewer search ("N/M", HTML family), copy viewer
+ * image, previous/next hit, fix viewer and show/hide the viewer toolbar.
+ *
+ * <p>
+ * Registered viewers, lowest priority first: the
+ * {@link LegacyPreviewFallbackViewer} (the legacy multi-viewer with the image,
+ * HTML, e-mail, PDF and TIFF viewers, transitional until task T143) serves
+ * every type no SWT viewer renders yet. Tasks T095 and T132-T136 register the
+ * SWT viewers after it, in the legacy order of {@code ViewerController.java:105-137}
+ * (image, CAD, HTML, e-mail, MSG, HTML link, PDF, TIFF, audio, referenced
+ * file, and the office viewer last).
  */
-public class PreviewViewerPart extends AbstractBridgedViewerPart {
-
-    @Inject
-    private ICaseSessionManager sessionManager;
-
-    private volatile MultiViewer multiViewer;
+public class PreviewViewerPart extends AbstractViewerPart {
 
     @Override
-    protected void createToolbar(Composite parent) {
-        Composite toolbar = new Composite(parent, SWT.NONE);
-        toolbar.setLayout(new GridLayout(2, false));
-        toolbar.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
-        Button previousHit = new Button(toolbar, SWT.PUSH);
-        previousHit.setText("<");
-        previousHit.setToolTipText(Messages.getString("ContentViewer.PrevHit"));
-        previousHit.addListener(SWT.Selection, event -> scrollHit(false));
-        Button nextHit = new Button(toolbar, SWT.PUSH);
-        nextHit.setText(">");
-        nextHit.setToolTipText(Messages.getString("ContentViewer.NextHit"));
-        nextHit.addListener(SWT.Selection, event -> scrollHit(true));
+    protected void registerViewers(SwtMultiViewer multiViewer) {
+        multiViewer.addViewer(new LegacyPreviewFallbackViewer());
     }
 
     @Override
-    protected JComponent buildViewer(SwtAwtBridgeHost bridge) {
-        MultiViewer viewer = new MultiViewer();
-        RcpAttachmentSearcher attachmentSearcher = new RcpAttachmentSearcher(sessionManager);
-        viewer.addViewer(new ImageViewer());
-        viewer.addViewer(new TiffViewer());
-        viewer.addViewer(new HtmlViewer());
-        viewer.addViewer(new EmailViewer(attachmentSearcher));
-        viewer.addViewer(new IcePDFViewer());
-        multiViewer = viewer;
-        return viewer.getPanel();
+    protected SwtMultiViewer.ContentRole contentRole() {
+        return SwtMultiViewer.ContentRole.PREVIEW;
     }
 
     @Override
-    protected void initViewer() {
-        MultiViewer viewer = multiViewer;
-        if (viewer != null) {
-            viewer.init();
-        }
+    protected boolean hasSearchInViewer() {
+        return true;
     }
 
     @Override
-    protected void loadIntoViewer(IItem item, IPEDSource source, String contentType, Set<String> highlightTerms) {
-        MultiViewer viewer = multiViewer;
-        if (viewer != null) {
-            viewer.loadFile(item, contentType, highlightTerms);
-        }
-    }
-
-    @Override
-    protected void clearViewer() {
-        MultiViewer viewer = multiViewer;
-        if (viewer != null) {
-            viewer.loadFile(null, null, null);
-        }
-    }
-
-    @Override
-    protected void disposeViewer() {
-        MultiViewer viewer = multiViewer;
-        multiViewer = null;
-        if (viewer != null) {
-            viewer.dispose();
-        }
-    }
-
-    private void scrollHit(boolean forward) {
-        SwingUtilities.invokeLater(() -> {
-            MultiViewer viewer = multiViewer;
-            if (viewer != null) {
-                viewer.scrollToNextHit(forward);
-            }
-        });
+    protected boolean hasCopyImage() {
+        return true;
     }
 }

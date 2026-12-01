@@ -113,14 +113,18 @@ Entrada imutável de uma carga de viewer (FR-011, FR-031).
 
 | Campo | Tipo | Regras |
 |---|---|---|
-| `item` / `viewItem` | `ItemId` | Item selecionado e item de visualização (arquivo de visualização ou preview do processamento, T094). |
-| `stream`, `mediaType` | fluxo + tipo | Resolvidos em Job, fora da UI thread. |
-| `highlightTerms`, `highlightQuery` | termos + `Query` | Da busca e das facetas (T096). |
+| `itemId` | `ItemId` | Item selecionado; nulo para conteúdo que não é item da busca (a Ajuda do T127) e na entrada vazia. |
+| `item` / `viewItem` | `IItem` | Item resolvido (Texto, Hex, Metadados) e item de visualização (arquivo de visualização ou preview do processamento, T094; igual ao item até lá). |
+| `stream`, `mediaType`, `viewType` | fluxo + tipos | O que a Pré-visualização renderiza, o tipo do item e o da visualização; resolvidos em Job, fora da UI thread (`ViewerResolveJob`). |
+| `highlightTerms`, `highlightQuery` | termos + `Query` | Da busca (a query do searcher do resultado ativo) e, no T096, das facetas. |
 | `scrollTarget` | string opcional | Alvo de rolagem (chats, `known.met`). |
+| `originPartId`, `name` | strings opcionais | Part que fez a seleção (guarda de eco) e nome exibido. |
 | `stamp` | estampa de carga | Uma carga nova cancela a anterior; resultado de estampa velha é descartado (`ViewerLoadCoordinator`). |
 
-O `SwtMultiViewer` elege o **último** viewer compatível na ordem legada
-(`ViewerController.java:105-137`), subindo pelos tipos pai.
+Sem item nem fluxo, a entrada é **vazia**: as parts não mostram nada (seleção
+esvaziada ou caso fechado, VW-16). O `SwtMultiViewer` elege o **último** viewer
+compatível na ordem legada (`ViewerController.java:105-137`), subindo pelos tipos
+pai.
 
 ### ArgbImage (`iped.rcp.core.image`, T122)
 

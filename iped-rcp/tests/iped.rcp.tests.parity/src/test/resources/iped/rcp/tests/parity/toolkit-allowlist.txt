@@ -43,7 +43,7 @@ iped/rcp/viewers/part/RcpAttachmentSearcher -> iped/viewers/api/AttachmentSearch
 
 iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host and the EDT and JavaFX thread marshalling of the bridged viewers ; migration:T143
 iped/rcp/viewers/part/AbstractBridgedViewerPart -> * ; base of the bridged viewer parts with Swing content on the EDT ; migration:T143
-iped/rcp/viewers/part/PreviewViewerPart -> * ; bridged legacy MultiViewer with the image, TIFF, HTML, e-mail and PDF viewers (T126 moves it to LegacyPreviewFallbackViewer) ; migration:T143
+iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer with the image, HTML, e-mail, PDF and TIFF viewers in an SWT_AWT bridge, loaded off the UI threads by the SWT pipeline (T126) ; migration:T143
 iped/rcp/viewers/part/TextViewerPart -> * ; bridged text viewer part ; migration:T129
 iped/rcp/viewers/part/RcpTextViewer -> * ; Swing text area with the hit highlighting ; migration:T129
 iped/rcp/viewers/part/HexViewerPart -> * ; bridged legacy HexViewerPlus over DeltaHex Swing ; migration:T130
