@@ -34,7 +34,6 @@ import org.osgi.service.event.EventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.app.ui.utils.UiScale;
 import iped.engine.Version;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.app.theme.ThemeManager;
@@ -130,10 +129,10 @@ public class LifeCycle {
         // created (win32 dark chrome is fixed at widget creation)
         ThemeManager.applyAtStartup(display, context);
 
-        // T045 (FR-019): the SWT side of the user scale is applied by
-        // EarlyStartup before the display exists; this aligns the bridged
-        // AWT/Swing viewers with the same ~/.iped/UiScale.txt setting
-        UiScale.loadUserSetting();
+        // T045/T124 (FR-019): the user scale (~/.iped/UiScale.txt) is applied
+        // by EarlyStartup before the display exists (swt.autoScale). The
+        // legacy UiScale that also set sun.java2d.uiScale for the bridged AWT
+        // viewers is gone with the SWT/JFace-only UI (FR-031).
 
         if (hasCase) {
             ICaseSessionManager sessionManager = context.get(ICaseSessionManager.class);

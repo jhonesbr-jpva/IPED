@@ -57,5 +57,3 @@ iped/rcp/specialized/parts/TimelinePart -> * ; bridged IpedChartsPanel of the le
 iped/rcp/views/gallery/GalleryThumbProvider -> * ; thumbnail decoding through BufferedImage, ImageIO and ImageMetadataUtil, moved behind iped.rcp.core.awt ; migration:T122
 iped/rcp/views/gallery/SwtImages -> * ; BufferedImage to ImageData conversion and bicubic AWT icon scaling ; migration:T122
 iped/rcp/core/bookmarks/BookmarkService -> java/awt/Color ; the engine bookmark API (IMultiBookmarks) takes and returns java.awt.Color ; migration:T122
-iped/rcp/app/LifeCycle -> iped/app/ui/utils/UiScale ; boot reads ~/.iped/UiScale.txt through the legacy Swing UiScale ; migration:T124
-iped/rcp/app/settings/UiScaleHandler -> iped/app/ui/utils/UiScale ; the scale dialog reads and writes ~/.iped/UiScale.txt through the legacy Swing UiScale ; migration:T124

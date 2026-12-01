@@ -1,12 +1,9 @@
 package iped.rcp.app.startup;
 
-import java.io.File;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.util.Properties;
-
 import org.osgi.framework.BundleActivator;
 import org.osgi.framework.BundleContext;
+
+import iped.rcp.app.settings.UiScaleSettings;
 
 /**
  * Early bundle activator (task T045, FR-019). Started eagerly at a low start
@@ -20,7 +17,9 @@ import org.osgi.framework.BundleContext;
  * {@code uiScale}: {@code auto} or a float factor — same file the legacy UI
  * and the processing JVM read) onto the SWT autoscale: {@code auto} keeps the
  * SWT default (native per-monitor scaling, FR-025), a factor becomes a fixed
- * percentage. An explicit {@code -Dswt.autoScale} always wins.
+ * percentage. An explicit {@code -Dswt.autoScale} always wins. The file is
+ * read by {@link UiScaleSettings} (task T124), the port of the legacy Swing
+ * reader.
  *
  * <p>
  * MUST NOT reference SWT/JFace/engine classes: it runs before everything and
@@ -28,10 +27,7 @@ import org.osgi.framework.BundleContext;
  */
 public class EarlyStartup implements BundleActivator {
 
-    private static final String UI_SCALE_FILE = "/.iped/UiScale.txt";
-    private static final String UI_SCALE_KEY = "uiScale";
     private static final String SWT_AUTOSCALE_PROP = "swt.autoScale";
-    private static final String AUTO = "auto";
 
     @Override
     public void start(BundleContext context) {
@@ -39,22 +35,14 @@ public class EarlyStartup implements BundleActivator {
             if (System.getProperty(SWT_AUTOSCALE_PROP) != null) {
                 return; // explicit -D wins
             }
-            File file = new File(System.getProperty("user.home") + UI_SCALE_FILE);
-            if (!file.isFile()) {
-                return;
+            UiScaleSettings.Reading reading = UiScaleSettings.read(UiScaleSettings.defaultFile());
+            if (reading.problem() != null) {
+                // never break the boot over a scale preference: native scaling;
+                // SLF4J may not be resolved this early, report on stderr like
+                // the legacy UiScale
+                reading.problem().printStackTrace();
             }
-            Properties properties = new Properties();
-            try (InputStream in = Files.newInputStream(file.toPath())) {
-                properties.load(in);
-            }
-            String value = properties.getProperty(UI_SCALE_KEY);
-            if (value == null || value.isBlank() || AUTO.equalsIgnoreCase(value.trim())) {
-                return; // native per-monitor scaling
-            }
-            double factor = Double.parseDouble(value.trim());
-            if (factor > 0) {
-                System.setProperty(SWT_AUTOSCALE_PROP, String.valueOf((int) Math.round(factor * 100)));
-            }
+            reading.swtAutoScale().ifPresent(value -> System.setProperty(SWT_AUTOSCALE_PROP, value));
         } catch (Exception e) {
             // never break the boot over a scale preference; SLF4J may not be
             // resolved this early, report on stderr like the legacy UiScale
