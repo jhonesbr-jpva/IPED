@@ -25,6 +25,11 @@ import iped.rcp.core.session.SessionClosedException;
  * items of the next case. No case on disk is needed: the sessions are fakes,
  * and the result sets are installed directly or fail before reaching the
  * engine.
+ *
+ * <p>
+ * The initial listing of a case that was just opened (task T150) follows the
+ * same rule and, besides, never replaces a result set that got listed first
+ * in its session (a search or filter refresh that ended before it).
  */
 class SearchServiceSessionTest {
 
@@ -127,6 +132,99 @@ class SearchServiceSessionTest {
 
         SessionClosedException e = assertThrows(SessionClosedException.class, () -> search.runSearch("x"));
         assertTrue(e.getMessage().contains("closed during the search"), e.getMessage());
+        assertNull(search.getCurrent());
+    }
+
+    @Test
+    void theInitialListingFillsASessionThatListsNothingYet() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession session = sessions.openSession(CASE_A, null);
+
+        ResultSet listing = resultSet("");
+        assertTrue(search.installIfUnlisted(session, listing));
+        assertSame(listing, search.getCurrent());
+    }
+
+    @Test
+    void theInitialListingNeverReplacesAResultSetListedFirst() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession session = sessions.openSession(CASE_A, null);
+        // the user searched (or a filter refreshed) before the listing ended
+        ResultSet searched = resultSet("name:a*");
+        assertTrue(search.install(session, searched));
+
+        assertFalse(search.installIfUnlisted(session, resultSet("")), "the listing must yield to the search");
+        assertSame(searched, search.getCurrent());
+    }
+
+    @Test
+    void theInitialListingOfAClosedSessionIsDropped() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession caseA = sessions.openSession(CASE_A, null);
+        sessions.close();
+        CaseSession caseB = sessions.openSession(CASE_B, null);
+
+        // the listing of case A ends after the switch to case B
+        assertFalse(search.installIfUnlisted(caseA, resultSet("")), "A's listing must be dropped");
+        assertNull(search.getCurrent());
+
+        ResultSet listingB = resultSet("");
+        assertTrue(search.installIfUnlisted(caseB, listingB), "B lists on its own");
+        assertSame(listingB, search.getCurrent());
+    }
+
+    @Test
+    void theInitialListingAfterAMissedCloseFillsTheNewSession() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession caseA = sessions.openSession(CASE_A, null);
+        assertTrue(search.install(caseA, resultSet("from A")));
+
+        // A's result set belongs to another session: it never blocks B's listing
+        CaseSession caseB = sessions.replaceSilently(CASE_B, null);
+        ResultSet listingB = resultSet("");
+        assertTrue(search.installIfUnlisted(caseB, listingB));
+        assertSame(listingB, search.getCurrent());
+    }
+
+    @Test
+    void anInitialListingWithoutAnOpenSessionIsACancellation() {
+        SearchService search = new SearchService(new FakeSessionManager());
+
+        assertThrows(SessionClosedException.class, search::runInitialListing);
+        assertNull(search.getCurrent());
+    }
+
+    @Test
+    void anInitialListingInterruptedByACloseIsACancellation() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        // the close lands while the listing runs: the filter check is the
+        // first step of the search
+        FilterStateService filters = new FilterStateService(sessions) {
+            @Override
+            public boolean hasQueryFilters() {
+                sessions.close();
+                return false;
+            }
+        };
+        SearchService search = new SearchService(sessions, filters);
+        sessions.openSession(CASE_A, null);
+
+        assertThrows(SessionClosedException.class, search::runInitialListing);
+        assertNull(search.getCurrent());
+    }
+
+    @Test
+    void anInitialListingFailureWhileTheSessionStaysOpenIsNotHidden() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        sessions.openSession(CASE_A, null); // no engine source: the listing fails
+
+        RuntimeException e = assertThrows(RuntimeException.class, search::runInitialListing);
+        assertFalse(e instanceof SessionClosedException, "a real failure must not pass for a cancellation: " + e);
         assertNull(search.getCurrent());
     }
 

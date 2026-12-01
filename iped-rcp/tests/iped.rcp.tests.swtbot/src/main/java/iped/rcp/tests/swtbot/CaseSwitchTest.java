@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
+import org.apache.lucene.search.MatchAllDocsQuery;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobChangeListener;
@@ -39,6 +40,7 @@ import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.StringResult;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotLabel;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotMenu;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
@@ -56,10 +58,12 @@ import org.osgi.service.event.EventAdmin;
 import org.osgi.service.event.EventConstants;
 import org.osgi.service.event.EventHandler;
 
+import iped.engine.search.IPEDSearcher;
 import iped.rcp.app.WindowTitle;
 import iped.rcp.casecreation.RecentCasesMenu;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.processing.RecentCasesStore;
+import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -71,10 +75,12 @@ import iped.rcp.core.session.SessionState;
  * {@code CaseOpener} path, but SWTBot cannot drive the native folder
  * dialog). Nothing of the closed session may survive in the workbench:
  * <ul>
- * <li>the results table is emptied and the search service holds no result
- * set: the rows held item ids of the closed case, which would resolve to
- * unrelated items of the next one (item ids restart at 0 in every
- * case);</li>
+ * <li>the rows and the result set of the closed case are gone: they held item
+ * ids of the closed case, which would resolve to unrelated items of the next
+ * one (item ids restart at 0 in every case). The case opened by the switch
+ * lists all its items on its own (task T150), in a result set of its own
+ * session, with the count in the status line; once no case is open, the
+ * table, the search service and the status line hold nothing;</li>
  * <li>the evidence tree shows the reopened case;</li>
  * <li>the window title follows the session (case name, then the product name
  * alone once no case is open);</li>
@@ -170,6 +176,8 @@ public class CaseSwitchTest {
         // 1. the case is listed, titled and shown in the evidence tree
         SWTBotTable table = SearchBarDriver.runSearch(main.bot(), "*", SEARCH_TIMEOUT_MS);
         assertTrue("the reference case must list items", table.rowCount() > 0);
+        long searchedGeneration = search.getCurrent().generation();
+        SWTBotLabel status = main.bot().labelWithId(TriageFlowTest.STATUS_COUNT_ID);
         String caseTitle = WindowTitle.of(sessions.getCasePaths());
         assertTrue("the title must name the case folder: " + caseTitle,
                 caseTitle.contains(caseDir.getFileName().toString()));
@@ -187,9 +195,18 @@ public class CaseSwitchTest {
                 OPEN_TIMEOUT_MS);
         awaitPublishedEvents();
 
-        // 3. nothing of the closed session survives, nothing is listed until a search runs
-        assertEquals("the results table must be emptied by the case switch", 0, table.rowCount());
-        assertNull("no result set may outlive its session", search.getCurrent());
+        // 3. nothing of the closed session survives: without any search, the case
+        // opened by the switch lists all its items in a result set of its own
+        // session (getCurrent() hides result sets of other sessions), with the
+        // count in the status line (T150)
+        long switchedTotal = legacyListingTotal(sessions.getSession());
+        String switchedCount = TriageFlowTest.countText(switchedTotal);
+        waitFor("the case opened by the switch must list its " + switchedTotal + " items", () -> {
+            ResultSet current = search.getCurrent();
+            return current != null && current.generation() > searchedGeneration && "".equals(current.queryText())
+                    && current.size() == switchedTotal && table.rowCount() == switchedTotal
+                    && switchedCount.equals(status.getText());
+        }, SEARCH_TIMEOUT_MS);
         assertEquals("the evidence tree must show the reopened case", roots, evidenceRoots(tree));
         waitFor("the window title must name the reopened case", () -> caseTitle.equals(title(main)),
                 UI_TIMEOUT_MS);
@@ -205,6 +222,8 @@ public class CaseSwitchTest {
         drainUiQueue(); // the install step of that load, if any, runs before this
         assertEquals("a load of the closed case must not repopulate the evidence tree", 0, itemCount(tree));
         assertEquals("no rows without a case", 0, table.rowCount());
+        assertNull("no result set without a case", search.getCurrent());
+        assertEquals("the status line must drop the count of the closed case", "", status.getText());
         assertEquals("the window title must drop the closed case", WindowTitle.of(List.of()), title(main));
 
         // 5. the same race, ordered on purpose: the roots load of an open ends while the
@@ -454,6 +473,16 @@ public class CaseSwitchTest {
     private static boolean isOpenOn(ICaseSessionManager sessions, Path caseDir) {
         return sessions.isOpen() && sessions.getCasePaths().stream()
                 .anyMatch(path -> RecentCasesStore.key(path).equals(RecentCasesStore.key(caseDir)));
+    }
+
+    /**
+     * How many items the legacy UI lists when it loads the case of
+     * {@code session} ({@code UICaseDataLoader}: a {@code MatchAllDocsQuery}
+     * through {@code CaseSearcherFilter}, no UI filter active yet).
+     */
+    private static long legacyListingTotal(CaseSession session) throws IOException {
+        assertNotNull("no case session is open", session);
+        return new IPEDSearcher(session.getSource(), new MatchAllDocsQuery()).multiSearch().getLength();
     }
 
     /** True once a session other than {@code previous} is READY on {@code caseDir}. */

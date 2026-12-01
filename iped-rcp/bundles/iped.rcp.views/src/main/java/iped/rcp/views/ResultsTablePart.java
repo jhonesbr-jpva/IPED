@@ -549,7 +549,7 @@ public class ResultsTablePart {
      * Case close the open case first): the rows hold item ids of the closed
      * case, which would resolve to unrelated items of the next one, so the
      * table is emptied. {@link SearchService} already dropped the result set.
-     * Nothing is listed when the next case opens until a search runs.
+     * When the next case opens, the search bar lists it (task T150).
      */
     @Inject
     @Optional

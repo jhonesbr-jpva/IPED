@@ -1,7 +1,7 @@
 # T047: inserts the new/missing RCP UI keys into the localization catalogs,
 # keeping alphabetical placement. Idempotent: skips keys already present, and
 # keeps the line endings of each catalog. Later tasks that add keys to the same
-# catalogs append their own table below and merge it in main() (T157).
+# catalogs append their own table below and merge it in main() (T157, T150).
 # Run from the repo root with: python specs/004-rcp-gui-migration/tools/t047_add_keys.py
 import io
 import os
@@ -271,6 +271,19 @@ T157_DESKTOP = {
 }
 
 
+# T150 (2026-11-30, inventory BU-04): the item count of the status line, read
+# with one argument (the count, already formatted with the locale's digit
+# grouping), so an apostrophe would have to be doubled.
+T150_DESKTOP = {
+    "": {"RcpStatus.ItemCount": "Items: {0}"},
+    "_pt_BR": {"RcpStatus.ItemCount": "Itens: {0}"},
+    "_de_DE": {"RcpStatus.ItemCount": "Elemente: {0}"},
+    "_es_AR": {"RcpStatus.ItemCount": "Elementos: {0}"},
+    "_fr_FR": {"RcpStatus.ItemCount": "Éléments : {0}"},
+    "_it_IT": {"RcpStatus.ItemCount": "Elementi: {0}"},
+}
+
+
 def merged(*tables):
     """Merges per-locale entry tables (later tables win on the same key)."""
     result = {}
@@ -310,7 +323,7 @@ def insert_sorted(path, new_entries):
 
 def main():
     total = 0
-    for suffix, entries in merged(DESKTOP_NEW, T157_DESKTOP).items():
+    for suffix, entries in merged(DESKTOP_NEW, T157_DESKTOP, T150_DESKTOP).items():
         path = os.path.join(ROOT, f"iped-desktop-messages{suffix}.properties")
         n = insert_sorted(path, entries)
         print(f"{path}: +{n}")

@@ -47,7 +47,9 @@ final class SearchBarDriver {
     static SWTBotTable runSearch(SWTBot bot, String queryText, long timeoutMs) {
         SearchService searchService = searchService();
         SWTBotButton run = bot.buttonWithId(TriageFlowTest.SEARCH_BUTTON_ID);
-        // a search still running (e.g. started by an earlier test) ends first
+        // a search still running ends first: one an earlier test started, or the
+        // listing of a case that was just opened (T150), which also keeps the
+        // run button disabled
         bot.waitUntil(Conditions.widgetIsEnabled(run), timeoutMs);
         long previousGeneration = generationOf(searchService.getCurrent());
 
