@@ -87,7 +87,7 @@ class UiScaleSettingsTest {
         Files.createDirectories(file.getParent());
         List<String> fixtures = List.of(
                 // byte order mark, comment, no spaces around '='
-                "﻿# comment\nuiScale=1.75\n",
+                "\uFEFF# comment\nuiScale=1.75\n",
                 // the last occurrence wins, other keys and escaped '=' are ignored
                 "uiScale = 1.1\nother\\=key = 3\nuiScale = 2.5\n",
                 // indentation and spaces around the value, CRLF line endings

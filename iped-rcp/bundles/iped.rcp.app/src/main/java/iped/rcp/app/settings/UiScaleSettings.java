@@ -56,7 +56,8 @@ public final class UiScaleSettings {
             "# \"" + AUTO + "\" to use the default automatic scaling based on the screen resolution.",
             "# Use a float point value to set a fixed scale, e.g. " + KEY + " = 1.5");
 
-    private static final String BOM = "﻿";
+    /** UTF-8 byte order mark, skipped at the start of the file as the legacy reader does. */
+    private static final String BOM = "\uFEFF";
 
     private UiScaleSettings() {
     }
