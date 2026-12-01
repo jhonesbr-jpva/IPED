@@ -34,7 +34,9 @@ import iped.rcp.progress.ProgressWindow;
  * thread;</li>
  * <li>T118 (parity inventory PG-14): the {@code output} event puts the case
  * folder in the window title, as the legacy {@code ProgressFrame} does, and
- * does not start the stopwatch of the rates and of the ETA.</li>
+ * does not start the stopwatch of the rates and of the ETA; {@code close()}
+ * returns once the display is disposed, so the next window of this class
+ * does not race that disposal (one display per process on GTK).</li>
  * </ul>
  *
  * <p>
@@ -144,5 +146,9 @@ class HeadlessProgressTest {
         } finally {
             window.close();
         }
+        // this class opens one window per test: SWT on GTK allows one display
+        // per process, so close() must return with the display already gone
+        // (otherwise the next window races its disposal and open() fails)
+        assertTrue(window.probeDisplayDisposed(), "close() must return once the display is disposed");
     }
 }

@@ -98,6 +98,9 @@ public class ProgressWindow implements AutoCloseable {
 
     private static final int MAX_PROGRESS_BAR = 10000;
 
+    /** Upper bound of the wait in {@link #close()} for the display disposal. */
+    private static final long CLOSE_WAIT_MILLIS = 5000;
+
     private final UIPropertyListenerProvider provider;
 
     private Display display;
@@ -238,23 +241,49 @@ public class ProgressWindow implements AutoCloseable {
         provider.addPropertyChangeListener(this::onEvent, false);
     }
 
-    /** Disposes the window; never aborts the processing. */
+    /**
+     * Disposes the window; never aborts the processing. Returns once the UI
+     * thread has disposed the display too (bounded wait): SWT on GTK allows one
+     * display per process, so a window or dialog opened next in the same
+     * process must not race that disposal.
+     */
     @Override
     public void close() {
         Display d = display;
-        if (d == null || d.isDisposed()) {
+        if (d != null && !d.isDisposed()) {
+            try {
+                d.syncExec(() -> {
+                    if (shell != null && !shell.isDisposed()) {
+                        // bypass the close-confirmation listener: this is the
+                        // programmatic shutdown at the end of the processing
+                        shell.dispose();
+                    }
+                });
+            } catch (SWTException e) {
+                // display disposed concurrently by the user closing the window
+            }
+        }
+        awaitUiThreadEnd();
+    }
+
+    /**
+     * Waits, at most {@link #CLOSE_WAIT_MILLIS}, for the UI thread to leave its
+     * event loop and dispose the display (it does so right after the shell is
+     * disposed).
+     */
+    private void awaitUiThreadEnd() {
+        Thread t = uiThread;
+        if (t == null || t == Thread.currentThread()) {
             return;
         }
         try {
-            d.syncExec(() -> {
-                if (shell != null && !shell.isDisposed()) {
-                    // bypass the close-confirmation listener: this is the
-                    // programmatic shutdown at the end of the processing
-                    shell.dispose();
-                }
-            });
-        } catch (SWTException e) {
-            // display disposed concurrently by the user closing the window
+            t.join(CLOSE_WAIT_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        if (t.isAlive()) {
+            LOGGER.warn("Progress window UI thread still running {} ms after close", CLOSE_WAIT_MILLIS);
         }
     }
 
@@ -301,6 +330,15 @@ public class ProgressWindow implements AutoCloseable {
             d.syncExec(() -> started.set(processingStart != 0));
         }
         return started.get();
+    }
+
+    /**
+     * Test probe (T118): whether the display of the window is gone, which
+     * {@link #close()} waits for. Safe from any thread.
+     */
+    public boolean probeDisplayDisposed() {
+        Display d = display;
+        return d == null || d.isDisposed();
     }
 
     /**
