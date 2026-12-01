@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import org.apache.lucene.search.Query;
 import org.osgi.service.component.annotations.Activate;
@@ -35,6 +36,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.core.session.SessionReloadListener;
+import iped.rcp.core.session.SourceSnapshot;
 
 /**
  * Search service over the open case session (tasks T015/T016, FR-006): same
@@ -62,22 +64,97 @@ import iped.rcp.core.session.SessionReloadListener;
  * session, and a search or sort that finishes after its session was closed or
  * replaced installs nothing and throws {@link SessionClosedException}.
  * Near-live reloads keep the session, and item ids are stable across them.
+ *
+ * <p>
+ * A result set is also installed only when it was computed on the source the
+ * session reads at that moment (task T163): in near-live mode the commit
+ * monitor swaps the source of the session on each index commit. A search,
+ * listing or sort that a reload overtook runs again on the new source (at
+ * most {@link #MAX_RUNS} runs), and the refresh that a reload runs (the query
+ * of the active result set, on the new source) never replaces a result set
+ * that a newer request installed meanwhile, in whatever order the two end.
  */
 @Component(service = { ISearchService.class, SearchService.class })
 public class SearchService implements ISearchService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SearchService.class);
 
+    /**
+     * Runs of one search, listing or sort, at most, while near-live reloads
+     * keep replacing the source it reads (task T163). A reload follows an
+     * index commit of the processing, minutes apart by default, so even a
+     * second run is rare.
+     */
+    static final int MAX_RUNS = 4;
+
     private final AtomicLong generation = new AtomicLong();
 
-    /** Guards {@link #active} and {@link #lastQueryText} against a concurrent session close. */
+    /**
+     * Request tickets, in start order: every search, initial listing, filter
+     * refresh, timeline toggle and sort takes one. The refresh of a near-live
+     * reload keeps the ticket of the result set it refreshes.
+     */
+    private final AtomicLong requests = new AtomicLong();
+
+    /**
+     * Guards {@link #active} and {@link #lastQueryText} against a concurrent
+     * session close, and the reads of the near-live refresh against a
+     * concurrent install.
+     */
     private final Object installLock = new Object();
     private volatile Active active;
     private volatile String lastQueryText;
 
-    /** The active result set and the session it was computed on. */
-    private record Active(ResultSet resultSet, CaseSession session) {
+    /**
+     * The active result set, the session and the source it was computed on,
+     * and the ticket of the request it answers.
+     */
+    private record Active(ResultSet resultSet, CaseSession session, IPEDMultiSource source, long request) {
     }
+
+    /** How {@link #install} treats the result set the session already lists. */
+    private enum Mode {
+        /** a search, filter refresh, timeline toggle or sort: replaces it */
+        REPLACE,
+        /** the initial listing: never replaces a result set listed first */
+        IF_UNLISTED,
+        /** the refresh of a near-live reload: only replaces the result set it refreshes */
+        REFRESH
+    }
+
+    /** What {@link #install} did with a result set. */
+    private enum Outcome {
+        INSTALLED, SESSION_CLOSED, SOURCE_REPLACED, ALREADY_LISTED, SUPERSEDED
+    }
+
+    /**
+     * A run that failed after a near-live reload replaced the source it read
+     * (the replaced source is closed one reload later): the run goes again on
+     * the new source.
+     */
+    private static final class SourceReplacedException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        SourceReplacedException(RuntimeException cause) {
+            super("A near-live reload replaced the case source during the run", cause);
+        }
+    }
+
+    /**
+     * Engine operations behind the result sets: the query and the sort. A seam
+     * for the headless tests that drive a search or a sort across a near-live
+     * reload without an index (task T163).
+     */
+    interface ResultEngine {
+
+        MultiSearchResult search(IPEDMultiSource source, String queryText);
+
+        MultiSearchResult sort(IPEDMultiSource source, MultiSearchResult result, String field, boolean ascending)
+                throws IOException;
+    }
+
+    private final ResultEngine engine;
 
     /**
      * Timeline table view (legacy {@code TimelineListener}): when on, the
@@ -107,42 +184,54 @@ public class SearchService implements ISearchService {
 
     /**
      * Near-live integration (T063, FR-029): when the commit monitor swaps the
-     * session source, re-run the last query so the active result set reflects
-     * the new consolidation and {@code results/CHANGED} reaches the parts.
-     * Runs on the monitor thread (never the UI thread). Before the first
-     * search there is nothing to refresh — parts resolve the source
-     * dynamically on the first run anyway.
+     * session source, re-run the query of the active result set on the new
+     * source so it reflects the new consolidation and {@code results/CHANGED}
+     * reaches the parts. Runs on the monitor thread (never the UI thread).
+     * Before the first search or listing there is nothing to refresh: one that
+     * is still running when the source is swapped runs again on the new source
+     * when it ends (T163).
      */
     private final SessionReloadListener reloadListener = new SessionReloadListener() {
         @Override
         public void afterReload() {
-            if (lastQueryText != null) {
-                try {
-                    refresh();
-                } catch (SessionClosedException e) {
-                    // the session closed while the refresh ran: nothing to refresh
-                    LOGGER.debug("Near-live result refresh skipped: {}", e.getMessage());
-                } catch (RuntimeException e) {
-                    LOGGER.error("Near-live result refresh failed", e);
-                }
+            try {
+                refreshAfterReload();
+            } catch (SessionClosedException e) {
+                // the session closed while the refresh ran: nothing to refresh
+                LOGGER.debug("Near-live result refresh skipped: {}", e.getMessage());
+            } catch (RuntimeException e) {
+                LOGGER.error("Near-live result refresh failed", e);
             }
         }
     };
 
     /** DS constructor. */
     public SearchService() {
+        this.engine = new IndexEngine();
     }
 
     /** Headless harness constructor (no OSGi injection). */
     public SearchService(ICaseSessionManager sessionManager) {
+        this();
         this.sessionManager = sessionManager;
         activate();
     }
 
     /** Headless harness constructor with filter composition (T025). */
     public SearchService(ICaseSessionManager sessionManager, FilterStateService filterState) {
+        this();
         this.sessionManager = sessionManager;
         this.filterState = filterState;
+        activate();
+    }
+
+    /**
+     * Headless test constructor: {@code engine} stands in for the index (task
+     * T163).
+     */
+    SearchService(ICaseSessionManager sessionManager, ResultEngine engine) {
+        this.engine = engine;
+        this.sessionManager = sessionManager;
         activate();
     }
 
@@ -174,31 +263,31 @@ public class SearchService implements ISearchService {
 
     @Override
     public long count(String query) {
-        return doSearch(activeSource(), query).getLength();
+        return engine.search(activeSource(), query).getLength();
     }
 
     @Override
     public List<ItemId> search(String query, int offset, int limit) {
-        MultiSearchResult result = doSearch(activeSource(), query);
+        MultiSearchResult result = engine.search(activeSource(), query);
         return page(result, offset, limit);
     }
 
     /**
      * Runs the query and makes the outcome the active result set, publishing
-     * {@code results/CHANGED}.
+     * {@code results/CHANGED}. A near-live reload that replaces the source
+     * before the outcome is installed makes the query run again on the new
+     * source (T163).
      *
      * @throws SessionClosedException when no session is open, or when the
      *                                session was closed or replaced before
      *                                the search finished (nothing installed)
+     * @throws IllegalStateException  when near-live reloads replaced the
+     *                                source during each of {@link #MAX_RUNS}
+     *                                runs (nothing installed)
      */
     public ResultSet runSearch(String queryText) {
         CaseSession session = requireSession();
-        ResultSet next = searchOn(session, queryText);
-        if (!install(session, next)) {
-            throw new SessionClosedException("The case session was closed during the search");
-        }
-        publishResultsChanged(next);
-        return next;
+        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, queryText));
     }
 
     /**
@@ -225,36 +314,85 @@ public class SearchService implements ISearchService {
      */
     public ResultSet runInitialListing() {
         CaseSession session = requireSession();
-        ResultSet next = searchOn(session, "");
-        if (!installIfUnlisted(session, next)) {
-            if (!isCurrentSession(session)) {
-                throw new SessionClosedException("The case session was closed during the initial listing");
-            }
+        ResultSet listed = computeAndInstall(session, Mode.IF_UNLISTED, "initial listing",
+                basis -> searchOn(basis, ""));
+        if (listed == null) {
             LOGGER.debug("Initial listing dropped: the session already lists a result set");
-            return null;
         }
-        publishResultsChanged(next);
-        return next;
+        return listed;
     }
 
     /**
-     * Runs {@code queryText} on {@code session} (timeline view applied, if
-     * on) without installing the outcome. A failure caused by the session
-     * being closed or replaced meanwhile becomes a
-     * {@link SessionClosedException}.
+     * Computes a result set on the source the session reads now and installs
+     * it, publishing {@code results/CHANGED} (task T163): when a near-live
+     * reload replaced that source before the install, the computation runs
+     * again on the new source, at most {@link #MAX_RUNS} times, so a result set
+     * computed on a replaced source is never installed.
+     *
+     * @return the installed result set, or {@code null} when the computation
+     *         had nothing to compute (a sort without result set) or the session
+     *         already lists another result set ({@link Mode#IF_UNLISTED})
      */
-    private ResultSet searchOn(CaseSession session, String queryText) {
-        String text = queryText == null ? "" : queryText;
-        MultiSearchResult result;
-        try {
-            result = doSearch(session.getSource(), text);
-            if (timelineView) {
-                result = expandTimeline(session, result);
+    private ResultSet computeAndInstall(CaseSession session, Mode mode, String operation,
+            Function<SourceSnapshot, ResultSet> computation) {
+        long request = requests.incrementAndGet();
+        for (int run = 1;; run++) {
+            SourceSnapshot basis = new SourceSnapshot(session, session.getSource());
+            ResultSet next = null;
+            Outcome outcome;
+            try {
+                next = computation.apply(basis);
+                if (next == null) {
+                    return null;
+                }
+                outcome = install(basis, next, request, mode);
+            } catch (SourceReplacedException e) {
+                outcome = Outcome.SOURCE_REPLACED;
             }
-        } catch (RuntimeException e) {
-            throw closedDuring(session, e, "search");
+            switch (outcome) {
+                case INSTALLED:
+                    publishResultsChanged(next);
+                    return next;
+                case SESSION_CLOSED:
+                    throw new SessionClosedException("The case session was closed during the " + operation);
+                case ALREADY_LISTED:
+                    return null;
+                case SOURCE_REPLACED:
+                    if (run >= MAX_RUNS) {
+                        throw new IllegalStateException("Near-live reloads replaced the case source during each of the "
+                                + MAX_RUNS + " runs of the " + operation);
+                    }
+                    LOGGER.debug("A near-live reload replaced the case source during the {}, running it again",
+                            operation);
+                    break;
+                default:
+                    throw new IllegalStateException("Unexpected install outcome of the " + operation + ": " + outcome);
+            }
         }
-        return new ResultSet(text, result, generation.incrementAndGet(), null, true);
+    }
+
+    /**
+     * Runs {@code queryText} on the source of {@code basis} (timeline view
+     * applied, if on) without installing the outcome.
+     *
+     * @throws SessionClosedException  when the run failed because the session
+     *                                 was closed or replaced meanwhile
+     * @throws SourceReplacedException when the run failed after a near-live
+     *                                 reload replaced its source
+     */
+    private ResultSet searchOn(SourceSnapshot basis, String queryText) {
+        String text = queryText == null ? "" : queryText;
+        try {
+            return new ResultSet(text, queryOn(basis, text), generation.incrementAndGet(), null, true);
+        } catch (RuntimeException e) {
+            throw failureOf(basis, e, "search");
+        }
+    }
+
+    /** The engine result of {@code text} on the source of {@code basis}, timeline view applied, if on. */
+    private MultiSearchResult queryOn(SourceSnapshot basis, String text) {
+        MultiSearchResult result = engine.search(basis.source(), text);
+        return timelineView ? expandTimeline(basis, result) : result;
     }
 
     /** Whether the timeline table view is active. */
@@ -280,15 +418,17 @@ public class SearchService implements ISearchService {
      * no expansion data — fall back to the original result (logged) instead of
      * failing the listing.
      */
-    private MultiSearchResult expandTimeline(CaseSession session, MultiSearchResult result) {
+    private MultiSearchResult expandTimeline(SourceSnapshot basis, MultiSearchResult result) {
         try {
-            IPEDMultiSource source = session.getSource();
+            IPEDMultiSource source = basis.source();
             MultiSearchResult expanded = new TimelineResults(source).expandTimestamps(result);
             expanded.setIPEDSource(source);
             return expanded;
         } catch (Exception e) {
-            if (!isCurrentSession(session)) {
-                throw new SessionClosedException("The case session was closed during the search", e);
+            RuntimeException failure = failureOf(basis,
+                    new IllegalStateException("Could not expand the timeline table view", e), "search");
+            if (failure instanceof SessionClosedException || failure instanceof SourceReplacedException) {
+                throw failure;
             }
             LOGGER.error("Could not expand the timeline table view; showing the plain result", e);
             return result;
@@ -309,35 +449,88 @@ public class SearchService implements ISearchService {
     /**
      * Reorders the active result set by an indexed field (or a special
      * {@link ResultSorter} key), engine-side. No-op returning the current set
-     * when no search ran yet.
+     * when no search ran yet. Like a search, a sort that a near-live reload
+     * overtook runs again on the new source (T163).
      *
      * @throws SessionClosedException when the session was closed or replaced
      *                                before the sort finished (nothing
      *                                installed)
      */
     public ResultSet sortBy(String field, boolean ascending) {
-        Active base = active;
-        if (base == null || !isCurrentSession(base.session())) {
+        Active start = active;
+        if (start == null || !isCurrentSession(start.session())) {
             return null;
         }
-        CaseSession session = base.session();
-        MultiSearchResult sorted;
+        return computeAndInstall(start.session(), Mode.REPLACE, "sort", basis -> sortOn(basis, field, ascending));
+    }
+
+    /**
+     * Sorts the active result set on the source of {@code basis}. When the
+     * active result set was computed on an older source (a near-live reload
+     * swapped it and its refresh has not landed yet), its query runs again on
+     * this source first, so the sorted rows are those of this source.
+     *
+     * @return the sorted result set, or {@code null} when the session lists
+     *         nothing to sort
+     */
+    private ResultSet sortOn(SourceSnapshot basis, String field, boolean ascending) {
+        Active base = active;
+        if (base == null || base.session() != basis.session()) {
+            if (!isCurrentSession(basis.session())) {
+                throw new SessionClosedException("The case session was closed during the sort");
+            }
+            return null;
+        }
+        ResultSet listed = base.resultSet();
         try {
-            IPEDMultiSource source = session.getSource();
-            sorted = ResultSorter.sort(source, base.resultSet().result(), field, ascending);
-            sorted.setIPEDSource(source);
+            MultiSearchResult rows = base.source() == basis.source() ? listed.result()
+                    : queryOn(basis, listed.queryText() == null ? "" : listed.queryText());
+            MultiSearchResult sorted = engine.sort(basis.source(), rows, field, ascending);
+            return new ResultSet(listed.queryText(), sorted, generation.incrementAndGet(), field, ascending);
         } catch (IOException e) {
-            throw closedDuring(session, new IllegalStateException("Error sorting results by " + field, e), "sort");
+            throw failureOf(basis, new IllegalStateException("Error sorting results by " + field, e), "sort");
         } catch (RuntimeException e) {
-            throw closedDuring(session, e, "sort");
+            throw failureOf(basis, e, "sort");
         }
-        ResultSet next = new ResultSet(base.resultSet().queryText(), sorted, generation.incrementAndGet(), field,
-                ascending);
-        if (!install(session, next)) {
-            throw new SessionClosedException("The case session was closed during the sort");
+    }
+
+    /**
+     * The refresh of a near-live reload (T063, T163): the query of the active
+     * result set on the source the reload just swapped in, installed only if
+     * the active result set is still the one it refreshes. It keeps that
+     * result set's request ticket, so a search, listing or sort requested
+     * after it wins whatever the order in which the two end; one that was
+     * running when the source was swapped runs again on the new source when it
+     * ends. Nothing listed yet: nothing to refresh.
+     */
+    private void refreshAfterReload() {
+        Active base;
+        synchronized (installLock) {
+            // under the lock of install: a result set computed on the old source
+            // is either already active (and refreshed here) or not installed yet
+            // (and its install sees the swap and runs it again)
+            base = active;
         }
-        publishResultsChanged(next);
-        return next;
+        if (base == null || base.resultSet().queryText() == null || !isCurrentSession(base.session())) {
+            return;
+        }
+        SourceSnapshot basis = new SourceSnapshot(base.session(), base.session().getSource());
+        ResultSet next;
+        try {
+            next = searchOn(basis, base.resultSet().queryText());
+        } catch (SourceReplacedException e) {
+            LOGGER.debug("Near-live result refresh overtaken by another reload");
+            return;
+        }
+        switch (install(basis, next, base.request(), Mode.REFRESH)) {
+            case INSTALLED:
+                publishResultsChanged(next);
+                break;
+            case SESSION_CLOSED:
+                throw new SessionClosedException("The case session was closed during the near-live refresh");
+            default:
+                LOGGER.debug("Near-live result refresh dropped: a newer result set or source took its place");
+        }
     }
 
     /**
@@ -363,41 +556,60 @@ public class SearchService implements ISearchService {
     }
 
     /**
-     * Makes {@code next} the active result set, unless {@code session} is no
-     * longer the open session: a search or sort that finishes after its
-     * session was closed or replaced must not install its result set. The
-     * check and the install share the lock of {@link #clear()}, so a result
-     * set installed right before the session closed is still dropped by the
-     * close.
+     * Makes {@code next} the active result set as a new request (tests), unless
+     * {@code session} is no longer the open session: see
+     * {@link #install(SourceSnapshot, ResultSet, long, Mode)}.
      *
      * @return false when the result set was dropped
      */
     boolean install(CaseSession session, ResultSet next) {
-        synchronized (installLock) {
-            if (!isCurrentSession(session)) {
-                return false;
-            }
-            active = new Active(next, session);
-            lastQueryText = next.queryText();
-            return true;
-        }
+        return install(new SourceSnapshot(session, session.getSource()), next, requests.incrementAndGet(),
+                Mode.REPLACE) == Outcome.INSTALLED;
     }
 
     /**
-     * {@link #install} for the initial listing: also drops {@code next} when
-     * {@code session} already lists a result set, so the listing never
-     * replaces a search, filter refresh or sort that installed first.
+     * {@link #install(CaseSession, ResultSet)} for the initial listing: also
+     * drops {@code next} when {@code session} already lists a result set, so
+     * the listing never replaces a search, filter refresh or sort that
+     * installed first.
      *
      * @return false when the result set was dropped (session closed or
      *         replaced, or something already listed in it)
      */
     boolean installIfUnlisted(CaseSession session, ResultSet next) {
+        return install(new SourceSnapshot(session, session.getSource()), next, requests.incrementAndGet(),
+                Mode.IF_UNLISTED) == Outcome.INSTALLED;
+    }
+
+    /**
+     * Makes {@code next}, computed on {@code basis}, the active result set,
+     * unless its session is no longer the open session (a search or sort that
+     * finishes after its session was closed or replaced) or a near-live reload
+     * replaced its source (task T163), and as {@code mode} says about the
+     * result set the session already lists. The checks and the install share
+     * the lock of {@link #clear()}, so a result set installed right before the
+     * session closed is still dropped by the close.
+     */
+    private Outcome install(SourceSnapshot basis, ResultSet next, long request, Mode mode) {
         synchronized (installLock) {
-            Active current = active;
-            if (current != null && current.session() == session) {
-                return false;
+            CaseSession session = basis.session();
+            if (!isCurrentSession(session)) {
+                return Outcome.SESSION_CLOSED;
             }
-            return install(session, next);
+            if (session.getSource() != basis.source()) {
+                return Outcome.SOURCE_REPLACED;
+            }
+            Active current = active;
+            boolean listed = current != null && current.session() == session;
+            if (mode == Mode.IF_UNLISTED && listed) {
+                return Outcome.ALREADY_LISTED;
+            }
+            if (mode == Mode.REFRESH && (!listed || current.request() != request)) {
+                return Outcome.SUPERSEDED;
+            }
+            active = new Active(next, session, basis.source(), request);
+            lastQueryText = next.queryText();
+            return Outcome.INSTALLED;
         }
     }
 
@@ -477,17 +689,25 @@ public class SearchService implements ISearchService {
     }
 
     /**
-     * A failure of an operation that ran on {@code session}: when that session
-     * was closed or replaced meanwhile, the failure is most likely the close
-     * itself (a closed index reader) and the operation is moot, so it becomes
-     * a {@link SessionClosedException}. Otherwise the failure is returned as
-     * is.
+     * A failure of an operation that read {@code basis}. When its session was
+     * closed or replaced meanwhile, the failure is most likely the close
+     * itself (a closed index reader) and the operation is moot: a
+     * {@link SessionClosedException}. When a near-live reload replaced only
+     * the source (closed one reload later), a {@link SourceReplacedException}:
+     * the operation runs again on the new source. Otherwise the failure is
+     * returned as is.
      */
-    private RuntimeException closedDuring(CaseSession session, RuntimeException failure, String operation) {
-        if (failure instanceof SessionClosedException || isCurrentSession(session)) {
+    private RuntimeException failureOf(SourceSnapshot basis, RuntimeException failure, String operation) {
+        if (failure instanceof SessionClosedException || failure instanceof SourceReplacedException) {
             return failure;
         }
-        return new SessionClosedException("The case session was closed during the " + operation, failure);
+        if (!isCurrentSession(basis.session())) {
+            return new SessionClosedException("The case session was closed during the " + operation, failure);
+        }
+        if (basis.session().getSource() != basis.source()) {
+            return new SourceReplacedException(failure);
+        }
+        return failure;
     }
 
     private static List<ItemId> page(MultiSearchResult result, int offset, int limit) {
@@ -505,6 +725,23 @@ public class SearchService implements ISearchService {
         IUiEventPublisher publisher = eventPublisher;
         if (publisher != null) {
             publisher.post(UiEventTopics.RESULTS_CHANGED, resultSet.generation());
+        }
+    }
+
+    /** The index behind the result sets: the engine search and {@link ResultSorter}. */
+    private final class IndexEngine implements ResultEngine {
+
+        @Override
+        public MultiSearchResult search(IPEDMultiSource source, String queryText) {
+            return doSearch(source, queryText);
+        }
+
+        @Override
+        public MultiSearchResult sort(IPEDMultiSource source, MultiSearchResult result, String field,
+                boolean ascending) throws IOException {
+            MultiSearchResult sorted = ResultSorter.sort(source, result, field, ascending);
+            sorted.setIPEDSource(source);
+            return sorted;
         }
     }
 }
