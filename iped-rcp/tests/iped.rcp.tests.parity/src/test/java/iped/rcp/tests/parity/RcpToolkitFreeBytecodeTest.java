@@ -400,8 +400,14 @@ class RcpToolkitFreeBytecodeTest {
         private static final String TYPE = NAME + "(?:/" + NAME + ")*";
         /** A class, or a package with {@code /*} or {@code /**}: every origin, and the type targets. */
         private static final Pattern TYPE_OR_PACKAGE = Pattern.compile(TYPE + "(?:/\\*\\*?)?");
-        private static final Pattern MEMBER_TARGET = Pattern
-                .compile(TYPE + "#(?:" + NAME + "|<init>|<clinit>)(?:[(:].*)?");
+        /** A JVM field type: primitive, {@code L<internal name>;} or array of either. */
+        private static final String FIELD_TYPE = "\\[*(?:[BCDFIJSZ]|L" + TYPE + ";)";
+        /**
+         * {@code Owner#name}, {@code Owner#name(descriptor)} of a method or
+         * {@code Owner#name:descriptor} of a field, as the reader writes them.
+         */
+        private static final Pattern MEMBER_TARGET = Pattern.compile(TYPE + "#(?:" + NAME + "|<init>|<clinit>)(?:\\((?:"
+                + FIELD_TYPE + ")*\\)(?:" + FIELD_TYPE + "|V)|:" + FIELD_TYPE + ")?");
         private static final Pattern STRING_TARGET = Pattern.compile("\"[^\"]*\"");
         private static final Pattern KIND = Pattern.compile("permitted|boundary|migration:T\\d{3}");
         private static final String BOUNDARY_PACKAGE = "iped/rcp/core/awt/";
@@ -435,13 +441,18 @@ class RcpToolkitFreeBytecodeTest {
             if (!TYPE_OR_PACKAGE.matcher(origin).matches()) {
                 return "origin must be a class or a package as an internal name (a/b/C, a/b/* or a/b/**)";
             }
+            if (origin.indexOf('$') >= 0) {
+                // a violation is matched by its top-level class, so this entry could never match
+                return "origin must be a top-level class or a package: a nested class answers for its"
+                        + " top-level class";
+            }
             boolean anyTarget = target.equals("*");
             boolean typeTarget = TYPE_OR_PACKAGE.matcher(target).matches();
             boolean memberTarget = MEMBER_TARGET.matcher(target).matches();
             boolean stringTarget = STRING_TARGET.matcher(target).matches();
             if (!anyTarget && !typeTarget && !memberTarget && !stringTarget) {
-                return "target must be *, a class or a package (a/b/C, a/b/*, a/b/**), a member"
-                        + " (Owner#name or Owner#name(descriptor)) or a string constant in double quotes";
+                return "target must be *, a class or a package (a/b/C, a/b/*, a/b/**), a member (Owner#name,"
+                        + " Owner#name(descriptor) or Owner#name:descriptor) or a string constant in double quotes";
             }
             if (reason.isEmpty()) {
                 return "reason missing";
@@ -449,10 +460,15 @@ class RcpToolkitFreeBytecodeTest {
             if (!KIND.matcher(kind).matches()) {
                 return "kind must be permitted, boundary or migration:Txxx";
             }
+            if (memberTarget && !isMigration()) {
+                // a member target only matches the denied members, which open Swing dialogs: accepting
+                // one for good would bypass the ratchet, since the strict mode only rejects migration:
+                return "only a migration entry names a member: the denied members open Swing dialogs,"
+                        + " which no permitted or boundary entry accepts";
+            }
             if (kind.equals("permitted")) {
-                String type = memberTarget ? target.substring(0, target.indexOf('#')) : target;
-                if (anyTarget || stringTarget || target.endsWith("*") || Rules.isToolkitType(type)) {
-                    return "a permitted entry names one legacy type or member without toolkit in its closure,"
+                if (anyTarget || stringTarget || target.endsWith("*") || Rules.isToolkitType(target)) {
+                    return "a permitted entry names one legacy type without toolkit in its closure,"
                             + " never a toolkit one (javax/imageio only as boundary)";
                 }
             }
@@ -461,7 +477,7 @@ class RcpToolkitFreeBytecodeTest {
                     return "boundary entries are only for origins in " + BOUNDARY_PACKAGE + " (T122)";
                 }
                 if (anyTarget) {
-                    return "a boundary entry names the class, package or member it accepts, not *";
+                    return "a boundary entry names what it accepts (a class, a package or a string), not *";
                 }
             }
             return null;
@@ -496,15 +512,19 @@ class RcpToolkitFreeBytecodeTest {
                 if (line.isEmpty() || line.startsWith("#")) {
                     continue;
                 }
-                String[] fields = line.split(";", -1);
-                String[] ends = fields[0].split("->", -1);
-                if (fields.length != 3 || ends.length != 2) {
+                // reason and kind are the last two fields: the target may hold ';'
+                // (member descriptors such as (Ljava/io/File;)V), the reason never does
+                int kindStart = line.lastIndexOf(';');
+                int reasonStart = kindStart <= 0 ? -1 : line.lastIndexOf(';', kindStart - 1);
+                String[] ends = reasonStart < 0 ? new String[0] : line.substring(0, reasonStart).split("->", -1);
+                String target = ends.length == 2 ? ends[1].strip() : "";
+                if (ends.length != 2 || (target.indexOf(';') >= 0 && target.indexOf('#') < 0)) {
                     errors.add("allowlist line " + number + ": expected '<origin> -> <target> ; <reason> ; <kind>'"
-                            + " (no ';' in the reason): " + line);
+                            + " (no ';' in the reason; in the target only inside a member descriptor): " + line);
                     continue;
                 }
-                Entry entry = new Entry(number, ends[0].strip(), ends[1].strip(), fields[1].strip(),
-                        fields[2].strip());
+                Entry entry = new Entry(number, ends[0].strip(), target,
+                        line.substring(reasonStart + 1, kindStart).strip(), line.substring(kindStart + 1).strip());
                 String error = entry.validate();
                 if (error != null) {
                     errors.add("allowlist line " + number + ": " + error + ": " + line);
@@ -631,6 +651,7 @@ class RcpToolkitFreeBytecodeTest {
          * source tree.
          */
         static Path locate(String module) {
+            Path sourceRoot = findSourceRoot();
             for (String property : List.of("java.class.path", "surefire.test.class.path")) {
                 String classPath = System.getProperty(property);
                 if (classPath == null) {
@@ -644,14 +665,13 @@ class RcpToolkitFreeBytecodeTest {
                     Path fileName = path.getFileName();
                     String name = fileName == null ? "" : fileName.toString();
                     if (name.startsWith(module + "-") && name.endsWith(".jar") && Files.isRegularFile(path)) {
-                        return path;
+                        return warnIfOutsideSourceTree(module, path, sourceRoot);
                     }
                     if (path.endsWith(Path.of(module, "target", "classes")) && Files.isDirectory(path)) {
-                        return path;
+                        return warnIfOutsideSourceTree(module, path, sourceRoot);
                     }
                 }
             }
-            Path sourceRoot = findSourceRoot();
             if (sourceRoot != null) {
                 for (String parent : List.of("bundles", "samples")) {
                     Path classes = sourceRoot.resolve(Path.of("iped-rcp", parent, module, "target", "classes"));
@@ -663,6 +683,21 @@ class RcpToolkitFreeBytecodeTest {
             return fail("classes of " + module + " found neither on the test class path nor in"
                     + " iped-rcp/{bundles,samples}/" + module + "/target/classes:"
                     + " build the RCP reactor (mvn -f iped-rcp/pom.xml clean verify)");
+        }
+
+        /**
+         * A {@code -pl} run of this module resolves the scanned modules from the
+         * local repository: the guard then reads the jars of the last install,
+         * not the classes of the sources next to the allowlist, and its verdict
+         * can be stale either way. Says so in the build log.
+         */
+        private static Path warnIfOutsideSourceTree(String module, Path classes, Path sourceRoot) {
+            if (sourceRoot != null && !classes.toAbsolutePath().normalize().startsWith(sourceRoot.normalize())) {
+                LOGGER.warn("Toolkit guard: the classes of {} come from {}, outside the source tree {}: they are"
+                        + " the last installed ones, not those of these sources; run the whole reactor"
+                        + " (mvn -f iped-rcp/pom.xml clean verify)", module, classes, sourceRoot);
+            }
+            return classes;
         }
 
         /** Walks up from the working directory to the folder holding both poms. */
@@ -804,6 +839,21 @@ class RcpToolkitFreeBytecodeTest {
         }
 
         @Test
+        void memberTargetsKeepTheSemicolonsOfTheirDescriptor() throws IOException {
+            String member = "iped/engine/data/IPEDSource#<init>(Ljava/io/File;)V";
+            Allowlist allowlist = Allowlist
+                    .parse(List.of(FIXTURE_ORIGIN + " -> " + member + " ; fixture ; migration:T997"));
+            assertEquals(List.of(), allowlist.errors());
+            assertEquals(member, allowlist.entries().get(0).target());
+            assertEquals(List.of(), Guard.check(List.of(scannedFixture(MemberFixture.class)), allowlist, false));
+            // a ';' in the reason still fails: the target is then no member descriptor
+            Allowlist semicolonInReason = Allowlist
+                    .parse(List.of(FIXTURE_ORIGIN + " -> " + member + " ; a; b ; migration:T997"));
+            assertEquals(1, semicolonInReason.errors().size(), semicolonInReason.errors()::toString);
+            assertTrue(semicolonInReason.entries().isEmpty());
+        }
+
+        @Test
         void obsoleteEntryFailsNamingIt() throws IOException {
             Allowlist allowlist = Allowlist.parse(List.of(
                     FIXTURE_ORIGIN + " -> javax/swing/JPanel ; fixture ; migration:T999",
@@ -865,6 +915,26 @@ class RcpToolkitFreeBytecodeTest {
             assertEquals(4, allowlist.errors().size(), allowlist.errors()::toString);
             assertEquals(1, allowlist.entries().size());
             assertEquals("iped/viewers/api/IFilter", allowlist.entries().get(0).target());
+        }
+
+        @Test
+        void nestedOriginsAndMembersOutsideMigrationAreRejected() {
+            Allowlist allowlist = Allowlist.parse(List.of(
+                    "iped/rcp/views/Foo$Bar -> java/awt/Color ; nested origin ; migration:T122",
+                    "iped/rcp/core/** -> iped/utils/IOUtil#isToOpenExternally ; external open ; permitted",
+                    "iped/rcp/core/awt/AwtImages -> iped/engine/data/IPEDSource#<init>(Ljava/io/File;)V ; case ;"
+                            + " boundary",
+                    "iped/rcp/views/Foo -> iped/utils/IOUtil#isToOpenExternally ; external open ; migration:T999"));
+            List<String> errors = allowlist.errors();
+            assertEquals(3, errors.size(), errors::toString);
+            assertTrue(errors.get(0).startsWith("allowlist line 1:") && errors.get(0).contains("top-level"),
+                    errors::toString);
+            assertTrue(errors.get(1).startsWith("allowlist line 2:") && errors.get(1).contains("migration"),
+                    errors::toString);
+            assertTrue(errors.get(2).startsWith("allowlist line 3:") && errors.get(2).contains("migration"),
+                    errors::toString);
+            assertEquals(1, allowlist.entries().size());
+            assertTrue(allowlist.entries().get(0).isMigration());
         }
 
         @Test

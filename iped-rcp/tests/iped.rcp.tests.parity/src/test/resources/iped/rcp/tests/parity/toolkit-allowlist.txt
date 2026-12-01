@@ -7,19 +7,21 @@
 # below accepts it.
 #
 # One entry per line:  <origin> -> <target> ; <reason> ; <kind>
-#   origin  RCP class holding the reference, as an internal name (a nested class answers
-#           for its top-level class), or a package: pkg/* (its classes), pkg/** (with the
-#           subpackages)
+#   origin  RCP top-level class holding the reference, as an internal name (a nested class
+#           answers for its top-level class and is never named), or a package: pkg/* (its
+#           classes), pkg/** (with the subpackages)
 #   target  the denied reference: a class (with its nested classes), a package (pkg/*,
-#           pkg/**), a member Owner#name or Owner#name(descriptor), a string constant in
-#           double quotes, or * (every denied reference of the origin)
+#           pkg/**), a member Owner#name, Owner#name(descriptor) or Owner#name:descriptor (the
+#           only place where a ';' may appear), a string constant in double quotes, or *
+#           (every denied reference of the origin)
 #   reason  why it is accepted, in English, without ';'
-#   kind    permitted       legacy type without toolkit in its closure; names one type or
-#                           member, never a toolkit one
+#   kind    permitted       legacy type without toolkit in its closure; names one type, never
+#                           a toolkit one nor a member
 #           boundary        headless AWT image/value API, only from iped/rcp/core/awt/ (T122);
-#                           names what it accepts, never *
+#                           names what it accepts, never * nor a member
 #           migration:Txxx  debt that task Txxx removes; -Diped.rcp.toolkit.strict=true
-#                           rejects it (the default from T145)
+#                           rejects it (the default from T145); the only kind that may name a
+#                           denied member (they open Swing dialogs)
 #
 # The list only shrinks: an entry that matches no reference fails the test. A change that
 # removes, moves or adds a denied reference updates this file in the same commit: it deletes
