@@ -1,5 +1,9 @@
 package iped.rcp.app.startup;
 
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+
 import org.osgi.framework.BundleActivator;
 import org.osgi.framework.BundleContext;
 
@@ -22,36 +26,59 @@ import iped.rcp.app.settings.UiScaleSettings;
  * reader.
  *
  * <p>
- * MUST NOT reference SWT/JFace/engine classes: it runs before everything and
- * loading SWT here would freeze the autoscale before the property is set.
+ * A setting that cannot be read or parsed never breaks the boot: native
+ * scaling is used, and the failure is kept for the {@code LifeCycle}, which
+ * logs it with SLF4J once the logging is set up ({@link #takeStartupProblem()},
+ * task T148). Nothing is printed on the console (Principle IV).
+ *
+ * <p>
+ * MUST NOT reference SWT/JFace/engine classes nor the logging: it runs before
+ * everything, and loading SWT here would freeze the autoscale before the
+ * property is set.
  */
 public class EarlyStartup implements BundleActivator {
 
-    private static final String SWT_AUTOSCALE_PROP = "swt.autoScale";
+    static final String SWT_AUTOSCALE_PROP = "swt.autoScale";
+
+    /** The failure met at startup, until the LifeCycle takes it (task T148). */
+    private static final AtomicReference<Exception> STARTUP_PROBLEM = new AtomicReference<>();
 
     @Override
     public void start(BundleContext context) {
-        try {
-            if (System.getProperty(SWT_AUTOSCALE_PROP) != null) {
-                return; // explicit -D wins
-            }
-            UiScaleSettings.Reading reading = UiScaleSettings.read(UiScaleSettings.defaultFile());
-            if (reading.problem() != null) {
-                // never break the boot over a scale preference: native scaling;
-                // SLF4J may not be resolved this early, report on stderr like
-                // the legacy UiScale
-                reading.problem().printStackTrace();
-            }
-            reading.swtAutoScale().ifPresent(value -> System.setProperty(SWT_AUTOSCALE_PROP, value));
-        } catch (Exception e) {
-            // never break the boot over a scale preference; SLF4J may not be
-            // resolved this early, report on stderr like the legacy UiScale
-            e.printStackTrace();
-        }
+        applyUserScale(UiScaleSettings.defaultFile());
     }
 
     @Override
     public void stop(BundleContext context) {
         // nothing to undo: system properties die with the JVM
+    }
+
+    /**
+     * Sets {@code swt.autoScale} from the setting of {@code file}, unless it
+     * was given on the command line, and keeps the failure met, if any, for
+     * {@link #takeStartupProblem()} (native scaling then). Never throws.
+     */
+    static void applyUserScale(Path file) {
+        Exception problem = null;
+        try {
+            if (System.getProperty(SWT_AUTOSCALE_PROP) == null) { // an explicit -D wins
+                UiScaleSettings.Reading reading = UiScaleSettings.read(file);
+                reading.swtAutoScale().ifPresent(value -> System.setProperty(SWT_AUTOSCALE_PROP, value));
+                problem = reading.problem();
+            }
+        } catch (RuntimeException e) {
+            problem = e;
+        }
+        STARTUP_PROBLEM.set(problem);
+    }
+
+    /**
+     * The failure met while applying the UI scale setting at startup, handed
+     * over once (task T148): this activator runs before the logging is set up,
+     * so the {@code LifeCycle} logs it. Empty when the setting was applied or
+     * the failure was already taken.
+     */
+    public static Optional<Exception> takeStartupProblem() {
+        return Optional.ofNullable(STARTUP_PROBLEM.getAndSet(null));
     }
 }

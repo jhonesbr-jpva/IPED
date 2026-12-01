@@ -36,6 +36,8 @@ import org.slf4j.LoggerFactory;
 
 import iped.engine.Version;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.app.settings.UiScaleSettings;
+import iped.rcp.app.startup.EarlyStartup;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.processing.RecentCasesStore;
@@ -84,6 +86,10 @@ public class LifeCycle {
 
     @PostContextCreate
     void postContextCreate(IApplicationContext appContext, IEclipseContext context) {
+        // T148: the early activator ran before the logging and kept what it
+        // could not apply; the UI log configuration (T149) goes before this
+        reportEarlyStartupProblem();
+
         Display display = Display.getDefault();
 
         // T065: point the legacy engine localization resolver
@@ -280,6 +286,17 @@ public class LifeCycle {
         } catch (RuntimeException e) {
             LOGGER.warn("Could not record the startup case in Recent Cases", e);
         }
+    }
+
+    /**
+     * Logs what the {@link EarlyStartup} activator could not apply (task
+     * T148): it maps the UI scale setting before SWT, the engine and the
+     * logging load, so it keeps its failure instead of printing it on the
+     * console. The boot went on with native scaling.
+     */
+    private static void reportEarlyStartupProblem() {
+        EarlyStartup.takeStartupProblem().ifPresent(problem -> LOGGER.warn(
+                "UI scale setting {} not applied, native scaling used", UiScaleSettings.defaultFile(), problem));
     }
 
     private void localizeModelLabels(MApplication application, EModelService modelService) {
