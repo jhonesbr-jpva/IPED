@@ -311,7 +311,7 @@ public final class AwtBookmarkValues {
      * Sets the key of a bookmark from an SWT accelerator. It is stored as the
      * key stroke the legacy bookmark manager builds from a key event
      * ({@code KeyStroke.getKeyStroke(keyCode, modifiersEx, true)},
-     * {@code BookmarksManager.java:637}), so the Swing UI finds it.
+     * {@code BookmarksManager.java:641}), so the Swing UI finds it.
      *
      * @throws IllegalArgumentException
      *             when the accelerator has a key or a modifier without AWT

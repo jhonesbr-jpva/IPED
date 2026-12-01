@@ -160,8 +160,8 @@ Mudar essas classes exige busca cruzada (`Grep`) por todos os usos em `iped-engi
 ### Consumo pela nova GUI RCP (`iped-rcp`)
 
 Mesmo esquema do `iped-api` ([iped-api/CLAUDE.md](../iped-api/CLAUDE.md) §9): os bundles **não** dependem do `iped-utils` diretamente — o jar vai embutido no wrapper OSGi `iped.rcp.libs` (Felix `maven-bundle-plugin`, `Embed-Dependency`/`Embed-Transitive`, `Export-Package: iped.*;x-internal:=true` — [pom](../iped-rcp/bundles/iped.rcp.libs/pom.xml)), consumido via `Require-Bundle`; o Tycho compila contra os binários do `.m2`. Mapa completo: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
-- `iped.rcp.core`: `LocalizedFormat` (facetas `metadata/ValueCount`, `SingleValueCount`, `RangeCount`), `UTF8Properties` (`filters/SavedFiltersStore`), `IOUtil.canWrite`/`canCreateFile` (`CaseSessionService`, detecção de mídia read-only).
-- `iped.rcp.views`: `LocalizedFormat` (tabela, árvores, bookmarks, relatório) e `ImageUtil` + `ExternalImageConverter` + `HashValue` (`gallery/GalleryThumbProvider`).
+- `iped.rcp.core`: `LocalizedFormat` (facetas `metadata/ValueCount`, `SingleValueCount`, `RangeCount`), `UTF8Properties` (`filters/SavedFiltersStore`), `IOUtil.canWrite`/`canCreateFile` (`CaseSessionService`, detecção de mídia read-only) e, desde o T122, `ImageUtil` + `ExternalImageConverter` (`awt/AwtImages`, a fronteira headless: o único pacote da RCP que chama os métodos que expõem `BufferedImage`; devolve os pixels como `iped.rcp.core.image.ArgbImage`).
+- `iped.rcp.views`: `LocalizedFormat` (tabela, árvores, bookmarks, relatório) e `HashValue` (`gallery/GalleryThumbProvider`, que decodifica as miniaturas pelo `AwtImages` desde o T122).
 - `iped.rcp.app`: o `LifeCycle` seta `extImgConv.winToolPathPrefix`/`extImgConv.enabled` **antes** de qualquer `ExternalImageConverter` ser construído (ver §3.3).
 - `iped.rcp.progress` (plain jar na JVM de processamento): `LocalizedFormat`, direto do classpath plano.
 - `iped.utils.Messages` (catálogo `iped-utils-messages`) resolve a pasta via `iped.localization.Messages`; no produto instalado depende do `iped.localization.dir` exportado pelo RCP no boot.

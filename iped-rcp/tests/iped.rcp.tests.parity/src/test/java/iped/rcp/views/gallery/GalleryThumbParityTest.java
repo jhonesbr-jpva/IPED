@@ -9,13 +9,21 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.imageio.ImageIO;
@@ -65,6 +73,17 @@ import iped.viewers.util.ImageMetadataUtil;
  * color: the old conversion drew with SrcOver onto a transparent image).
  *
  * <p>
+ * The comparison runs in a child JVM whose only case is the reference copy
+ * ({@link Child}). The engine configuration is loaded once per process and
+ * belongs to the first case a JVM opens (iped-rcp/CLAUDE.md §4.3), and its
+ * {@code appRoot} also names the class path of the out-of-process
+ * {@code SleuthkitServer} that reads the image items of the sample
+ * ({@code appRoot/lib/*}). In the full suite an earlier test of this JVM
+ * ({@code NearLiveProcessingTest}) opens a temporary case and deletes it; a
+ * Sleuthkit server started from the deleted folder dies before it signals,
+ * and the engine client waits for it forever ({@code SleuthkitClient.start}).
+ *
+ * <p>
  * Requires {@code -Dcase.dir=<disposable copy of the reference case>}; the
  * case is only read.
  */
@@ -78,11 +97,64 @@ class GalleryThumbParityTest {
     /** Items probed across the listing before a sequential scan. */
     private static final int SPREAD_PROBES = 4000;
 
+    /**
+     * Bound of the child JVM. Opening the case and the 100 decodes take well
+     * under a minute; a Sleuthkit server that never signals would block it
+     * forever.
+     */
+    private static final long CHILD_TIMEOUT_MINUTES = 10;
+
+    /** Prefix of the line the child JVM prints with the tally when every thumbnail matched. */
+    private static final String TALLY_LINE = "T122-TALLY ";
+
+    /** Prefix of the line the child JVM prints when the comparison failed. */
+    private static final String FAILED_LINE = "T122-FAILED ";
+
     @Test
     void thumbnailsMatchThePreBoundaryPipeline() throws Exception {
         String caseDir = System.getProperty("case.dir");
         assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping reference case test");
 
+        List<String> lines = runChild(caseDir);
+        String tally = lines.stream().filter(line -> line.startsWith(TALLY_LINE)).findFirst()
+                .orElseThrow(() -> new AssertionError("the child JVM printed no tally:\n" + String.join("\n", lines)));
+        LOGGER.info("T122 gallery parity: {}", tally.substring(TALLY_LINE.length()));
+    }
+
+    /**
+     * Entry point of the child JVM: compares the sample of the case given as the
+     * only argument and prints the tally, or prints the failure and exits with
+     * status 1.
+     */
+    static final class Child {
+
+        private Child() {
+        }
+
+        public static void main(String[] args) {
+            PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+            int status = 0;
+            try {
+                out.println(TALLY_LINE + compareSample(args[0]));
+            } catch (Throwable e) {
+                LOGGER.error("T122 gallery parity failed", e);
+                out.println(FAILED_LINE + e);
+                status = 1;
+            }
+            // threads of the engine would keep the JVM alive after the session closed
+            System.exit(status);
+        }
+    }
+
+    /**
+     * Opens the case, compares the thumbnails of the sample on both paths and
+     * returns the tally.
+     *
+     * @throws AssertionError
+     *             on the first thumbnail that differs, or when the case has fewer
+     *             than {@link #SAMPLE} items with a thumbnail
+     */
+    private static String compareSample(String caseDir) throws Exception {
         ICaseSessionManager manager = new CaseSessionService();
         CaseSession session = manager.open(List.of(Path.of(caseDir)));
         try {
@@ -101,14 +173,72 @@ class GalleryThumbParityTest {
             for (int i = 0; i < total && tally.compared < SAMPLE; i++) {
                 compareIfSampled(source, provider, legacy, all.getItem(i), tally);
             }
-            LOGGER.info("T122 gallery parity: {} thumbnails compared ({} videos), {} identical, {} equal on screen;"
-                    + " {} sampled items without thumbnail on both paths; thumb size {}", tally.compared,
-                    tally.videos, tally.identical, tally.compared - tally.identical, tally.bothEmpty,
-                    provider.getThumbSize());
             assertEquals(SAMPLE, tally.compared, "the case must have " + SAMPLE + " items with a thumbnail");
+            return tally.compared + " thumbnails compared (" + tally.videos + " videos), " + tally.identical
+                    + " identical, " + (tally.compared - tally.identical) + " equal on screen; " + tally.bothEmpty
+                    + " sampled items without thumbnail on both paths; thumb size " + provider.getThumbSize();
         } finally {
             manager.close();
         }
+    }
+
+    /**
+     * Runs {@link Child} in a plain JVM with this JVM's class path and the
+     * launch flags the engine and its image readers need (those of the
+     * {@code argLine} of this module), and returns its output lines.
+     */
+    private static List<String> runChild(String caseDir) throws Exception {
+        String javaBin = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name").toLowerCase().contains("win") ? "java.exe" : "java").toString();
+        List<String> cmd = List.of(javaBin, "-Xmx2g",
+                "-Djava.security.manager=allow",
+                "-Dfile.encoding=UTF-8",
+                "--add-opens=java.base/java.util=ALL-UNNAMED",
+                "--add-opens=java.base/java.util.concurrent=ALL-UNNAMED",
+                "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                "--add-opens=java.base/java.math=ALL-UNNAMED",
+                "--add-opens=java.base/java.net=ALL-UNNAMED",
+                "--add-opens=java.base/java.io=ALL-UNNAMED",
+                "--add-opens=java.base/java.nio=ALL-UNNAMED",
+                "--add-opens=java.base/java.text=ALL-UNNAMED",
+                "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+                // the patched PNG reader of the engine reaches into java.desktop
+                "--add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED",
+                "--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED",
+                Child.class.getName(), caseDir);
+
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        // surefire classpaths overflow the Windows command line (error=206);
+        // the CLASSPATH environment variable has no such limit
+        pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+        pb.redirectErrorStream(true);
+        Process process = pb.start();
+        List<String> lines = Collections.synchronizedList(new ArrayList<>());
+        Thread reader = new Thread(() -> {
+            try (BufferedReader in = new BufferedReader(
+                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = in.readLine()) != null) {
+                    lines.add(line);
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }, "T122 child output");
+        reader.setDaemon(true);
+        reader.start();
+        if (!process.waitFor(CHILD_TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
+            // the Sleuthkit servers the child started would outlive it
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            throw new AssertionError("child JVM did not end in " + CHILD_TIMEOUT_MINUTES + " min:\n"
+                    + String.join("\n", new ArrayList<>(lines)));
+        }
+        reader.join(TimeUnit.SECONDS.toMillis(30));
+        List<String> output = new ArrayList<>(lines);
+        int exit = process.exitValue();
+        assertEquals(0, exit, "child JVM failed (exit " + exit + "):\n" + String.join("\n", output));
+        return output;
     }
 
     private static final class Tally {
