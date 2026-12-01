@@ -71,6 +71,40 @@ class ProcessingLaunchServiceTest {
         assertTrue(cmd.contains("triage"));
     }
 
+    /**
+     * T123 (FR-026/FR-031): Bootstrap forwards its JVM arguments and system
+     * properties to the processing JVM, where the progress window and the
+     * startup error dialog open, so the launch command never carries
+     * {@code -Djava.awt.headless}, with every option of the wizard set. The
+     * NearLiveProcessingTest adds it to its own processing run on purpose
+     * (research R17); the launch service never does.
+     */
+    @Test
+    void theLaunchCommandNeverCarriesTheAwtHeadlessFlag(@TempDir Path tmp) throws Exception {
+        Path root = Files.createDirectories(tmp.resolve("iped-root"));
+        Files.createFile(root.resolve("iped.jar"));
+        Path evidence = Files.createDirectories(tmp.resolve("ev"));
+        Path keywords = Files.writeString(tmp.resolve("keywords.txt"), "word", StandardCharsets.UTF_8);
+        NewCaseRequest everything = new NewCaseRequest(List.of(new DataSourceEntry(evidence, "Evidence 1", "secret")),
+                tmp.resolve("case"), "forensic", ProcessingMode.NEW, "America/Sao_Paulo", keywords,
+                new CommonOptions(true, true, true, true, true),
+                new AdvancedOptions(4096, List.of("Images"), List.of("Videos"), tmp.resolve("processing.log"), false,
+                        "splash text"),
+                Map.of("enableOCR", "true"));
+
+        List<String> built = ProcessingLaunchService.buildFullCommand(tmp.resolve("jre/bin/java"),
+                root.resolve("iped.jar"), everything);
+        List<String> prepared = ProcessingLaunchService.prepareProcess(everything, root).command();
+
+        for (List<String> command : List.of(built, prepared)) {
+            assertTrue(command.stream().noneMatch(arg -> arg.contains("java.awt.headless")),
+                    "the launch command must not carry -Djava.awt.headless: " + command);
+            // the only JVM option before the jar is the SecurityManager opt-in
+            assertEquals(List.of("-Djava.security.manager=allow"), command.subList(1, command.indexOf("-jar")),
+                    "JVM options of the launch command: " + command);
+        }
+    }
+
     @Test
     void resolveInstallRootHonoursOverride(@TempDir Path tmp) throws IOException {
         Path root = Files.createDirectories(tmp.resolve("iped-root"));

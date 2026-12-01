@@ -1,6 +1,5 @@
 package iped.rcp.progress;
 
-import java.awt.GraphicsEnvironment;
 import java.beans.PropertyChangeEvent;
 import java.io.File;
 import java.io.InputStream;
@@ -10,6 +9,7 @@ import java.text.DecimalFormat;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.MissingResourceException;
 import java.util.TreeMap;
@@ -77,7 +77,8 @@ import iped.utils.LocalizedFormat;
  * This is a plain-classpath component (no OSGi): the processing JVM stays a
  * flat-classpath CLI. {@link #open(UIPropertyListenerProvider)} returns
  * {@code null} when no display is available, so callers can fall back to the
- * console (contract acceptance criterion 4).
+ * console (contract acceptance criterion 4). Whether a display exists is an
+ * SWT probe, never AWT (task T123, FR-031): see {@link #hasDisplay(String, Map)}.
  */
 public class ProgressWindow implements AutoCloseable {
 
@@ -87,6 +88,12 @@ public class ProgressWindow implements AutoCloseable {
      * cannot be simulated on an interactive desktop.
      */
     public static final String FORCE_HEADLESS_PROP = "iped.rcp.progress.headless";
+
+    /** X11 display of a Linux session ({@link #hasDisplay(String, Map)}). */
+    static final String DISPLAY_ENV = "DISPLAY";
+
+    /** Wayland display of a Linux session ({@link #hasDisplay(String, Map)}). */
+    static final String WAYLAND_DISPLAY_ENV = "WAYLAND_DISPLAY";
 
     /**
      * Property the {@code Manager} fires with the case folder right before it
@@ -136,6 +143,16 @@ public class ProgressWindow implements AutoCloseable {
      * Opens the progress window on its own UI thread and subscribes it to the
      * provider's events.
      *
+     * <p>
+     * The display check is the SWT probe of task T123: the display variables
+     * on Linux ({@link #hasDisplay(String, Map)}), then the
+     * {@code new Display()} of the UI thread, whose {@code SWTError} or
+     * {@link UnsatisfiedLinkError} (no display, no native library) makes this
+     * method return {@code null}. AWT is never asked: the processing JVM gets
+     * every JVM argument of the command that launched {@code iped.jar}, so a
+     * {@code -Djava.awt.headless=true} there would refuse the window on a
+     * desktop that has a display.
+     *
      * @return the window, or {@code null} when no display is available (the
      *         caller must fall back to the console) or SWT failed to start
      */
@@ -144,27 +161,55 @@ public class ProgressWindow implements AutoCloseable {
             LOGGER.info("SWT progress window disabled by {}", FORCE_HEADLESS_PROP);
             return null;
         }
-        try {
-            if (GraphicsEnvironment.isHeadless()) {
-                return null;
-            }
-        } catch (Throwable t) {
-            // no AWT at all: let the SWT display attempt decide below
+        if (!hasDisplay()) {
+            LOGGER.warn("No display ({} and {} are unset): the SWT progress window does not open", DISPLAY_ENV,
+                    WAYLAND_DISPLAY_ENV);
+            return null;
         }
         ProgressWindow window = new ProgressWindow(provider);
         try {
             window.start();
             return window;
         } catch (Throwable t) {
+            // SWTError or UnsatisfiedLinkError of new Display(), and any other
+            // failure: the progress UI must never break the processing
             LOGGER.warn("SWT progress window could not be opened, falling back ({})", t.toString());
             return null;
         }
     }
 
     /**
+     * Whether a display may exist for the SWT windows of this JVM, judged by
+     * the environment only (task T123, FR-031): on Linux, a session without
+     * {@code DISPLAY} and without {@code WAYLAND_DISPLAY} has none, and GTK
+     * would fail to open one (with warnings on the console); anywhere else,
+     * and on Linux with either variable set, the answer is up to
+     * {@code new Display()}, which the callers guard.
+     *
+     * @param osName      the {@code os.name} system property
+     * @param environment the process environment
+     * @return false only for a Linux environment without display variables
+     */
+    public static boolean hasDisplay(String osName, Map<String, String> environment) {
+        if (osName == null || !osName.toLowerCase(Locale.ROOT).startsWith("linux")) {
+            return true;
+        }
+        return !isBlank(environment.get(DISPLAY_ENV)) || !isBlank(environment.get(WAYLAND_DISPLAY_ENV));
+    }
+
+    private static boolean hasDisplay() {
+        return hasDisplay(System.getProperty("os.name"), System.getenv());
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    /**
      * Shows a startup/initializer error dialog when a display is available
      * (task T041, FR-027). Safe to call when no window was ever opened: a
-     * short-lived display is created just for the dialog.
+     * short-lived display is created just for the dialog. Same display probe
+     * as {@link #open(UIPropertyListenerProvider)}.
      *
      * @return true if the dialog was shown
      */
@@ -172,10 +217,12 @@ public class ProgressWindow implements AutoCloseable {
         if (Boolean.getBoolean(FORCE_HEADLESS_PROP)) {
             return false;
         }
+        if (!hasDisplay()) {
+            LOGGER.warn("No display ({} and {} are unset): the startup error dialog does not open", DISPLAY_ENV,
+                    WAYLAND_DISPLAY_ENV);
+            return false;
+        }
         try {
-            if (GraphicsEnvironment.isHeadless()) {
-                return false;
-            }
             Display display = new Display();
             try {
                 Shell shell = new Shell(display);
@@ -189,6 +236,7 @@ public class ProgressWindow implements AutoCloseable {
             }
             return true;
         } catch (Throwable t) {
+            // SWTError or UnsatisfiedLinkError of new Display(), among others
             LOGGER.warn("Could not show SWT startup error dialog ({})", t.toString());
             return false;
         }

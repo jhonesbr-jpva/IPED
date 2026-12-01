@@ -53,6 +53,13 @@ import iped.utils.LocalizedFormat;
  * with {@code -Diped.ui.report} over a bookmark state snapshot ({@code
  * .iped} temp file), reading the engine from the case's own {@code lib/}
  * (self-contained case contract).
+ *
+ * <p>
+ * Rule (task T123, FR-026/FR-031): the report command never carries
+ * {@code -Djava.awt.headless}. The {@code Bootstrap} it runs forwards its JVM
+ * arguments and system properties to the report JVM, whose progress window
+ * and startup error dialog must see the display this desktop has (same rule
+ * as {@code ProcessingLaunchService}).
  */
 public class ReportWizard extends Wizard {
 

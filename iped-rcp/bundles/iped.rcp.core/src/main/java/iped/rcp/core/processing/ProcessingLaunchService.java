@@ -37,6 +37,16 @@ import iped.engine.Version;
  * Toolkit-free; the install-layout resolution and command assembly are
  * package-visible static methods so they can be unit-tested without spawning a
  * real process.
+ *
+ * <p>
+ * Rule (task T123, FR-026/FR-031): the launched command never carries
+ * {@code -Djava.awt.headless}, whatever this UI runs with. {@code Bootstrap}
+ * forwards every JVM argument and system property of its command to the
+ * processing JVM, where the progress window and the startup error dialog
+ * open; the flag would make the legacy AWT checks of that JVM report no
+ * display on a desktop that has one. The headless parity test that passes it
+ * to keep its processing run without a window is the only exception (research
+ * R17).
  */
 @Component(service = ProcessingLaunchService.class)
 public class ProcessingLaunchService {
@@ -396,6 +406,7 @@ public class ProcessingLaunchService {
     /**
      * Assembles the full command line: {@code <java> -jar <iped.jar> <args>}
      * (the {@code <args>} from {@link BootstrapCommandBuilder}). Pure — testable.
+     * Never adds {@code -Djava.awt.headless} (class comment, task T123).
      */
     static List<String> buildFullCommand(Path javaExe, Path ipedJar, NewCaseRequest request) {
         List<String> command = new ArrayList<>();
