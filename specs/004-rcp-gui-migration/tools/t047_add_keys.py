@@ -1,6 +1,8 @@
-# T047 (one-shot): inserts the new/missing RCP UI keys into the localization
-# catalogs, keeping alphabetical placement. Idempotent: skips keys already
-# present. Run from the repo root with: python specs/004-rcp-gui-migration/tools/t047_add_keys.py
+# T047: inserts the new/missing RCP UI keys into the localization catalogs,
+# keeping alphabetical placement. Idempotent: skips keys already present, and
+# keeps the line endings of each catalog. Later tasks that add keys to the same
+# catalogs append their own table below and merge it in main() (T157).
+# Run from the repo root with: python specs/004-rcp-gui-migration/tools/t047_add_keys.py
 import io
 import os
 
@@ -174,10 +176,116 @@ ENGINE_NEW = {
     },
 }
 
+# T157 (2026-11-30, finding G10): the 19 keys of the 004 that only existed in
+# EN + pt_BR (About dialog and Installation Details, File > Exit, the Help menu
+# and the gallery zoom tooltips). None of the values repeats the English text:
+# where the natural word is the same as in English (de "Version", "Name",
+# "Features", "Plug-ins"; fr "Version", "Configuration", "Plug-ins"), a
+# synonym of the target language is used. All 19 are read without arguments,
+# so a French/Italian apostrophe stays single.
+T157_DESKTOP = {
+    "_de_DE": {
+        "RcpAbout.col.id": "Kennung",
+        "RcpAbout.col.name": "Bezeichnung",
+        "RcpAbout.col.provider": "Anbieter",
+        "RcpAbout.col.state": "Status",
+        "RcpAbout.col.version": "Versionsnummer",
+        "RcpAbout.copy": "In die Zwischenablage kopieren",
+        "RcpAbout.detailsTitle": "IPED-Installationsdetails",
+        "RcpAbout.dialogTitle": "Über IPED",
+        "RcpAbout.installationDetails": "Installationsdetails...",
+        "RcpAbout.tab.configuration": "Konfiguration",
+        "RcpAbout.tab.features": "Funktionen",
+        "RcpAbout.tab.plugins": "Module",
+        "RcpAbout.vendor": "Brasilianische Bundespolizei",
+        "RcpAbout.versionLabel": "Programmversion",
+        "RcpGallery.ZoomIn": "Vergrößern",
+        "RcpGallery.ZoomOut": "Verkleinern",
+        "RcpMenu.About": "Über IPED",
+        "RcpMenu.Exit": "Beenden",
+        "RcpMenu.Help": "Hilfe",
+    },
+    "_es_AR": {
+        "RcpAbout.col.id": "Identificador",
+        "RcpAbout.col.name": "Nombre",
+        "RcpAbout.col.provider": "Proveedor",
+        "RcpAbout.col.state": "Estado",
+        "RcpAbout.col.version": "Versión",
+        "RcpAbout.copy": "Copiar al portapapeles",
+        "RcpAbout.detailsTitle": "Detalles de la instalación de IPED",
+        "RcpAbout.dialogTitle": "Acerca de IPED",
+        "RcpAbout.installationDetails": "Detalles de la instalación...",
+        "RcpAbout.tab.configuration": "Configuración",
+        "RcpAbout.tab.features": "Características",
+        "RcpAbout.tab.plugins": "Complementos",
+        "RcpAbout.vendor": "Policía Federal de Brasil",
+        "RcpAbout.versionLabel": "Versión",
+        "RcpGallery.ZoomIn": "Ampliar",
+        "RcpGallery.ZoomOut": "Reducir",
+        "RcpMenu.About": "Acerca de IPED",
+        "RcpMenu.Exit": "Salir",
+        "RcpMenu.Help": "Ayuda",
+    },
+    "_fr_FR": {
+        "RcpAbout.col.id": "Identifiant",
+        "RcpAbout.col.name": "Nom",
+        "RcpAbout.col.provider": "Fournisseur",
+        "RcpAbout.col.state": "État",
+        "RcpAbout.col.version": "Numéro de version",
+        "RcpAbout.copy": "Copier dans le presse-papiers",
+        "RcpAbout.detailsTitle": "Détails de l'installation d'IPED",
+        "RcpAbout.dialogTitle": "À propos d'IPED",
+        "RcpAbout.installationDetails": "Détails de l'installation...",
+        "RcpAbout.tab.configuration": "Configuration système",
+        "RcpAbout.tab.features": "Fonctionnalités",
+        "RcpAbout.tab.plugins": "Modules",
+        "RcpAbout.vendor": "Police fédérale brésilienne",
+        "RcpAbout.versionLabel": "Numéro de version",
+        "RcpGallery.ZoomIn": "Zoom avant",
+        "RcpGallery.ZoomOut": "Zoom arrière",
+        "RcpMenu.About": "À propos d'IPED",
+        "RcpMenu.Exit": "Quitter",
+        "RcpMenu.Help": "Aide",
+    },
+    "_it_IT": {
+        "RcpAbout.col.id": "Identificativo",
+        "RcpAbout.col.name": "Nome",
+        "RcpAbout.col.provider": "Fornitore",
+        "RcpAbout.col.state": "Stato",
+        "RcpAbout.col.version": "Versione",
+        "RcpAbout.copy": "Copia negli appunti",
+        "RcpAbout.detailsTitle": "Dettagli dell'installazione di IPED",
+        "RcpAbout.dialogTitle": "Informazioni su IPED",
+        "RcpAbout.installationDetails": "Dettagli dell'installazione...",
+        "RcpAbout.tab.configuration": "Configurazione",
+        "RcpAbout.tab.features": "Funzionalità",
+        "RcpAbout.tab.plugins": "Plug-in",
+        "RcpAbout.vendor": "Polizia Federale Brasiliana",
+        "RcpAbout.versionLabel": "Versione",
+        "RcpGallery.ZoomIn": "Ingrandisci",
+        "RcpGallery.ZoomOut": "Riduci",
+        "RcpMenu.About": "Informazioni su IPED",
+        "RcpMenu.Exit": "Esci",
+        "RcpMenu.Help": "Guida",
+    },
+}
+
+
+def merged(*tables):
+    """Merges per-locale entry tables (later tables win on the same key)."""
+    result = {}
+    for table in tables:
+        for suffix, entries in table.items():
+            result.setdefault(suffix, {}).update(entries)
+    return result
+
 
 def insert_sorted(path, new_entries):
-    with io.open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
+    # newline="" keeps the catalog's own line endings (CRLF in a Windows checkout)
+    with io.open(path, encoding="utf-8", newline="") as f:
+        content = f.read()
+    newline = "\r\n" if "\r\n" in content else "\n"
+    lines = content.splitlines()
     existing = {l.split("=", 1)[0].strip() for l in lines if "=" in l and not l.lstrip().startswith("#")}
     added = 0
     for key in sorted(new_entries):
@@ -194,14 +302,15 @@ def insert_sorted(path, new_entries):
                     break
         lines.insert(index, entry)
         added += 1
-    with io.open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines) + "\n")
+    if added:
+        with io.open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(newline.join(lines) + newline)
     return added
 
 
 def main():
     total = 0
-    for suffix, entries in DESKTOP_NEW.items():
+    for suffix, entries in merged(DESKTOP_NEW, T157_DESKTOP).items():
         path = os.path.join(ROOT, f"iped-desktop-messages{suffix}.properties")
         n = insert_sorted(path, entries)
         print(f"{path}: +{n}")
