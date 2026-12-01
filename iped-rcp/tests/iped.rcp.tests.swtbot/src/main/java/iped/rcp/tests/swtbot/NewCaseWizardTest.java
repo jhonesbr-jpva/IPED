@@ -28,6 +28,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.apache.lucene.search.MatchAllDocsQuery;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.wizard.WizardDialog;
@@ -45,6 +46,7 @@ import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotCombo;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotLabel;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotText;
@@ -55,11 +57,15 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 
+import iped.engine.search.IPEDSearcher;
 import iped.rcp.casecreation.wizard.NewCaseWizard;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.processing.InstallLookup;
 import iped.rcp.core.processing.ProcessingJobHandle;
 import iped.rcp.core.processing.ProcessingLaunchService;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 
@@ -85,7 +91,9 @@ import iped.rcp.core.session.SessionState;
  * the trees rebuilt by the near-live reload show them under expanded roots
  * (the session opens on the first, empty commit, where the roots have nothing
  * to expand), processing succeeds and the case still opens normally
- * afterwards. Assumption-skipped unless {@code -Diped.install.dir} names a
+ * afterwards, listing its own items with the count in the status line before
+ * any search (task T150: the only case of the suite other than the reference
+ * case). Assumption-skipped unless {@code -Diped.install.dir} names a
  * processing release.</li>
  * <li>{@link #c_withoutUsableInstallationTheCommandsExplainWhy()} (T032, V6):
  * File ▸ New Case and File ▸ Manage Profiles show the "no IPED installation"
@@ -319,6 +327,10 @@ public class NewCaseWizardTest {
             sessions.open(List.of(output));
             assertTrue(sessions.isOpen());
             assertFalse("a finished case opens as a regular session", sessions.isInteractive());
+            // T150 (inventory BU-04): this case is not the reference case the other
+            // UI tests open, so it shows that a case lists its own items when it
+            // opens (CaseSwitchTest can only switch to the reference case again)
+            awaitInitialListing(main, table, sessions);
         } catch (Throwable t) {
             failure = t;
             throw t;
@@ -1079,6 +1091,43 @@ public class NewCaseWizardTest {
                 collectLabels(child, text);
             }
         }
+    }
+
+    /**
+     * Task T150: waits until the open case lists, with no search, as many
+     * items as the legacy UI lists when it loads a case ({@code UICaseDataLoader}:
+     * a {@code MatchAllDocsQuery} through {@code CaseSearcherFilter}, no UI
+     * filter active yet), in a result set of this session (the search service
+     * hides the result sets of other sessions), and until the results table
+     * and the status line show that total.
+     */
+    private void awaitInitialListing(SWTBot main, SWTBotTable table, ICaseSessionManager sessions)
+            throws IOException {
+        SearchService search = service(SearchService.class);
+        CaseSession session = sessions.getSession();
+        assertNotNull("no case session is open", session);
+        long total = new IPEDSearcher(session.getSource(), new MatchAllDocsQuery()).multiSearch().getLength();
+        assertTrue("the processed case must have items", total > 0);
+        String count = TriageFlowTest.countText(total);
+        SWTBotLabel status = main.labelWithId(TriageFlowTest.STATUS_COUNT_ID);
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                ResultSet current = search.getCurrent();
+                return current != null && "".equals(current.queryText()) && current.size() == total
+                        && table.rowCount() == total && count.equals(status.getText());
+            }
+
+            @Override
+            public String getFailureMessage() {
+                ResultSet current = search.getCurrent();
+                String active = current == null ? "none"
+                        : "'" + current.queryText() + "' with " + current.size() + " items";
+                return "the case did not list its " + total + " items when it opened: active result " + active
+                        + ", table rows " + table.rowCount() + ", status line '" + status.getText()
+                        + "' (expected '" + count + "')";
+            }
+        }, UI_TIMEOUT_MS);
     }
 
     private static DefaultCondition condition(BooleanSupplier test, String failureMessage) {

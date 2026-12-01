@@ -1,5 +1,6 @@
 package iped.rcp.views;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -75,8 +76,16 @@ public class SearchBarPart {
     private Combo queryCombo;
     private Button runButton;
 
-    /** UI thread only: the session whose initial listing was scheduled (one listing per session). */
-    private CaseSession listedSession;
+    /**
+     * UI thread only: the session whose initial listing was scheduled (one
+     * listing per session). Weak because the parts never keep a session: once
+     * its case closes, the session (and the closed engine source it still
+     * holds) must not stay reachable from this part until the next case
+     * opens, which may never happen (an Open Case that fails after closing
+     * the case that was open). An open session is held by the session
+     * service, so the reference never clears while the session is open.
+     */
+    private WeakReference<CaseSession> listedSession = new WeakReference<>(null);
 
     /** UI thread only: searches of this bar still running; the run button is enabled at zero. */
     private int runningSearches;
@@ -128,10 +137,10 @@ public class SearchBarPart {
             return;
         }
         CaseSession session = sessionManager.getSession();
-        if (session == null || session == listedSession) {
+        if (session == null || session == listedSession.get()) {
             return;
         }
-        listedSession = session;
+        listedSession = new WeakReference<>(session);
         searchStarted();
         Job job = Job.create(Messages.getString("SearchBar.Searching"), (IProgressMonitor monitor) -> {
             try {
