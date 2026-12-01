@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -67,7 +68,9 @@ class EarlyStartupTest {
 
     @Test
     void aMalformedSettingBootsWithNativeScalingAndNothingOnTheConsole(@TempDir Path tmp) throws IOException {
-        EarlyStartup.applyUserScale(setting(tmp, "uiScale = 1,5x\n"));
+        Path file = setting(tmp, "uiScale = 1,5x\n");
+
+        EarlyStartup.applyUserScale(() -> file);
 
         assertNull(System.getProperty(EarlyStartup.SWT_AUTOSCALE_PROP), "a malformed setting must leave native scaling");
         assertEquals("", stderr(), "nothing may be printed on stderr");
@@ -82,7 +85,7 @@ class EarlyStartupTest {
         // a folder where the file should be cannot be read as a file
         Path file = Files.createDirectories(tmp.resolve(".iped").resolve(UiScaleSettings.FILE_NAME));
 
-        EarlyStartup.applyUserScale(file);
+        EarlyStartup.applyUserScale(() -> file);
 
         assertNull(System.getProperty(EarlyStartup.SWT_AUTOSCALE_PROP));
         assertEquals("", stderr());
@@ -91,7 +94,9 @@ class EarlyStartupTest {
 
     @Test
     void aValidSettingSetsTheSwtAutoScaleWithoutAProblem(@TempDir Path tmp) throws IOException {
-        EarlyStartup.applyUserScale(setting(tmp, "uiScale = 1.5\n"));
+        Path file = setting(tmp, "uiScale = 1.5\n");
+
+        EarlyStartup.applyUserScale(() -> file);
 
         assertEquals("150", System.getProperty(EarlyStartup.SWT_AUTOSCALE_PROP));
         assertTrue(EarlyStartup.takeStartupProblem().isEmpty());
@@ -100,7 +105,7 @@ class EarlyStartupTest {
 
     @Test
     void aMissingSettingIsNativeScalingWithoutAProblem(@TempDir Path tmp) {
-        EarlyStartup.applyUserScale(tmp.resolve(".iped").resolve(UiScaleSettings.FILE_NAME));
+        EarlyStartup.applyUserScale(() -> tmp.resolve(".iped").resolve(UiScaleSettings.FILE_NAME));
 
         assertNull(System.getProperty(EarlyStartup.SWT_AUTOSCALE_PROP));
         assertTrue(EarlyStartup.takeStartupProblem().isEmpty(), "a missing file is no failure");
@@ -110,10 +115,28 @@ class EarlyStartupTest {
     @Test
     void anExplicitSwtAutoScaleWinsAndTheSettingIsNotRead(@TempDir Path tmp) throws IOException {
         System.setProperty(EarlyStartup.SWT_AUTOSCALE_PROP, "200");
+        Path file = setting(tmp, "uiScale = not a number\n");
 
-        EarlyStartup.applyUserScale(setting(tmp, "uiScale = not a number\n"));
+        EarlyStartup.applyUserScale(() -> file);
 
         assertEquals("200", System.getProperty(EarlyStartup.SWT_AUTOSCALE_PROP));
         assertTrue(EarlyStartup.takeStartupProblem().isEmpty(), "with -Dswt.autoScale the file is not read");
+    }
+
+    /**
+     * A setting file that cannot even be named (a {@code user.home} that is no
+     * path) must not fail the activation either: the activator runs before
+     * the workbench, and an exception would keep the product from booting.
+     */
+    @Test
+    void aSettingThatCannotBeNamedBootsWithNativeScaling() {
+        EarlyStartup.applyUserScale(() -> {
+            throw new InvalidPathException("bad\u0000home", "Nul character not allowed");
+        });
+
+        assertNull(System.getProperty(EarlyStartup.SWT_AUTOSCALE_PROP));
+        assertEquals("", stderr());
+        Optional<Exception> problem = EarlyStartup.takeStartupProblem();
+        assertTrue(problem.isPresent() && problem.get() instanceof InvalidPathException, String.valueOf(problem));
     }
 }

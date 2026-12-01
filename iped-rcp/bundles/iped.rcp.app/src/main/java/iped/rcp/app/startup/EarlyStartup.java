@@ -3,6 +3,7 @@ package iped.rcp.app.startup;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.osgi.framework.BundleActivator;
 import org.osgi.framework.BundleContext;
@@ -45,7 +46,7 @@ public class EarlyStartup implements BundleActivator {
 
     @Override
     public void start(BundleContext context) {
-        applyUserScale(UiScaleSettings.defaultFile());
+        applyUserScale(UiScaleSettings::defaultFile);
     }
 
     @Override
@@ -54,15 +55,17 @@ public class EarlyStartup implements BundleActivator {
     }
 
     /**
-     * Sets {@code swt.autoScale} from the setting of {@code file}, unless it
-     * was given on the command line, and keeps the failure met, if any, for
-     * {@link #takeStartupProblem()} (native scaling then). Never throws.
+     * Sets {@code swt.autoScale} from the setting of the file {@code file}
+     * names, unless it was given on the command line, and keeps the failure
+     * met, if any, for {@link #takeStartupProblem()} (native scaling then).
+     * Never throws, not even when the file cannot be named (a
+     * {@code user.home} that is no path): the activation must not fail.
      */
-    static void applyUserScale(Path file) {
+    static void applyUserScale(Supplier<Path> file) {
         Exception problem = null;
         try {
             if (System.getProperty(SWT_AUTOSCALE_PROP) == null) { // an explicit -D wins
-                UiScaleSettings.Reading reading = UiScaleSettings.read(file);
+                UiScaleSettings.Reading reading = UiScaleSettings.read(file.get());
                 reading.swtAutoScale().ifPresent(value -> System.setProperty(SWT_AUTOSCALE_PROP, value));
                 problem = reading.problem();
             }

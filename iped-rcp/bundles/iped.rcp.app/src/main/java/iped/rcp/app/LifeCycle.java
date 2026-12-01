@@ -36,7 +36,6 @@ import org.slf4j.LoggerFactory;
 
 import iped.engine.Version;
 import iped.rcp.api.UiEventTopics;
-import iped.rcp.app.settings.UiScaleSettings;
 import iped.rcp.app.startup.EarlyStartup;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
@@ -295,8 +294,9 @@ public class LifeCycle {
      * console. The boot went on with native scaling.
      */
     private static void reportEarlyStartupProblem() {
-        EarlyStartup.takeStartupProblem().ifPresent(problem -> LOGGER.warn(
-                "UI scale setting {} not applied, native scaling used", UiScaleSettings.defaultFile(), problem));
+        // the problem names the file; resolving it again could fail the same way
+        EarlyStartup.takeStartupProblem()
+                .ifPresent(problem -> LOGGER.warn("UI scale setting not applied, native scaling used", problem));
     }
 
     private void localizeModelLabels(MApplication application, EModelService modelService) {
