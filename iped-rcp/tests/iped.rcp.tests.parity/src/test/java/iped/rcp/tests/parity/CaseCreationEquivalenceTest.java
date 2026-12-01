@@ -338,7 +338,7 @@ class CaseCreationEquivalenceTest {
      * Python writes into the release (its {@code scripts/} modules), keeping the
      * ones that existed before the test.
      */
-    private static final class PycacheGuard implements AutoCloseable {
+    static final class PycacheGuard implements AutoCloseable {
 
         private static final String PYCACHE = "__pycache__";
 
@@ -391,7 +391,7 @@ class CaseCreationEquivalenceTest {
      * with its install root ({@code Configuration.saveIpedRoot}). Left alone when
      * someone else changed it meanwhile (it then names another root).
      */
-    private static final class IpedRootFileGuard implements AutoCloseable {
+    static final class IpedRootFileGuard implements AutoCloseable {
 
         private static final Path FILE = Path.of(System.getProperty("user.home"), ".iped", "ipedRoot.txt");
 
