@@ -65,12 +65,13 @@ import iped.utils.LocalizedFormat;
  *
  * <p>
  * Field-by-field parity with {@code ProgressFrame} (parity inventory
- * PG-01..PG-08): global progress + message/ETA, per-worker task/item table,
- * task and parser time tables, statistics and environment counters, mean and
- * current rates, pause/continue. Additions over the legacy window, allowed by
- * the progress-ui-events contract: an explicit abort button with confirmation
- * (closing the window no longer aborts the processing — registered
- * divergence), a mean items/s row and a throughput history sparkline.
+ * PG-01..PG-08, PG-14): global progress + message/ETA, per-worker task/item
+ * table, task and parser time tables, statistics and environment counters,
+ * mean and current rates, pause/continue, case folder in the title. Additions
+ * over the legacy window, allowed by the progress-ui-events contract: an
+ * explicit abort button with confirmation (closing the window no longer
+ * aborts the processing — registered divergence), a mean items/s row and a
+ * throughput history sparkline.
  *
  * <p>
  * This is a plain-classpath component (no OSGi): the processing JVM stays a
@@ -86,6 +87,12 @@ public class ProgressWindow implements AutoCloseable {
      * cannot be simulated on an interactive desktop.
      */
     public static final String FORCE_HEADLESS_PROP = "iped.rcp.progress.headless";
+
+    /**
+     * Property the {@code Manager} fires with the case folder right before it
+     * opens the index (upstream #3072/#3073, parity inventory PG-14).
+     */
+    static final String OUTPUT_PROPERTY = "output";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ProgressWindow.class);
 
@@ -265,6 +272,45 @@ public class ProgressWindow implements AutoCloseable {
         return text.get();
     }
 
+    /**
+     * Test probe (T118): current window title, read on the UI thread after
+     * the events already dispatched to it.
+     */
+    public String probeTitle() {
+        AtomicReference<String> text = new AtomicReference<>("");
+        Display d = display;
+        if (d != null && !d.isDisposed()) {
+            d.syncExec(() -> {
+                if (shell != null && !shell.isDisposed()) {
+                    text.set(shell.getText());
+                }
+            });
+        }
+        return text.get();
+    }
+
+    /**
+     * Test probe (T118): whether the stopwatch of the rates and of the ETA
+     * ({@code processingStart}) has started, read on the UI thread after the
+     * events already dispatched to it.
+     */
+    public boolean probeStopwatchStarted() {
+        AtomicReference<Boolean> started = new AtomicReference<>(false);
+        Display d = display;
+        if (d != null && !d.isDisposed()) {
+            d.syncExec(() -> started.set(processingStart != 0));
+        }
+        return started.get();
+    }
+
+    /**
+     * Title shown once the {@code output} event names the case folder: the
+     * same text as the legacy {@code ProgressFrame} (parity inventory PG-14).
+     */
+    public static String titleFor(String caseFolder) {
+        return Version.APP_NAME + " - [" + caseFolder + "]";
+    }
+
     // ------------------------------------------------------------------
     // UI construction (UI thread)
     // ------------------------------------------------------------------
@@ -437,6 +483,16 @@ public class ProgressWindow implements AutoCloseable {
     }
 
     private void handleEvent(PropertyChangeEvent evt) {
+        // PG-14 (upstream #3072/#3073): the case folder goes to the title, and
+        // the event returns before the stopwatch below starts, like the legacy
+        // ProgressFrame. The Manager fires it before it opens the index, so
+        // starting the clock here would advance the GB/h and ETA figures
+        // (PG-03/PG-07) by the index opening time.
+        if (OUTPUT_PROPERTY.equals(evt.getPropertyName())) {
+            shell.setText(titleFor((String) evt.getNewValue()));
+            return;
+        }
+
         if (processingStart == 0) {
             processingStart = System.currentTimeMillis();
             physicalMemory = Util.getPhysicalMemorySize();

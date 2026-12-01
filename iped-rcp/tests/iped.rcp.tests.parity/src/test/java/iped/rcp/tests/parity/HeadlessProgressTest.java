@@ -3,7 +3,10 @@ package iped.rcp.tests.parity;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.File;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -11,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import iped.app.processing.ui.ProgressConsole;
 import iped.app.processing.ui.ProgressUiChooser;
 import iped.app.processing.ui.ProgressUiChooser.ProgressUi;
+import iped.engine.Version;
 import iped.engine.core.Worker;
 import iped.engine.util.UIPropertyListenerProvider;
 import iped.rcp.progress.ProgressWindow;
@@ -27,7 +31,10 @@ import iped.rcp.progress.ProgressWindow;
  * availability (criterion 3 — console output itself is unchanged);</li>
  * <li>the console consumes the full event set published by
  * {@link UIPropertyListenerProvider} without breaking the processing
- * thread.</li>
+ * thread;</li>
+ * <li>T118 (parity inventory PG-14): the {@code output} event puts the case
+ * folder in the window title, as the legacy {@code ProgressFrame} does, and
+ * does not start the stopwatch of the rates and of the ETA.</li>
  * </ul>
  *
  * <p>
@@ -99,6 +106,40 @@ class HeadlessProgressTest {
             provider.firePropertyChange("update", null, null);
             // updates are marshaled via Display.asyncExec; probe runs syncExec
             assertEquals("Probe message", window.probeMessageText());
+            assertFalse(provider.isCancelled());
+        } finally {
+            window.close();
+        }
+    }
+
+    /**
+     * T118 (PG-14): the {@code Manager} fires {@code output} with the case
+     * folder before it opens the index; the window shows it in the title like
+     * {@code ProgressFrame} ({@code Version.APP_NAME + " - [" + folder + "]"})
+     * and starts the stopwatch only on the first event that is not
+     * {@code output}. The title text is checked without a display too.
+     */
+    @Test
+    void outputEventSetsTheTitleWithoutStartingTheStopwatch() {
+        String folder = new File(System.getProperty("java.io.tmpdir"), "iped-t118 case").getAbsolutePath();
+        String expected = Version.APP_NAME + " - [" + folder + "]";
+        assertEquals(expected, ProgressWindow.titleFor(folder), "title text of the legacy ProgressFrame");
+
+        UIPropertyListenerProvider provider = UIPropertyListenerProvider.getInstance();
+        ProgressWindow window = ProgressWindow.open(provider);
+        assumeTrue(window != null, "no display available, window leg skipped");
+        try {
+            assertEquals(Version.APP_NAME, window.probeTitle(), "fixed title before the output event");
+            assertFalse(window.probeStopwatchStarted(), "no event yet, the stopwatch must not run");
+
+            provider.firePropertyChange("output", "", folder);
+            assertEquals(expected, window.probeTitle(), "the output event must put the case folder in the title");
+            assertFalse(window.probeStopwatchStarted(), "the output event must not start the stopwatch");
+
+            provider.firePropertyChange("mensagem", "", "Probe after output");
+            assertEquals("Probe after output", window.probeMessageText());
+            assertTrue(window.probeStopwatchStarted(), "the first event that is not output starts the stopwatch");
+            assertEquals(expected, window.probeTitle(), "later events keep the title");
             assertFalse(provider.isCancelled());
         } finally {
             window.close();
