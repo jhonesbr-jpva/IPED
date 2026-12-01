@@ -232,7 +232,7 @@ Parts bridgeadas das views que dependem de tecnologia AWT/Swing/JavaFX pesada:
 ## 10. Janela de progresso — `iped.rcp.progress`
 
 **Plain JAR (não é bundle OSGi)** — roda no **classpath plano da JVM de processamento** (`iped.app.processing.Main`), ao lado do engine, substituindo o Swing `ProgressFrame` (FR-026; `--nogui`/`ProgressConsole` intactos). Research R10, contrato [progress-ui-events.contract.md](../specs/004-rcp-gui-migration/contracts/progress-ui-events.contract.md).
-- `ProgressWindow` (SWT puro), `ThroughputCanvas`, `AnalysisUiLauncher`.
+- `ProgressWindow` (SWT puro), `ThroughputCanvas`, `AnalysisUiLauncher`. Desde o T118 o título mostra a pasta do caso que o evento `output` traz, como o `ProgressFrame`, e esse evento não inicia o cronômetro das taxas e do ETA (PG-14).
 - Dependências `provided`: o engine vem do classpath de processamento; SWT é deployado lado a lado (release `ui/progress/`; em dev aponte `iped.progress.ui.dir` / `IPED_PROGRESS_UI_DIR` para uma pasta com este jar + o jar SWT da plataforma).
 - ⚠️ **Lacuna de empacotamento (verificada em 2026-11-28)**: **nenhum** pom popula `release/ui/progress/`. A T052 (`copy-product-to-release-ui`) copia só o produto p2 materializado, e este jar plano não está na feature. Resultado: num release `-P rcp` o `SwtProgressBridge` não acha a janela e o processamento cai no `ProgressFrame` Swing. Os smokes da US4 usaram `IPED_PROGRESS_UI_DIR`. Precisa de uma cópia (jar + SWT da plataforma) no reactor RCP, junto da T052/T061.
 
