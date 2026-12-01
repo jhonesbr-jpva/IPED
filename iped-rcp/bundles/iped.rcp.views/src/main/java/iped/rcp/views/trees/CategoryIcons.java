@@ -12,7 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.data.Category;
-import iped.rcp.views.gallery.SwtImages;
+import iped.rcp.views.common.SwtImageData;
 
 /**
  * Loads the legacy IPED category icons (PNG art shipped in iped-app under
@@ -77,11 +77,12 @@ final class CategoryIcons {
         try (InputStream is = Category.class.getResourceAsStream(CAT_PATH + baseName + ".png")) {
             if (is != null) {
                 // Decode once (32x32 native) and scale per monitor zoom to the
-                // legacy display size — crisp on HiDPI, alpha preserved.
+                // legacy display size: pure Java area averaging (T122), alpha
+                // preserved, as smooth as the legacy QualityIcon rendering.
                 ImageData source = new ImageData(is);
                 ImageDataProvider provider = zoom -> {
                     int size = Math.max(1, Math.round(ICON_SIZE * zoom / 100f));
-                    return SwtImages.scaledTo(source, size, size);
+                    return SwtImageData.scaledTo(source, size, size);
                 };
                 image = new Image(display, provider);
             }

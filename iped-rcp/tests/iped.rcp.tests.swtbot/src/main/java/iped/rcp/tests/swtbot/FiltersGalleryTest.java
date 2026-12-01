@@ -3,6 +3,7 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -60,6 +61,12 @@ public class FiltersGalleryTest {
     private static final String RESULTS_TAB = iped.rcp.core.i18n.Messages.getString("App.Table");
 
     private static final long SEARCH_TIMEOUT_MS = 120_000;
+
+    /** Image search of the thumbnail check (T122): JPEG files by their type. */
+    private static final String IMAGES_QUERY = "type:jpg";
+
+    /** Leading gallery tiles probed for a thumbnail. */
+    private static final int THUMB_PROBE = 12;
 
     /** SC-004 spirit: no UI-thread freeze longer than 1s while scrolling. */
     private static final long MAX_UI_FREEZE_MS = 1_000;
@@ -169,6 +176,60 @@ public class FiltersGalleryTest {
         root.select();
         waitForRowCount(table, count -> count == allItems, "clearing the category filter did not restore the result");
         waitForGalleryCount(gallery, allItems);
+    }
+
+    /**
+     * T122 (FR-008/FR-031): the gallery tiles of an image search get their
+     * thumbnails inside the product, decoded through the headless boundary
+     * ({@code AwtImages} pixels as {@code ArgbImage}, turned into image data by
+     * {@code SwtImageData}). The pixel comparison of 50 thumbnails with the
+     * pre-T122 pipeline runs headless in {@code GalleryThumbParityTest}
+     * ({@code -Dcase.dir}): the SWT image of a tile holds the thumbnail scaled to
+     * the monitor zoom, not the decoded pixels.
+     */
+    @Test
+    public void imageSearchShowsThumbnailsInTheGallery() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(bot, IMAGES_QUERY, SEARCH_TIMEOUT_MS);
+        int images = table.rowCount();
+        assumeTrue("the reference case has no " + IMAGES_QUERY + " item", images > 0);
+
+        bot.cTabItem(GALLERY_TAB).activate();
+        Gallery gallery = findGallery();
+        assertNotNull("gallery part must publish its widget id", gallery);
+        waitForGalleryCount(gallery, images);
+        int probe = Math.min(images, THUMB_PROBE);
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return tilesWithThumbnail(gallery, probe) > 0;
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "none of the first " + probe + " gallery tiles of '" + IMAGES_QUERY + "' got a thumbnail";
+            }
+        }, SEARCH_TIMEOUT_MS);
+    }
+
+    /**
+     * Leading tiles that hold a thumbnail. Asking the virtual group for an item
+     * fills it, which schedules its decode.
+     */
+    private static int tilesWithThumbnail(Gallery gallery, int probe) {
+        return UIThreadRunnable.syncExec((IntResult) () -> {
+            if (gallery.isDisposed() || gallery.getItemCount() == 0) {
+                return 0;
+            }
+            GalleryItem group = gallery.getItem(0);
+            int count = 0;
+            for (int i = 0; i < Math.min(probe, group.getItemCount()); i++) {
+                GalleryItem item = group.getItem(i);
+                if (item != null && item.getImage() != null && !item.getImage().isDisposed()) {
+                    count++;
+                }
+            }
+            return count;
+        });
     }
 
     private interface CountCondition {

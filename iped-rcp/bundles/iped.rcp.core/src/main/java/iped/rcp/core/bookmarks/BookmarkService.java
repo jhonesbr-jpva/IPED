@@ -1,12 +1,12 @@
 package iped.rcp.core.bookmarks;
 
-import java.awt.Color;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -25,6 +25,7 @@ import iped.engine.search.MultiSearchResult;
 import iped.rcp.api.IBookmarkService;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.awt.AwtBookmarkValues;
 import iped.rcp.core.events.IUiEventPublisher;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -166,15 +167,19 @@ public class BookmarkService implements IBookmarkService {
         save(name);
     }
 
+    /**
+     * The engine keeps the color as {@code java.awt.Color}: the headless
+     * boundary ({@link AwtBookmarkValues}, T122) converts it.
+     */
     @Override
     public Optional<Integer> getColor(String name) {
-        Color color = bookmarks().getBookmarkColor(name);
-        return color == null ? Optional.empty() : Optional.of(color.getRGB() & 0xFFFFFF);
+        OptionalInt rgb = AwtBookmarkValues.color(bookmarks(), name);
+        return rgb.isPresent() ? Optional.of(rgb.getAsInt()) : Optional.empty();
     }
 
     @Override
     public void setColor(String name, int rgb) {
-        bookmarks().setBookmarkColor(name, new Color(rgb & 0xFFFFFF));
+        AwtBookmarkValues.setColor(bookmarks(), name, rgb);
         save(name);
     }
 

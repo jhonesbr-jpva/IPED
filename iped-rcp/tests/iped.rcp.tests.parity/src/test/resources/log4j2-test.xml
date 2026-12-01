@@ -11,6 +11,9 @@
     </Appenders>
     <Loggers>
         <Logger name="iped.rcp.tests.parity" level="info"/>
+        <!-- T122: the gallery parity tally and the icon scaling sheet path -->
+        <Logger name="iped.rcp.views.gallery.GalleryThumbParityTest" level="info"/>
+        <Logger name="iped.rcp.views.common.SwtImageDataTest" level="info"/>
         <Root level="error">
             <AppenderRef ref="Console"/>
         </Root>

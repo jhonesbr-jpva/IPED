@@ -39,6 +39,19 @@ iped/rcp/views/** -> iped/viewers/api/IQueryFilter ; query filter interface the 
 iped/rcp/views/** -> iped/viewers/api/IResultSetFilter ; result set filter interface the views pass to the core filter model ; permitted
 iped/rcp/viewers/part/RcpAttachmentSearcher -> iped/viewers/api/AttachmentSearcher ; plain attachment search interface of the e-mail viewer implemented over the case session ; permitted
 
+# --- boundary: the headless AWT image and value API, from iped/rcp/core/awt/ only (T122) ---
+
+iped/rcp/core/awt/AwtImages -> java/awt/image/BufferedImage ; images of ImageIO and of the engine image APIs (ImageUtil, ExternalImageConverter, ImageMetadataUtil) converted to ArgbImage pixels ; boundary
+iped/rcp/core/awt/AwtImages -> java/awt/image/WritableRaster ; raster samples of the gray and 16-bit RGB images, read as the Java2D loops read them ; boundary
+iped/rcp/core/awt/AwtImages -> java/awt/image/RescaleOp ; brightness filter of the legacy image viewer ; boundary
+iped/rcp/core/awt/AwtImages -> java/awt/RenderingHints ; hints parameter of the RescaleOp constructor, passed as null ; boundary
+iped/rcp/core/awt/AwtImages -> java/awt/image/RenderedImage ; image parameter of ImageIO.write for the JPEG encoding ; boundary
+iped/rcp/core/awt/AwtImages -> javax/imageio/ImageIO ; decoding with the reader plugins of the engine and JPEG encoding ; boundary
+iped/rcp/core/awt/AwtImages -> iped/viewers/util/ImageMetadataUtil ; EXIF thumbnail and orientation reader of the image viewers, headless (metadata-extractor and ImageIO) ; boundary
+iped/rcp/core/awt/AwtBookmarkValues -> java/awt/Color ; bookmark colors of the engine bookmark API (IMultiBookmarks) and of the legacy color memory, converted to RGB ints ; boundary
+iped/rcp/core/awt/AwtBookmarkValues -> javax/swing/KeyStroke ; bookmark keys of the engine bookmark API (IMultiBookmarks), a value converted to SWT accelerators ; boundary
+iped/rcp/core/awt/AwtBookmarkValues -> java/awt/event/KeyEvent ; virtual key and modifier constants of the SWT to KeyStroke key mapping, inlined by javac, which records the class without loading it ; boundary
+
 # --- migration seeds: references that exist today, removed by the cited task -------------
 
 iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host and the EDT and JavaFX thread marshalling of the bridged viewers ; migration:T143
@@ -54,9 +67,6 @@ iped/rcp/specialized/parts/AbstractBridgedPart -> * ; base of the bridged specia
 iped/rcp/specialized/parts/MapPart -> * ; bridged iped-geo MapViewer in a DockingFrames dockable ; migration:T137
 iped/rcp/specialized/parts/GraphPart -> * ; bridged AppGraphAnalytics of the legacy graph UI ; migration:T139
 iped/rcp/specialized/parts/TimelinePart -> * ; bridged IpedChartsPanel of the legacy JFreeChart timeline ; migration:T141
-iped/rcp/views/gallery/GalleryThumbProvider -> * ; thumbnail decoding through BufferedImage, ImageIO and ImageMetadataUtil, moved behind iped.rcp.core.awt ; migration:T122
-iped/rcp/views/gallery/SwtImages -> * ; BufferedImage to ImageData conversion and bicubic AWT icon scaling ; migration:T122
-iped/rcp/core/bookmarks/BookmarkService -> java/awt/Color ; the engine bookmark API (IMultiBookmarks) takes and returns java.awt.Color ; migration:T122
 iped/rcp/app/LifeCycle -> iped/app/ui/utils/UiScale ; boot reads ~/.iped/UiScale.txt through the legacy Swing UiScale ; migration:T124
 iped/rcp/app/settings/UiScaleHandler -> iped/app/ui/utils/UiScale ; the scale dialog reads and writes ~/.iped/UiScale.txt through the legacy Swing UiScale ; migration:T124
 iped/rcp/progress/ProgressWindow -> java/awt/GraphicsEnvironment ; headless check before opening the progress window and the startup error ; migration:T123
