@@ -21,6 +21,12 @@
          Tests that need a real case are skipped (JUnit assumption) when
          -Dcase.dir is absent, keeping CI green without case data.
 
+         The toolkit guard (T121, RcpToolkitFreeBytecodeTest) needs no case
+         and always runs. It reads the jars of the other reactor modules,
+         declared below as test dependencies: a -pl run resolves them from the
+         local repository, so prefer the whole reactor with
+         -Dtest=<class> -Dsurefire.failIfNoSpecifiedTests=false.
+
          Note: iped.rcp.libs is excluded — its nested jars are invisible on a
          flat classpath; the engine comes directly from iped:iped-engine,
          which is exactly the point (same code paths as the report
@@ -87,6 +93,85 @@
             <version>5.10.2</version>
             <scope>test</scope>
         </dependency>
+        <!-- T121 (FR-031): RcpToolkitFreeBytecodeTest reads the constant pool
+             of every production class of the iped.rcp.* bundles, of the
+             progress jar and of the drop-in sample. These test dependencies
+             make the reactor build those modules before this one and put their
+             jars on the test class path; the exclusions keep their own
+             dependencies (the iped.rcp.libs wrapper) out. iped.rcp.api,
+             iped.rcp.core and iped.rcp.progress are already declared above. -->
+        <dependency>
+            <groupId>iped.rcp</groupId>
+            <artifactId>iped.rcp.views</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>iped.rcp</groupId>
+            <artifactId>iped.rcp.viewers</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>iped.rcp</groupId>
+            <artifactId>iped.rcp.specialized</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>iped.rcp</groupId>
+            <artifactId>iped.rcp.casecreation</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>iped.rcp</groupId>
+            <artifactId>iped.rcp.app</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>iped.rcp</groupId>
+            <artifactId>iped.rcp.sample.view</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
     </dependencies>
 
     <build>
@@ -114,6 +199,7 @@
                     <systemPropertyVariables>
                         <case.dir>${case.dir}</case.dir>
                         <iped.install.dir>${iped.install.dir}</iped.install.dir>
+                        <iped.rcp.toolkit.strict>${iped.rcp.toolkit.strict}</iped.rcp.toolkit.strict>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
@@ -126,5 +212,8 @@
              launch iped.jar (feature 005 equivalence test) -->
         <case.dir></case.dir>
         <iped.install.dir></iped.install.dir>
+        <!-- T121 toolkit guard: true rejects every migration: entry of
+             toolkit-allowlist.txt (the default from T145) -->
+        <iped.rcp.toolkit.strict>false</iped.rcp.toolkit.strict>
     </properties>
 </project>

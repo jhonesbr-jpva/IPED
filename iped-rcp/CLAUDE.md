@@ -108,7 +108,7 @@ Leia antes de mexer em qualquer coisa que cruze UI ↔ engine. Números do códi
   - `DefaultSingleCDockable` (DockingFrames) segue necessário pelo contrato `ResultSetViewer`.
 
   Seams adicionadas ao legado para isso: `IpedChartsPanel.GUIHost`, `IpedChartsPanel.ensureEventNamesPopulated()` e `LoadGraphDatabaseWorker.ensureNeo4jLibDir`.
-- **Toolkit (FR-031, planejado)**: o único pacote autorizado a nomear `java.awt.*`, `javax.imageio.*` e `javax.swing.KeyStroke` passa a ser `iped.rcp.core.awt` (T122, com o record `iped.rcp.core.image.ArgbImage`); a varredura `RcpToolkitFreeBytecodeTest` (T121) nega toolkit e UI legada em todo `iped.rcp.*`, com allowlist que só encolhe, e o `LegacyApp`/`RcpLegacyProviders`/`MirrorResultsModel` saem com o bridge (T143).
+- **Toolkit (FR-031)**: desde o T121 (2026-11-30) a varredura `RcpToolkitFreeBytecodeTest` (módulo de paridade, fase `test` de todo `verify`, inclusive no CI) lê o constant pool de toda classe de produção dos bundles `iped.rcp.*`, do `iped.rcp.progress` e do sample e nega toolkit, UI legada e os membros do engine que abrem diálogo Swing, com a allowlist `toolkit-allowlist.txt` (ao lado do teste; formato no cabeçalho) que só encolhe: entrada sem referência falha, e `-Diped.rcp.toolkit.strict=true` (padrão no T145) recusa as sementes `migration:` das tarefas T122–T143. Planejado: o único pacote autorizado a nomear `java.awt.*`, `javax.imageio.*` e `javax.swing.KeyStroke` passa a ser `iped.rcp.core.awt` (T122, entradas `boundary`, com o record `iped.rcp.core.image.ArgbImage`), e o `LegacyApp`/`RcpLegacyProviders`/`MirrorResultsModel` saem com o bridge (T143).
 
 > **Direção recomendada**: concentrar novos acessos à engine em serviços do `iped.rcp.core` (não em views), não ampliar o uso de `App`/DockingFrames, não acrescentar código AWT/Swing/JavaFX (FR-031) e tratar o `Export-Package: iped.*` como dívida para depois do T144, quando o jar `classes` do `iped-app` (com o `iped-app/ui`) sair do wrapper (proposta PRJ-2, corrigível pelo usuário).
 
@@ -301,7 +301,7 @@ mvn -P rcp ...
 ```
 
 - **Testes SWTBot ficam pulados por padrão** (`skipUiTests=true` no pom de `iped.rcp.tests.swtbot`): rode com `mvn -f iped-rcp/pom.xml verify -DskipUiTests=false -Dcase.dir=<cópia descartável do caso de referência>` (+ `-Diped.install.dir=<release>` para os fluxos da 005; §12.1). Os testes headless de `iped.rcp.tests.parity` que não precisam de caso rodam sempre.
-- **CI**: [`.github/workflows/rcp.yml`](../.github/workflows/rcp.yml) (Ubuntu 22.04, Liberica 21 jdk+fx, `xvfb-run`). Dispara só com mudanças em `iped-rcp/**`, roda `mvn clean install -DskipTests` no reactor principal e depois `verify` no reactor RCP. Os SWTBot continuam pulados no CI, que não tem caso de referência. Planejado: o `rcp.yml` instala o `libwebkit2gtk-4.1-0` (T128), ganha um passo que roda o SWTBot na variante sem caso (T145) e um passo sem display para o `HeadlessProgressTest` (T154), e a varredura de toolkit roda na fase `test` de todo `verify` (T121).
+- **CI**: [`.github/workflows/rcp.yml`](../.github/workflows/rcp.yml) (Ubuntu 22.04, Liberica 21 jdk+fx, `xvfb-run`). Dispara só com mudanças em `iped-rcp/**`, roda `mvn clean install -DskipTests` no reactor principal e depois `verify` no reactor RCP. Os SWTBot continuam pulados no CI, que não tem caso de referência. A varredura de toolkit (`RcpToolkitFreeBytecodeTest`, T121) roda na fase `test` de todo `verify`, inclusive no CI. Planejado: o `rcp.yml` instala o `libwebkit2gtk-4.1-0` (T128), ganha um passo que roda o SWTBot na variante sem caso (T145) e um passo sem display para o `HeadlessProgressTest` (T154).
 
 > ⚠️ **Sempre build FULL antes** (memória `project_iped_rcp_migration`): subsets `-am` quebram a resolução p2 do Tycho; o builder do IDE (m2e) pode **remover o header `Service-Component`** dos jars do target no meio do build → rode os SWTBot via subset `-pl` a partir do `.m2`. Use `mvn clean package`, **nunca** `package` sozinho (o ECJ do Eclipse envenena `target/classes/` com "Unresolved compilation problems").
 
@@ -345,7 +345,7 @@ O launcher **standalone** `ui/iped-ui.exe` (entrada promovida de criação de ca
 
 | Item | Risco |
 |---|---|
-| Usar AWT/Swing/JavaFX ou `SWT_AWT` em `iped.rcp.*` | **Não** (FR-031, decisão de 2026-11-30): viewers e views novos são SWT/JFace em `iped-rcp/`, sem tocar `iped-viewers`/`iped-geo`/UIs do `iped-app` (FR-028); classes headless de imagem e valor só em `iped.rcp.core.awt`. A varredura do T121 falha o build quando a guarda existir. |
+| Usar AWT/Swing/JavaFX ou `SWT_AWT` em `iped.rcp.*` | **Não** (FR-031, decisão de 2026-11-30): viewers e views novos são SWT/JFace em `iped-rcp/`, sem tocar `iped-viewers`/`iped-geo`/UIs do `iped-app` (FR-028); classes headless de imagem e valor só em `iped.rcp.core.awt`. A varredura do T121 (`RcpToolkitFreeBytecodeTest`) falha o build em toda referência sem entrada na `toolkit-allowlist.txt`. |
 | Reparentar o `Composite` embutido do bridge | Glitches de z-order/foco no GTK. Crie uma vez, nunca reparente. (vale até o T143) |
 | Manipular widget SWT fora da UI thread | `SWTException` ("Invalid thread access"). Sempre `Display.asyncExec`. |
 | Construir o conteúdo bridgeado só na criação do part (`getSession()` na hora) | O part pode nascer **antes do caso ficar READY** (aba ativa no startup, ou load lento) — `getSession()` é null até READY e o e4 **não recria** o part → fica em branco pra sempre. `AbstractBridgedPart` constrói via `buildLegacyContentIfReady()` e **reconstrói no `@UIEventTopic(CASE_OPENED)`** (T079). |
@@ -369,7 +369,7 @@ O launcher **standalone** `ui/iped-ui.exe` (entrada promovida de criação de ca
 - [ ] Código novo comentado/documentado em **inglês** (constituição §Fluxo de Desenvolvimento item 2).
 - [ ] Build FULL (`mvn clean install`) + `mvn -f iped-rcp/pom.xml clean verify` passando.
 - [ ] Manipulação de widget SWT na UI thread; jobs longos via Jobs API.
-- [ ] Sem AWT/Swing/JavaFX/`SWT_AWT` em `iped.rcp.*` (FR-031); classes headless só em `iped.rcp.core.awt`; varredura de toolkit (T121) verde quando existir — divergência do upstream contida em `iped-rcp/` (FR-028).
+- [ ] Sem AWT/Swing/JavaFX/`SWT_AWT` em `iped.rcp.*` (FR-031); classes headless só em `iped.rcp.core.awt`; varredura de toolkit (T121) verde, com a `toolkit-allowlist.txt` atualizada no mesmo PR — divergência do upstream contida em `iped-rcp/` (FR-028).
 - [ ] Strings visíveis via `Messages` + chaves em `iped-app/resources/localization/` (PT-BR + EN).
 - [ ] Se consumiu pacote do engine: adicionado ao `Export-Package` de `iped.rcp.libs` (`x-internal`).
 - [ ] Mudança em `iped.rcp.api` refletida em [contracts/ui-extension-api.contract.md](../specs/004-rcp-gui-migration/contracts/ui-extension-api.contract.md).
