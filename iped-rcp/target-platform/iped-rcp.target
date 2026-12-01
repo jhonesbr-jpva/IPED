@@ -34,9 +34,12 @@
                  product stays e4-only. -->
             <unit id="org.eclipse.ui.ide.application" version="0.0.0"/>
         </location>
-        <!-- Nebula Gallery (R12 — virtual gallery widget). -->
+        <!-- Nebula Gallery (R12 — virtual gallery widget). Canonical update
+             site of the 3.1.1 release (T160): the former
+             nebula/releases/3.1.1/ path answers 301 to archive.eclipse.org;
+             same content and bundle qualifiers. -->
         <location includeAllPlatforms="false" includeConfigurePhase="true" includeMode="planner" includeSource="true" type="InstallableUnit">
-            <repository location="https://download.eclipse.org/nebula/releases/3.1.1/"/>
+            <repository location="https://download.eclipse.org/nebula/updates/release/3.1.1/"/>
             <unit id="org.eclipse.nebula.widgets.gallery.feature.feature.group" version="0.0.0"/>
         </location>
         <!-- Nebula NatTable (R12 fallback for the virtual results table —

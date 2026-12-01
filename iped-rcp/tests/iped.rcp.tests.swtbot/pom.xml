@@ -146,7 +146,10 @@
                          window when started from an empty workbench), and the
                          constant reopening of bundle jars let a reactor jar
                          re-packaged mid-run (e.g. by an IDE builder) fail to
-                         load (NoSuchFileException, parts not created). -->
+                         load (NoSuchFileException, parts not created).
+                         The two add-exports are the ones the product vmArgs
+                         pass (iped-ui.product) for the headless image decoding
+                         of the gallery and the viewers (research R17, T121). -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -165,6 +168,8 @@
                         --add-opens=java.base/java.nio=ALL-UNNAMED
                         --add-opens=java.base/java.text=ALL-UNNAMED
                         --add-opens=java.base/sun.nio.ch=ALL-UNNAMED
+                        --add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED
+                        --add-exports=java.desktop/sun.awt.image=ALL-UNNAMED
                         ${ui.log4j.arg}</argLine>
                 </configuration>
             </plugin>
