@@ -2,6 +2,8 @@ package iped.rcp.tests.parity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -10,6 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.apache.lucene.search.MatchAllDocsQuery;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -117,6 +120,29 @@ class SearchParityTest {
                     reversed.result().getItem(reversed.result().getLength() - 1).getId(),
                     "descending order must be the exact reverse of ascending");
         }
+    }
+
+    /**
+     * T150 (inventory BU-04, US1 scenario 1): a case that was just opened
+     * lists the same items as the legacy UI does when it loads a case
+     * ({@code UICaseDataLoader}: {@code UICaseSearcherFilter} over a
+     * {@code MatchAllDocsQuery}, no UI filter active yet), and a second
+     * listing of the same session yields to the result set already listed.
+     */
+    @Test
+    void initialListingMatchesTheLegacyListingOfALoadedCase() throws Exception {
+        // a service of its own: nothing is listed in it yet
+        SearchService listing = new SearchService(manager);
+        ResultSet listed = listing.runInitialListing();
+        assertNotNull(listed, "nothing was listed yet: the initial listing must install");
+        assertEquals("", listed.queryText(), "the initial listing is the empty (match-all) query");
+        long legacy = new IPEDSearcher(session.getSource(), new MatchAllDocsQuery()).multiSearch().getLength();
+        assertTrue(legacy > 0, "the reference case must have items");
+        assertEquals(legacy, listed.size(), "the initial listing diverged from the legacy listing of the case");
+        assertSame(listed, listing.getCurrent());
+
+        assertNull(listing.runInitialListing(), "a second listing must yield to the result set already listed");
+        assertSame(listed, listing.getCurrent());
     }
 
     @Test

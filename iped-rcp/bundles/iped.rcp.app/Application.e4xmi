@@ -56,6 +56,14 @@
         <children xsi:type="menu:HandledToolItem" xmi:id="_tiOpenCase" elementId="iped.rcp.app.toolitem.opencase" label="Open Case" tooltip="Open Case" iconURI="platform:/plugin/iped.rcp.app/icons/open_case.png" command="_cmdOpenCase"/>
       </children>
     </trimBars>
+    <!-- Status line (T150, inventory BU-04): item count of the active result
+         set, at the right end; the path of the selected item joins it with
+         T127. The "stretch" tag makes the control span the bottom trim. -->
+    <trimBars xmi:id="_trimBottom" elementId="iped.rcp.app.trimbar.bottom" side="Bottom">
+      <children xsi:type="menu:ToolControl" xmi:id="_tcStatusLine" elementId="iped.rcp.views.statusline" contributionURI="bundleclass://iped.rcp.views/iped.rcp.views.StatusLineControl">
+        <tags>stretch</tags>
+      </children>
+    </trimBars>
     <children xsi:type="advanced:PerspectiveStack" xmi:id="_perspectiveStack" elementId="iped.rcp.app.perspectivestack" selectedElement="_perspectiveMain">
       <children xsi:type="advanced:Perspective" xmi:id="_perspectiveMain" elementId="iped.rcp.app.perspective.main">
         <children xsi:type="basic:PartSashContainer" xmi:id="_sashRoot" elementId="iped.rcp.app.sash.root" horizontal="true">

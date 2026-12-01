@@ -89,7 +89,7 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 > Cases e a abertura near-live após o New Case fecham o caso aberto antes de
 > abrir outro), o `SearchService` descarta o resultado, a última consulta
 > (termos de realce) e o modo timeline antes de `case/CLOSED`; tabela e galeria
-> esvaziam e **o próximo caso abre sem listagem até rodar uma busca** (lacuna BU-04: o T150 lista o resultado da busca vazia ao abrir e ao trocar de caso).
+> esvaziam e **o próximo caso abre listando todos os itens, sem busca do perito** (T150, `6b7a8095b`, linha BU-04: no `case/OPENED` a barra de busca roda a busca vazia num Job pelo `SearchService.runInitialListing`, que cede a vez a uma busca, um refresh de filtro ou uma ordenação instalados antes na mesma sessão; a linha de status mostra a contagem).
 > `getCurrent()` nunca devolve o resultado de outra sessão, e uma busca ou
 > ordenação que termina depois de a sessão fechar ou ser trocada não instala
 > nada (`SessionClosedException`). A barra de busca, o `SearchJobs` e os jobs

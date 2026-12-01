@@ -65,8 +65,10 @@ public final class WorkspaceLocationResolver {
      * Version 6: "Hits" (text occurrences) part added to the bottom stack.
      * Version 7: File ▸ Recent Cases submenu (dynamic menu contribution) and
      * its separator.
+     * Version 8: bottom trim bar with the status line (item count of the
+     * active result set, T150).
      */
-    public static final String LAYOUT_VERSION = "7";
+    public static final String LAYOUT_VERSION = "8";
 
     /** Outcome of {@link #validateOrResetState(Path)}. */
     public enum StateCheck {

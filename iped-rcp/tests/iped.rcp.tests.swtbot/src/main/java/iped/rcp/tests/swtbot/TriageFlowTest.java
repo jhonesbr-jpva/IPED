@@ -1,6 +1,7 @@
 package iped.rcp.tests.swtbot;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
+import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.util.BytesRef;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.swt.widgets.TableColumn;
@@ -23,7 +25,9 @@ import org.eclipse.swtbot.swt.finder.results.IntResult;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.StringResult;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotCombo;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotLabel;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
@@ -35,6 +39,7 @@ import org.osgi.framework.ServiceReference;
 
 import iped.data.IItem;
 import iped.data.IItemId;
+import iped.engine.search.IPEDSearcher;
 import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.rcp.api.IBookmarkService;
@@ -43,13 +48,17 @@ import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.utils.LocalizedFormat;
 
 /**
  * SWTBot end-to-end triage flow (task T014, US1 scenarios 1-5): open case ->
  * search -> sort -> view -> bookmark -> export. Runs inside the real e4
  * product launched by the tycho-surefire UI harness (see pom: enable with
- * {@code -DskipUiTests=false -Dcase.dir=<reference-case>}).
+ * {@code -DskipUiTests=false -Dcase.dir=<reference-case>}). The opening step
+ * (task T150, US1 scenario 1) has a test of its own: opening the case lists
+ * every item, with the count in the status line, before any search.
  *
  * <p>
  * Widget lookup uses the stable SWTBot widget ids published by the US1 parts
@@ -70,6 +79,9 @@ public class TriageFlowTest {
     public static final String SEARCH_COMBO_ID = "iped.rcp.views.searchbar.query";
     public static final String SEARCH_BUTTON_ID = "iped.rcp.views.searchbar.run";
     public static final String RESULTS_TABLE_ID = "iped.rcp.views.results.table";
+
+    /** SWTBot widget id of the item count in the status line ({@code StatusLineControl}, T150). */
+    public static final String STATUS_COUNT_ID = "iped.rcp.views.statusline.count";
 
     /** Test hook honored by the export handler instead of the native dialog. */
     public static final String EXPORT_DIR_PROP = "iped.rcp.export.dir";
@@ -134,6 +146,8 @@ public class TriageFlowTest {
         SWTBotTable table = SearchBarDriver.runSearch(bot, "*", SEARCH_TIMEOUT_MS);
         int allItems = table.rowCount();
         assertTrue("reference case must list items", allItems > 0);
+        // the status line counts the items of the new result (T150, BU-04)
+        waitForStatusCount(allItems);
 
         // query history keeps the executed query (QueryComboBox parity); the
         // search bar updates it right before it re-enables the run button
@@ -212,6 +226,79 @@ public class TriageFlowTest {
             System.clearProperty(EXPORT_DIR_PROP);
         }
         assertTrue("the export must write the selected file", hasFile(target));
+    }
+
+    /**
+     * T150 (inventory BU-04, US1 scenario 1): opening the case lists every
+     * item before any search runs, with the count in the status line, like
+     * the legacy UI lists a case it loads ({@code UICaseDataLoader}:
+     * {@code UICaseSearcherFilter} over a {@code MatchAllDocsQuery}, no UI
+     * filter active yet). The test reopens the case of the harness through
+     * the session service, as File ▸ Open Case does once its folder is
+     * chosen, and computes the legacy listing on the reopened session with
+     * that same engine query.
+     */
+    @Test
+    public void openingTheCaseListsEveryItemWithTheCount() throws Exception {
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        SearchService searchService = service(SearchService.class);
+        List<Path> casePaths = sessions.getCasePaths();
+        assertFalse("the UI harness must have the reference case open", casePaths.isEmpty());
+        SWTBotTable table = bot.tableWithId(RESULTS_TABLE_ID);
+        SWTBotButton run = bot.buttonWithId(SEARCH_BUTTON_ID);
+        SWTBotLabel status = bot.labelWithId(STATUS_COUNT_ID);
+
+        // test thread, never the UI thread: open() blocks on the index load
+        sessions.close();
+        sessions.open(casePaths);
+        CaseSession session = sessions.getSession();
+        assertNotNull("the case must reopen", session);
+        long legacyTotal = new IPEDSearcher(session.getSource(), new MatchAllDocsQuery()).multiSearch().getLength();
+        assertTrue("reference case must list items", legacyTotal > 0);
+        String countText = countText(legacyTotal);
+
+        // nobody searches: the listing comes from opening the case
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                ResultSet current = searchService.getCurrent();
+                return current != null && "".equals(current.queryText()) && current.size() == legacyTotal
+                        && table.rowCount() == legacyTotal && run.isEnabled() && countText.equals(status.getText());
+            }
+
+            @Override
+            public String getFailureMessage() {
+                ResultSet current = searchService.getCurrent();
+                String active = current == null ? "none"
+                        : "'" + current.queryText() + "' with " + current.size() + " items";
+                return "opening the case did not list its " + legacyTotal + " items: active result " + active
+                        + ", table rows " + table.rowCount() + ", run button enabled " + run.isEnabled()
+                        + ", status line '" + status.getText() + "' (expected '" + countText + "')";
+            }
+        }, SEARCH_TIMEOUT_MS);
+    }
+
+    /** Waits until the status line shows the count of {@code items}. */
+    private void waitForStatusCount(long items) {
+        SWTBotLabel status = bot.labelWithId(STATUS_COUNT_ID);
+        String expected = countText(items);
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return expected.equals(status.getText());
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the status line shows '" + status.getText() + "', not '" + expected + "'";
+            }
+        }, SEARCH_TIMEOUT_MS);
+    }
+
+    /** The status-line text for {@code items} items, as {@code StatusLineControl.countText} renders it. */
+    static String countText(long items) {
+        // cast: a single String argument would pick the getString(bundle, key) overload
+        return Messages.getString("RcpStatus.ItemCount", (Object) LocalizedFormat.format(items));
     }
 
     /** Index of the results table column showing {@code field} (the part keeps the field as column data). */

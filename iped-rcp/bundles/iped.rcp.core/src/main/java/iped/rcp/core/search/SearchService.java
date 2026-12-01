@@ -45,10 +45,11 @@ import iped.rcp.core.session.SessionReloadListener;
  * <p>
  * Besides the provisional extension API ({@link ISearchService}), this
  * service owns the ACTIVE result set of the workbench (data-model
- * "ResultSetModel" backing): {@link #runSearch(String)} and
- * {@link #sortBy(String, boolean)} swap an immutable {@link ResultSet}
+ * "ResultSetModel" backing): {@link #runSearch(String)},
+ * {@link #runInitialListing()} (the listing of a case that was just opened)
+ * and {@link #sortBy(String, boolean)} swap an immutable {@link ResultSet}
  * atomically and publish {@link UiEventTopics#RESULTS_CHANGED} with the new
- * generation. Both are synchronous and potentially slow — UI callers run
+ * generation. All are synchronous and potentially slow — UI callers run
  * them off the UI thread (Jobs); the parity harness calls them directly.
  *
  * <p>
@@ -192,6 +193,57 @@ public class SearchService implements ISearchService {
      */
     public ResultSet runSearch(String queryText) {
         CaseSession session = requireSession();
+        ResultSet next = searchOn(session, queryText);
+        if (!install(session, next)) {
+            throw new SessionClosedException("The case session was closed during the search");
+        }
+        publishResultsChanged(next);
+        return next;
+    }
+
+    /**
+     * Initial listing of a case that was just opened (task T150, inventory
+     * BU-04, US1 scenario 1): the empty query, that is match-all through the
+     * active UI filters, as the legacy UI lists every item when a case loads
+     * ({@code UICaseDataLoader}: {@code UICaseSearcherFilter} over a
+     * {@code MatchAllDocsQuery}). Publishes {@code results/CHANGED} like
+     * {@link #runSearch(String)}, and from then on near-live reloads refresh
+     * the listing.
+     *
+     * <p>
+     * The listing yields to whatever got listed in the session meanwhile: a
+     * search, a filter refresh or a timeline toggle that installed its result
+     * set first wins, and the listing then installs and publishes nothing (the
+     * legacy UI ran one search at a time, so a later search always replaced
+     * the listing).
+     *
+     * @return the installed result set, or {@code null} when the session
+     *         already lists another result set
+     * @throws SessionClosedException when no session is open, or when the
+     *                                session was closed or replaced before
+     *                                the listing finished (nothing installed)
+     */
+    public ResultSet runInitialListing() {
+        CaseSession session = requireSession();
+        ResultSet next = searchOn(session, "");
+        if (!installIfUnlisted(session, next)) {
+            if (!isCurrentSession(session)) {
+                throw new SessionClosedException("The case session was closed during the initial listing");
+            }
+            LOGGER.debug("Initial listing dropped: the session already lists a result set");
+            return null;
+        }
+        publishResultsChanged(next);
+        return next;
+    }
+
+    /**
+     * Runs {@code queryText} on {@code session} (timeline view applied, if
+     * on) without installing the outcome. A failure caused by the session
+     * being closed or replaced meanwhile becomes a
+     * {@link SessionClosedException}.
+     */
+    private ResultSet searchOn(CaseSession session, String queryText) {
         String text = queryText == null ? "" : queryText;
         MultiSearchResult result;
         try {
@@ -202,12 +254,7 @@ public class SearchService implements ISearchService {
         } catch (RuntimeException e) {
             throw closedDuring(session, e, "search");
         }
-        ResultSet next = new ResultSet(text, result, generation.incrementAndGet(), null, true);
-        if (!install(session, next)) {
-            throw new SessionClosedException("The case session was closed during the search");
-        }
-        publishResultsChanged(next);
-        return next;
+        return new ResultSet(text, result, generation.incrementAndGet(), null, true);
     }
 
     /** Whether the timeline table view is active. */
@@ -333,6 +380,24 @@ public class SearchService implements ISearchService {
             active = new Active(next, session);
             lastQueryText = next.queryText();
             return true;
+        }
+    }
+
+    /**
+     * {@link #install} for the initial listing: also drops {@code next} when
+     * {@code session} already lists a result set, so the listing never
+     * replaces a search, filter refresh or sort that installed first.
+     *
+     * @return false when the result set was dropped (session closed or
+     *         replaced, or something already listed in it)
+     */
+    boolean installIfUnlisted(CaseSession session, ResultSet next) {
+        synchronized (installLock) {
+            Active current = active;
+            if (current != null && current.session() == session) {
+                return false;
+            }
+            return install(session, next);
         }
     }
 
