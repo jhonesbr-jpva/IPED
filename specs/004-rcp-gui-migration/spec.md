@@ -84,6 +84,49 @@ base.
   (FR-030); uma investigação técnica (spike) valida a contenção de I/O antes da
   implementação.
 
+### Session 2026-11-30
+
+- Q: A UI RCP pode continuar dependendo de AWT/Swing/JavaFX (bridge `SWT_AWT` da research R4 para os viewers de
+  conteúdo, o mapa, o grafo e a timeline)? → A (decisão do usuário, literal): "Pode resolver aquilo que não precisa de
+  decisão minha. Quero remover toda dependência de AWT / Swing do IPED RCP. Vamos utilizar somente SWT / JFace".
+  Registrado como **FR-031**; ajustados FR-011, FR-012, FR-018, FR-025, FR-028 e SC-010. A research R4 ("os viewers não
+  são reescritos nesta feature") fica superada e é reescrita; tarefas T121–T146 do [tasks.md](tasks.md).
+- Interpretação aplicada (o usuário pode corrigir qualquer item): (1) proibido e permitido como no FR-031; (2) classes
+  headless de valor/imagem (`java.awt.image`, `java.awt.geom`, `java.awt.Color`, `javax.imageio`, `javax.swing.KeyStroke`
+  como valor de bookmark) só num pacote-fronteira documentado (`iped.rcp.core.awt`), com a meta de encolhê-lo, e a JVM da
+  UI com `-Djava.awt.headless=true`; (3) verificação por varredura de bytecode dos bundles `iped.rcp.*` em todo build do
+  reactor RCP e por sonda de runtime no SWTBot; (4) os módulos do upstream (`iped-viewers`, `iped-geo`, UIs de
+  `iped-app`) não são modificados (FR-028): a lógica sem toolkit é reaproveitada por chamada e a presa a classes Swing é
+  portada para `iped-rcp/`, com porte manual a cada re-baseline (livro-razão na research R4); (5) a migração é
+  pré-requisito do gate T058 — o produto aprovado no gate já é o SWT/JFace-only; (6) a UI Swing legada (`BootstrapUI`)
+  fica fora desta decisão e segue distribuída até o cut-over T059 (FR-023); o processamento por CLI não muda; (7) janelas
+  AWT/Swing de JVMs que a UI de análise lança (processamento, relatório, CaffViewer) ficam fora do FR-031 — as do
+  processamento seguem o FR-024 e o T059 (splash e `ProgressFrame`), e o aviso de memória baixa do processamento fica na
+  linha PG-16 do inventário (**interpretação/proposta, pendente de confirmação — INT-7**); (8) o conteúdo renderizado no
+  widget `Browser` (páginas de evidência, página do mapa, visualizador de PDF) é conteúdo, não chrome: o FR-025 vale para
+  janelas, menus, diálogos, seletores de arquivo e barras das parts (**interpretação/proposta, pendente de confirmação —
+  INT-8**); (9) o wrapper `iped.rcp.libs` continua embutindo as classes Swing/JavaFX dos módulos de que o engine depende
+  (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`; `iped-utils`, `iped-geo`, `iped-bfac`), que a UI não carrega
+  — garantido pela varredura e pela JVM headless —, porque tirá-las mudaria dependências do upstream (FR-028)
+  (**interpretação/proposta, pendente de confirmação — INT-9**).
+- Resolvido por esta decisão — achado I4 do `/speckit-analyze` de 2026-11-29 (FR-025/SC-010 × diálogos, menus e seletor
+  de arquivos Swing abertos pelo grafo e pela timeline bridgeados): o FR-025 e o SC-010 cobrem também os diálogos, menus
+  pop-up e seletores de arquivo abertos a partir dos viewers e das views especializadas; com o FR-031 todos passam a
+  SWT/JFace, sem exceção para conteúdo hospedado.
+- Superado por esta decisão — achado G12 (tema escuro do conteúdo bridgeado): o tema claro/escuro vale para o chrome dos
+  viewers e para o conteúdo gerado pela aplicação, em SWT ou no `Browser` (HTML de metadados e de áudio, cabeçalhos de
+  e-mail/MSG, páginas de Ajuda, elementos `.ipedtheme`, áreas de texto, hex, imagem, grafo e timeline, moldura do
+  visualizador de PDF e, conforme o DS-06(c), a do mapa); o conteúdo de evidência é renderizado como está, como na UI
+  atual, que só tematiza os elementos `.ipedtheme` (`UiUtil.java:42-64`, `HtmlViewer.java:149`) — critério de aceite das
+  tarefas de reescrita (linha AN-06 do inventário).
+- Critérios objetivos (achado A6): o SC-008 recebe os limites que já estavam no T057 e o FR-003 é qualificado por SO; os
+  números novos — amostra mínima de 20 reinícios no SC-005, contraste ≥ 4,5:1 no FR-018/US5-2 (só nas superfícies do
+  FR-018) e fatores 100/150/200% no FR-019/US5-4 — são **propostas ajustáveis pelo usuário** (linha A6 de "Decisões
+  pendentes do usuário" do [tasks.md](tasks.md)). Dois monitores de escalas diferentes não viram MUST: no SWT 4.32 a
+  re-escala por monitor em runtime só existe atrás da property `swt.autoScale.updateOnRuntime`, desligada por padrão;
+  o comportamento é registrado na inspeção AN-07 e o tratamento (ligar a property ou registrar divergência) é proposta da
+  mesma linha A6.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Triage essencial em caso processado (Priority: P1)
@@ -226,13 +269,13 @@ aplicação verificando a restauração fiel do estado.
 1. **Given** um layout personalizado de views, **When** a aplicação é fechada e
    reaberta, **Then** o layout é restaurado exatamente como deixado.
 2. **Given** o tema escuro selecionado, **When** o perito percorre todas as views,
-   **Then** todos os componentes respeitam o tema com contraste legível.
+   **Then** todos os componentes respeitam o tema com contraste legível (texto do chrome e do conteúdo gerado pela aplicação com contraste ≥ 4,5:1, WCAG 2.1 AA — número proposto, A6; o conteúdo de evidência é mostrado como está, FR-018).
 3. **Given** o sistema em um dos idiomas suportados hoje, **When** a aplicação abre,
    **Then** todos os textos visíveis aparecem no idioma correspondente, com fallback
    para inglês onde faltar tradução.
 4. **Given** um monitor de alta densidade (HiDPI), **When** a aplicação abre,
    **Then** textos, ícones e miniaturas escalam de forma legível conforme a
-   configuração de escala.
+   configuração de escala (100%, 150% e 200% — fatores propostos, A6; dois monitores de escalas diferentes: inspeção AN-07).
 
 ---
 
@@ -300,8 +343,9 @@ bancada sem alteração no produto base.
 - **FR-002**: A nova UI MUST suportar análise multi-caso (abrir um conjunto de casos
   como fonte única), com paridade de contagens e filtros.
 - **FR-003**: O mecanismo de abertura do caso portátil (duplo clique no launcher na
-  raiz do caso) MUST abrir a nova UI usando o runtime e as bibliotecas embarcadas no
-  próprio caso (modelo de caso autocontido vigente).
+  raiz do caso) MUST abrir a nova UI usando as bibliotecas embarcadas no próprio caso
+  (modelo de caso autocontido vigente) — no Windows, com o runtime (JRE) embarcado no
+  caso; no Linux, com o Java 21 do sistema, como no modelo de distribuição atual.
 - **FR-004**: A nova UI MUST NOT modificar os dados de evidência do caso (índice,
   dados extraídos); apenas artefatos do usuário (bookmarks, filtros salvos,
   preferências de layout) podem ser gravados, nas áreas designadas atuais.
@@ -328,10 +372,12 @@ bancada sem alteração no produto base.
 - **FR-011**: A visualização de conteúdo de item MUST cobrir todos os formatos
   renderizados hoje (texto extraído com realce de ocorrências, hexadecimal, imagens,
   áudio/vídeo, HTML/e-mail, documentos de escritório, CAD e demais viewers
-  existentes), preservando a navegação entre ocorrências.
-- **FR-012**: As views especializadas MUST ser providas com paridade: mapa
-  (georreferenciamento com seleção sincronizada), grafo de comunicações (expansão,
-  caminhos, exportação) e timeline (zoom, seleção de intervalo, filtro).
+  existentes), preservando a navegação entre ocorrências, com implementações
+  SWT/JFace (FR-031). Conteúdo de evidência exibido no widget `Browser` MUST NOT
+  originar acesso à rede (paridade com o bloqueio de rede dos viewers HTML atuais).
+- **FR-012**: As views especializadas MUST ser providas com paridade, em SWT/JFace
+  (FR-031): mapa (georreferenciamento com seleção sincronizada), grafo de comunicações
+  (expansão, caminhos, exportação) e timeline (zoom, seleção de intervalo, filtro).
 - **FR-013**: As buscas por similaridade atuais MUST estar disponíveis: imagens
   similares, faces similares, documentos similares e duplicatas.
 - **FR-014**: A gestão de bookmarks MUST permitir criar, renomear, colorir,
@@ -349,9 +395,17 @@ bancada sem alteração no produto base.
   restaurado entre sessões.
 - **FR-018**: A aplicação MUST oferecer temas claro e escuro (próprios ou seguindo
   o tema do sistema operacional hospedeiro), aplicados de forma consistente a todas
-  as views, sem conflitar com a aparência nativa (FR-025).
+  as views — inclusive o chrome dos viewers e o conteúdo gerado pela aplicação (HTML
+  de metadados e de áudio, cabeçalhos de e-mail/MSG, páginas de Ajuda, elementos
+  `.ipedtheme`, áreas de texto, hex, imagem, grafo e timeline e a moldura do
+  visualizador de PDF) —, sem conflitar com a aparência nativa (FR-025). O conteúdo
+  de evidência (HTML, corpos de e-mail, páginas de PDF, imagens) é renderizado como
+  está, como na UI atual. No tema escuro, o texto dessas superfícies mantém contraste
+  mínimo de 4,5:1 (WCAG 2.1 AA; número proposto, ajustável pelo usuário — A6),
+  verificado na inspeção AN-06.
 - **FR-019**: A aplicação MUST escalar corretamente em monitores de alta densidade,
-  respeitando a configuração de escala do usuário.
+  respeitando a configuração de escala do usuário — verificado a 100%, 150% e 200%
+  (fatores propostos, ajustáveis pelo usuário — A6; inspeção AN-07).
 - **FR-020**: Todos os textos visíveis ao usuário MUST ser localizados nos idiomas
   hoje suportados (português do Brasil, inglês, espanhol, alemão, francês,
   italiano), com fallback para inglês.
@@ -382,13 +436,22 @@ bancada sem alteração no produto base.
 - **FR-028**: A migração MUST conter a divergência em relação ao upstream
   (`sepinf-inc/IPED`) fora da camada de apresentação: mudanças em engine, parsers e
   lógica de viewers devem se limitar ao mínimo necessário para acoplar a nova UI,
-  preservando a viabilidade de merges futuros do upstream nessas camadas.
+  preservando a viabilidade de merges futuros do upstream nessas camadas. As
+  implementações SWT/JFace dos viewers e das views especializadas (FR-031) vivem em
+  `iped-rcp/` e não modificam `iped-viewers`, `iped-geo` nem as UIs de `iped-app`:
+  reaproveitam por chamada a lógica sem toolkit e portam a lógica presa a classes
+  Swing, com o custo registrado de porte manual das melhorias do upstream a cada
+  re-baseline.
 
 **Aparência nativa e superfícies adicionais**
 
 - **FR-025**: A nova UI MUST apresentar aparência e comportamento nativos do
-  sistema operacional hospedeiro — janelas, menus, diálogos de arquivo, controles e
-  fontes do sistema — em cada plataforma suportada, em vez de aparência emulada.
+  sistema operacional hospedeiro — janelas, menus, diálogos (inclusive os abertos
+  pelos viewers, pelo mapa, pelo grafo e pela timeline), diálogos de arquivo,
+  controles e fontes do sistema — em cada plataforma suportada, em vez de aparência
+  emulada. O conteúdo renderizado no widget `Browser` (páginas de evidência, página
+  do mapa, visualizador de PDF) é conteúdo, não chrome (interpretação/proposta,
+  pendente de confirmação — INT-8; Clarifications 2026-11-30).
 - **FR-026**: A janela de progresso do processamento MUST exibir, com paridade, as
   informações atuais: progresso global e por evidência, contadores de itens, taxa de
   processamento, fase corrente e erros/alertas; o modo texto (sem interface gráfica)
@@ -409,6 +472,39 @@ bancada sem alteração no produto base.
   o processamento: o tempo total de processamento do caso de referência com a UI
   de análise aberta em modo quase-ao-vivo não pode exceder em mais de 5% o tempo
   sem ela, e nenhuma consolidação pode ficar bloqueada aguardando a UI.
+
+**Toolkit da UI (decisão do usuário, Clarifications 2026-11-30)**
+
+- **FR-031**: A UI de análise (produto RCP `iped-ui` e todo o código dos bundles
+  `iped.rcp.*`) MUST usar exclusivamente SWT/JFace e o workbench e4 como toolkit de
+  interface. **Proibido** no produto e no código `iped.rcp.*`: qualquer uso de toolkit
+  AWT/Swing/JavaFX — `java.awt.Component` e subclasses (`Frame`, `Panel`, `Canvas`,
+  `Window`, `Dialog`, `FileDialog`…), `java.awt.Toolkit`, `EventQueue`, `Desktop`,
+  `Robot`, `java.awt.event`/`dnd`/`datatransfer`, `javax.swing.*`, `javafx.*`
+  (`JFXPanel`, `FXCanvas`, `WebView`, `MediaPlayer`), `org.eclipse.swt.awt.SWT_AWT` —
+  e os componentes Swing legados (implementações de `iped.viewers.*` — o
+  `AbstractViewer` é um `JPanel` —, `iped.app.ui.*`, `iped.app.graph.*`,
+  `iped.app.timelinegraph.*`, a UI de `iped.geo.impl.*`, DockingFrames, Kharon,
+  JFreeChart, o viewer do IcePDF e a área de código Swing do DeltaHex/BinEd).
+  **Permitido**: SWT, JFace, workbench e4, bibliotecas de widgets baseadas em SWT
+  (Nebula, NatTable, GEF Classic Draw2D/Zest, Eclipse SWTChart) e o widget `Browser`
+  do SWT (Edge/WebView2 no Windows, WebKitGTK no Linux) para conteúdo inerentemente
+  web (pré-visualizações HTML/e-mail/chat, mapa Leaflet e, se aprovado, PDF). Classes
+  **headless** de valor/imagem (`java.awt.image`, `java.awt.geom`, `java.awt.Color`,
+  `javax.imageio` e `javax.swing.KeyStroke` só como valor persistido de bookmarks)
+  MUST ficar confinadas a um único pacote-fronteira documentado (conversão de
+  `BufferedImage`/`Color` do engine para `ImageData`/RGB do SWT), com a meta de
+  encolhê-lo; a JVM da UI roda com `-Djava.awt.headless=true`, de modo que qualquer
+  uso de toolkit falha de imediato. **Verificação**: (1) de build — varredura do
+  bytecode dos bundles `iped.rcp.*` em todo build do reactor RCP (mesma fase do
+  `RcpReactorLockstepTest`), com lista de exceções que só pode encolher; (2) de
+  runtime — no SWTBot, `java.awt.headless=true` e nenhuma thread `AWT-EventQueue` ou
+  JavaFX depois de exercitar todas as parts e diálogos. JVMs que a UI de análise lança
+  (processamento, relatório, CaffViewer) ficam fora desta regra (interpretação/proposta,
+  pendente de confirmação — INT-7). As classes Swing/JavaFX dos módulos de que o engine
+  depende (`iped-viewers-api`/`-impl`, `iped-utils`, `iped-geo`, `iped-bfac`) seguem
+  embutidas no wrapper `iped.rcp.libs` sem ser carregadas pela UI — o que as duas
+  verificações garantem — (interpretação/proposta, pendente de confirmação — INT-9).
 
 ### Key Entities
 
@@ -441,21 +537,25 @@ bancada sem alteração no produto base.
 - **SC-004**: Navegação na galeria com ≥ 100 mil imagens permanece responsiva, sem
   congelamento perceptível da interface (> 1 segundo).
 - **SC-005**: O layout personalizado é restaurado corretamente em 100% dos
-  reinícios durante o período de validação.
+  reinícios durante o período de validação (amostra mínima proposta de 20 reinícios
+  — ajustável pelo usuário, A6 —, somando as execuções do T042 e do soak do T057).
 - **SC-006**: 100% das mensagens visíveis localizadas em português e inglês; demais
   idiomas sem chaves cruas na tela (fallback funcionando).
 - **SC-007**: Uma view de exemplo desenvolvida como componente independente é
   instalada e utilizada sobre uma distribuição limpa sem qualquer modificação no
   produto base.
 - **SC-008**: Sessão contínua de análise de 8 horas sobre o caso de referência sem
-  travamento, crash ou degradação perceptível de desempenho.
+  travamento, crash ou degradação perceptível de desempenho: heap pós-GC e tempo de
+  resposta de busca na 8ª hora ≤ 110% dos da 1ª hora.
 - **SC-009**: Bookmarks criados na nova UI são lidos corretamente pelas ferramentas
   atuais que consomem bookmarks do caso (e vice-versa) em 100% dos testes de
   ida-e-volta.
 - **SC-010**: Em cada plataforma suportada, 100% das telas do inventário de
-  superfícies (bancada de análise, progresso, splash, diálogos) usam janelas,
-  menus e diálogos de arquivo nativos do sistema operacional, verificado por
-  inspeção visual documentada.
+  superfícies (bancada de análise, viewers e views especializadas, progresso, splash
+  e diálogos — inclusive os abertos pelos viewers, pelo mapa, pelo grafo e pela
+  timeline) usam janelas, menus e diálogos de arquivo nativos do sistema operacional,
+  verificado por inspeção visual documentada; e nenhuma superfície da UI de análise
+  usa AWT/Swing/JavaFX (FR-031, verificação automática).
 
 ## Assumptions
 
@@ -476,7 +576,20 @@ bancada sem alteração no produto base.
   filtros salvos mantêm o formato atual (Princípio I da constituição).
 - **Plataformas**: Windows (com runtime embarcado) e Linux, como hoje. A aparência
   nativa (FR-025) aplica-se a cada SO suportado; suporte a macOS **não** entra no
-  escopo desta feature (fica como benefício potencial futuro da plataforma-alvo).
+  escopo desta feature (fica como benefício potencial futuro da plataforma-alvo). **Proposta pendente de aprovação do usuário (I9)**: o build materializa também o
+  produto macOS aarch64 como alvo de build **sem meta de paridade**
+  ([iped-rcp/CLAUDE.md](../../iped-rcp/CLAUDE.md) §13); aprovada, registrar aqui e no
+  Out of Scope.
+- **Runtimes do `Browser`** (FR-031): no Windows, o runtime Microsoft Edge WebView2
+  (Evergreen; parte do Windows 11 e presente na maioria das instalações de Windows 10);
+  no Linux, o WebKitGTK 4.1 do sistema (`libwebkit2gtk-4.1-0`), como o Java 21 do
+  sistema. Sem eles, as superfícies web (pré-visualização HTML/e-mail/chat, mapa, PDF)
+  degradam com mensagem localizada e o resto da UI funciona; a política de distribuição
+  do runtime no Windows é decisão pendente (DS-03, [tasks.md](tasks.md)).
+- **JavaFX**: a UI RCP deixa de depender do JavaFX (FR-031); o JDK Full com JavaFX
+  segue necessário ao build raiz — também depois do cut-over, porque `iped-viewers-impl`
+  e `iped-geo` compilam contra o JavaFX do JDK e não são modificados (FR-028) — e, até o
+  cut-over (T059), à UI Swing legada.
 - **Baseline de desempenho**: a UI atual, no mesmo hardware e caso de referência.
 - **Idiomas**: o conjunto atual de locales é mantido; nenhum idioma novo.
 - **Caso de referência**: existe (ou será gerado) um caso de referência com ≥ 1
@@ -487,7 +600,7 @@ bancada sem alteração no produto base.
 
 - Novas funcionalidades de análise (qualquer recurso que não exista na UI atual).
 - Suporte a macOS (a aparência nativa aplica-se às plataformas já suportadas:
-  Windows e Linux).
+  Windows e Linux). Proposta pendente (I9): alvo de build macOS aarch64 sem meta de paridade.
 - Mudanças no pipeline de processamento, no formato do caso ou no índice.
 - Interface Web ou remota (a Web API existente não é afetada).
 - Tradução para novos idiomas.
@@ -496,3 +609,13 @@ bancada sem alteração no produto base.
 - Mecanismo de atualização/provisionamento automático de componentes (auto-update):
   o modelo de distribuição atual é mantido (release = instalação nova; casos
   autocontidos imutáveis); plugins de terceiros são instalados por drop-in manual.
+- Modificar os módulos do upstream (`iped-viewers`, `iped-geo`, UIs de `iped-app`) para
+  a reescrita SWT/JFace (FR-028/FR-031).
+- Funcionalidades novas nos viewers e views reescritos (ex.: player de áudio/vídeo
+  embutido, filtro por área no mapa, exportação de imagem da timeline, legenda do
+  grafo).
+- Janelas AWT/Swing de JVMs lançadas pela UI de análise (processamento, relatório,
+  CaffViewer): fora do FR-031 (interpretação/proposta, pendente de confirmação —
+  INT-7); as superfícies do processamento seguem o FR-024 e o cut-over T059.
+- Atualizar a plataforma-alvo (Eclipse > 4.32) para obter o Edge como `Browser` padrão:
+  a UI força o Edge por estilo/propriedade.

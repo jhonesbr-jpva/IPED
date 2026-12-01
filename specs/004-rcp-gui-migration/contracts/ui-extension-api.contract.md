@@ -17,10 +17,14 @@ garantia alguma.
 
 | Serviço | Operações (resumo) | Garantias |
 |---|---|---|
-| `ICaseSessionService` | `getActiveSession()`, listeners de abertura/fechamento | Sessão somente leitura sobre evidência; nunca null após `READY`. |
-| `IItemAccessService` | resolução `ItemId → IItem` (lazy), stream de conteúdo, metadados | I/O fora da UI thread é responsabilidade do chamador; streams com charset explícito. |
-| `ISearchService` | busca com a sintaxe corrente, aplicação de `IResultSetFilter` | Mesma semântica de consulta da UI (FR-006). |
-| `IBookmarkService` | leitura e escrita de bookmarks | Única via de escrita permitida a extensões; formato atual (FR-005). |
+| `ICaseSessionService` | `isOpen()`, `getCasePaths()` (um caminho por caso; vários no multicaso), `isInteractive()` (caso ainda em processamento, quase-ao-vivo — FR-029), `addSessionListener(Consumer<Boolean>)` (devolve o `Runnable` que remove o listener; chamado fora da UI thread) | Sessão somente leitura sobre a evidência. |
+| `IItemAccessService` | `getName(ItemId)`, `getMetadata(ItemId)` (snapshot imutável), `openContent(ItemId)` (stream do conteúdo bruto; o chamador fecha), `getSize(ItemId)` | I/O fora da UI thread é responsabilidade do chamador; charsets explícitos internamente. |
+| `ISearchService` | `count(String)`, `search(String, int offset, int limit)` (uma página de `ItemId` na ordem do índice) | Mesma sintaxe de consulta da UI (FR-006); erro de sintaxe = `IllegalArgumentException` com mensagem localizada. Não aplica os filtros da UI nem expõe `IResultSetFilter`. |
+| `IBookmarkService` | `getBookmarkNames`, `createBookmark`, `renameBookmark`, `deleteBookmark`, `addToBookmark`, `removeFromBookmark`, `getBookmarkItems`, `getComment`/`setComment`, `getColor`/`setColor` (RGB `int`) | Única via de escrita permitida a extensões; formato atual (FR-005). |
+
+> Correção de 2026-11-30 (achado I8): a tabela listava operações que a API não
+> tem (`getActiveSession()`, aplicação de `IResultSetFilter`); as operações
+> acima são as das interfaces em `iped-rcp/bundles/iped.rcp.api/src/main/java/iped/rcp/api/`.
 
 ## Seleção e eventos
 
@@ -28,9 +32,10 @@ garantia alguma.
   `iped.rcp.selection` (payload: `SelectionContext`, ver
   [data-model.md](../data-model.md)).
 - Tópicos `IEventBroker` públicos (prefixo `iped/rcp/`):
-  - `iped/rcp/case/OPENED`, `iped/rcp/case/CLOSED`
-  - `iped/rcp/results/CHANGED` (novo `MultiSearchResult` ativo)
-  - `iped/rcp/bookmarks/CHANGED`
+  - `iped/rcp/case/OPENED`, `iped/rcp/case/CLOSED` (payload: lista dos caminhos do caso, `String`)
+  - `iped/rcp/case/RELOADED` (payload: lista dos caminhos do caso; recarregamento quase-ao-vivo do source — FR-029; quem guarda estado derivado do source o recalcula)
+  - `iped/rcp/results/CHANGED` (novo `MultiSearchResult` ativo; payload: token opaco de geração, `Long`)
+  - `iped/rcp/bookmarks/CHANGED` (payload: nome do bookmark, ou null em operações em lote)
 - Tópicos fora do prefixo público são internos.
 
 ## Contribuição de parts (views de terceiros)
@@ -43,6 +48,11 @@ garantia alguma.
   (área central, área inferior, área lateral) são listados em
   `iped.rcp.api/ModelAnchors.java` — somente esses IDs são contrato; demais
   IDs do modelo podem mudar.
+- **Toolkit** (FR-031): parts contribuídas usam só SWT/JFace. A extensão de
+  exemplo é coberta pela varredura de bytecode do build (T121); bundles de
+  `plugins-ext/` não são varridos, mas a JVM da UI roda com
+  `-Djava.awt.headless=true` (T145), e abrir janela ou componente AWT/Swing
+  falha em runtime (`HeadlessException`).
 
 ## Instalação drop-in (US6)
 

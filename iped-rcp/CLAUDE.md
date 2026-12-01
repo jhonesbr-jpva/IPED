@@ -1,21 +1,21 @@
 # Módulo `iped-rcp`
 
-> **Nova GUI do IPED em Eclipse RCP (e4 puro)**. Reactor **Tycho** dedicado que substitui — por *cut-over total* — todas as superfícies gráficas Swing/JavaFX do IPED (UI de análise, janela de progresso, splash, diálogos do inicializador) por uma aplicação **Eclipse 4 sobre SWT/JFace/OSGi**, com widgets nativos do SO. Feature base **004-rcp-gui-migration** — ver [specs/004-rcp-gui-migration/plan.md](../specs/004-rcp-gui-migration/plan.md), `research.md` (decisões R1–R14), `data-model.md`, `contracts/` e `parity-inventory.md`.
+> **Nova GUI do IPED em Eclipse RCP (e4 puro)**. Reactor **Tycho** dedicado que substitui — por *cut-over total* — todas as superfícies gráficas Swing/JavaFX do IPED (UI de análise, janela de progresso, splash, diálogos do inicializador) por uma aplicação **Eclipse 4 sobre SWT/JFace/OSGi**, com widgets nativos do SO. Feature base **004-rcp-gui-migration** — ver [specs/004-rcp-gui-migration/plan.md](../specs/004-rcp-gui-migration/plan.md), `research.md` (decisões R1–R17), `data-model.md`, `contracts/` e `parity-inventory.md`.
 >
 > A feature **005-case-creation-wizard** estende esta GUI com **criação/abertura de casos** (menu File com New/Open Case e Recent Cases, wizard que lança o `Bootstrap` out-of-process) e **editor de perfis completo** — bundle de UI `iped.rcp.casecreation` (§11.1) + serviços `processing/` e `profiles/` no `iped.rcp.core` (§6). Ver [specs/005-case-creation-wizard/plan.md](../specs/005-case-creation-wizard/plan.md).
 
 ## 1. Propósito e estratégia
 
 - Reescrever **apenas a camada de apresentação**. O engine (`iped-engine`, Lucene 9.2, Tika 2.4, Sleuthkit) roda **inalterado** dentro de um bundle wrapper.
-- **Paridade funcional completa** contra inventário congelado (SC-001), em **Windows x64** (JRE embarcada) e **Linux x64/GTK** (Java do sistema). macOS: só **alvo de produto** (aarch64), sem meta de paridade (§13).
+- **Paridade funcional completa** contra inventário congelado (SC-001), em **Windows x64** (JRE embarcada) e **Linux x64/GTK** (Java do sistema). macOS: só **alvo de produto** (aarch64), sem meta de paridade (§13) — proposta I9, pendente de aprovação do usuário.
 - Shell, árvores, tabela de resultados, galeria, filtros, busca e bookmarks reescritos em **SWT/JFace nativo**.
-- Os **viewers de conteúdo existentes** (`iped-viewers`: PDF, imagem, e-mail, hex, Office…) e as **views especializadas** (mapa, grafo, timeline) são **preservados** e hospedados via bridge `SWT_AWT` — divergência contida fora da camada de apresentação (FR-028, ou seja: nenhum viewer é reescrito).
+- **Decisão SWT/JFace-only (2026-11-30; spec FR-031, research R4 reescrita e R15–R17)**: a RCP passa a usar só SWT/JFace. **Hoje** os viewers de conteúdo (`iped-viewers`) e as views especializadas (mapa, grafo, timeline) ainda são hospedados via bridge `SWT_AWT` (§8, §9). **Planejado** (T121–T146 da 004, pré-requisitos do gate T058): reescrevê-los em SWT/JFace dentro de `iped-rcp/` — `StyledText` e `Canvas` para texto, hex e imagem; metadados conforme o DS-10 (proposta: `Browser` com o HTML legado; alternativa: tabelas JFace — decisão pendente do usuário); `Browser` do SWT (Edge/WebView2 no Windows, WebKitGTK no Linux) para HTML/e-mail/chat, a página Leaflet do mapa e, se aprovado (DS-01), o PDF; núcleo sem toolkit `iped.rcp.core.geo` para o mapa; `Canvas` próprio sobre núcleos sem toolkit (`iped.rcp.core.{graph,timeline}`) para grafo e timeline (escolha de projeto PRJ-1, corrigível pelo usuário; alternativa: Draw2D no grafo). Sem modificar `iped-viewers`, `iped-geo` nem as UIs do `iped-app` (FR-028): a lógica sem toolkit é reaproveitada por chamada, a presa a Swing é portada, com porte manual a cada re-baseline do upstream (livro-razão na research R4).
 - **API de extensão provisória** (`iped.rcp.api`) permite contribuir parts de terceiros sem fork.
 - Evidência **somente leitura** (FR-004); escritas permitidas: bookmarks (formato atual, FR-005), filtros salvos e preferências de UI.
 
 > ⚠️ **Não é** um módulo Maven comum: é um reactor **Tycho** com perfil próprio. As outras UIs (`iped-app/ui`, `graph/`, `timelinegraph/`, `BootstrapUI`/`AppMain`, DockingFrames) permanecem no repositório **até o release de cut-over**, servindo como fonte das lógicas a portar e referência do inventário de paridade.
 
-**Estado (revisado em 2026-11-29, HEAD `f6a70836f`)**: feature 004 com 83/90 tarefas concluídas — abertas **T055–T061** (mídia read-only/instâncias concorrentes, desempenho SC-002/003/004, soak de 8 h, **gate de paridade SC-001** T058, **cut-over** T059, documentação/ReleaseNotes T060, validação final T061). Feature 005 com 36/36: Recent Cases (T018–T023), teste de equivalência headless (T012), abertura near-live após o New Case (T015), SWTBot (T017/T031) e o i18n do gerenciador/editor de perfis (T029) foram fechados em 2026-11-29, depois de duas rodadas de revisão/correção, com a suíte completa verde em `f6a70836f` (§12.1); a T032 foi re-escopada e concluída como guarda só na UI (plano-B descartado, zero mudança no engine; §11.1). O que sobrou das revisões está em §4.3. Fonte: `specs/00{4,5}-*/tasks.md`. Até o cut-over o build **default** continua entregando a UI Swing; a RCP só entra com `-P rcp`.
+**Estado (revisado em 2026-11-30)**: feature 004 com 84 de 162 tarefas concluídas — abertas a Phase 9 (T090 e T092–T120: lacunas de paridade e portes do merge; T092, T093, T102 e T117 superadas, fecham com as que as absorvem), a UI somente SWT/JFace (T121–T146), a remediação da análise de 2026-11-29 (T147–T161), os gates T055–T058 (mídia read-only/instâncias concorrentes, desempenho, soak de 8 h, **gate de paridade SC-001** T058), o **cut-over** T059 e T060/T061. Feature 005 com 36/36: Recent Cases (T018–T023), teste de equivalência headless (T012), abertura near-live após o New Case (T015), SWTBot (T017/T031) e o i18n do gerenciador/editor de perfis (T029) foram fechados em 2026-11-29, depois de duas rodadas de revisão/correção, com a suíte completa verde em `f6a70836f` (§12.1); a T032 foi re-escopada e concluída como guarda só na UI (plano-B descartado, zero mudança no engine; §11.1). O que sobrou das revisões está em §4.3. Fonte: `specs/00{4,5}-*/tasks.md`. Até o cut-over o build **default** continua entregando a UI Swing; a RCP só entra com `-P rcp`.
 
 ## 2. Estrutura do reactor
 
@@ -25,14 +25,14 @@ iped-rcp/                                  # reactor Tycho (perfil -P rcp no pom
 ├── target-platform/
 │   └── iped-rcp.target                    # Eclipse Platform 4.32 + Nebula Gallery/NatTable + SWTBot (p2 pinado)
 ├── bundles/
-│   ├── iped.rcp.libs/                     # WRAPPER: iped-engine + iped-app(classes) + deps num único class space
+│   ├── iped.rcp.libs/                     # WRAPPER: iped-engine + iped-app(classes) + deps num único class space (o iped-app:classes sai no T144 — proposta PRJ-2, corrigível pelo usuário)
 │   ├── iped.rcp.sleuthkit/                # HOST bundle do org.sleuthkit.datamodel (jar wrapped; sem fragment nativo)
 │   ├── iped.rcp.api/                      # API de extensão PROVISÓRIA (serviços, tópicos de evento, âncoras)
 │   ├── iped.rcp.core/                     # sessão de caso, serviços headless (DS), i18n, eventos, modelos de árvore
 │   ├── iped.rcp.views/                    # parts SWT: resultados, galeria, árvores, metadados, filtros, busca, bookmarks
 │   ├── iped.rcp.casecreation/             # menu File: New/Open Case (wizard out-of-process) + editor de perfis (feature 005)
-│   ├── iped.rcp.viewers/                  # hosts SWT_AWT dos viewers de conteúdo existentes
-│   ├── iped.rcp.specialized/              # parts bridgeadas: mapa, grafo, timeline
+│   ├── iped.rcp.viewers/                  # viewers de conteúdo: hoje hosts SWT_AWT; reescrita SWT/JFace planejada (T126–T136)
+│   ├── iped.rcp.specialized/              # mapa, grafo, timeline: hoje bridgeados; SWT planejado (T137–T141)
 │   ├── iped.rcp.progress/                 # janela de progresso SWT standalone (PLAIN JAR, roda na JVM de processamento)
 │   └── iped.rcp.app/                      # Application.e4xmi, LifeCycle, splash, temas, scale, drop-ins, produto
 ├── features/
@@ -55,14 +55,15 @@ iped-rcp/                                  # reactor Tycho (perfil -P rcp no pom
 | Build | **Eclipse Tycho 4.0.10** (`tycho-maven-plugin`, `tycho-ds-plugin`, `target-platform-configuration`) |
 | Galeria / tabelas | **Nebula Gallery 3.1.1** (widget virtual). Tabela de resultados = `Table` SWT `SWT.VIRTUAL`. **NatTable 2.4.0** está na target platform como fallback previsto, mas **nenhum bundle o consome** hoje |
 | Serviços headless | **OSGi Declarative Services** (anotações DS; XML gerado pelo `tycho-ds-plugin`) |
-| Bridge UI legada | **`SWT_AWT`** (Swing/JavaFX dentro de `Composite` SWT) |
+| Bridge UI legada | **`SWT_AWT`** (Swing/JavaFX dentro de `Composite` SWT) — **provisório**: sai no T143 (FR-031) |
+| Conteúdo web (planejado, T128) | widget `Browser` do SWT 3.126: Edge/WebView2 no Windows (forçado por `SWT.EDGE` e `-Dorg.eclipse.swt.browser.DefaultType=edge`; no 4.32 o padrão é IE, e a falha do Edge cai em IE em silêncio) e WebKitGTK 4.1 no Linux; rede bloqueada por CSP + veto de navegação (research R15) |
 | Testes UI | **SWTBot 4.2.0** (test-time only) + JUnit 5 + tycho-surefire |
-| JRE de build | **Liberica Full 21** (JDK com JavaFX, apontado por `JAVA_HOME`) — JavaFX ainda necessário para os viewers bridgeados |
+| JRE de build | **Liberica Full 21** (JDK com JavaFX, apontado por `JAVA_HOME`) — JavaFX necessário ao build raiz e à UI Swing; a RCP deixa de precisar dele com o FR-031 (hoje ainda o usa nos viewers bridgeados) |
 | Engine | `iped-engine` **inalterado**, embutido em `iped.rcp.libs` |
 
 ## 4. O bundle wrapper `iped.rcp.libs` (chave da arquitetura)
 
-Empacota `iped-engine` + `iped-app` (classifier `classes`, p/ as views bridgeadas) + **toda a árvore de dependências não-OSGi** num **único class space OSGi** (research R3). Construído com o **Felix `maven-bundle-plugin`** (não Tycho) e consumido pelos bundles Tycho via `pomDependencies=consider`.
+Empacota `iped-engine` + `iped-app` (classifier `classes`, p/ as views bridgeadas; planejado no T144: trocá-lo (proposta PRJ-2, corrigível pelo usuário) por `iped-engine` + `iped-geo` (+ `iped-bfac`) e excluir os jars só-Swing — DockingFrames, Kharon, JFreeChart, jcalendar, viewer do IcePDF, `deltahex-swing` — e o FFmpeg) + **toda a árvore de dependências não-OSGi** num **único class space OSGi** (research R3). Construído com o **Felix `maven-bundle-plugin`** (não Tycho) e consumido pelos bundles Tycho via `pomDependencies=consider`.
 
 Instruções bnd relevantes (em [bundles/iped.rcp.libs/pom.xml](bundles/iped.rcp.libs/pom.xml)):
 - `Embed-Dependency: *;scope=compile|runtime` + `Embed-Transitive` → engine roda no classpath plano de sempre (FR-028).
@@ -107,10 +108,13 @@ Leia antes de mexer em qualquer coisa que cruze UI ↔ engine. Números do códi
   - `DefaultSingleCDockable` (DockingFrames) segue necessário pelo contrato `ResultSetViewer`.
 
   Seams adicionadas ao legado para isso: `IpedChartsPanel.GUIHost`, `IpedChartsPanel.ensureEventNamesPopulated()` e `LoadGraphDatabaseWorker.ensureNeo4jLibDir`.
+- **Toolkit (FR-031, planejado)**: o único pacote autorizado a nomear `java.awt.*`, `javax.imageio.*` e `javax.swing.KeyStroke` passa a ser `iped.rcp.core.awt` (T122, com o record `iped.rcp.core.image.ArgbImage`); a varredura `RcpToolkitFreeBytecodeTest` (T121) nega toolkit e UI legada em todo `iped.rcp.*`, com allowlist que só encolhe, e o `LegacyApp`/`RcpLegacyProviders`/`MirrorResultsModel` saem com o bridge (T143).
 
-> **Direção recomendada**: concentrar novos acessos à engine em serviços do `iped.rcp.core` (não em views), não ampliar o uso de `App`/DockingFrames e tratar o `Export-Package: iped.*` como dívida para depois do cut-over (T059), quando `iped-app/ui` sair do wrapper.
+> **Direção recomendada**: concentrar novos acessos à engine em serviços do `iped.rcp.core` (não em views), não ampliar o uso de `App`/DockingFrames, não acrescentar código AWT/Swing/JavaFX (FR-031) e tratar o `Export-Package: iped.*` como dívida para depois do T144, quando o jar `classes` do `iped-app` (com o `iped-app/ui`) sair do wrapper (proposta PRJ-2, corrigível pelo usuário).
 
 ### 4.3 Lacunas conhecidas (verificadas no código em 2026-11-28; parte da 005 revista em 2026-11-29)
+
+**Rastreio (2026-11-30)**: cada lacuna abaixo tem tarefa na 004 ou linha no inventário; nenhuma foi corrigida ainda. Viewers faltando → T095 e T133–T136; arquivo de view/preview e faces → T094 (+ T132); `loadFile` na EDT → T126 (o T092 foi superado); `Platform.setImplicitExit` → sem objeto com o FR-031 (T128/T142; o T093 foi superado); realce por faceta → T096; grupos de colunas → T097; progresso não empacotado → T098; grafo "mostrar evidência" → T099 (correção de extração: inalcançável no legado desde 2020, decisão DS-08(a)); timeline por bookmark → T100 (por categoria é inalcançável no legado); plugins do engine → T119; near-live, filtros → T156; near-live, views bridgeadas → T137–T141 (as views SWT acompanham a sessão por construção); `SessionClosedException` → T156 (e T141); sem localização → T147; traduções → T157; configuração do primeiro caso → T120 (linha CI-04); o produto grava no caso → linha CI-02 (decisão I1; a timeline deixa de gravar no T140); pasta temp → T156 (CI-03); listagem inicial → T150; falhas do `open()`, força dos testes, harness não isolado e resíduo do V9 → sem tarefa.
 
 Estas lacunas não estão todas no `parity-inventory.md`. Avalie no gate SC-001 (T058).
 - **Viewers de pré-visualização faltando**: `CADViewer`, `MsgViewer`, `HtmlLinkViewer` (chats com anexos), `AudioViewer`, `ReferencedFileViewer` e `LibreOfficeViewer` não estão registrados no `PreviewViewerPart` (§8), então Office, MSG, áudio, CAD e arquivos referenciados não têm pré-visualização na RCP.
@@ -203,6 +207,8 @@ Operações longas usam a **Jobs API do e4** (`org.eclipse.core.jobs`) fora da U
 
 ## 8. Bridge de viewers — `iped.rcp.viewers`
 
+> **Planejado (FR-031, 2026-11-30)**: o bridge desta seção sai. O T126 cria o SPI interno (`ContentViewer`, `ViewerInput`), o `SwtMultiViewer` (último viewer compatível na ordem legada) e o `ViewerLoadCoordinator` (carga em Job, estampa, cancelamento); o T127–T136 e o T095 portam os viewers (texto e ocorrências com fragmentos do Lucene até 10.000, hex, imagem/TIFF/vídeo, metadados, HTML, chats/áudio, e-mail/MSG, PDF conforme DS-01, Office/CAD/referenciado conforme DS-02); o T128 traz a infraestrutura do `Browser` (rede bloqueada por CSP + veto de navegação, entrega local conforme DS-04, shims); o T143 apaga o bridge. Até lá, o texto abaixo descreve o código atual.
+
 Hospeda o stack `iped-viewers` **sem reescrevê-lo**.
 - **`bridge/SwtAwtBridgeHost`** (research R4): **um** `Composite` `SWT_AWT` por part, criado uma vez e **nunca reparentado** (reparenting é a maior fonte de glitches de z-order no GTK). Sandwich pesado `Frame > Panel > JRootPane`; forwarding de foco SWT→AWT; `sun.awt.xembedserver=true` no GTK. Construtor na **UI thread SWT**; conteúdo Swing sempre tocado na **EDT** internamente.
 - **Quatro parts de topo, um viewer cada** (FR-011) — restauram a estrutura do `ViewerController` legado, onde Hex/Texto/Metadados/Pré-visualização eram **dockables independentes** (não sub-abas de um viewer único). Cada part tem seu **próprio `SwtAwtBridgeHost`** (decisão provisória: isola cada viewer para a futura migração bridge→SWT nativo, part a part):
@@ -216,6 +222,8 @@ Hospeda o stack `iped-viewers` **sem reescrevê-lo**.
 - ⚠️ Cada part está em [Application.e4xmi](bundles/iped.rcp.app/Application.e4xmi) com label em `LifeCycle.MODEL_LABEL_KEYS`; o `LAYOUT_VERSION` é bumpado a cada part novo (→5 viewers, →6 Ocorrências; →7 veio do submenu Recent Cases da 005) para o `workbench.xmi` persistido resetar (ver §11 — o reset da área **default**, boot sem caso, exige resolver a área pela system property `osgi.instance.area.default`, não pela API `Location`). O wrapper `iped.rcp.libs` exporta `org.exbin.deltahex.*` (assinatura de `HexViewerPlus.HexSearcher`).
 
 ## 9. Views especializadas — `iped.rcp.specialized`
+
+> **Planejado (FR-031, 2026-11-30)**: mapa no `Browser` do SWT com a página Leaflet do `iped-geo` (T137); grafo e timeline em `Canvas` SWT próprio (escolha de projeto PRJ-1, corrigível pelo usuário) sobre núcleos sem toolkit (`iped.rcp.core.graph`, `iped.rcp.core.timeline`; T138–T141). Os ids das parts e dos widgets `*.host` ficam; o `bridge/` sai no T143. Até lá, o texto abaixo descreve o código atual.
 
 Parts bridgeadas das views que dependem de tecnologia AWT/Swing/JavaFX pesada:
 - `parts/MapPart` (mapa — `iped-geo`, JavaFX WebView), `parts/GraphPart` (grafo — Kharon/Neo4j), `parts/TimelinePart` (JFreeChart), sobre `parts/AbstractBridgedPart`.
@@ -234,7 +242,7 @@ Parts bridgeadas das views que dependem de tecnologia AWT/Swing/JavaFX pesada:
   - Args aceitos (paridade com `AppMain`): um ou mais caminhos de caso e/ou `-multicases <dir-ou-txt>`; opções `-xxx` desconhecidas são ignoradas.
 - **`startup/EarlyStartup`** (Bundle-Activator, start level 4 eager): seta `swt.autoScale` **antes** de qualquer classe SWT (T045/FR-019).
 - **Temas** (`theme/ThemeManager`, `SetThemeHandler`, `ThemePreferences`; research R8/FR-018): **widgets nativos por padrão** — o engine CSS só é inicializado quando o tema efetivo é *dark*. Par de temas em [plugin.xml](bundles/iped.rcp.app/plugin.xml): `iped.rcp.theme.native` (vazio) e `iped.rcp.theme.dark`.
-- **Scale** (`settings/UiScaleHandler`) — lê/grava `~/.iped/UiScale.txt`, alinhando AWT/Swing bridgeados.
+- **Scale** (`settings/UiScaleHandler`) — lê/grava `~/.iped/UiScale.txt`, alinhando AWT/Swing bridgeados (planejado no T124: leitor próprio, sem o `UiScale` legado).
 - **Workspace** (`WorkspaceLocationResolver`, research R5/FR-017): área por-usuário/por-caso em `~/.iped/ui-workspaces/<case-id>/` (**não** dentro do caso — melhora o status quo em mídia read-only). Resolvida antes do model carregar; `-data` explícito ainda vence.
 - **Drop-ins** (`DropinBundleLoader`, US6/FR-022): instala/inicia todo `.jar` em `plugins-ext/` da instalação (e de `<case>/iped/ui/`) **antes** do model carregar, para que `fragment.e4xmi` apareça no registry. Jar quebrado é logado e pulado — **o produto sempre sobe**. Sem p2/auto-update.
 - **Menus app-level** (em [Application.e4xmi](bundles/iped.rcp.app/Application.e4xmi); handlers em `iped.rcp.app.handlers`/diálogos em `iped.rcp.app.about`):
@@ -244,7 +252,7 @@ Parts bridgeadas das views que dependem de tecnologia AWT/Swing/JavaFX pesada:
 
 > ⚠️ **Modelo e4 persistido vence sobre o `Application.e4xmi`** (o `LifeCycle` re-aplica só os **labels**, não a estrutura). Ao mudar menus/parts/toolbars, **bumpe `WorkspaceLocationResolver.LAYOUT_VERSION`** (hoje `"7"`, desde o submenu Recent Cases da 005). No boot, uma área com versão diferente tem o estado e4 movido para `.bak` e o modelo novo é carregado. Isso vale para a área por-caso **e** para a área default (`validateDefaultArea`, resolvida pela system property `osgi.instance.area.default`). Apagar à mão o `workbench.xmi` em `~/.iped/ui-workspaces/<id>/.metadata/.plugins/org.eclipse.e4.workbench/` só é necessário em dev, quando não se bumpa a versão.
 
-**Modelo da aplicação**: [Application.e4xmi](bundles/iped.rcp.app/Application.e4xmi) (part stacks ancorados por `ModelAnchors`; menus File/View/Help). **Produto**: [iped-ui.product](products/iped.rcp.product/iped-ui.product) — feature-based, launcher `iped-ui`. `vmArgs`: os `--add-opens` Java 21 do engine, `-Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*` (bridge AWT/FX, R4), `-Djava.security.manager=allow` (engine instala SM no Java 21 — **aborta no Java 24+/JEP 486**, daí o `-vm` na jre 21 embarcada ser obrigatório) e **`-Dosgi.bundlefile.limit=2000`** — sem ele o Equinox faz thrashing de open/close nos ~350 jars aninhados do `Bundle-ClassPath` do `iped.rcp.libs`, prendendo ~1 core por dezenas de segundos no startup (ver memória `project_iped_rcp_startup_bundlefile`).
+**Modelo da aplicação**: [Application.e4xmi](bundles/iped.rcp.app/Application.e4xmi) (part stacks ancorados por `ModelAnchors`; menus File/View/Help). **Produto**: [iped-ui.product](products/iped.rcp.product/iped-ui.product) — feature-based, launcher `iped-ui`. `vmArgs`: os `--add-opens` Java 21 do engine, `-Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*` (bridge AWT/FX, R4; planejado: sem `javafx.*` e sem `-Dsun.awt.xembedserver=true` no T143, `-Djava.awt.headless=true` no T145 e `-Dorg.eclipse.swt.browser.DefaultType=edge` no Windows no T128), `-Djava.security.manager=allow` (engine instala SM no Java 21 — **aborta no Java 24+/JEP 486**, daí o `-vm` na jre 21 embarcada ser obrigatório) e **`-Dosgi.bundlefile.limit=2000`** — sem ele o Equinox faz thrashing de open/close nos ~350 jars aninhados do `Bundle-ClassPath` do `iped.rcp.libs`, prendendo ~1 core por dezenas de segundos no startup (ver memória `project_iped_rcp_startup_bundlefile`).
 
 ### 11.1 Criação e abertura de casos — `iped.rcp.casecreation` (feature 005)
 
@@ -293,7 +301,7 @@ mvn -P rcp ...
 ```
 
 - **Testes SWTBot ficam pulados por padrão** (`skipUiTests=true` no pom de `iped.rcp.tests.swtbot`): rode com `mvn -f iped-rcp/pom.xml verify -DskipUiTests=false -Dcase.dir=<cópia descartável do caso de referência>` (+ `-Diped.install.dir=<release>` para os fluxos da 005; §12.1). Os testes headless de `iped.rcp.tests.parity` que não precisam de caso rodam sempre.
-- **CI**: [`.github/workflows/rcp.yml`](../.github/workflows/rcp.yml) (Ubuntu 22.04, Liberica 21 jdk+fx, `xvfb-run`). Dispara só com mudanças em `iped-rcp/**`, roda `mvn clean install -DskipTests` no reactor principal e depois `verify` no reactor RCP. Os SWTBot continuam pulados no CI, que não tem caso de referência.
+- **CI**: [`.github/workflows/rcp.yml`](../.github/workflows/rcp.yml) (Ubuntu 22.04, Liberica 21 jdk+fx, `xvfb-run`). Dispara só com mudanças em `iped-rcp/**`, roda `mvn clean install -DskipTests` no reactor principal e depois `verify` no reactor RCP. Os SWTBot continuam pulados no CI, que não tem caso de referência. Planejado: o `rcp.yml` instala o `libwebkit2gtk-4.1-0` (T128), ganha um passo que roda o SWTBot na variante sem caso (T145) e um passo sem display para o `HeadlessProgressTest` (T154), e a varredura de toolkit roda na fase `test` de todo `verify` (T121).
 
 > ⚠️ **Sempre build FULL antes** (memória `project_iped_rcp_migration`): subsets `-am` quebram a resolução p2 do Tycho; o builder do IDE (m2e) pode **remover o header `Service-Component`** dos jars do target no meio do build → rode os SWTBot via subset `-pl` a partir do `.m2`. Use `mvn clean package`, **nunca** `package` sozinho (o ECJ do Eclipse envenena `target/classes/` com "Unresolved compilation problems").
 
@@ -317,7 +325,7 @@ Detalhes em [specs/004-rcp-gui-migration/quickstart.md](../specs/004-rcp-gui-mig
 
 O produto é construído pelo `p2-director` para **win32.win32.x86_64**, **gtk.linux.x86_64** e **cocoa.macosx.aarch64** (Apple Silicon / família "M"; ver `iped-rcp/pom.xml` `<environments>`) e integrado ao release; o caso autocontido carrega a UI com que foi processado (`Manager.prepareOutputFolder` copia `ui/` para `<caso>/iped/`). No Windows, o shim `IPED-SearchApp.exe` (launch4j, raiz do caso) executa o launcher Equinox `iped-ui` com `-vm <caso>/iped/jre/bin`.
 
-> ℹ️ **macOS aarch64 = alvo de produto, não paridade completa.** O `materialize-products` gera o `.app` (`IPED Analysis.app`) para Apple Silicon em **qualquer** build (cross-build a partir de Windows/Linux, pois materializa todas as environments configuradas); o perfil `rcp-product-macos` (em [products/iped.rcp.product/pom.xml](products/iped.rcp.product/pom.xml)) dobra esse `.app` na `ui/` **apenas** quando se builda **num Mac**. Como no Linux, a execução usa o **Java 21 do sistema** (a `jre/` do release é a do Windows) — sem `-vm` no `.ini`. **Fora do escopo deste alvo**: assinatura/notarização do `.app`, JRE macOS embarcada e as ferramentas nativas (Sleuthkit JNI, ImageMagick, Tesseract); são etapas de empacotamento de release. Isso **não** altera a meta de paridade funcional da §1 (Windows/Linux).
+> ℹ️ **macOS aarch64 = alvo de produto, não paridade completa** (proposta I9, pendente de aprovação do usuário). O `materialize-products` gera o `.app` (`IPED Analysis.app`) para Apple Silicon em **qualquer** build (cross-build a partir de Windows/Linux, pois materializa todas as environments configuradas); o perfil `rcp-product-macos` (em [products/iped.rcp.product/pom.xml](products/iped.rcp.product/pom.xml)) dobra esse `.app` na `ui/` **apenas** quando se builda **num Mac**. Como no Linux, a execução usa o **Java 21 do sistema** (a `jre/` do release é a do Windows) — sem `-vm` no `.ini`. **Fora do escopo deste alvo**: assinatura/notarização do `.app`, JRE macOS embarcada e as ferramentas nativas (Sleuthkit JNI, ImageMagick, Tesseract); são etapas de empacotamento de release. Isso **não** altera a meta de paridade funcional da §1 (Windows/Linux).
 
 O launcher **standalone** `ui/iped-ui.exe` (entrada promovida de criação de casos da feature 005, rodada **sem** o shim, antes de existir um caso) também resolve a jre 21 sozinho: o profile `rcp-product-windows` injeta `-vm ../jre/bin` no `iped-ui.ini` materializado (a `jre/` é irmã da `ui/` tanto no release quanto em `<caso>/iped/`). Sem isso o Equinox cairia no Java do PATH — e o `-Djava.security.manager=allow` aborta a VM no Java 24+ (JEP 486).
 
@@ -330,18 +338,18 @@ O launcher **standalone** `ui/iped-ui.exe` (entrada promovida de criação de ca
 - **Sonda de disco possivelmente lenta** (um share que não responde bloqueia pelo timeout de rede inteiro; `Files.exists` num UNC inalcançável levou 42 s): padrão de **espera limitada**. A sonda roda em thread de fundo (pool daemon), e a UI thread espera no máximo ~200 ms e segue com o que tiver. Usos: `RecentCases.listForMenu` (existência das entradas, `PROBE_BUDGET_MILLIS` = 200; entrada pendente fica visível e é rechecada no clique) e `SourcesPage` (`SourcePathCheck`, `CHECK_BUDGET_MILLIS` = 200, timeout de 60 s; a resposta tardia volta via `asyncExec` com guarda de dispose e é descartada se o caminho mudou).
 - **Trabalho que lê a instalação, caminhos do usuário ou o caso** roda num worker atrás de diálogo — `InstallationLookup` (thread daemon + `ProgressMonitorDialog` cancelável, visível só depois de 0,5 s), `CaseOpener` e `NearLiveOpenOffer` (atrás de `ProgressMonitorDialog`) — ou num runnable forked pelo container do wizard (`getContainer().run(true, …)`: validação do Summary e do Finish, lançamento, reescaneamento de perfis; funciona sem `setNeedsProgressMonitor` no JFace 3.34). Ainda na UI thread: os diálogos de perfis (também abertos pelo atalho Manage Profiles… do wizard) e o `NearLiveOpenOffer.processingEndedMessage` (`processingLog`, só no caminho de falha) (§4.3).
 - **Load em Job que instala modelo na UI**: capture `SourceSnapshot` + uma geração antes de ler e instale só se os dois ainda valem (§6, §7).
-- **Bridges**: dentro do `SWT_AWT`, o conteúdo Swing roda na **EDT** e o JavaFX em **`Platform.runLater`**. O `Platform.setImplicitExit(false)` vem do próprio `HtmlViewer` legado, não do RCP. O marshalling entre as três threads fica em `bridge/UiThreads` (`onSwtAsync/Sync`, `onEdtAsync/Sync`, `onFxAsync`/`isFxAvailable` por reflexão). Chamadas *sync* nunca podem ser aninhadas (SWT bloqueado na EDT e vice-versa = deadlock).
+- **Bridges**: dentro do `SWT_AWT`, o conteúdo Swing roda na **EDT** e o JavaFX em **`Platform.runLater`**. O `Platform.setImplicitExit(false)` vem do próprio `HtmlViewer` legado, não do RCP. O marshalling entre as três threads fica em `bridge/UiThreads` (`onSwtAsync/Sync`, `onEdtAsync/Sync`, `onFxAsync`/`isFxAvailable` por reflexão). Chamadas *sync* nunca podem ser aninhadas (SWT bloqueado na EDT e vice-versa = deadlock). Com o FR-031 (T143) não há EDT nem thread JavaFX na UI de análise. **`Browser`** (planejado, T128): nunca `evaluate` dentro de callback de `BrowserFunction` (trava no Edge) — só `execute` + `asyncExec` (research R15).
 - **Modelo de workers do engine intocado**: o launcher Equinox é o processo isolado da UI (R9); processamento é sempre **outro processo** (R14).
 
 ## 15. Cuidados / ⚠️
 
 | Item | Risco |
 |---|---|
-| Reescrever viewer/view especializada | **Não** — bridgeie via `SwtAwtBridgeHost` (FR-028). Reescrita só dispara no cut-over, conforme inventário. |
-| Reparentar o `Composite` embutido do bridge | Glitches de z-order/foco no GTK. Crie uma vez, nunca reparente. |
+| Usar AWT/Swing/JavaFX ou `SWT_AWT` em `iped.rcp.*` | **Não** (FR-031, decisão de 2026-11-30): viewers e views novos são SWT/JFace em `iped-rcp/`, sem tocar `iped-viewers`/`iped-geo`/UIs do `iped-app` (FR-028); classes headless de imagem e valor só em `iped.rcp.core.awt`. A varredura do T121 falha o build quando a guarda existir. |
+| Reparentar o `Composite` embutido do bridge | Glitches de z-order/foco no GTK. Crie uma vez, nunca reparente. (vale até o T143) |
 | Manipular widget SWT fora da UI thread | `SWTException` ("Invalid thread access"). Sempre `Display.asyncExec`. |
 | Construir o conteúdo bridgeado só na criação do part (`getSession()` na hora) | O part pode nascer **antes do caso ficar READY** (aba ativa no startup, ou load lento) — `getSession()` é null até READY e o e4 **não recria** o part → fica em branco pra sempre. `AbstractBridgedPart` constrói via `buildLegacyContentIfReady()` e **reconstrói no `@UIEventTopic(CASE_OPENED)`** (T079). |
-| Anexar conteúdo a um frame SWT_AWT já mostrado | O frame embutido só repinta em **resize SWT** → conteúdo anexado tarde fica invisível até o usuário redimensionar. `SwtAwtBridgeHost.setContent` força repaint (`forceSwtRepaint`, bounce de 1px) após anexar (T080). |
+| Anexar conteúdo a um frame SWT_AWT já mostrado | O frame embutido só repinta em **resize SWT** → conteúdo anexado tarde fica invisível até o usuário redimensionar. `SwtAwtBridgeHost.setContent` força repaint (`forceSwtRepaint`, bounce de 1px) após anexar (T080). (vale até o T143) |
 | Adicionar dependência direta de pacote do engine | Em vez disso, exporte o pacote no wrapper `iped.rcp.libs` (`x-internal`). |
 | Cachear `CaseSession.getSource()` entre eventos | Em near-live o source é trocado (e o antigo fecha um recarregamento depois); releia pela sessão a cada `case/RELOADED`/`results/CHANGED`. Load em Job: `SourceSnapshot` + geração; part que guarda estado do source se reconstrói no `case/RELOADED` (§7). |
 | Tratar `SessionClosedException` como erro | É **cancelamento** (o caso fechou ou foi trocado, rotina desde a 005): log em debug, `CANCEL_STATUS`, sem diálogo. Não engula `IllegalStateException` em geral. |
@@ -352,14 +360,16 @@ O launcher **standalone** `ui/iped-ui.exe` (entrada promovida de criação de ca
 | Strings hardcoded na UI | Use `iped.rcp.core.i18n.Messages` + chaves em `localization/` (PT-BR + EN, 6 locales). |
 | Catálogo i18n por-bundle (`OSGI-INF/l10n`) | Não — fonte única são os `.properties` do release (R7). |
 | `iped.rcp.progress` como bundle OSGi | É **plain jar** de propósito (roda na JVM de processamento). |
-| Escrever na evidência | Read-only (FR-004). Só bookmarks/filtros/preferências. Exceção herdada do legado: timeline e grafo bridgeados gravam no caso (§4.3). |
+| Escrever na evidência | Read-only (FR-004). Só bookmarks/filtros/preferências. Exceção herdada do legado: timeline e grafo bridgeados gravam no caso (§4.3; linha CI-02 do inventário, decisão I1; a timeline deixa de gravar no T140). |
+| `Browser` no Windows sem `SWT.EDGE` | No SWT 4.32 o padrão é IE, e a falha do Edge cai em IE em silêncio: sempre `SWT.EDGE` + conferir `getBrowserType()` (T128). |
+| `evaluate` em callback de `BrowserFunction` | Trava no Edge: use `execute` + `asyncExec`. |
 
 ## 16. Checklist de PR
 
 - [ ] Código novo comentado/documentado em **inglês** (constituição §Fluxo de Desenvolvimento item 2).
 - [ ] Build FULL (`mvn clean install`) + `mvn -f iped-rcp/pom.xml clean verify` passando.
 - [ ] Manipulação de widget SWT na UI thread; jobs longos via Jobs API.
-- [ ] Viewers/views legadas hospedadas via bridge (sem reescrita) — divergência contida.
+- [ ] Sem AWT/Swing/JavaFX/`SWT_AWT` em `iped.rcp.*` (FR-031); classes headless só em `iped.rcp.core.awt`; varredura de toolkit (T121) verde quando existir — divergência do upstream contida em `iped-rcp/` (FR-028).
 - [ ] Strings visíveis via `Messages` + chaves em `iped-app/resources/localization/` (PT-BR + EN).
 - [ ] Se consumiu pacote do engine: adicionado ao `Export-Package` de `iped.rcp.libs` (`x-internal`).
 - [ ] Mudança em `iped.rcp.api` refletida em [contracts/ui-extension-api.contract.md](../specs/004-rcp-gui-migration/contracts/ui-extension-api.contract.md).
@@ -369,7 +379,7 @@ O launcher **standalone** `ui/iped-ui.exe` (entrada promovida de criação de ca
 
 ## 17. Referências
 
-- Plano e decisões (004, base): [specs/004-rcp-gui-migration/plan.md](../specs/004-rcp-gui-migration/plan.md), `research.md` (R1–R14), `data-model.md`, `quickstart.md`, `parity-inventory.md`, `contracts/`.
+- Plano e decisões (004, base): [specs/004-rcp-gui-migration/plan.md](../specs/004-rcp-gui-migration/plan.md), `research.md` (R1–R17), `data-model.md`, `quickstart.md`, `parity-inventory.md`, `contracts/`.
 - Criação/abertura de casos + perfis (005): [specs/005-case-creation-wizard/plan.md](../specs/005-case-creation-wizard/plan.md), `research.md` (R1–R8), `data-model.md`, `contracts/` (`new-case-wizard`, `processing-launch`, `profile-editor`, `case-menu-commands`), `quickstart.md`.
 - Módulos consumidos: [iped-engine/CLAUDE.md](../iped-engine/CLAUDE.md), [iped-viewers/CLAUDE.md](../iped-viewers/CLAUDE.md), [iped-geo/CLAUDE.md](../iped-geo/CLAUDE.md), [iped-app/CLAUDE.md](../iped-app/CLAUDE.md).
 - Eclipse RCP/e4: <https://www.eclipse.org/eclipse/platform-ui/>

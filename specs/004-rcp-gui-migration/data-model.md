@@ -20,7 +20,12 @@ elas referenciam o modelo do engine.
 | Eventos de processamento | `UIPropertyListenerProvider` | Consumidos pela janela de progresso (contrato `progress-ui-events`). |
 
 **Regra de validação global**: nenhuma escrita fora de `IMultiBookmarks`,
-filtros salvos e preferências de UI (FR-004).
+filtros salvos e preferências de UI (FR-004). Escritas no caso que hoje fogem a
+essa regra — schema do `sleuth.db` 9.3 → 9.6 em casos do TSK 4.12, migração de
+senhas de imagem de casos anteriores ao merge, store/lock/logs do Neo4j em
+`iped/neo4j` quando o grafo carrega; o `timecache` da timeline sai com o T140 —
+estão na linha CI-02 do inventário (decisão do usuário I1 pendente); a relocação
+de contêiner movido (CI-01) depende da decisão DS-11.
 
 ## Entidades próprias da camada RCP
 
@@ -84,14 +89,13 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 > Cases e a abertura near-live após o New Case fecham o caso aberto antes de
 > abrir outro), o `SearchService` descarta o resultado, a última consulta
 > (termos de realce) e o modo timeline antes de `case/CLOSED`; tabela e galeria
-> esvaziam e **o próximo caso abre sem listagem até rodar uma busca**.
+> esvaziam e **o próximo caso abre sem listagem até rodar uma busca** (lacuna BU-04: o T150 lista o resultado da busca vazia ao abrir e ao trocar de caso).
 > `getCurrent()` nunca devolve o resultado de outra sessão, e uma busca ou
 > ordenação que termina depois de a sessão fechar ou ser trocada não instala
 > nada (`SessionClosedException`). A barra de busca, o `SearchJobs` e os jobs
 > de ordenação e de modo timeline da tabela tratam essa exceção como
-> cancelamento; o job do filtro da timeline (`TimelinePart`) e as
-> `SimilarityActions` ainda a logam como ERROR (lacuna do
-> [iped-rcp/CLAUDE.md](../../iped-rcp/CLAUDE.md) §4.3). Recarregamentos
+> cancelamento; as `SimilarityActions` ainda a logam como ERROR (T156); o
+> `TimelinePart` bridgeado sai com a timeline SWT (T141). Recarregamentos
 > near-live mantêm a sessão e o resultado (ids estáveis) e reexecutam a última
 > consulta.
 
@@ -103,21 +107,70 @@ Composição corrente de filtros (FR-016) — árvore AND/OR/NOT de
 Regras: aplicar = nova consulta ao engine (nunca filtragem na UI thread);
 filtros salvos serializados no formato atual (FR-005).
 
+### ViewerInput (`iped.rcp.viewers.spi` — interno, T126)
+
+Entrada imutável de uma carga de viewer (FR-011, FR-031).
+
+| Campo | Tipo | Regras |
+|---|---|---|
+| `item` / `viewItem` | `ItemId` | Item selecionado e item de visualização (arquivo de visualização ou preview do processamento, T094). |
+| `stream`, `mediaType` | fluxo + tipo | Resolvidos em Job, fora da UI thread. |
+| `highlightTerms`, `highlightQuery` | termos + `Query` | Da busca e das facetas (T096). |
+| `scrollTarget` | string opcional | Alvo de rolagem (chats, `known.met`). |
+| `stamp` | estampa de carga | Uma carga nova cancela a anterior; resultado de estampa velha é descartado (`ViewerLoadCoordinator`). |
+
+O `SwtMultiViewer` elege o **último** viewer compatível na ordem legada
+(`ViewerController.java:105-137`), subindo pelos tipos pai.
+
+### ArgbImage (`iped.rcp.core.image`, T122)
+
+Record `(int width, int height, int[] argb)`: a única forma de pixel que cruza a
+fronteira headless. Produzido só por `iped.rcp.core.awt` (decodificação e filtros
+sobre as APIs headless do engine) e convertido para `ImageData` do SWT em
+`iped.rcp.views.common.SwtImageData`. `iped.rcp.core` segue sem SWT.
+
+### GeoIndex (`iped.rcp.core.geo`, T137)
+
+Índice por sessão dos itens georreferenciados: `(ItemId, localização, lat, lon)`
+de `common:geo:locations`, na ordem da tabela ("tour"). Montado em Job sem os
+filtros da UI (como a primeira carga do legado), acrescido só dos itens novos no
+`case/RELOADED` e descartado no `case/CLOSED`. Nunca persistido.
+
+### GraphDocument e GraphAnalysisService (`iped.rcp.core.graph`, T138)
+
+- `GraphDocument`: nós, arestas, pares agregados (contagem e direção) e seleção da
+  vista; histórico (`GraphHistory`) de 50 ações. Mutado só na UI thread.
+- `GraphAnalysisService` (componente OSGi Declarative Services, por sessão): estados `DISABLED`,
+  `AWAITING_PROCESSING`, `LOADING`, `READY`, `UNAVAILABLE`; executor de thread
+  única para `start`/`stop`/consultas; `stop()` antes de `start()` quando o banco
+  muda; `iped.neo4j.lib.dir` reapontado a cada sessão; resultados com a geração
+  da sessão (obsoletos descartados).
+
+### TimelineState (`iped.rcp.core.timeline`, T140)
+
+Por sessão, nunca persistido: unidade (Ano…Segundo), fuso do gráfico, faixa
+visível, intervalos definidos, eventos excluídos e ocultos, divisão por bookmark.
+Os intervalos e eventos excluídos viram o slot `iped.rcp.specialized.timeline` do
+`FilterState`. A agregação lê doc values do resultado-base (o corrente, ou a
+busca excluindo esse slot) e **não grava nada no caso**.
+
 ### WorkspaceState (e4 persisted state — R5)
 
 | Campo | Regras |
 |---|---|
 | Modelo e4 persistido (`workbench.xmi`) | Em `~/.iped/ui-workspaces/<case-id>/`; `case-id` = hash do path canônico do caso. |
 | Versão de layout | Incompatível ou corrompido → reset silencioso para o modelo padrão + log. |
-| Preferências (tema, colunas, escala) | Escopo usuário (não viajam com o caso). |
+| Preferências | Escopo usuário (não viajam com o caso): colunas e histórico de buscas nas preferências e4 do workspace; escala em `~/.iped/UiScale.txt`, o mesmo arquivo e formato da UI Swing (WS-04; o T124 porta o leitor), e tema em `~/.iped/UiTheme.txt`, arquivo próprio da RCP no estilo do `UiScale.txt` (a UI Swing guarda o tema em `~/.iped/theme.dat`, `iped-app/src/main/java/iped/app/ui/themes/ThemeManager.java:129-130`; WS-03). |
 
 **Fronteira com o Princípio III (Configuração antes de Código)** — regra para
 PRs: é **estado de workspace** (este escopo, perfil do usuário) o que só afeta
 apresentação e não altera resultado de análise/processamento — layout,
 geometria de janelas, tema claro/escuro, colunas visíveis/ordem, histórico de
 consultas. Permanece **Configurable** (em `conf/`/profiles) o que é política
-ajustável pelo perito com efeito sobre comportamento — `uiScale` e threads
-(`LocalConfig`), `AnalysisConfig`, filtros default, categorias. Divergências de
+ajustável pelo perito com efeito sobre comportamento — threads
+(`LocalConfig`), `AnalysisConfig`, filtros default, categorias. Tema e escala
+não são `Configurable`: são arquivos por usuário em `~/.iped` (correção de
+2026-11-30, achado C10). Divergências de
 local de persistência vs UI atual (ex.: colunas hoje persistidas pelo
 `ColumnsManager`) são registradas no inventário de paridade como justificadas.
 
@@ -146,4 +199,7 @@ ResultSetModel *—1 FilterState (resultado corrente deriva da composição)
 SelectionContext —→ ItemId* (referencia itens da CaseSession)
 WorkspaceState —(por usuário+caso)— CaseSession
 ExtensionContribution —consome→ iped.rcp.api (CaseSession/Selection somente leitura)
+CaseSession 1—1 GeoIndex | GraphAnalysisService | TimelineState (descartados no case/CLOSED)
+SelectionContext —→ ViewerInput (uma carga por estampa) —→ ArgbImage (imagens)
+TimelineState —→ FilterState (slot iped.rcp.specialized.timeline)
 ```

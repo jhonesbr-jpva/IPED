@@ -205,6 +205,10 @@ JNA — Java Native Access 5.14.0
   Apache 2.0 text in licenses/Apache 2.0.txt; LGPL 2.1 text in licenses/LGPL 2.1.txt.
 - Usage: JVM-to-native bridge used by iped.engine.task.yara.YaraEngine to call
   into libyara-x-capi without forking the official yara-x CLI per item.
+  Also distributed as the OSGi bundles com.sun.jna 5.14.0 and com.sun.jna.platform
+  5.14.0 in ui/plugins (required by the Eclipse org.eclipse.urischeme bundle of the
+  RCP analysis UI); lib/ also carries jna-jpms-5.12.1.jar and
+  jna-platform-jpms-5.12.1.jar (same licenses).
 
 Neo4j Community Edition 5.26.0
 - Site: https://github.com/neo4j/neo4j
@@ -250,13 +254,22 @@ launch4j — Windows .exe launcher generator
   embedded in those distributed executables, which start IPED using the bundled
   jre/ (no Windows-registry Java lookup).
 
-Eclipse Platform — SWT, JFace, e4, Equinox/OSGi (4.32+/2024-06)
-- Site: https://www.eclipse.org/platform/
-- License: Eclipse Public License 2.0 (text in licenses/EPL 2.0.txt)
+Eclipse Platform — SWT, JFace, e4, EMF, Equinox/OSGi (4.32+/2024-06)
+- Site: https://www.eclipse.org/platform/ ; https://eclipse.dev/modeling/emf/
+- License: Eclipse Public License 2.0 (text in licenses/EPL 2.0.txt). Some bundles
+  include third-party content under its own license, described in each bundle's
+  about.html: OSGi API classes and the Apache Felix resolver (Apache License 2.0)
+  in org.eclipse.osgi, org.eclipse.osgi.util and org.eclipse.equinox.*; IJG JPEG
+  code and PuTTY zlib code (MIT style) in SWT; the Microsoft WebView2 loader
+  (WebView2Loader.dll, BSD style) in the SWT Windows fragment; GTK+ and Cairo
+  binding portions (GNU LGPL 2.1, Mozilla Public License 1.1) and WebKit headers
+  (BSD) in the SWT Linux fragment.
 - Usage: workbench platform of the new RCP analysis UI (feature
   004-rcp-gui-migration): native SWT widgets, JFace viewers, e4 application
   model/services and the Equinox OSGi runtime + native launchers, distributed
   in the ui/ folder of the release and of self-contained cases.
+  The ui/ product also re-embeds the jars of lib/ inside
+  ui/plugins/iped.rcp.libs_*.jar (see their entries in this file).
 
 Eclipse Nebula — Gallery widget and NatTable (Gallery from Nebula 3.1.1;
 NatTable 2.4.0)
@@ -280,7 +293,124 @@ Eclipse Tycho (4.0.x)
 Apache Felix maven-bundle-plugin (5.1.9, wrapping bnd)
 - Site: https://felix.apache.org/documentation/subprojects/apache-felix-maven-bundle-plugin-bnd.html
 - License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
-- Usage: build-time only — generates the OSGi manifest and assembles the
-  iped.rcp.libs wrapper bundle (iped-engine + dependencies). Only the produced
-  framework-agnostic bundle is distributed; the OSGi runtime of the RCP
-  product is Eclipse Equinox (org.eclipse.osgi, from the Eclipse Platform).
+- Usage: build-time only — generates the OSGi manifests of the iped.rcp.libs
+  (iped-engine + dependencies) and iped.rcp.sleuthkit (Sleuthkit datamodel)
+  wrapper bundles. The plugin is not distributed. The RCP product runs on
+  Eclipse Equinox (org.eclipse.osgi, which embeds the Apache Felix resolver,
+  Apache License 2.0) and distributes the Apache Felix SCR and Gogo runtime
+  bundles listed below.
+
+FFmpeg 8.1.2 — JavaCPP Presets build (org.bytedeco:ffmpeg:8.1.2-1.5.14, classifiers
+windows-x86_64 and linux-x86_64)
+- Site: https://ffmpeg.org/ ; https://github.com/bytedeco/javacpp-presets/tree/1.5.14/ffmpeg
+- License: native libraries and the ffmpeg/ffprobe executables: GNU LGPL v3 or later
+  (built with --enable-version3, without --enable-gpl and --enable-nonfree; the "-gpl"
+  builds are not distributed). Texts in licenses/LGPL 3.txt and licenses/GPL 3.txt.
+  Java bindings: Apache License 2.0 (or GNU GPL v2+ with Classpath exception), text in
+  licenses/Apache 2.0.txt. The native build includes third-party libraries under their
+  own licenses (notices to be added in licenses/FFmpeg-JavaCPP/): zlib (zlib), LAME
+  (GNU Library GPL v2), Speex, Opus, libvpx, libwebp and the Intel Media SDK dispatcher
+  (BSD 3 clause), OpenH264 and libaom (BSD 2 clause), SVT-AV1 (BSD 3 clause Clear),
+  opencore-amr, vo-amrwbenc and OpenSSL 3 (Apache 2.0), FreeType (FreeType License),
+  HarfBuzz, libxml2 and nv-codec-headers (MIT), SRT (Mozilla Public License 2.0),
+  zimg (WTFPL); the Linux jar also ships libva/libdrm (MIT), the Windows jar
+  libwinpthread (MIT).
+- Source: https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz plus the build script and
+  patches in https://github.com/bytedeco/javacpp-presets/tree/1.5.14/ffmpeg
+- Usage: lib/ffmpeg-8.1.2-1.5.14*.jar — iped.engine.task.video.VideoThumbsMaker extracts
+  and runs the ffmpeg/ffprobe executables to create video thumbnails while processing.
+
+JavaCPP 1.5.14
+- Site: https://github.com/bytedeco/javacpp
+- License: Apache License, Version 2.0, or GNU GPL v2 or later with the Classpath
+  exception, at the user's choice (Apache 2.0 text in licenses/Apache 2.0.txt).
+- Usage: native loader of the FFmpeg bindings (lib/javacpp-1.5.14.jar).
+
+Apache HttpComponents 5 — HttpClient 5.6.3, HttpCore 5.4.3 (httpcore5, httpcore5-h2)
+- Site: https://hc.apache.org/
+- License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
+- Usage: HTTP client of the BFAC integration (iped-bfac): lib/httpclient5-5.6.3.jar,
+  httpcore5-5.4.3.jar, httpcore5-h2-5.4.3.jar.
+
+Gson 2.13.1
+- Site: https://github.com/google/gson
+- License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
+- Usage: JSON library (lib/gson-2.13.1.jar) used by iped-bfac and by parsers.
+
+LZ4 Java 1.14.1 (at.yawk.lz4:lz4-java, maintained fork of lz4/lz4-java)
+- Site: https://github.com/yawkat/lz4-java
+- License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt). The bundled
+  liblz4-java native libraries contain the LZ4 and xxHash C libraries (BSD 2 clause).
+- Usage: LZ4 compression (lib/lz4-java-1.14.1.jar), replacing net.jpountz.lz4:lz4 1.3.
+
+OkHttp 4.12.1, Okio 3.6.0 and Kotlin standard library 1.8.21
+- Site: https://square.github.io/okhttp/ ; https://square.github.io/okio/ ; https://kotlinlang.org/
+- License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
+- Usage: HTTP stack of the MinIO client (lib/okhttp-4.12.1.jar, okio-3.6.0.jar,
+  okio-jvm-3.6.0.jar, kotlin-stdlib-1.8.21.jar, kotlin-stdlib-common-1.9.10.jar,
+  kotlin-stdlib-jdk7-1.8.21.jar, kotlin-stdlib-jdk8-1.8.21.jar).
+
+Apache Felix SCR 2.2.10 and Apache Felix Gogo (runtime 1.1.6, command 1.1.2, shell 1.1.4)
+- Site: https://felix.apache.org/
+- License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
+- Usage: OSGi runtime bundles in ui/plugins of the RCP analysis UI. Felix SCR is the
+  Declarative Services runtime of the RCP services (started at level 2); the Gogo
+  bundles come with the Eclipse org.eclipse.e4.rcp feature (OSGi console, inactive
+  unless -console is passed).
+
+Apache Batik 1.17 (constants, css, i18n, util), Apache XML Graphics Commons 2.9,
+Apache Commons IO 2.16.1, Apache Commons JXPath 1.3, Apache Commons Logging 1.2
+- Site: https://xmlgraphics.apache.org/ ; https://commons.apache.org/
+- License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
+- Usage: dependencies of the Eclipse e4 CSS styling engine (themes) and of the e4
+  model XPath support, distributed as OSGi bundles in ui/plugins.
+
+OSGi service and utility APIs (org.osgi.service.cm 1.6.1, component 1.5.1, device 1.1.1,
+event 1.4.1, metatype 1.4.1, prefs 1.1.2, provisioning 1.2.0, upnp 1.2.1, useradmin 1.1.1,
+wireadmin 1.0.2; org.osgi.util.function 1.2.0, measurement 1.0.2, position 1.0.1,
+promise 1.3.0, xml 1.0.2)
+- Site: https://www.osgi.org/
+- License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
+- Usage: OSGi API bundles required by the Equinox/e4 runtime, in ui/plugins.
+
+Jakarta Annotations API 2.1.1 and Jakarta Dependency Injection API 2.0.1
+- Site: https://github.com/jakartaee/common-annotations-api ; https://github.com/jakartaee/inject
+- License: Jakarta Annotations: Eclipse Public License 2.0 or GNU GPL v2 with the
+  Classpath exception (EPL 2.0 text in licenses/EPL 2.0.txt). Jakarta Inject: Apache
+  License, Version 2.0 (licenses/Apache 2.0.txt).
+- Usage: annotations of the e4 dependency injection, in ui/plugins.
+
+Extended XML APIs — Eclipse Orbit org.eclipse.orbit.xml-apis-ext 1.0.0 (W3C SAC 1.3,
+SMIL and SVG DOM Java bindings, from the Apache Batik batik-ext subset)
+- Site: https://projects.eclipse.org/projects/tools.orbit
+- License: W3C Software Notice and License (2002-12-31) for the W3C bindings (to be
+  added as licenses/W3C.txt), Apache License 2.0 for the Batik subset, Eclipse Public
+  License 1.0 for the Eclipse packaging (licenses/Apache 2.0.txt, licenses/EPL 1.0.txt).
+- Usage: CSS parser API (org.w3c.css.sac) of the e4 CSS styling engine, in ui/plugins.
+
+Kharon 0.1.6 (com.github.filipesimoes:kharon)
+- Site: https://github.com/filipesimoes/kharon
+- License: MIT License (to be added as licenses/Kharon.txt)
+- Usage: Swing graph visualizer of the link analysis view of the legacy analysis UI;
+  the jar is in lib/ and, until the RCP graph view is rewritten in SWT, also inside
+  ui/plugins/iped.rcp.libs_*.jar.
+
+Leaflet plugins bundled in iped-geo (Leaflet.markercluster, Leaflet.GeometryUtil,
+leaflet-arrowheads, L.KML)
+- Site: https://github.com/Leaflet/Leaflet.markercluster ;
+  https://github.com/makinacorpus/Leaflet.GeometryUtil ;
+  https://github.com/slutske22/leaflet-arrowheads
+- License: Leaflet.markercluster: MIT (licenses/Leaflet.markercluster.txt); L.KML:
+  MIT (copyright notice in the file header); leaflet-arrowheads: MIT (to be added as
+  licenses/leaflet-arrowheads.txt); Leaflet.GeometryUtil: BSD 3 clause (to be added as
+  licenses/Leaflet.GeometryUtil.txt).
+- Usage: map page of the georeferencing view (iped-geo jar, iped/geo/openstreet/).
+  Leaflet itself (1.9.4) is loaded from unpkg.com at runtime and is not distributed.
+
+Graph node icons (link analysis view)
+- Site: https://www.flaticon.com/
+- License: Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/)
+  for the "money bag" icon (made by Freepik) and the "money transfer" icon (made by
+  Gregor Cresnar), both from www.flaticon.com.
+- Usage: node shapes of the link analysis (graph) view, transcribed from the original
+  SVG files into Java vector paths (iped.app.graph.renderers).

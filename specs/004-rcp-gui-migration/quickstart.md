@@ -6,15 +6,22 @@ ponta-a-ponta. Detalhes de design: [plan.md](plan.md), [research.md](research.md
 
 ## Pré-requisitos
 
-- JDK: **Liberica Full 21** (com JavaFX) — em Windows deste projeto:
-  `H:\java\LibericaJDK-21-Full` (`JAVA_HOME` apontando para ele).
+- JDK: **Liberica Full 21** (com JavaFX — exigido pelo build raiz, também depois
+  do cut-over (`iped-viewers-impl` e `iped-geo` compilam contra ele, FR-028), e pela
+  UI Swing legada até o cut-over; a UI RCP deixa de usar JavaFX com o FR-031, T143) — em
+  Windows deste projeto: `H:\java\LibericaJDK-21-Full` (`JAVA_HOME` apontando
+  para ele).
 - Maven 3.9+.
 - Build raiz instalado no repo local (o reactor Tycho consome os módulos como
   binários):
   ```bash
   mvn clean install -DskipTests
   ```
-- Linux (para SWTBot/CI): GTK3 + Xvfb (`xvfb-run`).
+- Linux (para SWTBot/CI): GTK3 + Xvfb (`xvfb-run`) + WebKitGTK 4.1
+  (`libwebkit2gtk-4.1-0`, para o `Browser` das pré-visualizações web, do mapa e
+  do PDF).
+- Windows: runtime Microsoft Edge WebView2 (Evergreen; vem com o Windows 11) para
+  o `Browser`; política de distribuição = decisão DS-03.
 - Um **caso de referência** processado pelo release corrente (para validação
   de paridade: idealmente ≥ 1 M itens, com imagens, comunicações e eventos
   datados — ver Assumptions da spec). Para smoke rápido, qualquer caso pequeno
@@ -23,8 +30,9 @@ ponta-a-ponta. Detalhes de design: [plan.md](plan.md), [research.md](research.md
 ## Build do produto RCP
 
 ```bash
-# build completo do reactor Tycho (produto win64 + linux64)
-mvn -P rcp clean verify
+# build full do raiz (publica iped-engine/iped-app no .m2) e depois o reactor Tycho (produto win64 + linux64)
+mvn clean install
+mvn -f iped-rcp/pom.xml clean verify
 
 # produto materializado em:
 #   iped-rcp/products/iped.rcp.product/target/products/iped.rcp.product/
@@ -34,7 +42,7 @@ mvn -P rcp clean verify
 Release integrado (produto dentro de `target/release/iped-<ver>/ui/`):
 
 ```bash
-mvn -P rcp clean package   # a partir do raiz, com o perfil rcp ativo no iped-app
+mvn -P rcp clean install   # passada única a partir do raiz: release com ui/ (produto iped-ui)
 ```
 
 > Lembrete do projeto: sempre `clean` (Eclipse m2e contamina `target/classes`).
@@ -64,30 +72,32 @@ lançar com `-clearPersistedState`.
 |---|---|---|---|
 | 1 | **US1 — triage** | Abrir caso de referência; buscar termo conhecido; ordenar por nome; abrir item nos viewers; criar bookmark; exportar seleção | Contagens idênticas à UI atual; viewers renderizam; bookmark persiste e é legível pela UI atual; arquivos exportados idênticos |
 | 2 | **US2 — galeria/filtros** | Ativar galeria; combinar categoria + faceta de metadado + bookmark; busca por imagem similar; salvar filtro | Contagens iguais à UI atual em cada passo; rolagem sem travar (SC-004) |
-| 3 | **US3 — views especializadas** | Abrir mapa, grafo e timeline no caso de referência | Mesmos dados da UI atual; seleção sincronizada com a tabela |
+| 3 | **US3 — views especializadas** | Abrir mapa, grafo e timeline no caso de referência | Mesmos dados da UI atual; seleção sincronizada com a tabela; conjunto plotado no mapa == cálculo pelo Lucene (MP-07, conforme o DS-06(e)) e contagens da timeline por período == oráculo ou UI atual (TL-04, conforme o DS-07(a)) — achado G11 |
 | 4 | **US4 — progresso** | `iped.exe -d <evidência> -o <saída>` | Janela SWT com campos do contrato [progress-ui-events](contracts/progress-ui-events.contract.md); `--nogui` idêntico ao atual |
-| 5 | **US5 — workspace** | Rearranjar parts; trocar tema; reiniciar | Layout restaurado (SC-005); idioma segue locale; HiDPI legível |
+| 5 | **US5 — workspace** | Rearranjar parts; trocar tema; reiniciar | Layout restaurado (SC-005); idioma segue locale; legível a 100/150/200% (fatores propostos, A6; AN-07; comportamento com dois monitores de escalas diferentes registrado); tema escuro com contraste ≥ 4,5:1 (número proposto, A6) no chrome e no conteúdo gerado pela aplicação, com o conteúdo de evidência mostrado como está (AN-06, FR-018) |
 | 6 | **US6 — extensão** | Copiar `iped.rcp.sample.view.jar` para `ui/plugins-ext/`; reabrir; depois remover | View aparece com seleção funcionando (SC-007); remoção não quebra o boot |
 | 7 | **Edge — mídia RO** | Abrir caso em pasta marcada somente leitura | Abre; aviso ao gravar bookmark |
-| 8 | **Edge — concorrência** | Duas instâncias no mesmo caso (rede) | Semântica atual preservada (leitura ok; lock de escrita) |
+| 8 | **Edge — concorrência** | Duas instâncias no mesmo caso (rede) | Conforme a opção do T055 (decisão U1): leitura nas duas instâncias, bookmarks visíveis após recarregar, lock de escrita atual (IB-08) |
 | 9 | **FR-002 — multicase** | `ui\iped-ui.exe -multicases H:\casos\lista.txt` (2+ casos) | Contagens, filtros e bookmarks com a mesma semântica da UI atual |
-| 10 | **FR-029 — quase-ao-vivo** | Durante processamento, abrir análise pela janela de progresso | Dados consolidados visíveis; atualização a cada consolidação; processamento sem atraso (FR-030) |
+| 10 | **FR-029 — quase-ao-vivo** | Durante processamento, abrir análise pela janela de progresso | Dados consolidados visíveis; atualização a cada consolidação; processamento sem atraso (FR-030, medido pelo protocolo da research R14 no T056) |
+| 11 | **FR-031 — somente SWT/JFace** | Produto com `-Djava.awt.headless=true` (padrão desde o T145); abrir todas as parts e diálogos; `mvn -f iped-rcp/pom.xml verify` | Nenhuma janela, diálogo ou thread AWT/Swing/JavaFX (sonda `ToolkitProbe`); varredura de bytecode estrita verde (AN-08) |
+| 12 | **Runtimes do `Browser` ausentes** | Windows sem WebView2 (VM de teste) ou Linux sem `libwebkit2gtk-4.1-0`; abrir item HTML, e-mail, PDF e o mapa; com o runtime presente, Ctrl+B com o foco dentro do HTML | Mensagem localizada nas parts web, resto da UI funcional (VW-10); com o runtime, nenhuma requisição originada pela página de evidência (VW-29) e atalhos de janela ativos com o foco no `Browser` (KB-07) |
 
 ## Testes automatizados
 
 ```bash
 # testes de bundle + SWTBot (Linux: sob Xvfb)
-mvn -P rcp verify                          # tycho-surefire incluso
-xvfb-run mvn -P rcp -pl :iped.rcp.tests.swtbot verify
+mvn -P rcp verify -DskipUiTests=false -Dcase.dir=<cópia descartável do caso>   # tycho-surefire incluso; sem -DskipUiTests=false o SWTBot é pulado
+xvfb-run -a mvn -P rcp -pl :iped.rcp.tests.swtbot verify -DskipUiTests=false -Dcase.dir=<cópia descartável do caso>
 
 # harness de paridade headless (compara contagens com baseline)
-mvn -P rcp -pl :iped.rcp.tests.parity verify -Dcase.dir=H:/casos/caso-referencia
+mvn -P rcp -pl :iped.rcp.tests.parity verify -Dcase.dir=<cópia descartável do caso de referência>
 ```
 
 Suíte completa (paridade + SWTBot), como no gate da revisão de 2026-11-29
 (`f6a70836f`, ~9–10 min). Use uma **cópia descartável** do caso de referência:
-o produto grava no caso aberto (timeline → `iped/data/timecache`, grafo →
-`iped/neo4j`), e a primeira abertura de um caso processado antes do merge do
+o produto grava no caso aberto (grafo → `iped/neo4j`; a timeline bridgeada
+grava `iped/data/timecache` até o T140 — linha CI-02 do inventário, decisão I1), e a primeira abertura de um caso processado antes do merge do
 upstream (`250918a74`) atualiza no lugar o schema do `sleuth.db` (9.3 → 9.6).
 
 ```bash
@@ -108,10 +118,19 @@ testes: `iped-rcp/CLAUDE.md` §12.1.
 
 ## Gates de aceitação (antes do cut-over)
 
-1. `parity-inventory.md` 100% com status `paridade` ou `divergência
-   justificada` aprovada (SC-001), incluindo as seções de interoperabilidade
-   de bookmarks (SC-009) e de aparência nativa por tela (SC-010).
-2. Medições SC-002/003/004 registradas contra a UI atual no mesmo hardware.
-3. Sessão de 8 h sobre o caso de referência sem crash (SC-008).
+1. `parity-inventory.md` 100% `paridade` ou `divergência justificada` aprovada,
+   contadas pelas Regras do inventário (SC-001), incluindo interoperabilidade de
+   bookmarks (SC-009), aparência nativa por tela AN-01..AN-08 (SC-010) e o §19.
+2. Medições SC-002/003/004 e do FR-030 registradas no `perf-report.md` contra a
+   UI atual no mesmo hardware (T056), sobre o produto do gate (depois do T145).
+3. Sessão de 8 h sobre o caso de referência dentro dos limites do SC-008 (T057),
+   sobre o mesmo produto.
 4. Critérios dos 3 contratos verificados em Windows e Linux.
 5. PT-BR e EN sem chaves cruas em todas as telas (SC-006).
+6. UI somente SWT/JFace: varredura estrita e sonda de runtime verdes (FR-031,
+   T145).
+7. Cenários 1–12 deste guia em Windows e Linux: executados na validação final do T061,
+   depois do cut-over T059 (não são pré-requisito do T058).
+
+Os itens 2 e 3 (T056, T057) e o T055 são pré-requisitos do gate T058 (regra única
+I3, 2026-11-30).

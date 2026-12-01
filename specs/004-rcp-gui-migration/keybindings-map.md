@@ -12,8 +12,8 @@
 | Atalho | UI atual | UI RCP | Status |
 |---|---|---|---|
 | `Ctrl+B` | Abre o gerenciador de bookmarks (`KeyEventDispatcher` global) | Comando e4 `iped.rcp.command.managebookmarks` + binding `M1+B` no contexto de janela → mesmo diálogo do menu de contexto, seleção corrente da chave compartilhada | preservado |
-| `Ctrl+Q` | Toggle do filtro de blur da galeria | **conflito**: `M1+Q` foi ligado a File ▸ Exit (`Application.e4xmi:99`, commit `a4c7386b5`) — hoje Ctrl+Q fecha a aplicação | pendente (blur/grayscale da galeria são pendência registrada do T026; reservar `M1+Q` ao portar — lacuna T105, que religa o Exit) |
-| `Ctrl+W` | Toggle de grayscale da galeria | — | pendente (idem; reservar `M1+W` — lacuna T105) |
+| `Ctrl+Q` | Alterna o blur global: galeria **e** viewer de imagem (`App.java:932-938`) | **conflito**: `M1+Q` foi ligado a File ▸ Exit (`Application.e4xmi:99`, commit `a4c7386b5`) — hoje Ctrl+Q fecha a aplicação | pendente (lacuna T105 — galeria; o viewer de imagem SWT do T132 recebe o mesmo estado; decisão do usuário sobre o Ctrl+Q) |
+| `Ctrl+W` | Alterna o cinza global: galeria **e** viewer de imagem (`App.java:940-946`) | — | pendente (lacuna T105, com o viewer de imagem do T132; reservar `M1+W`) |
 
 ## Tabela de resultados (foco na tabela)
 
@@ -24,7 +24,7 @@
 | `Ctrl+P` / `Alt+P` | Marca/desmarca destacados + item pai | Idêntico (`PARENT`) | preservado |
 | `Ctrl+F` / `Alt+F` | Marca/desmarca destacados + itens referenciados | Idêntico (`REFERENCING`) | preservado |
 | `Ctrl+D` / `Alt+D` | Marca/desmarca destacados + itens que referenciam | Idêntico (`REFERENCED_BY`) | preservado |
-| `Ctrl+C` | Copia a CÉLULA selecionada | Copia as LINHAS destacadas (campos visíveis separados por tab) — `FULL_SELECTION` do SWT não tem foco de célula | remapeado (divergência registrada no inventário) |
+| `Ctrl+C` | Copia a CÉLULA selecionada | Copia as LINHAS destacadas (campos visíveis separados por tab) — `FULL_SELECTION` do SWT não tem foco de célula | remapeado (divergência DV-13 no §18 do inventário) |
 | digitar texto | Busca incremental na tabela (type-to-find do `JTable`) | Type-to-find nativo do SWT `Table` (primeira coluna) | preservado (nativo) |
 
 ## Galeria
@@ -32,20 +32,36 @@
 | Atalho | UI atual | UI RCP | Status |
 |---|---|---|---|
 | Setas / `Shift+Setas` | Navegação/extensão de seleção (`GalleryTable`) | Navegação nativa do Nebula Gallery | preservado (nativo) |
-| `Espaço` | Alterna o check dos destacados | — | pendente (checkbox de célula da galeria é pendência do T026; aplicar a mesma `CheckActions.toggleChecked` ao portar) |
+| `Espaço` | Alterna o check dos destacados | — | pendente (lacuna T106, linha KB-06 do inventário; aplicar a mesma `CheckActions.toggleChecked`) |
 
 ## Gerenciador de bookmarks
 
 | Atalho | UI atual (`BookmarksManager`) | UI RCP | Status |
 |---|---|---|---|
-| Tecla rápida por bookmark (`0-9`/`A-Z`, definida pelo usuário) | Adiciona a seleção ao bookmark da tecla | — | pendente (recurso dinâmico por bookmark; entra com a iteração de paridade do gerenciador — `BM-*` no inventário) |
-| `Alt+tecla` | Remove a seleção do bookmark da tecla | — | pendente (idem) |
+| Tecla rápida por bookmark (`0-9`/`A-Z`, definida pelo usuário) | Adiciona a seleção ao bookmark da tecla | — | pendente (recurso dinâmico por bookmark; lacuna T108, linha KB-04 do inventário) |
+| `Alt+tecla` | Remove a seleção do bookmark da tecla | — | pendente (idem, T108) |
+
+## Viewers de conteúdo (foco no viewer)
+
+| Atalho | UI atual | UI RCP | Status |
+|---|---|---|---|
+| `Ctrl+C` (Texto) | Copia as linhas inteiras selecionadas do texto extraído, separadas por CRLF (`ATextViewer.java:256-275`) | — | pendente (viewer de texto SWT, T129: porte — linhas inteiras, não a seleção por caractere do `StyledText`; VW-01) |
+| `Ctrl+C` (Hex) | Copia a seleção: como código na área hex, como texto na área de texto (`HexViewerPlus.java:276-283`) | — | pendente (viewer hex SWT, T130; VW-02) |
+| `Ctrl+F` (Hex) | Abre a busca hex/texto (`HexViewerPlus.java:285-288`) | — | pendente (T130) |
+| `Ctrl+G` (Hex) | Abre "ir para posição" (`HexViewerPlus.java:289-292`) | — | pendente (T130) |
+
+> Com o foco num `Browser` (pré-visualização HTML/e-mail/chat, mapa, PDF), as
+> teclas vão primeiro para o motor web, e o Edge não entrega eventos de teclado ao
+> SWT: os atalhos de janela (`M1+B`, `M1+Q`, o blur/cinza do T105 e os demais
+> bindings de janela) passam por um shim de teclado (`keydown` → `BrowserFunction`
+> → comando e4; T128, linha KB-07 do inventário), como os atalhos globais do legado
+> (`App.java:899-929`).
 
 ## Novos na UI RCP (sem equivalente legado)
 
 | Atalho/menu | Função | Observação |
 |---|---|---|
-| Menu `View → Theme` | Tema claro/escuro/sistema (FR-018, T044) | A UI atual não tem menu bar; divergência justificada no inventário |
+| Menu `View → Theme` | Tema claro/escuro/sistema (FR-018, T044) | A UI atual não tem menu bar; divergência DV-14 no §18 do inventário |
 | Menu `View → UI Scale...` | Diálogo de escala (paridade do item do menu Options legado, mesma `~/.iped/UiScale.txt`) | Aplica no próximo start (igual ao legado) |
 
 ## Notas de implementação
@@ -56,4 +72,4 @@
   legado, onde eram `KeyListener` do `JTable`).
 - `M1` = `Ctrl` no Windows/Linux (plataformas suportadas).
 - Validação manual dos atalhos por SO entra na passada de inspeção do gate
-  T058 (SC-001/SC-010).
+  T058 (SC-001/SC-010). Os status deste mapa descrevem o mapeamento implementado; a evidência que conta no gate é a do inventário (KB-03 e KB-05 com SWTBot no T151; perna Linux da KB-02 no T154; KB-07 — atalhos com o foco num `Browser` — no T128).

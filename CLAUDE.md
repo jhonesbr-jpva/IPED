@@ -57,7 +57,7 @@ IPED/
 | Parsing | Apache Tika 2.4.0(-p1) + parsers customizados |
 | Imagens forenses | The Sleuthkit 4.15.0.p3 (JNI + processo isolado) |
 | UI (legada, default até o cut-over) | Swing + JavaFX (`JFXPanel`) + DockingFrames 1.1.2 |
-| UI (nova, `-P rcp`) | Eclipse RCP **e4 puro** 4.32 (2024-06) + SWT/JFace/Equinox, Tycho 4.0.10, Nebula Gallery 3.1.1, SWTBot 4.2.0. Viewers/mapa/grafo/timeline legados hospedados via `SWT_AWT` |
+| UI (nova, `-P rcp`) | Eclipse RCP **e4 puro** 4.32 (2024-06) + SWT/JFace/Equinox, Tycho 4.0.10, Nebula Gallery 3.1.1, SWTBot 4.2.0. Hoje viewers/mapa/grafo/timeline legados ainda hospedados via `SWT_AWT`; por decisão do usuário de 2026-11-30 (spec FR-031) a RCP passa a usar **só SWT/JFace** — reescrita planejada em `iped-rcp/` (T121–T146 da 004), com o `Browser` do SWT (Edge/WebView2, WebKitGTK) para conteúdo web |
 | YARA | YARA-X 1.16.0 (`libyara-x-capi` via JNA 5.14, in-process) |
 | PDF | Apache PDFBox 2.0.27, IcePDF 7.0.0 |
 | SQLite | xerial-sqlite-jdbc 3.51.3.0, libfqlite 1.57.09 (undelete) |
@@ -189,7 +189,7 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 | `iped-graph-server` | Neo4j 5 embarcado **out-of-process**: `GraphServer` (Bolt) + `GraphPostImport`, empacotados como zip `neo4j` → `lib/neo4j/`. Isola o stack Neo4j (antlr 4.13) do classpath do engine. | [iped-graph-server/CLAUDE.md](iped-graph-server/CLAUDE.md) |
 | `iped-bfac` | Integração com o BFAC (Banco Federal de Arquivos Conhecidos), vinda do upstream: diálogo Swing `BfacDialog` aberto pelo item `MenuClass.OpenBfacClient` da UI legada (login, escolha de bookmarks, envio de hashes e upload de arquivos). Config `conf/BFACConfig.txt` via `iped.engine.config.BFACClientConfig` (`enableBFACClient`, default `true`); catálogos `iped-bfac-messages*`; httpclient5 5.6.3 e gson 2.13.1. A GUI RCP ainda não tem cliente BFAC. | [iped-bfac/CLAUDE.md](iped-bfac/CLAUDE.md) |
 | `iped-app` | Empacotamento final + UI Swing principal: `Bootstrap`/`BootstrapUI`, `App` (JFrame singleton), gallery, bookmarks, filtros, AppGraphAnalytics (Neo4j+Kharon), timeline (JFreeChart), recursos de release. | [iped-app/CLAUDE.md](iped-app/CLAUDE.md) |
-| `iped-rcp` | **Nova GUI** Eclipse RCP (e4/SWT, reactor Tycho, `-P rcp`): sessão de caso, parts SWT nativos, viewers/mapa/grafo/timeline legados via `SWT_AWT`, wizard de Novo Caso + editor de perfis, janela de progresso SWT, API de extensão provisória `iped.rcp.api`. | [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) |
+| `iped-rcp` | **Nova GUI** Eclipse RCP (e4/SWT, reactor Tycho, `-P rcp`): sessão de caso, parts SWT nativos, viewers/mapa/grafo/timeline legados via `SWT_AWT` (em migração para SWT/JFace puro, FR-031), wizard de Novo Caso + editor de perfis, janela de progresso SWT, API de extensão provisória `iped.rcp.api`. | [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) |
 
 ## 9. Onde editar configurações (não código)
 
@@ -237,14 +237,14 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 - **Composite/CardLayout** — `MultiViewer`.
 - **Producer/Consumer com filas prioritárias** — `ProcessingQueues` + `Worker`.
 - **Out-of-process** — `SleuthkitClient`/`SleuthkitServer`, `ForkParser` (parsing externo, `iped.parsers.fork`), `Bootstrap` (UI executa em JVM filha), Neo4j (`Neo4jChildLauncher` → `GraphServer` via Bolt), e na GUI RCP o processamento (`ProcessingLaunchService` → `java -jar iped.jar`).
-- **Bridge de UI legada** — GUI RCP hospeda Swing/JavaFX em `SWT_AWT` (`SwtAwtBridgeHost`), sem reescrever viewers/views (FR-028).
+- **Bridge de UI legada (provisória)** — hoje a GUI RCP hospeda Swing/JavaFX em `SWT_AWT` (`SwtAwtBridgeHost`). Desde a decisão de 2026-11-30 (spec FR-031) o bridge é dívida a remover: viewers e views especializadas são reescritos em SWT/JFace dentro de `iped-rcp/`, sem tocar `iped-viewers`, `iped-geo` nem as UIs do `iped-app` (FR-028), e o bridge sai no T143.
 - **Service Provider Interface (SPI)** — `META-INF/services/...` (Tika detectors, regex validators, graph queries).
 
 ## 12. Guia rápido para Agentes de IA
 
 1. **Sempre comece lendo o `CLAUDE.md` do módulo afetado** antes de editar.
 2. Use o `Grep` para localizar implementações/consumidores antes de mudar APIs.
-3. **GUI RCP**: antes de fazer a UI tocar a engine, leia [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.2. Prefira serviços do `iped.rcp.core` a chamadas diretas nas views, e não amplie o uso do singleton `App` legado. Pacote de engine novo numa UI bundle = `Export-Package` do `iped.rcp.libs`.
+3. **GUI RCP**: antes de fazer a UI tocar a engine, leia [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.2. Prefira serviços do `iped.rcp.core` a chamadas diretas nas views, e não amplie o uso do singleton `App` legado. Pacote de engine novo numa UI bundle = `Export-Package` do `iped.rcp.libs`. **Toolkit**: código novo em `iped.rcp.*` usa só SWT/JFace (FR-031) — nada de `java.awt`/`javax.swing`/`javafx`/`SWT_AWT`, nem classes de UI de `iped.viewers.*` (implementações de viewer), `iped.app.{ui,graph,timelinegraph}` ou da UI do `iped-geo` — tipos legados sem toolkit (ex.: `iped.viewers.api.IFilter`, `AttachmentSearcher`, `MessageSelector`) só como entrada `permitted` da allowlist do T121; classes headless de imagem e valor (`BufferedImage`, `Color`, `ImageIO`, `KeyStroke`) só no pacote-fronteira `iped.rcp.core.awt` (T122). Guardas planejadas: varredura de bytecode no build (T121) e JVM da UI com `-Djava.awt.headless=true` (T145).
 4. **Não** modifique:
    - Interfaces de `iped-api` removendo/renomeando métodos.
    - Strings literais que viram chave de campo Lucene (`BasicProps`, `IndexItem`).
@@ -259,7 +259,7 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 7. EDT/JavaFX:
    - Swing → `SwingUtilities.invokeLater` ou já estar na EDT.
    - JavaFX → `Platform.runLater`.
-   - SWT (GUI RCP) → UI thread via `Display.asyncExec`/`syncExec`; trabalho longo em Jobs (`org.eclipse.core.jobs`). Conteúdo Swing bridgeado continua na EDT.
+   - SWT (GUI RCP) → UI thread via `Display.asyncExec`/`syncExec`; trabalho longo em Jobs (`org.eclipse.core.jobs`). Conteúdo Swing bridgeado continua na EDT até a remoção do bridge (T143, FR-031).
 8. Threading no engine: tasks têm uma instância por worker → use campos de instância sem locks; estado global em `caseData.objectMap` (com cleanup em `finish()`).
 9. Subitens: gere via `EmbeddedDocumentExtractor.parseEmbedded(...)` (parsers) ou `IItem.createChildItem()` + `worker.processNewItem(item)` (tasks/carvers).
 10. Antes de commit:
@@ -269,12 +269,13 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
 
 ## 13. Histórico recente (alta-frequência)
 
-**Branch `004-rcp-gui-migration`** (último commit 2026-11-29; revisado em 2026-11-29). Contém as features 003 (Java 21), 001 (YARA) e 004+005 (GUI RCP). Base upstream `7af4f001a` desde o merge de 2026-11-29 (antes `ff8a22d31`, de 2026-05-20); depois do merge o branch ficou **0 commits atrás** do `master` local, que acompanha o upstream.
+**Branch `004-rcp-gui-migration`** (revisado em 2026-11-30). Contém as features 003 (Java 21), 001 (YARA) e 004+005 (GUI RCP). Base upstream `7af4f001a` desde o merge de 2026-11-29 (antes `ff8a22d31`, de 2026-05-20); depois do merge o branch ficou **0 commits atrás** do `master` local, que acompanha o upstream.
+- **Decisão SWT/JFace-only (2026-11-30)** — o usuário decidiu remover toda dependência de AWT/Swing/JavaFX da RCP (spec FR-031; research R4 reescrita e R15–R17 novas). Planejado, sem código alterado ainda: viewers (texto, hex, imagem, HTML/e-mail/chat, PDF, metadados, Office/CAD) e views de mapa, grafo e timeline reescritos em SWT/JFace dentro de `iped-rcp/`; `Browser` do SWT para conteúdo web; pacote-fronteira headless `iped.rcp.core.awt`; remoção do bridge e poda do `iped.rcp.libs`; guarda por varredura de bytecode e JVM headless. Tarefas T121–T146 (pré-requisitos do gate T058) e remediação da análise de 2026-11-29 (T147–T161; o T161 é do T059); decisões pendentes (DS-01..DS-12, INT-7..INT-9, PRJ-1/PRJ-2, A6 e outras) no `tasks.md` da 004.
 - **Merge do upstream (2026-11-29)** — o `master` @ `7af4f001a` (745 commits) entrou pelo branch `merge/upstream-20261128` (merge `8083acca2` + 15 correções) e pelo merge `250918a74`. Trouxe Sleuthkit 4.15.0.p3, o módulo `iped-bfac` (cliente BFAC, só na UI Swing), o Tika global que exige `TikaInitializer` (#2550; a RCP o chama no `CaseSessionService`), o repositório de previews vazio para caso sem `previews.mv.db` (#3071; a RCP reabre o repositório quando o banco aparece), o registry de pacotes do GitLab no `mvn-repo` (#3047; o JRE 21 do fork vem do `mvn-repo-raw`), log4j 2.26.1, sqlite-jdbc 3.51.3.0 e libfqlite 1.57.09 (antlr 4.13.2, a mesma do Neo4j 5). ⚠️ Abrir na RCP (ou em qualquer UI do release) um caso processado com o TSK 4.12 atualiza in place o schema do `sleuth.db` dele (9.3 → 9.6). Os portes de UI que o merge pede à RCP entram no re-baseline do inventário de paridade da 004 (Phase 9).
 - **RCP UI (004)** — viewers de conteúdo como 4 parts e4 de topo (Preview/Texto/Metadados/Hex) + aba **Ocorrências** (T083–T089); toggle de timeline na tabela (T081); correções da timeline bridgeada (T075–T080) e do grafo (`ensureNeo4jLibDir`, T082); zoom da galeria, ícones de categoria, menus Exit/About; alvo de produto macOS aarch64. Fechamento da 005 (2026-11-28/29): File ▸ Recent Cases, abertura near-live após o New Case e guarda de instalação (T032). Revisões de 2026-11-29: trocar de caso em runtime esvazia tabela e galeria (resultado preso à sessão; busca de sessão fechada = cancelamento) e o título segue o caso; árvores e galeria acompanham o recarregamento near-live e o painel de metadados recarrega a lista de campos (os filtros de bookmark e de valores de metadados ainda leem o source substituído). Ver [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.3/§6/§7/§11.1.
 - **005 mesclada na 004** — File ▸ New/Open Case, wizard que lança `java -jar iped.jar`, editor de perfis no idioma Preferences.
 - **003 (Java 21)** — toolchain Java 21, FST removido, Neo4j 5 out-of-process via Bolt (`iped-graph-server`), `MIN/MAX_JAVA_VER = 21`.
-- Pendências abertas: 004 T055–T061 (gates de paridade/desempenho/soak, **cut-over T059**, docs/ReleaseNotes T060, validação final T061). A 005 não tem tarefa aberta (36/36 desde 2026-11-29); as lacunas que sobraram das revisões estão em [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.3.
+- Pendências abertas: a 004 tem 78 de 162 tarefas abertas — a Phase 9 (T090 e T092–T120: lacunas de paridade e portes do merge; T092, T093, T102 e T117 superadas, fecham com as tarefas que as absorvem), a UI somente SWT/JFace (T121–T146), a remediação da análise de 2026-11-29 (T147–T161), os gates T055–T058, o **cut-over T059** e T060/T061; as decisões do usuário estão em "Decisões pendentes do usuário" do `tasks.md`. A 005 não tem tarefa aberta (36/36 desde 2026-11-29); as lacunas que sobraram das revisões estão em [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §4.3.
 
 Upstream (`master`) antes da base anterior (`ff8a22d31`):
 - **`spec 001-yara-rules-engine` (4.4.0)** — adicionada engine de regras YARA-X via `libyara-x-capi` 1.16.0 (JNA, in-process). Nova `YaraScanTask` no pipeline (entre carving e indexação), faceta UI dedicada, integração no HTML report, modo `--yara-only` para reaplicar catálogo sobre caso já processado. Ver `iped-engine/CLAUDE.md` §22 + `specs/001-yara-rules-engine/`.
@@ -322,8 +323,9 @@ shell commands, and other important information, read the current plan:
 [specs/004-rcp-gui-migration/plan.md](specs/004-rcp-gui-migration/plan.md)
 (feature ativa: migração da GUI do IPED para Eclipse RCP, na fase 9 — lacunas
 de paridade da revisão de 2026-11-28, merge do upstream com re-baseline
-controlado do inventário, gates T056–T058, cut-over de distribuição T059 e
-validação final. Ver também research.md, data-model.md, contracts/,
+controlado do inventário, UI somente SWT/JFace (FR-031, decisão de 2026-11-30),
+remediação da análise de 2026-11-29, gates T055–T058, cut-over de distribuição
+T059 e validação final. Ver também research.md, data-model.md, contracts/,
 parity-inventory.md, quickstart.md e tasks.md no mesmo diretório).
 Extensão já mesclada na 004: [specs/005-case-creation-wizard/](specs/005-case-creation-wizard/)
 (criação/abertura de casos na GUI RCP — menu File com New/Open Case, wizard
