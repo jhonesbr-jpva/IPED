@@ -2,6 +2,7 @@ package iped.rcp.app.settings;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -177,10 +178,15 @@ public final class UiScaleSettings {
         return value.equalsIgnoreCase(AUTO) ? AUTO : value;
     }
 
-    /** The last {@code uiScale} value of the file, trimmed, or null. */
+    /**
+     * The last {@code uiScale} value of the file, trimmed, or null. Bytes that
+     * are not UTF-8 (a comment saved in another encoding) are replaced, never
+     * fatal, as with the legacy reader's {@code InputStreamReader}.
+     */
     private static String rawValue(Path file) throws IOException {
         String value = null;
-        try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+        try (BufferedReader in = new BufferedReader(
+                new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
             String line;
             boolean first = true;
             while ((line = in.readLine()) != null) {

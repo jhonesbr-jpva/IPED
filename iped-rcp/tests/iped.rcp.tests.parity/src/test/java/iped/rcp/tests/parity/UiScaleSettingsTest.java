@@ -108,6 +108,25 @@ class UiScaleSettingsTest {
         }
     }
 
+    /**
+     * A comment saved in another encoding (a byte that is not UTF-8) does not
+     * hide the setting: the legacy reader replaces such bytes, and so does the
+     * new one.
+     */
+    @Test
+    void bytesThatAreNotUtf8DoNotHideTheSetting(@TempDir Path tmp) throws Exception {
+        Path home = tmp.resolve("home");
+        Path file = settingsFile(home);
+        Files.createDirectories(file.getParent());
+        Files.write(file, "# escala padrão\r\nuiScale = 1.5\r\n".getBytes(StandardCharsets.ISO_8859_1));
+        try (LegacyUiScale legacy = new LegacyUiScale(home)) {
+            Reading reading = UiScaleSettings.read(file);
+            assertNull(reading.problem(), () -> String.valueOf(reading.problem()));
+            assertEquals("1.500", reading.value());
+            assertEquals(legacy.load(), reading.value());
+        }
+    }
+
     @Test
     void aMissingFileIsNativeScalingWithoutBeingCreated(@TempDir Path tmp) {
         Path file = settingsFile(tmp.resolve("home"));
