@@ -12,6 +12,8 @@ import org.eclipse.swt.graphics.LineAttributes;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.RGBA;
 
+import iped.data.IItem;
+import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.image.ImageSize;
 
 /**
@@ -81,6 +83,22 @@ public final class FaceOverlay {
     }
 
     private FaceOverlay() {
+    }
+
+    /**
+     * Highlight terms of the faces of {@code item} that match a face of the
+     * similar-faces reference (task T094): each location of
+     * {@link SimilarityFilters#similarFaceLocations} prefixed with
+     * {@link #HIGHLIGHT_LOCATION}, the terms the legacy {@code FileProcessor}
+     * added to the highlights ({@code FileProcessor.java:178-183}). Empty
+     * without a reference. Any thread.
+     */
+    public static List<String> similarFaceTerms(IItem reference, IItem item) {
+        List<String> terms = new ArrayList<>();
+        for (String location : SimilarityFilters.similarFaceLocations(reference, item)) {
+            terms.add(HIGHLIGHT_LOCATION + location);
+        }
+        return terms;
     }
 
     /**

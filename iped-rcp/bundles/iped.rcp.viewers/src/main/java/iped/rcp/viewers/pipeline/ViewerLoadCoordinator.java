@@ -32,10 +32,13 @@ import iped.data.IItem;
 import iped.io.IStreamSource;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.ViewerInput;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -65,6 +68,10 @@ import jakarta.inject.Named;
  * <li>resolves the selection again on {@code case/RELOADED}: the near-live
  * reload swaps the engine source, and items of the replaced source stop being
  * readable one reload later;</li>
+ * <li>resolves the selection again when the reference item of the similar
+ * faces filter changes (task T094; legacy {@code App.similarFacesRefItem}):
+ * the shown image highlights its faces that match the new reference, and none
+ * once the filter is cleared;</li>
  * <li>releases the items of a superseded input ({@link IItem#dispose()}: their
  * temporary copies) two seconds after it was superseded, like the legacy
  * {@code FileProcessor.disposeItem};</li>
@@ -144,6 +151,9 @@ public final class ViewerLoadCoordinator {
     @Inject
     private SearchService searchService;
 
+    @Inject
+    private FilterStateService filterState;
+
     private final Display display;
     private final List<Listener> listeners = new ArrayList<>();
     private final List<RenderListener> renderListeners = new CopyOnWriteArrayList<>();
@@ -159,6 +169,13 @@ public final class ViewerLoadCoordinator {
     private ViewerResolveJob resolveJob;
     private volatile boolean viewerFixed;
     private boolean disposed;
+    /**
+     * Reference item of the similar faces filter that the latest resolution
+     * used, or {@code null}; written on the UI thread, read by the filter
+     * listener on any thread.
+     */
+    private volatile IItem facesReference;
+    private Runnable filterUnsubscriber;
 
     private final Object sharedLock = new Object();
     private long sharedStamp = -1;
@@ -168,6 +185,19 @@ public final class ViewerLoadCoordinator {
     public ViewerLoadCoordinator() {
         Display currentDisplay = Display.getCurrent();
         this.display = currentDisplay != null ? currentDisplay : Display.getDefault();
+    }
+
+    /**
+     * Follows the similar faces filter (task T094). The injector already called
+     * {@link #selectionChanged}, so a filter set meanwhile is checked once
+     * here. UI thread.
+     */
+    @PostConstruct
+    void watchFilters() {
+        if (filterState != null) {
+            filterUnsubscriber = filterState.addChangeListener(this::filtersChanged);
+            runOnUi(this::facesReferenceChanged);
+        }
     }
 
     /**
@@ -229,6 +259,44 @@ public final class ViewerLoadCoordinator {
         resolve(newStamp, selection);
     }
 
+    /**
+     * A filter changed, on the thread that changed it: only a new reference of
+     * the similar faces filter (set, replaced or cleared) changes what the
+     * viewers show.
+     */
+    private void filtersChanged() {
+        if (SimilarityFilters.similarFacesReference(filterState) != facesReference) {
+            runOnUi(this::facesReferenceChanged);
+        }
+    }
+
+    /**
+     * The reference of the similar faces filter may have changed: resolve the
+     * selection again with it, so the highlighted faces follow the filter (the
+     * legacy cleared the viewers on every new listing and highlighted the faces
+     * at the next selection). The parts keep showing the current item meanwhile,
+     * as on a near-live reload. UI thread.
+     */
+    private void facesReferenceChanged() {
+        if (disposed) {
+            return;
+        }
+        IItem reference = SimilarityFilters.similarFacesReference(filterState);
+        if (reference == facesReference) {
+            return;
+        }
+        if (selection == null || selection.activeItem() == null) {
+            // nothing resolved is shown; the next selection uses the reference
+            facesReference = reference;
+            return;
+        }
+        boolean selectionPending = pending;
+        cancelResolve();
+        pending = selectionPending;
+        long newStamp = ++stamp;
+        resolve(newStamp, selection);
+    }
+
     /** Theme change: re-render what is shown (inventory VW-30). */
     @Inject
     @Optional
@@ -261,7 +329,9 @@ public final class ViewerLoadCoordinator {
     }
 
     private void resolve(long resolveStamp, SelectionContext toResolve) {
-        ViewerResolveJob job = new ViewerResolveJob(resolveStamp, toResolve, itemAccess, searchService,
+        IItem reference = SimilarityFilters.similarFacesReference(filterState);
+        facesReference = reference;
+        ViewerResolveJob job = new ViewerResolveJob(resolveStamp, toResolve, itemAccess, searchService, reference,
                 input -> runOnUi(() -> resolved(input)));
         resolveJob = job;
         job.schedule();
@@ -449,6 +519,14 @@ public final class ViewerLoadCoordinator {
         return pending;
     }
 
+    /**
+     * Reference item of the similar faces filter that the latest resolution
+     * used (task T094), or {@code null}. Any thread.
+     */
+    public IItem facesReference() {
+        return facesReference;
+    }
+
     /** The shared "fix viewer" state. Any thread. */
     public boolean isViewerFixed() {
         return viewerFixed;
@@ -598,6 +676,10 @@ public final class ViewerLoadCoordinator {
     @PreDestroy
     void dispose() {
         disposed = true;
+        if (filterUnsubscriber != null) {
+            filterUnsubscriber.run();
+            filterUnsubscriber = null;
+        }
         cancelResolve();
         listeners.clear();
         renderListeners.clear();

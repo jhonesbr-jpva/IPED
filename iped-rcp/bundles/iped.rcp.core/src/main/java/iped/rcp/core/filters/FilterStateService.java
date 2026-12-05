@@ -188,6 +188,18 @@ public class FilterStateService {
         return hasQueryFilters() || hasResultSetFilters();
     }
 
+    /**
+     * The result-set filter of slot {@code key}, or {@code null} when the slot
+     * has none (e.g. the reference item of the similar faces search, task
+     * T094: {@link SimilarityFilters#similarFacesReference}).
+     */
+    public IResultSetFilter getResultSetFilter(String key) {
+        synchronized (lock) {
+            Entry<IResultSetFilter> entry = resultSetFilters.get(key);
+            return entry == null ? null : entry.value();
+        }
+    }
+
     /** Active slots with their user-presentable labels (filters panel). */
     public Map<String, String> getActiveFilters() {
         Map<String, String> result = new LinkedHashMap<>();
@@ -201,7 +213,10 @@ public class FilterStateService {
         return result;
     }
 
-    /** Subscribes to filter mutations; returns the unsubscriber. */
+    /**
+     * Subscribes to filter mutations; returns the unsubscriber. The listener
+     * runs on the thread that mutated the filters (the UI thread or a Job).
+     */
     public Runnable addChangeListener(Runnable listener) {
         listeners.add(listener);
         return () -> listeners.remove(listener);
