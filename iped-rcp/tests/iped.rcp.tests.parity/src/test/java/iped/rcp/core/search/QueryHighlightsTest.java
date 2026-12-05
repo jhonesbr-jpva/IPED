@@ -79,7 +79,11 @@ class QueryHighlightsTest {
                 new TermQuery(new Term(NAME, "jpg")));
     }
 
-    /** What the legacy writes in the cell (without its HTML wrapper). */
+    /**
+     * What the legacy writes in the cell (without its HTML wrapper), with the
+     * deprecated {@code TokenSources.getTokenStream} the legacy calls.
+     */
+    @SuppressWarnings("deprecation")
     private static String legacy(Query query, Analyzer analyzer, String text) throws Exception {
         TokenStream stream = TokenSources.getTokenStream(NAME, text, analyzer);
         Highlighter highlighter = new Highlighter(new SimpleHTMLFormatter(START, END), new DefaultEncoder(),

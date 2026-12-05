@@ -44,6 +44,7 @@ import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Scrollable;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
@@ -635,7 +636,7 @@ public class TableIconsTest {
     }
 
     /** Saves what a control shows under {@code target/t110-screenshots}, for the evidence of the task. */
-    private static void saveScreenshot(Control control, String name) {
+    private static void saveScreenshot(Scrollable control, String name) {
         String recentCases = System.getProperty("iped.rcp.recentcases.file");
         if (recentCases == null || recentCases.isBlank()) {
             return;
