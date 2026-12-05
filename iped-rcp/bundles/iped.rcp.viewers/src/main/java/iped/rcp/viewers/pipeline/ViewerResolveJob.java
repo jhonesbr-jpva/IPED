@@ -30,13 +30,13 @@ import iped.rcp.viewers.spi.ViewerInput;
  * parts show nothing instead of the previous item.
  *
  * <p>
- * Since task T127 it also reports the status-line text of the item (its
- * path, legacy {@code FileProcessor.java:78-93}) as soon as the item is found
- * — the legacy UI wrote it before loading anything — and, on the first access
- * to a Sleuthkit, ZIP or AD1 evidence, opens the evidence behind the "Opening
- * evidence" indicator before the viewers read the item
- * ({@link EvidenceOpening}, legacy {@code FileProcessor.java:202-246}); both
- * through a {@link StatusListener}.
+ * Since task T127, on the first access to a Sleuthkit, ZIP or AD1 evidence,
+ * it opens the evidence behind the "Opening evidence" indicator before the
+ * viewers read the item ({@link EvidenceOpening}, legacy
+ * {@code FileProcessor.java:202-246}), reporting both ends to a
+ * {@link StatusListener}. The path of the item in the status line is not
+ * resolved here: the status line reads it from the shared selection, so it
+ * shows even while no viewer part is open.
  *
  * <p>
  * Not resolved here yet: the view or preview file of the processing (the
@@ -54,32 +54,20 @@ public final class ViewerResolveJob extends Job {
     }
 
     /** Receiver of the status-line notifications of a resolution (task T127). Job thread. */
+    @FunctionalInterface
     public interface StatusListener {
 
         /**
-         * The item was found; {@code statusText} is its status-line text.
-         * Comes before the evidence opening and before {@link Done#resolved}.
-         */
-        void itemFound(String statusText);
-
-        /**
          * The first access to the evidence of the item started
-         * ({@code true}) or ended ({@code false}).
+         * ({@code true}) or ended ({@code false}); both come before
+         * {@link Done#resolved}.
          */
         void evidenceOpening(boolean opening);
     }
 
     /** Listener that ignores everything. */
-    private static final StatusListener NO_STATUS = new StatusListener() {
-        @Override
-        public void itemFound(String statusText) {
-            // nothing
-        }
-
-        @Override
-        public void evidenceOpening(boolean opening) {
-            // nothing
-        }
+    private static final StatusListener NO_STATUS = opening -> {
+        // nothing
     };
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ViewerResolveJob.class);
@@ -137,7 +125,6 @@ public final class ViewerResolveJob extends Job {
             if (item == null) {
                 return ViewerInput.empty(stamp, origin);
             }
-            status.itemFound(statusText(itemId, item));
             if (!EvidenceOpening.awaitOpening(item, status::evidenceOpening, monitor::isCanceled)
                     || monitor.isCanceled()) {
                 return null;
@@ -152,20 +139,6 @@ public final class ViewerResolveJob extends Job {
             // the session closed or was swapped while resolving: show nothing
             LOGGER.debug("Could not resolve item {} for the viewers: {}", itemId, e.toString());
             return ViewerInput.empty(stamp, origin);
-        }
-    }
-
-    /**
-     * Status-line text of the item; a failure leaves the line empty and the
-     * viewers still load the item (the legacy UI printed the error and kept
-     * going).
-     */
-    private String statusText(ItemId itemId, IItem item) {
-        try {
-            return itemAccess.statusText(itemId, item);
-        } catch (RuntimeException e) {
-            LOGGER.debug("No status text for item {}: {}", itemId, e.toString());
-            return ""; //$NON-NLS-1$
         }
     }
 

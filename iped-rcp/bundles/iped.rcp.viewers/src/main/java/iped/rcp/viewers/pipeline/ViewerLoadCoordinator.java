@@ -72,10 +72,11 @@ import jakarta.inject.Named;
  * {@code FileProcessor.disposeItem}, and those of the input shown when the
  * window closes at once, like the legacy {@code FileProcessor.disposeLastItem}
  * when the application closes;</li>
- * <li>posts the status-line topics of {@code iped.rcp.core} (task T127,
- * rule (8)): the path of the item being shown, as soon as its item is found,
- * empty for an empty selection, and the "Opening evidence" indicator around
- * the first access to an evidence ({@link ViewerResolveJob.StatusListener});</li>
+ * <li>posts the "Opening evidence" indicator of the status line around the
+ * first access to an evidence ({@link StatusLineTopics#EVIDENCE_OPENING} of
+ * {@code iped.rcp.core}, task T127, rule (8);
+ * {@link ViewerResolveJob.StatusListener}); the status line reads the path of
+ * the selected item itself, from the shared selection;</li>
  * <li>re-renders the current input with a new stamp when the theme changes
  * (inventory VW-30; legacy {@code App.java:964-972} calling
  * {@code ViewerController.reload()});</li>
@@ -221,7 +222,6 @@ public final class ViewerLoadCoordinator {
         selection = null;
         cancelResolve();
         publish(ViewerInput.empty(++stamp, null));
-        postStatus(StatusLineTopics.ITEM_PATH, ""); //$NON-NLS-1$
     }
 
     /**
@@ -261,7 +261,6 @@ public final class ViewerLoadCoordinator {
         long newStamp = ++stamp;
         if (newSelection == null || newSelection.activeItem() == null) {
             publish(ViewerInput.empty(newStamp, newSelection == null ? null : newSelection.originPartId()));
-            postStatus(StatusLineTopics.ITEM_PATH, ""); //$NON-NLS-1$
             return;
         }
         pending = true;
@@ -277,24 +276,8 @@ public final class ViewerLoadCoordinator {
 
     private void resolve(long resolveStamp, SelectionContext toResolve) {
         ViewerResolveJob job = new ViewerResolveJob(resolveStamp, toResolve, itemAccess, searchService,
-                input -> runOnUi(() -> resolved(input)), new ViewerResolveJob.StatusListener() {
-                    @Override
-                    public void itemFound(String statusText) {
-                        // the path of the item goes to the status line before the
-                        // viewers load it, unless another selection came meanwhile
-                        // (T127, legacy FileProcessor.java:78-93)
-                        runOnUi(() -> {
-                            if (!disposed && stamp == resolveStamp) {
-                                postStatus(StatusLineTopics.ITEM_PATH, statusText);
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void evidenceOpening(boolean opening) {
-                        postStatus(StatusLineTopics.EVIDENCE_OPENING, opening);
-                    }
-                });
+                input -> runOnUi(() -> resolved(input)),
+                opening -> postStatus(StatusLineTopics.EVIDENCE_OPENING, opening));
         resolveJob = job;
         job.schedule();
     }
@@ -306,10 +289,6 @@ public final class ViewerLoadCoordinator {
             return;
         }
         publish(input);
-        if (input.item() == null) {
-            // the item could not be resolved: the parts show nothing, and so does the line
-            postStatus(StatusLineTopics.ITEM_PATH, ""); //$NON-NLS-1$
-        }
     }
 
     /** Posts a status-line topic of {@code iped.rcp.core} (rule (8): the views bundle shows it). */

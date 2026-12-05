@@ -13,13 +13,18 @@ import java.util.function.BooleanSupplier;
 
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.TermQuery;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
+import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
@@ -42,15 +47,16 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 
 /**
- * Status line of the viewer pipeline (task T127): selecting an item in the
+ * Status line of the selected item (task T127): selecting an item in the
  * results table writes its path into the status line, cut to its last 200
  * characters as the legacy {@code FileProcessor} did ({@code :78-93},
  * inventory VW-22; the multicase prefix is covered by the parity harness, the
- * test case is a single case), and an empty selection empties it; the "Opening
- * evidence" indicator shows while the first access to an evidence runs
- * (VW-23): the status line follows the events of {@code iped.rcp.core}, and the
- * first selection of an item of a Sleuthkit, ZIP or AD1 evidence not opened
- * yet in this process posts them around the opening.
+ * test case is a single case), whether or not a viewer part is open, and an
+ * empty selection empties it; the "Opening evidence" indicator shows while the
+ * first access to an evidence runs (VW-23): the status line follows the
+ * events of {@code iped.rcp.core}, and the viewers loading an item of a
+ * Sleuthkit, ZIP or AD1 evidence not opened yet in this process post them
+ * around the opening.
  */
 public class StatusLinePathTest {
 
@@ -136,11 +142,15 @@ public class StatusLinePathTest {
                     SEARCH_TIMEOUT_MS);
             assertEquals("the search must list the item alone", 1, table.rowCount());
             table.select(0);
+            // the viewers load the selection only while a viewer part exists: the
+            // first one shown creates their coordinator, which loads the selection
+            showPart(ViewerPipelineTest.PREVIEW_PART_ID);
             waitUntil("the first access must post the indicator on and off: " + events,
                     () -> events.equals(List.of(Boolean.TRUE, Boolean.FALSE)));
             waitUntil("the indicator must hide after the opening", () -> !labelShowing(OPENING_ID));
         } finally {
             registration.unregister();
+            showPart(ViewerPipelineTest.RESULTS_PART_ID);
         }
     }
 
@@ -180,6 +190,19 @@ public class StatusLinePathTest {
                 BasicProps.ID + ":" + itemId.getId()).multiSearch().getLength() == 1; //$NON-NLS-1$
     }
 
+    /** Shows and activates the part {@code partId} of the main window. */
+    private static void showPart(String partId) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            for (Shell shell : Display.getCurrent().getShells()) {
+                if (shell.getData("modelElement") instanceof MWindow window) { //$NON-NLS-1$
+                    window.getContext().get(EPartService.class).showPart(partId, PartState.ACTIVATE);
+                    return;
+                }
+            }
+            throw new AssertionError("the main window must be open"); //$NON-NLS-1$
+        });
+    }
+
     /** Text of the label with SWTBot id {@code id}, visible or not ({@code null}: not found). */
     private static String labelText(String id) {
         return UIThreadRunnable.syncExec((Result<String>) () -> {
@@ -198,7 +221,7 @@ public class StatusLinePathTest {
 
     /** UI thread: the control with SWTBot id {@code id} in any shell, hidden ones included. */
     private static Control find(String id) {
-        for (Shell shell : org.eclipse.swt.widgets.Display.getCurrent().getShells()) {
+        for (Shell shell : Display.getCurrent().getShells()) {
             Control found = find(shell, id);
             if (found != null) {
                 return found;
