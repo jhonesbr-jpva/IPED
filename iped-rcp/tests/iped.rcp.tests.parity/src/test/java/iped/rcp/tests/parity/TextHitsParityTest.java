@@ -83,8 +83,10 @@ import iped.viewers.util.LuceneSimpleHTMLEncoder;
  * <p>
  * The highlight query is the one the RCP gives the viewers: the query of an
  * {@link IPEDSearcher} built from the search text, as
- * {@code ViewerResolveJob.highlightQuery} reads it from the active result set
- * (legacy {@code UICaseSearchFilterListener.saveHighlightTerms}). Searches: a
+ * {@code SearchService.getHighlight} reads it from the active result set when
+ * no facet filter adds terms (legacy
+ * {@code UICaseSearchFilterListener.saveHighlightTerms}; the values of a facet,
+ * task T096, are {@code FacetHighlightParityTest}). Searches: a
  * term, a phrase, a wildcard ("curinga") and a prefix ("radical": the IPED
  * analyzers have no stemmer, so a search by the stem of a word is a prefix
  * search), each over {@value #SMALL_ITEMS} items of moderate text and one item
@@ -269,10 +271,17 @@ class TextHitsParityTest {
         return small;
     }
 
-    private record Compared(int hits, long textLength) {
+    /** The hits and the text length of a compared item. */
+    record Compared(int hits, long textLength) {
     }
 
-    private static Compared compare(IPEDMultiSource source, IItemId id, Analyzer analyzer, Query query, Path tmp)
+    /**
+     * Parses the text of {@code id} as the Text and Hits parts do and as the
+     * legacy viewer did ({@link LegacyOracle}), with {@code query} as the
+     * highlight query, and asserts that both give the same text, hits and
+     * highlighted terms (also used by {@code FacetHighlightParityTest}).
+     */
+    static Compared compare(IPEDMultiSource source, IItemId id, Analyzer analyzer, Query query, Path tmp)
             throws Exception {
         IItem item = source.getItemByItemId(id);
         IPEDSource atomic = source.getAtomicSourceBySourceId(id.getSourceId());
