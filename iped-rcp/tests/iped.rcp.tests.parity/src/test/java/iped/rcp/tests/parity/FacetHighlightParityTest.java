@@ -449,7 +449,11 @@ class FacetHighlightParityTest {
             return counts;
         }
 
-        /** Fields the facet panel lists ({@code ResultColumns.availableFields}) that start with {@code prefix}. */
+        /**
+         * Typed fields of the case ({@code IndexItem.getMetadataTypes}) that start
+         * with {@code prefix}; the facet panel lists them in its group "All"
+         * ({@code FieldGroups}, task T109).
+         */
         private static List<String> listedFields(String prefix) {
             List<String> fields = new ArrayList<>();
             for (String field : IndexItem.getMetadataTypes().keySet()) {

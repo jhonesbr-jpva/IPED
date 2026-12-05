@@ -356,6 +356,16 @@ public final class FieldGroups {
     }
 
     /**
+     * Index field of a label of the metadata facet panel (task T109): the
+     * inverse of {@link #labelOf}, as the legacy {@code MetadataPanel} turns the
+     * chosen property into a field ({@code LocalizedProperties.getNonLocalizedField}
+     * of the trimmed label).
+     */
+    public static String fieldOf(String label) {
+        return LocalizedProperties.getNonLocalizedField(label.trim());
+    }
+
+    /**
      * Name the legacy code gives a field: the localized header for the score
      * and bookmark columns, the field itself otherwise.
      */

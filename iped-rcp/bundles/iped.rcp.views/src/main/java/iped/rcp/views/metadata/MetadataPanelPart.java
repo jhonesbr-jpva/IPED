@@ -270,13 +270,16 @@ public class MetadataPanelPart {
         }
         FacetScale countScale = currentScale();
         scale = countScale;
-        String field = fieldCombo.getText();
-        if (field.isBlank()) {
+        String label = fieldCombo.getText();
+        if (label.isBlank()) {
             showValues(request, null, null, FacetValues.EMPTY);
             return;
         }
-        lastProperty = field;
-        setScaleEnabled(FacetScale.appliesTo(field));
+        lastProperty = label;
+        setScaleEnabled(FacetScale.appliesTo(label));
+        // the filter, its highlight and its label take the index field, as the
+        // legacy panel turns the chosen property into one
+        String field = FieldGroups.fieldOf(label);
         FacetSort sort = currentSort();
         updateButton.setEnabled(false);
         Job job = Job.create(Messages.getString("MetadataPanel.Update"), (IProgressMonitor monitor) -> {

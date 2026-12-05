@@ -70,8 +70,9 @@ import iped.utils.LocalizedFormat;
  * term of the result set; selecting an item of the filtered result lists in
  * the Hits part fragments where parts of the value are highlighted, and the
  * Text part shows the same document with highlighted terms;</li>
- * <li>"Clear" removes the facet filter and the highlight: the same item has no
- * hit any more and the Hits part reads "No hits";</li>
+ * <li>"Clear" removes the facet filter and the highlight (and empties the
+ * panel, task T109): the same item has no hit any more and the Hits part reads
+ * "No hits";</li>
  * <li>filtering by values of a field that does not store literal values (the
  * categories) adds no highlight term and leaves the highlight query of the
  * search unchanged.</li>
@@ -91,6 +92,7 @@ public class FacetHighlightViewerTest {
 
     /** The metadata panel and its widgets ({@code MetadataPanelPart}; contract of the tests with the views bundle). */
     static final String FACETS_PART_ID = "iped.rcp.views.part.metadata";
+    static final String GROUP_ID = "iped.rcp.views.metadata.group";
     static final String FIELD_ID = "iped.rcp.views.metadata.field";
     static final String UPDATE_ID = "iped.rcp.views.metadata.update";
     static final String VALUES_ID = "iped.rcp.views.metadata.values";
@@ -232,21 +234,32 @@ public class FacetHighlightViewerTest {
     // ------------------------------------------------------------------
     // helpers: the metadata panel
 
-    /** The fields of {@code wanted} the field combo lists, in the order of {@code wanted}. */
+    /**
+     * The fields of {@code wanted} the field combo lists in the group "All"
+     * (task T109), in the order of {@code wanted}.
+     */
     private List<String> listedFields(List<String> wanted) {
+        chooseAllGroup();
         List<String> items = Arrays.asList(bot.comboBoxWithId(FIELD_ID).items());
         return wanted.stream().filter(items::contains).toList();
     }
 
+    /** Chooses the group "All", which lists every property (task T109; "Clear" empties the panel). */
+    private void chooseAllGroup() {
+        bot.comboBoxWithId(GROUP_ID).setSelection(Messages.getString("ColumnsManager.All")); //$NON-NLS-1$
+    }
+
     /**
-     * Chooses {@code field}, "Update", selects the first value (the most
-     * frequent), "Filter", and waits for the filtered result.
+     * Chooses the group "All" and {@code field} (which counts its values),
+     * "Update", selects the first value (the most frequent), "Filter", and
+     * waits for the filtered result.
      *
      * @return the selected value
      */
     private String filterByFirstValue(String field) {
         SearchService search = service(SearchService.class);
         showPart(FACETS_PART_ID);
+        chooseAllGroup();
         SWTBotCombo combo = bot.comboBoxWithId(FIELD_ID);
         combo.setSelection(field);
         SWTBotButton update = bot.buttonWithId(UPDATE_ID);

@@ -1,7 +1,6 @@
 package iped.rcp.core.metadata;
 
 import iped.engine.task.index.IndexItem;
-import iped.localization.LocalizedProperties;
 import iped.rcp.core.i18n.Messages;
 
 /**
@@ -47,7 +46,6 @@ public enum FacetScale {
      * {@code MetadataPanel.countValues} does.
      */
     public static boolean appliesTo(String label) {
-        return label != null && !label.isBlank()
-                && IndexItem.isNumeric(LocalizedProperties.getNonLocalizedField(label.trim()));
+        return label != null && !label.isBlank() && IndexItem.isNumeric(FieldGroups.fieldOf(label));
     }
 }
