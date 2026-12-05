@@ -144,6 +144,8 @@ estilo T090 confere estes arquivos; mudança em qualquer um exige porte manual n
   `HtmlViewer.java` (realce/rolagem), `HtmlLinkViewer.java`, `ImageViewer.java` +
   `components/ImageViewPanel.java`, `TiffViewer.java`, `HexViewerPlus.java`,
   `ReferencedFileViewer.java`, `CADViewer.java`, `MultiViewer.java`,
+  `ATextViewer.java` + `components/HitsTableModel.java` (Ctrl+C das linhas inteiras,
+  anterior/próxima sem dar a volta, cores do realce e linhas das Ocorrências; T129),
   `LibreOfficeViewer.java` (só no DS-02(a));
 - `iped-app/src/main/java/iped/app/ui/`: `ViewerController.java`, `FileProcessor.java`,
   `TextParser.java`, `TextHighlighter.java`, `TextParserListener.java`,
