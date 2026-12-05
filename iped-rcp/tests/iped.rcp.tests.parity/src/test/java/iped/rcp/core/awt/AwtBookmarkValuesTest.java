@@ -55,6 +55,7 @@ class AwtBookmarkValuesTest {
                         case "getUsedColors" -> new HashSet<>(colors.values());
                         case "getBookmarkKeyStroke" -> keys.get(args[0]);
                         case "setBookmarkKeyStroke" -> keys.put((String) args[0], (KeyStroke) args[1]);
+                        case "removeBookmarkKeyStroke" -> keys.remove(args[0]);
                         default -> throw new UnsupportedOperationException(method.getName());
                     });
         }
@@ -210,6 +211,121 @@ class AwtBookmarkValuesTest {
         // mouse button masks of the stored stroke are ignored
         fake.keys.put("button", swing(KeyEvent.VK_A, InputEvent.CTRL_DOWN_MASK | InputEvent.BUTTON1_DOWN_MASK));
         assertEquals(OptionalInt.of(SWT.CTRL | 'a'), AwtBookmarkValues.swtAccelerator(bookmarks, "button"));
+    }
+
+    /**
+     * Characters with a virtual key of their own (task T108): AWT reports these
+     * codes for keys that type them unshifted on other layouts (the '+' key of
+     * the German layout), where SWT reports the character.
+     */
+    @Test
+    void charactersWithAVirtualKeyMatchTheSwingStrokes() {
+        Object[][] cases = { { '+', KeyEvent.VK_PLUS }, { '!', KeyEvent.VK_EXCLAMATION_MARK },
+                { '"', KeyEvent.VK_QUOTEDBL }, { '#', KeyEvent.VK_NUMBER_SIGN }, { '$', KeyEvent.VK_DOLLAR },
+                { '&', KeyEvent.VK_AMPERSAND }, { '(', KeyEvent.VK_LEFT_PARENTHESIS },
+                { ')', KeyEvent.VK_RIGHT_PARENTHESIS }, { '*', KeyEvent.VK_ASTERISK }, { ':', KeyEvent.VK_COLON },
+                { '<', KeyEvent.VK_LESS }, { '>', KeyEvent.VK_GREATER }, { '@', KeyEvent.VK_AT },
+                { '^', KeyEvent.VK_CIRCUMFLEX }, { '_', KeyEvent.VK_UNDERSCORE }, { '{', KeyEvent.VK_BRACELEFT },
+                { '}', KeyEvent.VK_BRACERIGHT }, { (char) 0xA1, KeyEvent.VK_INVERTED_EXCLAMATION_MARK },
+                { (char) 0x20AC, KeyEvent.VK_EURO_SIGN } };
+        for (Object[] entry : cases) {
+            int accelerator = (Character) entry[0];
+            int keyCode = (Integer) entry[1];
+            assertEquals(swing(keyCode, 0), AwtBookmarkValues.toKeyStroke(accelerator), "character " + entry[0]);
+            assertEquals(swing(keyCode, InputEvent.CTRL_DOWN_MASK), AwtBookmarkValues.toKeyStroke(SWT.CTRL | accelerator));
+            assertEquals(OptionalInt.of(accelerator), AwtBookmarkValues.toSwtAccelerator(keyCode, 0));
+        }
+    }
+
+    /**
+     * A character without a virtual key ('ç' of the ABNT2 layout) is the
+     * VK_UNDEFINED key that AWT reports for it on Windows and that the Swing
+     * manager stores: every such character is that one key, in both UIs.
+     */
+    @Test
+    void otherCharactersAreTheUndefinedKeyOfTheSwingUi() {
+        int cedilla = 0xE7;
+        int ordinal = 0xBA;
+        KeyStroke undefined = swing(KeyEvent.VK_UNDEFINED, 0);
+        assertEquals(undefined, AwtBookmarkValues.toKeyStroke(cedilla));
+        assertEquals(undefined, AwtBookmarkValues.toKeyStroke(ordinal));
+        assertEquals(swing(KeyEvent.VK_UNDEFINED, InputEvent.CTRL_DOWN_MASK), AwtBookmarkValues.toKeyStroke(SWT.CTRL | cedilla));
+        assertTrue(AwtBookmarkValues.isStorableKey(cedilla));
+
+        FakeBookmarks fake = new FakeBookmarks();
+        IMultiBookmarks bookmarks = fake.proxy();
+        AwtBookmarkValues.setSwtAccelerator(bookmarks, "cedilha", cedilla);
+        assertEquals(undefined, fake.keys.get("cedilha"));
+        // no SWT counterpart to read back, but the text and the lookup work
+        assertTrue(AwtBookmarkValues.swtAccelerator(bookmarks, "cedilha").isEmpty());
+        assertEquals(java.util.Optional.of(undefined.toString().replace("released ", "")),
+                AwtBookmarkValues.keyText(bookmarks, "cedilha"));
+        assertEquals(java.util.Optional.of("cedilha"), AwtBookmarkValues.bookmarkOfKey(bookmarks, List.of("cedilha"), ordinal));
+
+        // keys that are no character stay out
+        assertFalse(AwtBookmarkValues.isStorableKey(SWT.KEYCODE_BIT + 200));
+        assertFalse(AwtBookmarkValues.isStorableKey(SWT.BUTTON1 | 'a'));
+        assertFalse(AwtBookmarkValues.isStorableKey(0x7));
+        assertFalse(AwtBookmarkValues.isStorableKey(0));
+        assertTrue(AwtBookmarkValues.isStorableKey(SWT.CTRL | SWT.F9));
+    }
+
+    /** The key as the legacy list shows it after the name ({@code BookmarkAndKey.toString}). */
+    @Test
+    void keyTextIsTheTextOfTheLegacyList() {
+        FakeBookmarks fake = new FakeBookmarks();
+        IMultiBookmarks bookmarks = fake.proxy();
+        assertTrue(AwtBookmarkValues.keyText(bookmarks, "none").isEmpty());
+        fake.keys.put("a", swing(KeyEvent.VK_K, InputEvent.CTRL_DOWN_MASK));
+        fake.keys.put("b", swing(KeyEvent.VK_F9, InputEvent.SHIFT_DOWN_MASK | InputEvent.CTRL_DOWN_MASK));
+        fake.keys.put("c", swing(KeyEvent.VK_NUMPAD5, 0));
+        assertEquals(java.util.Optional.of("ctrl K"), AwtBookmarkValues.keyText(bookmarks, "a"));
+        assertEquals(java.util.Optional.of("shift ctrl F9"), AwtBookmarkValues.keyText(bookmarks, "b"));
+        assertEquals(java.util.Optional.of("NUMPAD5"), AwtBookmarkValues.keyText(bookmarks, "c"));
+        // what the RCP sets reads the same
+        AwtBookmarkValues.setSwtAccelerator(bookmarks, "d", SWT.SHIFT | SWT.CTRL | SWT.F9);
+        assertEquals(java.util.Optional.of("shift ctrl F9"), AwtBookmarkValues.keyText(bookmarks, "d"));
+    }
+
+    /**
+     * The lookup of the legacy {@code keystrokeToBookmark}: the key and the key
+     * with Alt select the bookmark; with equal keys the last bookmark wins.
+     */
+    @Test
+    void bookmarkOfKeyFindsTheKeyAndItsAltVariant() {
+        FakeBookmarks fake = new FakeBookmarks();
+        IMultiBookmarks bookmarks = fake.proxy();
+        fake.keys.put("a", swing(KeyEvent.VK_K, InputEvent.CTRL_DOWN_MASK));
+        fake.keys.put("b", swing(KeyEvent.VK_F9, 0));
+        List<String> names = List.of("a", "b", "none");
+
+        assertEquals(java.util.Optional.of("a"), AwtBookmarkValues.bookmarkOfKey(bookmarks, names, SWT.CTRL | 'k'));
+        assertEquals(java.util.Optional.of("a"), AwtBookmarkValues.bookmarkOfKey(bookmarks, names, SWT.CTRL | 'K'));
+        assertEquals(java.util.Optional.of("a"),
+                AwtBookmarkValues.bookmarkOfKey(bookmarks, names, SWT.CTRL | SWT.ALT | 'k'));
+        assertEquals(java.util.Optional.of("b"), AwtBookmarkValues.bookmarkOfKey(bookmarks, names, SWT.F9));
+        assertEquals(java.util.Optional.of("b"), AwtBookmarkValues.bookmarkOfKey(bookmarks, names, SWT.ALT | SWT.F9));
+        assertTrue(AwtBookmarkValues.bookmarkOfKey(bookmarks, names, 'k').isEmpty());
+        assertTrue(AwtBookmarkValues.bookmarkOfKey(bookmarks, names, SWT.SHIFT | SWT.CTRL | 'k').isEmpty());
+        assertTrue(AwtBookmarkValues.bookmarkOfKey(bookmarks, names, SWT.KEYCODE_BIT + 200).isEmpty());
+
+        // a key the Swing UI stored with Alt: only the key itself selects it
+        fake.keys.put("alt", swing(KeyEvent.VK_J, InputEvent.ALT_DOWN_MASK));
+        assertEquals(java.util.Optional.of("alt"),
+                AwtBookmarkValues.bookmarkOfKey(bookmarks, List.of("alt"), SWT.ALT | 'j'));
+        assertTrue(AwtBookmarkValues.bookmarkOfKey(bookmarks, List.of("alt"), 'j').isEmpty());
+
+        // equal keys: the last bookmark in the given order wins
+        fake.keys.put("c", swing(KeyEvent.VK_K, InputEvent.CTRL_DOWN_MASK));
+        assertEquals(java.util.Optional.of("c"),
+                AwtBookmarkValues.bookmarkOfKey(bookmarks, List.of("a", "c"), SWT.CTRL | 'k'));
+        assertEquals(java.util.Optional.of("a"),
+                AwtBookmarkValues.bookmarkOfKey(bookmarks, List.of("c", "a"), SWT.CTRL | 'k'));
+
+        assertTrue(AwtBookmarkValues.hasKey(bookmarks, "a", SWT.CTRL | 'k'));
+        assertFalse(AwtBookmarkValues.hasKey(bookmarks, "a", SWT.CTRL | SWT.ALT | 'k'));
+        assertFalse(AwtBookmarkValues.hasKey(bookmarks, "a", 'k'));
+        assertFalse(AwtBookmarkValues.hasKey(bookmarks, "none", SWT.CTRL | 'k'));
     }
 
     /** The AWT modifier masks mirrored in the boundary are InputEvent's. */

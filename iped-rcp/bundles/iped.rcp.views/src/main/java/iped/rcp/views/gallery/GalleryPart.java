@@ -69,8 +69,9 @@ import jakarta.inject.Inject;
  * ({@link CheckBoxItemRenderer}), the same checked state as the check column
  * of the results table; the gallery and the table select each other's rows
  * through the {@link ResultSelectionLink}, scrolling to the lead row; the keys
- * of the table that act on the highlighted items (Space, Ctrl/Alt+R/P/F/D,
- * {@link ResultKeyActions}) act on the selected cells; and the navigation keys
+ * of the table that act on the highlighted items (Space, Ctrl/Alt+R/P/F/D and,
+ * since task T108, the bookmark keys, {@link ResultKeyActions}) act on the
+ * selected cells; and the navigation keys
  * and Shift+click move the lead cell, Shift selecting the cells from the
  * anchor cell (legacy {@code GalleryTable} anchor/lead and arrow actions). The
  * gallery holds at most {@link #MAX_SELECTED_CELLS} selected cells. A

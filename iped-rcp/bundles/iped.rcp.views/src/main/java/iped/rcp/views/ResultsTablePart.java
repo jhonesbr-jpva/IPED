@@ -67,6 +67,7 @@ import org.eclipse.jface.wizard.WizardDialog;
 
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
+import iped.rcp.views.bookmarks.BoundKeys;
 import iped.rcp.views.common.ExternalOpenUi;
 import iped.rcp.views.common.SwtImageData;
 import iped.rcp.views.export.ExportActions;
@@ -466,14 +467,16 @@ public class ResultsTablePart {
      * Triage keyboard shortcuts of the table (task T046, FR-021 — legacy
      * {@code ResultTableListener} semantics; see keybindings-map.md):
      * space toggles the highlighted checks, Ctrl/Alt+R/P/F/D check/uncheck
-     * the highlighted rows plus their related sets, Ctrl+C copies the
-     * highlighted rows. Ctrl+B is a window-level e4 binding.
+     * the highlighted rows plus their related sets, the key of a bookmark
+     * adds the highlighted rows to it and Alt+key removes them (T108), Ctrl+C
+     * copies the highlighted rows. Ctrl+B is a window-level e4 binding.
      */
     private void onKeyDown(Event event) {
         ResultSet current = searchService.getCurrent();
         // the shared keys of the results views (T106): Space (the native
         // single-row space-check is suppressed: legacy semantics toggle ALL
-        // highlighted rows from the first row's state) and Ctrl/Alt+R/P/F/D
+        // highlighted rows from the first row's state), Ctrl/Alt+R/P/F/D and
+        // the bookmark keys (T108; Ctrl+C is never one of them)
         int[] rows = table.getSelectionIndices();
         Arrays.sort(rows);
         if (ResultKeyActions.handle(event, new ResultKeyActions.Target(rows, current, this::repaintRows),
@@ -788,7 +791,8 @@ public class ResultsTablePart {
         MenuItem bookmarks = new MenuItem(menu, SWT.PUSH);
         bookmarks.setText(Messages.getString("MenuClass.ManageBookmarks"));
         bookmarks.addListener(SWT.Selection, event -> {
-            new BookmarkManagerDialog(table.getShell(), bookmarkService, this::selectedApiIds).open();
+            new BookmarkManagerDialog(table.getShell(), bookmarkService, this::selectedApiIds,
+                    BoundKeys.of(application)).open();
         });
 
         MenuItem manageColumns = new MenuItem(menu, SWT.PUSH);

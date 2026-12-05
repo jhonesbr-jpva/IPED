@@ -1,6 +1,7 @@
 package iped.rcp.core.bookmarks;
 
 import java.io.IOException;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -224,6 +225,83 @@ public class BookmarkService implements IBookmarkService {
     /** Total of checked items in the session. */
     public int getTotalChecked() {
         return bookmarks().getTotalChecked();
+    }
+
+    // ------------------------------------------------------------------
+    // Quick bookmark keys (task T108, inventory KB-04)
+    // ------------------------------------------------------------------
+    // A key is an SWT accelerator (modifier bits plus the key code of SWT key
+    // events). The case keeps it as the javax.swing.KeyStroke of the legacy
+    // bookmark manager; the boundary converts it (AwtBookmarkValues, T122).
+
+    /**
+     * The key of a bookmark as the legacy bookmark manager lists it after the
+     * name ({@code "ctrl K"}), empty when it has none.
+     */
+    public Optional<String> getKeyText(String name) {
+        return AwtBookmarkValues.keyText(bookmarks(), name);
+    }
+
+    /** The key of a bookmark as an SWT accelerator, empty when it has none or it has no SWT counterpart. */
+    public OptionalInt getKey(String name) {
+        return AwtBookmarkValues.swtAccelerator(bookmarks(), name);
+    }
+
+    /** Whether the key of a bookmark is {@code accelerator}. */
+    public boolean hasKey(String name, int accelerator) {
+        return AwtBookmarkValues.hasKey(bookmarks(), name, accelerator);
+    }
+
+    /**
+     * The bookmark of a typed key, looked up as the legacy manager does: the
+     * key of a bookmark selects it, and so does that key with Alt (which
+     * removes from the bookmark). With equal keys the last bookmark of the
+     * legacy list order wins ({@link #legacyListOrder}).
+     */
+    public Optional<String> getBookmarkOfKey(int accelerator) {
+        IMultiBookmarks marks = bookmarks();
+        return AwtBookmarkValues.bookmarkOfKey(marks, legacyListOrder(marks.getBookmarkSet()), accelerator);
+    }
+
+    /** Whether {@code accelerator} can be stored as a bookmark key (it has an AWT counterpart). */
+    public boolean isStorableKey(int accelerator) {
+        return AwtBookmarkValues.isStorableKey(accelerator);
+    }
+
+    /**
+     * Sets the key of a bookmark, replacing its key, and saves as every
+     * mutation does (legacy {@code removeKeyStroke} then {@code setKeyStroke},
+     * {@code BookmarksManager.java:673-675,690-708}).
+     *
+     * @throws IllegalArgumentException when {@link #isStorableKey(int)} is false
+     */
+    public void setKey(String name, int accelerator) {
+        if (!AwtBookmarkValues.isStorableKey(accelerator)) {
+            throw new IllegalArgumentException("Not a bookmark key: 0x" + Integer.toHexString(accelerator));
+        }
+        IMultiBookmarks marks = bookmarks();
+        marks.removeBookmarkKeyStroke(name);
+        AwtBookmarkValues.setSwtAccelerator(marks, name, accelerator);
+        save(name);
+    }
+
+    /** Removes the key of a bookmark and saves. */
+    public void removeKey(String name) {
+        bookmarks().removeBookmarkKeyStroke(name);
+        save(name);
+    }
+
+    /**
+     * The order of the bookmark list of the legacy manager
+     * ({@code BookmarkAndKey.compareTo}: the collator of the default locale at
+     * primary strength), which decides between equal keys.
+     */
+    private static List<String> legacyListOrder(Set<String> names) {
+        Collator collator = Collator.getInstance();
+        collator.setStrength(Collator.PRIMARY);
+        List<String> ordered = new ArrayList<>(names);
+        ordered.sort(collator);
+        return ordered;
     }
 
     /** Synchronous state save (shutdown, tests). */

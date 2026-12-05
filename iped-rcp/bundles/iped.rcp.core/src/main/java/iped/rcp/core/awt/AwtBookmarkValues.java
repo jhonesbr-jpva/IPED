@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 
@@ -36,7 +37,10 @@ import iped.data.IMultiBookmarks;
  * the Swing UI set reads back here, and what is set here reads back in the
  * Swing UI. {@code KeyStroke} is used as a value only; building one needs no
  * toolkit. The setters do not save the bookmark state: the caller does, as
- * every bookmark change of the RCP goes through {@code BookmarkService}.
+ * every bookmark change of the RCP goes through {@code BookmarkService}. The
+ * quick bookmark keys (task T108) are compared here as the legacy manager
+ * compares them, by key stroke: the text it lists, the lookup of the bookmark
+ * of a typed key and of its Alt variant.
  *
  * <p>
  * The key codes are mapped by constant: the {@code KeyEvent.VK_*} codes, which
@@ -173,6 +177,28 @@ public final class AwtBookmarkValues {
         mapKey(']', KeyEvent.VK_CLOSE_BRACKET);
         mapKey('\'', KeyEvent.VK_QUOTE);
         mapKey('`', KeyEvent.VK_BACK_QUOTE);
+        // characters with a virtual key of their own (task T108): AWT reports
+        // these codes for keys that type them unshifted on other layouts
+        // (e.g. '+' of the German layout), where SWT reports the character
+        mapKey('!', KeyEvent.VK_EXCLAMATION_MARK);
+        mapKey('"', KeyEvent.VK_QUOTEDBL);
+        mapKey('#', KeyEvent.VK_NUMBER_SIGN);
+        mapKey('$', KeyEvent.VK_DOLLAR);
+        mapKey('&', KeyEvent.VK_AMPERSAND);
+        mapKey('(', KeyEvent.VK_LEFT_PARENTHESIS);
+        mapKey(')', KeyEvent.VK_RIGHT_PARENTHESIS);
+        mapKey('*', KeyEvent.VK_ASTERISK);
+        mapKey('+', KeyEvent.VK_PLUS);
+        mapKey(':', KeyEvent.VK_COLON);
+        mapKey('<', KeyEvent.VK_LESS);
+        mapKey('>', KeyEvent.VK_GREATER);
+        mapKey('@', KeyEvent.VK_AT);
+        mapKey('^', KeyEvent.VK_CIRCUMFLEX);
+        mapKey('_', KeyEvent.VK_UNDERSCORE);
+        mapKey('{', KeyEvent.VK_BRACELEFT);
+        mapKey('}', KeyEvent.VK_BRACERIGHT);
+        mapKey('\u00A1', KeyEvent.VK_INVERTED_EXCLAMATION_MARK);
+        mapKey('\u20AC', KeyEvent.VK_EURO_SIGN);
     }
 
     /**
@@ -315,20 +341,108 @@ public final class AwtBookmarkValues {
      *
      * @throws IllegalArgumentException
      *             when the accelerator has a key or a modifier without AWT
-     *             counterpart
+     *             counterpart ({@link #isStorableKey(int)})
      */
     public static void setSwtAccelerator(IMultiBookmarks bookmarks, String bookmarkName, int accelerator) {
         bookmarks.setBookmarkKeyStroke(bookmarkName, toKeyStroke(accelerator));
     }
 
-    /** The legacy key stroke of an SWT accelerator ({@link #setSwtAccelerator}). */
+    /**
+     * Whether an SWT accelerator can be stored as a bookmark key
+     * ({@link #setSwtAccelerator}): its key has an AWT virtual key, or it types
+     * a character (see {@link #toKeyStroke(int)}), and it has no other bits
+     * than the mapped modifiers.
+     */
+    public static boolean isStorableKey(int accelerator) {
+        return toKeyStrokeOrNull(accelerator) != null;
+    }
+
+    /**
+     * The key of a bookmark as the legacy bookmark manager lists it after the
+     * bookmark name ({@code BookmarkAndKey.toString}: the text of the key
+     * stroke without {@code "released "}, e.g. {@code "ctrl K"} or
+     * {@code "shift ctrl F9"}), also for keys without an SWT counterpart.
+     *
+     * @return the text, or empty when the bookmark has no key
+     */
+    public static Optional<String> keyText(IMultiBookmarks bookmarks, String bookmarkName) {
+        KeyStroke stroke = bookmarks.getBookmarkKeyStroke(bookmarkName);
+        return stroke == null ? Optional.empty() : Optional.of(stroke.toString().replace("released ", ""));
+    }
+
+    /**
+     * Whether the key of a bookmark is the key stroke of an SWT accelerator
+     * (the legacy manager compares the key of the selected bookmark with the
+     * typed stroke, {@code BookmarksManager.java:658}).
+     */
+    public static boolean hasKey(IMultiBookmarks bookmarks, String bookmarkName, int accelerator) {
+        KeyStroke stroke = toKeyStrokeOrNull(accelerator);
+        return stroke != null && stroke.equals(bookmarks.getBookmarkKeyStroke(bookmarkName));
+    }
+
+    /**
+     * The bookmark that an SWT key event selects, looked up as the legacy
+     * bookmark manager does ({@code keystrokeToBookmark},
+     * {@code BookmarksManager.java:284-290,679-680}): the key of each bookmark
+     * selects it, and so does the same key with Alt ({@code getRemoveKey},
+     * {@code :711-713}). When several bookmarks have the same key, the last one
+     * of {@code bookmarkNames} wins, as the last one put in the legacy map.
+     *
+     * @param bookmarkNames the bookmarks, in the order of the legacy list
+     * @param accelerator   the SWT modifier bits plus the key code of the event
+     * @return the bookmark, or empty when none has that key or the accelerator
+     *         cannot be a key ({@link #isStorableKey(int)})
+     */
+    public static Optional<String> bookmarkOfKey(IMultiBookmarks bookmarks, Iterable<String> bookmarkNames,
+            int accelerator) {
+        KeyStroke stroke = toKeyStrokeOrNull(accelerator);
+        if (stroke == null) {
+            return Optional.empty();
+        }
+        String found = null;
+        for (String name : bookmarkNames) {
+            KeyStroke key = bookmarks.getBookmarkKeyStroke(name);
+            if (key != null && (stroke.equals(key) || stroke.equals(removeKey(key)))) {
+                found = name;
+            }
+        }
+        return Optional.ofNullable(found);
+    }
+
+    /** The key stroke that removes from a bookmark: its key with Alt (legacy {@code getRemoveKey}). */
+    private static KeyStroke removeKey(KeyStroke key) {
+        return KeyStroke.getKeyStroke(key.getKeyCode(), key.getModifiers() | AWT_ALT_DOWN_MASK, true);
+    }
+
+    /**
+     * The legacy key stroke of an SWT accelerator ({@link #setSwtAccelerator}).
+     * A character without a virtual key of its own (the {@code 'ç'} key of the
+     * Brazilian ABNT2 layout, for one) gets {@code KeyEvent.VK_UNDEFINED}: the
+     * key code AWT gives such keys on Windows, which the legacy manager stores
+     * for them ({@code BookmarksManager.java:641}). So, as in the Swing UI, all
+     * those keys are one same key.
+     *
+     * @throws IllegalArgumentException when the accelerator cannot be a key
+     *                                  ({@link #isStorableKey(int)})
+     */
     static KeyStroke toKeyStroke(int accelerator) {
+        KeyStroke stroke = toKeyStrokeOrNull(accelerator);
+        if (stroke == null) {
+            throw new IllegalArgumentException(
+                    "SWT accelerator without AWT key counterpart: 0x" + Integer.toHexString(accelerator));
+        }
+        return stroke;
+    }
+
+    private static KeyStroke toKeyStrokeOrNull(int accelerator) {
         int swtModifiers = accelerator & SWT_MODIFIERS;
         int swtKey = accelerator & ~SWT_MODIFIERS;
         Integer awtKey = SWT_TO_AWT_KEYS.get(swtKey);
         if (awtKey == null) {
-            throw new IllegalArgumentException(
-                    "SWT accelerator without AWT key counterpart: 0x" + Integer.toHexString(accelerator));
+            if (!isCharacter(swtKey)) {
+                return null;
+            }
+            awtKey = KeyEvent.VK_UNDEFINED;
         }
         int awtModifiers = 0;
         for (int i = 0; i < SWT_MODIFIER_BITS.length; i++) {
@@ -337,6 +451,12 @@ public final class AwtBookmarkValues {
             }
         }
         return KeyStroke.getKeyStroke(awtKey, awtModifiers, true);
+    }
+
+    /** Whether an SWT key code is a printable character (SWT reports such keys by the character). */
+    private static boolean isCharacter(int swtKey) {
+        return swtKey > ' ' && swtKey <= Character.MAX_VALUE && !Character.isISOControl(swtKey)
+                && !Character.isSurrogate((char) swtKey) && Character.isDefined(swtKey);
     }
 
     /**

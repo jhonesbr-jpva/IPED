@@ -1,6 +1,7 @@
 package iped.rcp.views.bookmarks;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import org.eclipse.jface.dialogs.Dialog;
@@ -15,6 +16,8 @@ import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.ColorDialog;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
@@ -23,6 +26,7 @@ import org.eclipse.swt.widgets.TableItem;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.views.SearchBarPart;
 import iped.utils.LocalizedFormat;
 
 /**
@@ -30,21 +34,47 @@ import iped.utils.LocalizedFormat;
  * {@code BookmarksManager}): create, rename, delete, color, comment, and
  * add/remove the current selection to/from bookmarks, all through
  * {@link BookmarkService} (current on-disk format; writes publish
- * {@code bookmarks/CHANGED}). Keyboard-shortcut binding of the legacy dialog
- * arrives with US5 (T046).
+ * {@code bookmarks/CHANGED}).
+ *
+ * <p>
+ * Quick bookmark keys (task T108, inventory KB-04): a key typed in the list
+ * becomes the key of the selected bookmark, which the list shows after its
+ * name as the legacy list does ({@code "name (ctrl K)"}); typing the key of the
+ * selected bookmark again removes it. As in the legacy manager
+ * ({@code BookmarksManager.java:608-688}) the list warns when more than one
+ * bookmark is selected, when the key has Alt (Alt+key removes from the
+ * bookmark), when another bookmark has the key and when another action uses it
+ * ({@link BookmarkKeys}). The results table and the gallery apply the keys
+ * ({@code ResultKeyActions}). Enter and Escape keep their dialog roles (default
+ * button, close) and never reach the list: unlike the legacy list, they cannot
+ * be given to a bookmark here (DV-28); a bookmark that has one of them from the
+ * Swing UI keeps it.
  */
 public class BookmarkManagerDialog extends Dialog {
 
+    /** SWTBot id of the bookmark list (task T108). */
+    public static final String TABLE_WIDGET_ID = "iped.rcp.views.bookmarks.table";
+
+    /** SWTBot id of the shell of the key warnings (task T108). */
+    public static final String ALERT_SHELL_ID = "iped.rcp.views.bookmarks.alert";
+
     private final BookmarkService bookmarks;
     private final Supplier<List<ItemId>> selectionSupplier;
+    private final Set<Integer> boundAccelerators;
 
     private Table bookmarksTable;
 
+    /**
+     * @param boundAccelerators keys of the key bindings of the application
+     *                          model ({@link BoundKeys#of}), which the list
+     *                          does not give to a bookmark
+     */
     public BookmarkManagerDialog(Shell parentShell, BookmarkService bookmarks,
-            Supplier<List<ItemId>> selectionSupplier) {
+            Supplier<List<ItemId>> selectionSupplier, Set<Integer> boundAccelerators) {
         super(parentShell);
         this.bookmarks = bookmarks;
         this.selectionSupplier = selectionSupplier;
+        this.boundAccelerators = Set.copyOf(boundAccelerators);
     }
 
     @Override
@@ -65,12 +95,19 @@ public class BookmarkManagerDialog extends Dialog {
         content.setLayout(new GridLayout(2, false));
         content.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
 
+        // the hint of the legacy manager, right above its list
+        Label keyHint = new Label(content, SWT.WRAP);
+        keyHint.setText(plainText(Messages.getString("BookmarksManager.KeyStrokeBookmark")));
+        keyHint.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false, 2, 1));
+
         bookmarksTable = new Table(content, SWT.BORDER | SWT.MULTI | SWT.FULL_SELECTION);
         bookmarksTable.setHeaderVisible(true);
+        bookmarksTable.setData(SearchBarPart.SWTBOT_KEY, TABLE_WIDGET_ID);
         GridData tableData = new GridData(SWT.FILL, SWT.FILL, true, true);
         tableData.heightHint = 350;
         tableData.widthHint = 420;
         bookmarksTable.setLayoutData(tableData);
+        bookmarksTable.addListener(SWT.KeyDown, this::onListKey);
 
         TableColumn nameColumn = new TableColumn(bookmarksTable, SWT.LEFT);
         nameColumn.setText(Messages.getString("BookmarksManager.Edit.Name"));
@@ -114,10 +151,83 @@ public class BookmarkManagerDialog extends Dialog {
         bookmarksTable.removeAll();
         for (String name : bookmarks.getBookmarkNames()) {
             TableItem item = new TableItem(bookmarksTable, SWT.NONE);
-            item.setText(0, name);
+            item.setData(name);
+            item.setText(0, nameWithKey(name));
             item.setText(1, LocalizedFormat.format(bookmarks.getBookmarkCount(name)));
             item.setText(2, bookmarks.getComment(name).orElse(""));
         }
+    }
+
+    /** The name and, when the bookmark has one, its key, as the legacy list shows them. */
+    private String nameWithKey(String name) {
+        return bookmarks.getKeyText(name).map(key -> name + " (" + key + ")").orElse(name);
+    }
+
+    /** The bookmark of a row of the list. */
+    private static String nameOf(TableItem item) {
+        return (String) item.getData();
+    }
+
+    /**
+     * A key typed in the list (legacy {@code BookmarksManager.keyPressed} with
+     * the list as source, {@code :608-677}): gives the key to the selected
+     * bookmark, or removes it when the bookmark already has it, or warns.
+     */
+    private void onListKey(Event event) {
+        int accelerator = BookmarkKeys.accelerator(event);
+        switch (BookmarkKeys.classifyListKey(accelerator, boundAccelerators)) {
+            case IGNORED:
+                return;
+            case RESERVED:
+                event.doit = false;
+                showMessage("BookmarksManager.KeyStrokeAlert4");
+                return;
+            case CANDIDATE:
+            default:
+                break;
+        }
+        event.doit = false;
+        TableItem[] selection = bookmarksTable.getSelection();
+        if (selection.length != 1) {
+            showMessage("BookmarksManager.KeyStrokeAlert1");
+            return;
+        }
+        if (BookmarkKeys.hasAlt(accelerator)) {
+            showMessage("BookmarksManager.KeyStrokeAlert2");
+            return;
+        }
+        if (!bookmarks.isStorableKey(accelerator)) {
+            // no key stroke of the Swing UI for it: nothing either UI could look up
+            return;
+        }
+        String name = nameOf(selection[0]);
+        if (bookmarks.hasKey(name, accelerator)) {
+            bookmarks.removeKey(name);
+        } else if (bookmarks.getBookmarkOfKey(accelerator).isPresent()) {
+            showMessage("BookmarksManager.KeyStrokeAlert3");
+            return;
+        } else {
+            bookmarks.setKey(name, accelerator);
+        }
+        // as the legacy list repaints: the selection stays
+        selection[0].setText(0, nameWithKey(name));
+    }
+
+    /** A warning of the list, as the legacy {@code showMessage} (information, titled as the manager). */
+    private void showMessage(String key) {
+        new MessageDialog(getShell(), Messages.getString("BookmarksManager.Title"), null, Messages.getString(key),
+                MessageDialog.INFORMATION, 0, IDialogConstants.OK_LABEL) {
+            @Override
+            protected void configureShell(Shell shell) {
+                super.configureShell(shell);
+                shell.setData(SearchBarPart.SWTBOT_KEY, ALERT_SHELL_ID);
+            }
+        }.open();
+    }
+
+    /** The text of a legacy HTML label of the catalogs ({@code <html>...<br>...</html>}). */
+    static String plainText(String html) {
+        return html.replaceAll("(?i)<br\\s*/?>", "\n").replaceAll("<[^>]*>", "").trim();
     }
 
     private void newBookmark() {
@@ -192,7 +302,7 @@ public class BookmarkManagerDialog extends Dialog {
             return;
         }
         for (TableItem item : selection) {
-            bookmarks.deleteBookmark(item.getText(0));
+            bookmarks.deleteBookmark(nameOf(item));
         }
         refresh();
     }
@@ -219,7 +329,7 @@ public class BookmarkManagerDialog extends Dialog {
             return;
         }
         for (TableItem bookmarkItem : selection) {
-            String name = bookmarkItem.getText(0);
+            String name = nameOf(bookmarkItem);
             if (add) {
                 bookmarks.addToBookmark(name, items);
             } else {
@@ -236,6 +346,6 @@ public class BookmarkManagerDialog extends Dialog {
                     Messages.getString("BookmarksManager.AlertMultipleSelectedBookmarks"));
             return null;
         }
-        return selection[0].getText(0);
+        return nameOf(selection[0]);
     }
 }
