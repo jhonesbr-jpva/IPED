@@ -95,8 +95,8 @@ class FacetHighlightTest {
                 "the terms in the order the panel lists the values");
 
         // below the cap every selected value is a term
-        List<String> few = List.of("b@example.com", "a@example.com", "b@example.com");
-        assertEquals(List.of("b@example.com", "a@example.com"),
+        List<String> few = List.of("value-b", "value-a", "value-b");
+        assertEquals(List.of("value-b", "value-a"),
                 List.copyOf(FacetHighlight.of(field, few).terms()));
         assertEquals(legacyTerms(field, few), FacetHighlight.of(field, few).terms());
 
@@ -130,12 +130,12 @@ class FacetHighlightTest {
 
     @Test
     void illegalCharactersBecomeSpacesAsInTheLegacyPanel() {
-        for (String value : List.of("john.doe@example.com", "R$ 1.234,56", "http://www.gnu.org/licenses/",
+        for (String value : List.of("50%@3.5x", "R$ 1.234,56", "http://www.gnu.org/licenses/",
                 "192.168.0.1", "plain", "", "   ", "José da Silva", "x𝐀y", "a😀b",
                 "tab\tand\nnewline", "00:1A:2B:3C:4D:5E")) {
             assertEquals(legacyRemoveIllegalChars(value), FacetHighlight.removeIllegalChars(value), value);
         }
-        assertEquals("john doe example com", FacetHighlight.removeIllegalChars("john.doe@example.com"));
+        assertEquals("50  3 5x", FacetHighlight.removeIllegalChars("50%@3.5x"));
         // a supplementary letter is kept, and its low surrogate also becomes a
         // space, as the legacy loop walks the UTF-16 units
         assertEquals("x𝐀 y", FacetHighlight.removeIllegalChars("x𝐀y"));
@@ -146,13 +146,13 @@ class FacetHighlightTest {
         FilterStateService filters = new FilterStateService(null);
         assertNull(filters.facetHighlight(), "no facet filter");
 
-        FacetHighlight highlight = FacetHighlight.of(RegexTask.REGEX_PREFIX + "EMAIL", List.of("a@example.com"));
+        FacetHighlight highlight = FacetHighlight.of(RegexTask.REGEX_PREFIX + "EMAIL", List.of("a matched value"));
         ValueCountFilter facet = new ValueCountFilter(null, RegexTask.REGEX_PREFIX + "EMAIL", Set.of(3), highlight);
         assertSame(highlight, facet.highlight());
         assertNull(new ValueCountFilter(null, BasicProps.CATEGORY, Set.of(1)).highlight(),
                 "the former constructor adds no highlight");
 
-        filters.setResultSetFilter(FilterStateService.METADATA, facet, "Regex:EMAIL: a@example.com");
+        filters.setResultSetFilter(FilterStateService.METADATA, facet, "Regex:EMAIL: a matched value");
         assertSame(highlight, filters.facetHighlight());
 
         // a facet filter in another slot, or another filter in the facet slot,
@@ -164,7 +164,7 @@ class FacetHighlightTest {
         filters.setResultSetFilter(FilterStateService.METADATA, new PassThrough(), "pass");
         assertNull(filters.facetHighlight(), "a filter that is not a facet filter");
 
-        filters.setResultSetFilter(FilterStateService.METADATA, facet, "Regex:EMAIL: a@example.com");
+        filters.setResultSetFilter(FilterStateService.METADATA, facet, "Regex:EMAIL: a matched value");
         filters.clearAll();
         assertNull(filters.facetHighlight(), "all filters cleared");
     }
