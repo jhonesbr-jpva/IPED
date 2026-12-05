@@ -11,7 +11,9 @@ import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
 
+import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.document.Document;
+import org.apache.lucene.search.Query;
 import org.apache.lucene.store.AlreadyClosedException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
@@ -25,10 +27,13 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageDataProvider;
 import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
@@ -54,10 +59,14 @@ import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.metadata.AutoManagedColumns;
 import iped.rcp.core.metadata.FieldGroups;
+import iped.rcp.core.search.QueryHighlights;
+import iped.rcp.core.search.QueryHighlights.Span;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -66,9 +75,11 @@ import iped.rcp.core.session.SessionClosedException;
 import org.eclipse.jface.wizard.WizardDialog;
 
 import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.views.bookmarks.BookmarkChips;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
 import iped.rcp.views.bookmarks.BoundKeys;
 import iped.rcp.views.common.ExternalOpenUi;
+import iped.rcp.views.common.ItemIconImages;
 import iped.rcp.views.common.SwtImageData;
 import iped.rcp.views.export.ExportActions;
 import iped.rcp.views.report.ReportWizard;
@@ -87,7 +98,11 @@ import jakarta.inject.Inject;
  * dialog on, the columns follow each search (task T162,
  * {@link AutoManagedColumns}). Since task T106 the gallery and the table
  * select each other's rows ({@link ResultSelectionLink}) and share the keys
- * that act on the highlighted items ({@link ResultKeyActions}).
+ * that act on the highlighted items ({@link ResultKeyActions}). Since task
+ * T110 the cells render as the legacy {@code TableCellRenderer}: the icon of
+ * each item beside its name ({@link ItemIcons}), the hits of the query marked
+ * in the name ({@link QueryHighlights}) and the bookmarks as chips in their
+ * colors ({@link BookmarkChips}).
  */
 public class ResultsTablePart {
 
@@ -104,6 +119,23 @@ public class ResultsTablePart {
 
     /** SWTBot id of the "open view file" item of the context menu (task T127). */
     public static final String OPEN_VIEW_FILE_WIDGET_ID = "iped.rcp.views.results.openViewFile";
+
+    /**
+     * Row data key holding the hits marked in the name cell, a
+     * {@code List<QueryHighlights.Span>} (task T110); absent when the name has
+     * no hit.
+     */
+    public static final String NAME_HITS_KEY = "iped.rcp.views.results.nameHits";
+
+    /**
+     * Row data key holding the chips of the bookmark cell, a
+     * {@code List<BookmarkChips.Chip>} (task T110); absent when the item has no
+     * bookmark.
+     */
+    public static final String BOOKMARK_CHIPS_KEY = "iped.rcp.views.results.bookmarkChips";
+
+    /** Width of the row number column, which also holds the check box. */
+    private static final int ROW_COLUMN_WIDTH = 70;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ResultsTablePart.class);
 
@@ -149,6 +181,12 @@ public class ResultsTablePart {
     private Image timelineIconOff;
     private Image timelineIconOn;
 
+    /** Icons beside the names (task T110). */
+    private ItemIconImages itemIcons;
+
+    /** Colors of the bookmark chips, by {@code 0xRRGGBB}. */
+    private final Map<Integer, Color> chipColors = new HashMap<>();
+
     @PostConstruct
     public void createComposite(Composite parent) {
         parent.setLayout(new GridLayout(1, false));
@@ -164,7 +202,12 @@ public class ResultsTablePart {
 
         rebuildColumns();
 
+        itemIcons = new ItemIconImages(table.getDisplay());
         table.addListener(SWT.SetData, this::fillRow);
+        // owner drawn cells (task T110): marked names and bookmark chips
+        table.addListener(SWT.EraseItem, this::onEraseItem);
+        table.addListener(SWT.PaintItem, this::onPaintItem);
+        table.addListener(SWT.Dispose, event -> disposeCellResources());
         table.addListener(SWT.Selection, this::onSelection);
         table.addListener(SWT.KeyDown, this::onKeyDown);
         table.addListener(SWT.MouseDoubleClick, this::onDoubleClick);
@@ -279,10 +322,12 @@ public class ResultsTablePart {
         }
         visibleFields = columns.getVisibleFields();
 
-        // fixed first column: row number (the platform checkbox renders here)
+        // fixed first column: row number (the platform checkbox renders here);
+        // on Windows the first column of a table with images keeps the room
+        // of an image, so it grows by the icon size of the names (T110)
         TableColumn rowColumn = new TableColumn(table, SWT.RIGHT);
         rowColumn.setText("");
-        rowColumn.setWidth(70);
+        rowColumn.setWidth(ROW_COLUMN_WIDTH + ("win32".equals(SWT.getPlatform()) ? ItemIconImages.ICON_SIZE : 0));
 
         for (String field : visibleFields) {
             TableColumn column = new TableColumn(table, SWT.LEFT);
@@ -377,6 +422,10 @@ public class ResultsTablePart {
     private void fillRow(Event event) {
         TableItem item = (TableItem) event.item;
         int row = event.index;
+        // clearing a row keeps its keyed data: drop the cell data of the
+        // item the row showed before
+        item.setData(NAME_HITS_KEY, null);
+        item.setData(BOOKMARK_CHIPS_KEY, null);
         // the session first: the active result set is only valid in the
         // session it was computed on (SearchService drops it on close)
         CaseSession session = sessionManager.getSession();
@@ -396,13 +445,199 @@ public class ResultsTablePart {
 
         Document doc = loadDoc(session.getSource(), itemId);
         for (int col = 0; col < visibleFields.size(); col++) {
-            item.setText(col + 1, valueOf(current, row, itemId, doc, visibleFields.get(col)));
+            String field = visibleFields.get(col);
+            if (ResultColumns.BOOKMARK.equals(field)) {
+                fillBookmarkCell(item, col + 1, itemId);
+                continue;
+            }
+            item.setText(col + 1, valueOf(current, row, itemId, doc, field));
+            if (BasicProps.NAME.equals(field)) {
+                fillNameCell(item, col + 1, doc, current, session);
+            }
         }
+    }
+
+    /**
+     * The icon and the hits of the name cell (task T110, legacy
+     * {@code TableCellRenderer.java:83-97} and {@code ResultTableModel.java:341-354}):
+     * the folder, media type, type, drive or file icon, and the spans the
+     * query of the result set hits.
+     */
+    private void fillNameCell(TableItem item, int column, Document doc, ResultSet current, CaseSession session) {
+        if (doc != null) {
+            item.setImage(column, itemIcons.get(ItemIcons.forDocument(doc)));
+        }
+        Query query = QueryHighlights.queryOf(current);
+        if (query == null) {
+            return;
+        }
+        try {
+            Analyzer analyzer = session.getSource().getAnalyzer();
+            List<Span> hits = QueryHighlights.spans(query, analyzer, BasicProps.NAME, item.getText(column));
+            if (!hits.isEmpty()) {
+                item.setData(NAME_HITS_KEY, hits);
+            }
+        } catch (RuntimeException e) {
+            // session closing while the row paints: the table is cleared next
+            LOGGER.debug("Name hits unavailable", e);
+        }
+    }
+
+    /**
+     * The bookmark cell (task T110, legacy {@code TableCellRenderer.java:60-70}):
+     * the names joined by " | " as the text (copy, sort key) and the chips the
+     * cell paints, one per bookmark in its color.
+     */
+    private void fillBookmarkCell(TableItem item, int column, IItemId itemId) {
+        try {
+            List<String> names = bookmarkService.getBookmarksOf(toApiId(itemId));
+            item.setText(column, String.join(" | ", names));
+            if (!names.isEmpty()) {
+                List<BookmarkChips.Chip> chips = new ArrayList<>(names.size());
+                for (String name : names) {
+                    chips.add(new BookmarkChips.Chip(name, BookmarkColors.orDefault(bookmarkService.getColor(name))));
+                }
+                item.setData(BOOKMARK_CHIPS_KEY, List.copyOf(chips));
+            }
+        } catch (RuntimeException e) {
+            LOGGER.warn("Error rendering field {}", ResultColumns.BOOKMARK, e);
+            item.setText(column, Messages.getString("ResultTableModel.Error"));
+        }
+    }
+
+    /** The column of a visible field, or -1. */
+    private int columnOf(String field) {
+        int index = visibleFields.indexOf(field);
+        return index < 0 ? -1 : index + 1;
+    }
+
+    /** Whether the cell is owner drawn: a name with hits or a bookmark cell with chips. */
+    private boolean ownerDrawn(TableItem item, int column) {
+        if (column <= 0) {
+            return false;
+        }
+        if (column == columnOf(BasicProps.NAME)) {
+            return item.getData(NAME_HITS_KEY) != null;
+        }
+        if (column == columnOf(ResultColumns.BOOKMARK)) {
+            return item.getData(BOOKMARK_CHIPS_KEY) != null;
+        }
+        return false;
+    }
+
+    /** The table paints the background and the selection; the cell paints its content. */
+    private void onEraseItem(Event event) {
+        if (event.item instanceof TableItem item && ownerDrawn(item, event.index)) {
+            event.detail &= ~SWT.FOREGROUND;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void onPaintItem(Event event) {
+        if (!(event.item instanceof TableItem item) || !ownerDrawn(item, event.index)) {
+            return;
+        }
+        if (event.index == columnOf(BasicProps.NAME)) {
+            paintNameWithHits(event.gc, item, event.index, (List<Span>) item.getData(NAME_HITS_KEY));
+        } else {
+            BookmarkChips.paint(event.gc, item.getBounds(event.index),
+                    (List<BookmarkChips.Chip>) item.getData(BOOKMARK_CHIPS_KEY), this::chipColor);
+        }
+    }
+
+    /**
+     * The name cell with its hits in black on yellow, the legacy highlight
+     * ({@code ATextViewer.HIGHLIGHT_START_TAG}), where the table would put
+     * the icon and the text; a name wider than the cell ends in "...", like
+     * the native cells.
+     */
+    private void paintNameWithHits(GC gc, TableItem item, int column, List<Span> hits) {
+        Image image = item.getImage(column);
+        if (image != null) {
+            Rectangle area = item.getImageBounds(column);
+            Rectangle size = image.getBounds();
+            gc.drawImage(image, area.x, area.y + Math.max(0, (area.height - size.height) / 2));
+        }
+        Rectangle area = item.getTextBounds(column);
+        String text = item.getText(column);
+        String ellipsis = "...";
+        int shown = text.length();
+        boolean clipped = gc.stringExtent(text).x > area.width;
+        if (clipped) {
+            int low = 0;
+            int high = text.length();
+            while (low < high) {
+                int middle = (low + high + 1) / 2;
+                if (gc.stringExtent(text.substring(0, middle) + ellipsis).x <= area.width) {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            shown = low;
+        }
+        int top = area.y + Math.max(0, (area.height - gc.getFontMetrics().getHeight()) / 2);
+        Color foreground = gc.getForeground();
+        Color background = gc.getBackground();
+        Display display = table.getDisplay();
+        int x = area.x;
+        int position = 0;
+        for (Span hit : hits) {
+            int start = Math.min(hit.start(), shown);
+            int end = Math.min(hit.end(), shown);
+            if (start > position) {
+                x = drawText(gc, text.substring(position, start), x, top);
+                position = start;
+            }
+            if (end > start) {
+                String marked = text.substring(start, end);
+                int width = gc.stringExtent(marked).x;
+                gc.setBackground(display.getSystemColor(SWT.COLOR_YELLOW));
+                gc.fillRectangle(x, top, width, gc.getFontMetrics().getHeight());
+                gc.setForeground(display.getSystemColor(SWT.COLOR_BLACK));
+                gc.drawString(marked, x, top, true);
+                gc.setForeground(foreground);
+                gc.setBackground(background);
+                x += width;
+                position = end;
+            }
+        }
+        if (position < shown) {
+            x = drawText(gc, text.substring(position, shown), x, top);
+        }
+        if (clipped) {
+            drawText(gc, ellipsis, x, top);
+        }
+    }
+
+    private static int drawText(GC gc, String text, int x, int top) {
+        gc.drawString(text, x, top, true);
+        return x + gc.stringExtent(text).x;
+    }
+
+    /** The SWT color of a chip color, created once. */
+    private Color chipColor(int rgb) {
+        return chipColors.computeIfAbsent(rgb & 0xFFFFFF,
+                value -> new Color((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF));
+    }
+
+    private void disposeCellResources() {
+        if (itemIcons != null) {
+            itemIcons.dispose();
+        }
+        for (Color color : chipColors.values()) {
+            color.dispose();
+        }
+        chipColors.clear();
     }
 
     private Document loadDoc(IPEDMultiSource source, IItemId itemId) {
         try {
             Set<String> fieldsToLoad = new HashSet<>(visibleFields);
+            if (visibleFields.contains(BasicProps.NAME)) {
+                // the icon beside the name (T110)
+                fieldsToLoad.addAll(ItemIcons.FIELDS);
+            }
             return source.getReader().document(source.getLuceneId(itemId), fieldsToLoad);
         } catch (AlreadyClosedException e) {
             // session closed while the row paints: the table is cleared next
@@ -433,9 +668,6 @@ public class ResultsTablePart {
             }
             if (ResultColumns.SCORE.equals(field)) {
                 return String.valueOf(current.result().getScore(row));
-            }
-            if (ResultColumns.BOOKMARK.equals(field)) {
-                return String.join(" | ", bookmarkService.getBookmarksOf(toApiId(itemId)));
             }
             if (doc == null) {
                 return "";

@@ -9,33 +9,46 @@ import java.util.Set;
 import org.eclipse.e4.core.di.annotations.Optional;
 import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
+import org.eclipse.jface.viewers.ColumnLabelProvider;
+import org.eclipse.jface.viewers.ColumnViewerToolTipSupport;
 import org.eclipse.jface.viewers.ITreeContentProvider;
-import org.eclipse.jface.viewers.LabelProvider;
 import org.eclipse.jface.viewers.TreeViewer;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Composite;
 
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.BookmarkFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.bookmarks.BookmarkIcons;
+import iped.rcp.views.common.ItemIconImages;
+import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 
 /**
  * Bookmarks tree part (task T029, FR-009/AR-03): root + "[No Bookmarks]" +
  * the bookmark names sorted with a collator (legacy
- * {@code BookmarksTreeModel}); labels carry the item count. Multi-selection
- * filters the result through the engine bookmark unions (legacy
- * {@code BookmarksTreeListener} bitmap-path semantics); root selection
- * clears. The tree follows {@code bookmarks/CHANGED} events.
+ * {@code BookmarksTreeModel}). Multi-selection filters the result through the
+ * engine bookmark unions (legacy {@code BookmarksTreeListener} bitmap-path
+ * semantics); root selection clears. The tree follows {@code bookmarks/CHANGED}
+ * events.
+ *
+ * <p>
+ * The nodes render as the legacy {@code BookmarkTreeCellRenderer} (task T110):
+ * the root with its tree icon, "[No Bookmarks]" with a gray bookmark icon and
+ * each bookmark with the icon of its color, the item count after the name when
+ * the bookmark has items, and the bookmark comment as the tooltip.
  */
 public class BookmarkTreePart {
 
@@ -57,8 +70,15 @@ public class BookmarkTreePart {
     @Inject
     private UISynchronize uiSync;
 
+    /** Root node icon (legacy {@code IconManager.getTreeIcon("bookmarks-root")}). */
+    private static final String ROOT_ICON = "bookmarks-root";
+
     private TreeViewer viewer;
     private boolean filterApplied;
+
+    private ItemIconImages treeIcons;
+    /** Color icons of the nodes, renewed with each refresh so colors no longer shown are disposed. */
+    private BookmarkIcons bookmarkIcons;
 
     private final Object root = new Object() {
         @Override
@@ -78,20 +98,15 @@ public class BookmarkTreePart {
         parent.setLayout(new FillLayout());
         viewer = new TreeViewer(parent, SWT.MULTI | SWT.H_SCROLL | SWT.V_SCROLL | SWT.BORDER);
         viewer.getTree().setData(SearchBarPart.SWTBOT_KEY, TREE_WIDGET_ID);
-        viewer.setContentProvider(new BookmarkContentProvider());
-        viewer.setLabelProvider(new LabelProvider() {
-            @Override
-            public String getText(Object element) {
-                if (element instanceof String name) {
-                    try {
-                        return name + " (" + bookmarkService.getBookmarkCount(name) + ")";
-                    } catch (RuntimeException e) {
-                        return name;
-                    }
-                }
-                return String.valueOf(element);
-            }
+        treeIcons = new ItemIconImages(parent.getDisplay());
+        bookmarkIcons = new BookmarkIcons(parent.getDisplay());
+        viewer.getTree().addListener(SWT.Dispose, event -> {
+            treeIcons.dispose();
+            bookmarkIcons.dispose();
         });
+        viewer.setContentProvider(new BookmarkContentProvider());
+        viewer.setLabelProvider(new BookmarkLabelProvider());
+        ColumnViewerToolTipSupport.enableFor(viewer);
         viewer.addSelectionChangedListener(event -> onSelectionChanged());
 
         if (sessionManager.getSession() != null) {
@@ -167,9 +182,67 @@ public class BookmarkTreePart {
     private void refreshTree() {
         uiSync.asyncExec(() -> {
             if (viewer != null && !viewer.getTree().isDisposed() && viewer.getInput() != null) {
+                // new color icons for the refreshed labels; the previous ones
+                // (a changed or deleted color) are no longer shown
+                BookmarkIcons previous = bookmarkIcons;
+                bookmarkIcons = new BookmarkIcons(viewer.getTree().getDisplay());
                 viewer.refresh();
+                previous.dispose();
             }
         });
+    }
+
+    /**
+     * Labels of the legacy {@code BookmarkTreeCellRenderer}
+     * ({@code BookmarkTreeCellRenderer.java:24-48}).
+     */
+    private final class BookmarkLabelProvider extends ColumnLabelProvider {
+
+        @Override
+        public String getText(Object element) {
+            if (element instanceof String name) {
+                try {
+                    int count = bookmarkService.getBookmarkCount(name);
+                    return count > 0 ? name + " (" + LocalizedFormat.format(count) + ")" : name;
+                } catch (RuntimeException e) {
+                    return name;
+                }
+            }
+            return String.valueOf(element);
+        }
+
+        @Override
+        public Image getImage(Object element) {
+            if (element == root) {
+                return treeIcons.get(ItemIcons.icon(ItemIcons.TREE_FOLDER, ROOT_ICON));
+            }
+            int color;
+            if (element == noBookmarks) {
+                color = BookmarkColors.NO_BOOKMARKS;
+            } else if (element instanceof String name) {
+                try {
+                    color = BookmarkColors.orDefault(bookmarkService.getColor(name));
+                } catch (RuntimeException e) {
+                    color = BookmarkColors.DEFAULT; // no case open
+                }
+            } else {
+                return null;
+            }
+            return bookmarkIcons.get(List.of(color), viewer.getTree().getForeground().getRGB());
+        }
+
+        @Override
+        public String getToolTipText(Object element) {
+            if (element instanceof String name) {
+                try {
+                    return bookmarkService.getComment(name).map(String::trim).filter(text -> !text.isEmpty())
+                            .orElse(null);
+                } catch (RuntimeException e) {
+                    return null;
+                }
+            }
+            return null;
+        }
     }
 
     private class BookmarkContentProvider implements ITreeContentProvider {
