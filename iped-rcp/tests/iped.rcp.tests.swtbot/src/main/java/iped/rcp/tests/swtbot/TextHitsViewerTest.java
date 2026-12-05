@@ -15,6 +15,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
@@ -265,53 +266,100 @@ public class TextHitsViewerTest {
         SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
         showPart(TEXT_PART_ID);
         TextViewerPart textPart = part(TEXT_PART_ID, TextViewerPart.class);
-        TextDocument document = null;
-        int line = -1;
-        for (ItemId item : plainTextItems(10)) {
-            select(item);
-            document = waitTextShows(textPart, item);
-            line = twoFilledLines(document);
-            if (line >= 0) {
-                break;
+        ViewerLoadCoordinator coordinator = sync(() -> ViewerLoadCoordinator.forWindow(window));
+        InputRecorder inputs = new InputRecorder();
+        UIThreadRunnable.syncExec((VoidResult) () -> coordinator.addListener(inputs));
+        try {
+            ItemId shownItem = null;
+            int line = -1;
+            for (ItemId item : plainTextItems(10)) {
+                select(item);
+                line = twoFilledLines(waitTextShows(textPart, item));
+                if (line >= 0) {
+                    shownItem = item;
+                    break;
+                }
             }
+            assumeTrue("no plain text item with two consecutive lines of text", line >= 0);
+
+            // part of two lines selected: both whole lines are copied
+            Copy lines = copyWithCtrlC(textPart, line, line + 1, true);
+            assertEquals("the Text part changed item; inputs " + inputs, shownItem, lines.item());
+            assertEquals("Ctrl+C must copy the whole selected lines", lines.expected(), lines.copied());
+
+            // no selection: the line of the caret
+            Copy caretLine = copyWithCtrlC(textPart, line + 1, line + 1, false);
+            assertEquals("the Text part changed item; inputs " + inputs, shownItem, caretLine.item());
+            assertEquals("Ctrl+C without a selection copies the line of the caret", caretLine.expected(),
+                    caretLine.copied());
+            LOGGER.info("T129 Ctrl+C: lines {} and {} of {} copied with CRLF; viewer inputs {}", line, line + 1,
+                    shownItem, inputs);
+        } finally {
+            UIThreadRunnable.syncExec((VoidResult) () -> coordinator.removeListener(inputs));
         }
-        assumeTrue("no plain text item with two consecutive lines of text", line >= 0);
-        TextDocument shown = document;
-        int first = line;
-        String expected = shown.line(first) + "\r\n" + shown.line(first + 1) + "\r\n"; //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("lines of the document", expected, shown.copyLines(first, first + 1));
-
-        // part of two lines selected: both whole lines are copied
-        String copied = copyWithCtrlC(textPart, shown.lineStart(first) + 1, shown.lineStart(first + 1) + 1);
-        assertEquals("Ctrl+C must copy the whole selected lines", expected, copied);
-
-        // no selection: the line of the caret
-        int caret = shown.lineStart(first + 1) + 1;
-        copied = copyWithCtrlC(textPart, caret, caret);
-        assertEquals("Ctrl+C without a selection copies the line of the caret", shown.line(first + 1) + "\r\n", //$NON-NLS-1$
-                copied);
     }
 
-    /** Selects {@code [start, end)} in the text, sends Ctrl+C to it and returns the clipboard text. */
-    private static String copyWithCtrlC(TextViewerPart textPart, int start, int end) throws InterruptedException {
+    /**
+     * What one Ctrl+C put on the clipboard and the lines it had to copy (each
+     * followed by CRLF), read from the document shown at that moment.
+     */
+    private record Copy(String expected, String copied, ItemId item) {
+    }
+
+    /**
+     * In one step of the UI thread: selects from the second character of line
+     * {@code first} to the second character of line {@code last} (only puts
+     * the caret there when {@code select} is false), sends Ctrl+C to the text
+     * and reads the clipboard.
+     */
+    private static Copy copyWithCtrlC(TextViewerPart textPart, int first, int last, boolean select)
+            throws InterruptedException {
         for (int attempt = 1; attempt <= CLIPBOARD_ATTEMPTS; attempt++) {
             setClipboard(CLIPBOARD_SENTINEL);
-            String copied = sync(() -> {
+            Copy copy = sync(() -> {
+                TextDocument document = textPart.textViewer().shownDocument();
+                ViewerInput input = textPart.multiViewer().shownInput();
                 StyledText text = textPart.textViewer().styledText();
-                text.setSelection(start, end);
+                int start = document.lineStart(select ? first : last) + 1;
+                text.setSelection(start, select ? document.lineStart(last) + 1 : start);
                 Event event = new Event();
                 event.keyCode = 'c';
                 event.character = (char) 3;
                 event.stateMask = SWT.MOD1;
                 text.notifyListeners(SWT.KeyDown, event);
-                return clipboardText();
+                StringBuilder expected = new StringBuilder();
+                for (int line = first; line <= last; line++) {
+                    expected.append(document.line(line)).append("\r\n"); //$NON-NLS-1$
+                }
+                return new Copy(expected.toString(), clipboardText(), input == null ? null : input.itemId());
             });
-            if (copied != null && !copied.isEmpty() && !CLIPBOARD_SENTINEL.equals(copied)) {
-                return copied;
+            if (copy.copied() != null && !copy.copied().isEmpty() && !CLIPBOARD_SENTINEL.equals(copy.copied())) {
+                return copy;
             }
             Thread.sleep(500); // another process held the clipboard
         }
         throw new AssertionError("Ctrl+C put nothing on the clipboard in " + CLIPBOARD_ATTEMPTS + " attempts");
+    }
+
+    /** The inputs of the coordinator while a test runs, for its failure messages. UI thread. */
+    private static final class InputRecorder implements ViewerLoadCoordinator.Listener {
+
+        private final List<String> events = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void inputChanged(ViewerInput input) {
+            events.add("input " + input.stamp() + " " + input.itemId() + " from " + input.originPartId()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+
+        @Override
+        public void inputPending(long stamp, String originPartId) {
+            events.add("pending " + stamp + " from " + originPartId); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        @Override
+        public String toString() {
+            return events.toString();
+        }
     }
 
     /** First line followed by another, both with at least three characters; -1 for none. */
