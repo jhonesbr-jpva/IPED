@@ -9,6 +9,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.action.ToolBarManager;
 import org.eclipse.swt.SWT;
@@ -48,7 +49,11 @@ import iped.rcp.viewers.spi.ViewerInput;
  * and the {@link Owner} still holds it current. While an input loads, the blank
  * page is shown, so the content of a superseded input never becomes visible —
  * not even in a viewer that changes its control off the UI thread, such as the
- * transitional legacy fallback viewer.
+ * transitional legacy fallback viewer. The load Jobs of one multi-viewer run
+ * one at a time (a scheduling rule, like the lock of the legacy
+ * {@code FileProcessor}, {@code FileProcessor.java:117-143}): a newer load
+ * cancels the older one and starts when the older {@code prepare} returned, so
+ * a viewer never prepares two inputs at once.
  *
  * <p>
  * Each page has a toolbar row with the actions the viewer contributes through
@@ -96,6 +101,8 @@ public final class SwtMultiViewer {
     private final Owner owner;
     private final ContentRole role;
     private final List<Page> pages = new ArrayList<>();
+    /** Serializes the load Jobs of this multi-viewer. */
+    private final ISchedulingRule loadRule = new LoadRule();
 
     /** Page showing {@link #shownInput}; {@code null} while blank. */
     private Page currentPage;
@@ -104,6 +111,19 @@ public final class SwtMultiViewer {
     private long loadStamp = -1;
     private Job loadJob;
     private boolean disposed;
+
+    /** Mutual exclusion of the load Jobs of one multi-viewer. */
+    private static final class LoadRule implements ISchedulingRule {
+        @Override
+        public boolean contains(ISchedulingRule rule) {
+            return rule == this;
+        }
+
+        @Override
+        public boolean isConflicting(ISchedulingRule rule) {
+            return rule == this;
+        }
+    }
 
     private static final class Page {
         final ContentViewer viewer;
@@ -198,6 +218,10 @@ public final class SwtMultiViewer {
                 (IProgressMonitor monitor) -> runLoad(input, candidates, monitor));
         job.setSystem(true);
         job.setPriority(Job.INTERACTIVE);
+        // one load at a time: a canceled load that is still in its prepare
+        // keeps the rule until it returns, and a canceled load that did not
+        // start never runs
+        job.setRule(loadRule);
         loadJob = job;
         job.schedule();
     }
@@ -240,6 +264,12 @@ public final class SwtMultiViewer {
         } catch (OperationCanceledException e) {
             return Status.CANCEL_STATUS;
         } catch (Exception | LinkageError e) {
+            if (monitor.isCanceled()) {
+                // a superseded load failing while it is abandoned (its item
+                // released, the part disposed...) is not a load failure
+                LOGGER.debug("Superseded load of '{}' ended with {}", input.name(), e.toString());
+                return Status.CANCEL_STATUS;
+            }
             LOGGER.warn("Could not load '{}' ({}) in the viewers", input.name(), typeOf(input), e);
             page = null;
         }

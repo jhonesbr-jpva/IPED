@@ -23,7 +23,9 @@ import org.eclipse.swt.widgets.Control;
  * <li>for every input: {@link #prepare} in a Job (reads and decodes the content,
  * never touches a widget), then {@link #show} on the UI thread, only if that
  * input is still the current one; a newer input cancels the monitor of the
- * previous {@code prepare};</li>
+ * previous {@code prepare}, and the multi-viewer runs its loads one at a time,
+ * so two {@code prepare} calls of one viewer never overlap and the content a
+ * {@code show} installs is the one its own {@code prepare} decoded;</li>
  * <li>{@link #clear} on the UI thread when another viewer becomes current or the
  * selection is emptied (legacy {@code MultiViewer.java:144-148});</li>
  * <li>{@link #dispose} on the UI thread, once.</li>

@@ -1,7 +1,9 @@
 package iped.rcp.viewers.pipeline;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,6 +16,8 @@ import java.util.concurrent.TimeoutException;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.contexts.ContextInjectionFactory;
 import org.eclipse.e4.core.contexts.IEclipseContext;
 import org.eclipse.e4.core.di.annotations.Optional;
@@ -24,6 +28,7 @@ import org.osgi.service.event.Event;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.data.IItem;
 import iped.io.IStreamSource;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -60,6 +65,9 @@ import jakarta.inject.Named;
  * <li>resolves the selection again on {@code case/RELOADED}: the near-live
  * reload swaps the engine source, and items of the replaced source stop being
  * readable one reload later;</li>
+ * <li>releases the items of a superseded input ({@link IItem#dispose()}: their
+ * temporary copies) two seconds after it was superseded, like the legacy
+ * {@code FileProcessor.disposeItem};</li>
  * <li>re-renders the current input with a new stamp when the theme changes
  * (inventory VW-30; legacy {@code App.java:964-972} calling
  * {@code ViewerController.reload()});</li>
@@ -86,6 +94,9 @@ public final class ViewerLoadCoordinator {
     public static final String THEME_CHANGED_TOPIC = "org/eclipse/e4/ui/css/swt/theme/ThemeManager/themeChanged"; //$NON-NLS-1$
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ViewerLoadCoordinator.class);
+
+    /** Delay before the items of a superseded input are released (legacy {@code FileProcessor.disposeItem}). */
+    public static final long ITEM_RELEASE_DELAY_MS = 2_000;
 
     /** Receiver of the inputs of the coordinator (the viewer parts). UI thread. */
     public interface Listener {
@@ -201,14 +212,19 @@ public final class ViewerLoadCoordinator {
 
     /**
      * Near-live reload (FR-029): resolve the selection again on the new engine
-     * source. The parts keep showing the current item meanwhile.
+     * source. The parts keep showing the current item meanwhile. A resolution
+     * still running may have read the replaced source, so it starts over under
+     * a new stamp (a pending selection stays pending).
      */
     @Inject
     @Optional
     void caseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
-        if (payload == null || disposed || pending || selection == null || selection.activeItem() == null) {
+        if (payload == null || disposed || selection == null || selection.activeItem() == null) {
             return;
         }
+        boolean selectionPending = pending;
+        cancelResolve();
+        pending = selectionPending;
         long newStamp = ++stamp;
         resolve(newStamp, selection);
     }
@@ -253,12 +269,15 @@ public final class ViewerLoadCoordinator {
 
     private void resolved(ViewerInput input) {
         if (disposed || input.stamp() != stamp) {
-            return; // superseded meanwhile
+            // superseded meanwhile: no part shows the item resolved for it
+            releaseItemsLater(input, null);
+            return;
         }
         publish(input);
     }
 
     private void publish(ViewerInput input) {
+        ViewerInput previous = current;
         current = input;
         pending = false;
         resolveJob = null;
@@ -269,6 +288,55 @@ public final class ViewerLoadCoordinator {
             } catch (RuntimeException e) {
                 LOGGER.warn("Viewer listener failed on input {}", input.stamp(), e);
             }
+        }
+        releaseItemsLater(previous, input);
+    }
+
+    /**
+     * Releases the items of a superseded input ({@link IItem#dispose()}: their
+     * temporary copies and text cache) that {@code keep} does not show again (a
+     * re-render keeps the same item objects), after a delay that lets the
+     * viewers move to the new input — the legacy {@code FileProcessor} disposed
+     * the previous item two seconds after the next one started loading
+     * ({@code FileProcessor.java:154,248-260}). Every resolution creates item
+     * objects of its own, so no other input shares them. Only items the
+     * coordinator resolved itself are released; content shown through
+     * {@link #showContent} stays the caller's.
+     */
+    private static void releaseItemsLater(ViewerInput old, ViewerInput keep) {
+        if (old == null) {
+            return;
+        }
+        Set<IItem> items = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (old.item() != null) {
+            items.add(old.item());
+        }
+        if (old.viewItem() != null) {
+            items.add(old.viewItem());
+        }
+        if (keep != null) {
+            items.remove(keep.item());
+            items.remove(keep.viewItem());
+        }
+        if (items.isEmpty()) {
+            return;
+        }
+        Job job = Job.create("Release the items of a superseded viewer input", monitor -> { //$NON-NLS-1$
+            for (IItem item : items) {
+                try {
+                    item.dispose();
+                } catch (RuntimeException e) {
+                    LOGGER.debug("Could not release viewer item {}", item.getId(), e);
+                }
+            }
+            return Status.OK_STATUS;
+        });
+        job.setSystem(true);
+        try {
+            job.schedule(ITEM_RELEASE_DELAY_MS);
+        } catch (IllegalStateException e) {
+            // the job manager is already shut down (the application is exiting)
+            LOGGER.debug("Viewer items not released: {}", e.toString());
         }
     }
 
@@ -302,11 +370,13 @@ public final class ViewerLoadCoordinator {
     /**
      * Re-renders the current input under a new stamp (legacy
      * {@code ViewerController.reload()}); nothing when no input is shown or a
-     * newer one is being resolved. UI thread.
+     * resolution is running — a new selection, or the selection again after a
+     * near-live reload: the input it publishes is rendered anew anyway, and a
+     * re-render under a newer stamp would drop it as superseded. UI thread.
      */
     public void reload() {
         checkUiThread();
-        if (disposed || pending || current == null || current.isEmpty()) {
+        if (disposed || pending || resolveJob != null || current == null || current.isEmpty()) {
             return;
         }
         publish(current.withStamp(++stamp));
@@ -532,6 +602,10 @@ public final class ViewerLoadCoordinator {
         listeners.clear();
         renderListeners.clear();
         releaseSharedBefore(Long.MIN_VALUE);
+        // the window closes: what it showed is superseded too (legacy
+        // FileProcessor.disposeLastItem when the application closes)
+        releaseItemsLater(current, null);
+        current = null;
     }
 
     private void runOnUi(Runnable runnable) {

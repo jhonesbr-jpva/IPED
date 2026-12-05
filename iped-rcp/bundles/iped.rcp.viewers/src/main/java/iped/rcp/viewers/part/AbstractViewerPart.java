@@ -54,9 +54,11 @@ import jakarta.inject.Inject;
  * ({@code :86-89,177,191-198});</li>
  * <li><b>visibility gating</b>: only the visible tab loads, through an
  * {@link IPartListener}, like the legacy {@code ViewerController} that only
- * loaded the showing docks ({@code :120-132,258-260,335-368}); a part may opt
- * in to load while hidden ({@link #loadsWhenHidden}, the Text part when there
- * are hits, inventory VW-36);</li>
+ * loaded the showing docks ({@code :120-132,258-260,335-368}); a hidden part
+ * drops the content of a superseded input, as the legacy controller cleared
+ * the docks that were not showing; a part may opt in to load while hidden
+ * ({@link #loadsWhenHidden}, the Text part when there are hits, inventory
+ * VW-36);</li>
  * <li><b>replay</b> of the input selected before the part existed: the
  * coordinator gives a new listener its current state ({@code :98-105,151-155}).</li>
  * </ul>
@@ -134,6 +136,15 @@ public abstract class AbstractViewerPart implements ViewerHost {
     private boolean pending;
     /** Stamp of the last input handed to the multi-viewer. */
     private long renderedStamp = -1;
+    /**
+     * The in-viewer search button was pressed since the part last loaded or was
+     * shown again: previous/next stay off meanwhile. The legacy button disabled
+     * them on every press, opening or closing the search
+     * ({@code App.java:1172-1173}), and only the next
+     * {@code ViewerController.updateViewer} — a load, or the dock shown again
+     * ({@code App.java:1146-1162}) — applied the rule again.
+     */
+    private boolean hitNavigationSuspended;
     private boolean disposed;
 
     @PostConstruct
@@ -185,6 +196,8 @@ public abstract class AbstractViewerPart implements ViewerHost {
         pending = false;
         if (partVisible || loadsWhenHidden(input)) {
             render(input);
+        } else {
+            dropHiddenContent();
         }
     }
 
@@ -199,7 +212,25 @@ public abstract class AbstractViewerPart implements ViewerHost {
             renderedStamp = -1;
             hideSearchRow();
             updateChrome();
+        } else {
+            dropHiddenContent();
         }
+    }
+
+    /**
+     * A part that is not the visible tab drops what its viewers hold when a
+     * newer input arrives, instead of keeping the superseded item until it is
+     * shown again: the legacy controller cleared the viewers that were not
+     * showing on every new item ({@code ViewerController.java:266-270,325-330}),
+     * and the coordinator releases the items of superseded inputs (their
+     * temporary files) shortly after. The part loads the latest input when it
+     * becomes visible.
+     */
+    private void dropHiddenContent() {
+        renderedStamp = -1;
+        hideSearchRow();
+        viewers.clear();
+        updateChrome();
     }
 
     private boolean isOwnSelection(String originPartId) {
@@ -214,19 +245,28 @@ public abstract class AbstractViewerPart implements ViewerHost {
         renderedStamp = input.stamp();
         // a new load closes the in-viewer search (legacy MultiViewer.loadFile)
         hideSearchRow();
+        hitNavigationSuspended = false;
         viewers.load(input);
         updateChrome();
     }
 
     /** The part became the visible tab: show what the coordinator holds now. */
     private void becameVisible() {
+        boolean wasHidden = !partVisible;
         partVisible = true;
+        if (wasHidden) {
+            // the legacy dock applied the button rule again when shown
+            hitNavigationSuspended = false;
+        }
         if (pending) {
             viewers.blank();
             renderedStamp = -1;
             updateChrome();
         } else if (latest != null) {
             render(latest);
+        }
+        if (wasHidden) {
+            updateChrome();
         }
     }
 
@@ -294,9 +334,11 @@ public abstract class AbstractViewerPart implements ViewerHost {
     /**
      * Legacy rule of the dock buttons ({@code ViewerController.java:302-331}):
      * previous/next with {@code viewFile != null && ((hasHits &&
-     * getHitsSupported() == 0) || getHitsSupported() == 1)}, the toolbar button
-     * enabled and selected by the viewer's toolbar support, the search button by
-     * the viewer's search support.
+     * getHitsSupported() == 0) || getHitsSupported() == 1)}, off after a press
+     * of the search button until the next load or until the part is shown again
+     * ({@link #hitNavigationSuspended}) and while the search row is open; the
+     * toolbar button enabled and selected by the viewer's toolbar support, the
+     * search button by the viewer's search support.
      */
     private void updateChrome() {
         if (disposed || chrome == null || viewers == null) {
@@ -306,7 +348,7 @@ public abstract class AbstractViewerPart implements ViewerHost {
         ViewerInput shown = current == null ? null : viewers.shownInput();
         HitNavigator hits = current == null ? null : current.hits();
         int support = hits == null ? HitNavigator.SUPPORT_NONE : hits.support();
-        boolean hitsEnabled = shown != null && !shown.isEmpty() && !isSearchRowVisible()
+        boolean hitsEnabled = shown != null && !shown.isEmpty() && !hitNavigationSuspended && !isSearchRowVisible()
                 && ((shown.hasHits() && support == HitNavigator.SUPPORT_QUERY_HITS)
                         || support == HitNavigator.SUPPORT_ALWAYS);
         prevAction.setEnabled(hitsEnabled);
@@ -441,6 +483,9 @@ public abstract class AbstractViewerPart implements ViewerHost {
         if (searchRow == null) {
             return;
         }
+        // legacy: every press of the search button, opening or closing the
+        // search, turns the query hit navigation off until the next load
+        hitNavigationSuspended = true;
         if (isSearchRowVisible()) {
             hideSearchRow();
             return;
@@ -450,7 +495,6 @@ public abstract class AbstractViewerPart implements ViewerHost {
         searchRow.getParent().layout(true, true);
         setSearchHits(-1, -1);
         searchText.setFocus();
-        // legacy: opening the search disables the query hit navigation
         updateChrome();
     }
 
@@ -460,8 +504,10 @@ public abstract class AbstractViewerPart implements ViewerHost {
         }
         searchRow.setVisible(false);
         ((GridData) searchRow.getLayoutData()).exclude = true;
-        // an empty term clears the search highlight (legacy SearchPanel.setVisible(false))
-        searchText.setText(""); //$NON-NLS-1$
+        if (!searchText.getText().isEmpty()) {
+            // an empty term clears the search highlight (legacy SearchPanel.setVisible(false))
+            searchText.setText(""); //$NON-NLS-1$
+        }
         searchRow.getParent().layout(true, true);
         updateChrome();
     }

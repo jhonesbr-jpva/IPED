@@ -8,6 +8,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,14 +19,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.ToLongFunction;
 import java.util.stream.Stream;
 
 import org.apache.lucene.index.Term;
+import org.apache.lucene.search.Query;
 import org.apache.lucene.search.TermQuery;
+import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.e4.ui.css.swt.theme.ITheme;
 import org.eclipse.e4.ui.css.swt.theme.IThemeEngine;
@@ -36,12 +42,16 @@ import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
+import org.eclipse.swt.SWT;
 import org.eclipse.swt.SWTException;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.ImageTransfer;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.layout.FillLayout;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
@@ -68,6 +78,7 @@ import iped.data.IItemId;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.task.index.IndexItem;
+import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -84,6 +95,7 @@ import iped.rcp.viewers.part.LegacyPreviewFallbackViewer;
 import iped.rcp.viewers.part.PreviewViewerPart;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ContentViewer;
+import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.utils.FileContentSource;
 
@@ -100,7 +112,8 @@ import iped.utils.FileContentSource;
  * heaviest image and PDF of the case) loads while a heartbeat timer shows that
  * the UI thread never went more than one second without processing events
  * (VW-13, SC-004);</li>
- * <li>quick changes of selection never show a superseded item;</li>
+ * <li>quick changes of selection never show a superseded item, and the loads
+ * of one multi-viewer never overlap;</li>
  * <li>emptying the selection of the results table empties Preview, Text,
  * Metadata, Hex and Hits (VW-16);</li>
  * <li>with the viewer fixed, the selected tab does not change;</li>
@@ -108,7 +121,8 @@ import iped.utils.FileContentSource;
  * the legacy enabling rule, and the search shows "N/M" (VW-25);</li>
  * <li>"copy viewer image" puts an image on the clipboard (VW-25);</li>
  * <li>a theme change re-renders the shown item (VW-30);</li>
- * <li>per-stamp resources are shared and released (the T129 text document).</li>
+ * <li>per-stamp resources are shared and released (the T129 text document);</li>
+ * <li>the items of a superseded input are released after the legacy delay.</li>
  * </ul>
  *
  * <p>
@@ -149,6 +163,12 @@ public class ViewerPipelineTest {
     private static final String SEARCH_TERM = "the";
     /** Clicks of "copy viewer image" tolerated while the desktop holds the system clipboard. */
     private static final int CLIPBOARD_ATTEMPTS = 3;
+    /** Inputs given to the probe multi-viewer, each while the previous one prepares. */
+    private static final int PROBE_LOADS = 4;
+    /** Duration of a probe prepare. */
+    private static final long PROBE_PREPARE_MS = 400;
+    /** Largest item the release test copies to a temporary file. */
+    private static final long MAX_COPY_BYTES = 10_000_000;
 
     private final SWTBot bot = new SWTBot();
     private final List<Render> renders = new CopyOnWriteArrayList<>();
@@ -447,7 +467,11 @@ public class ViewerPipelineTest {
         }, LOAD_TIMEOUT_MS);
     }
 
-    /** The in-viewer search of the shown HTML item reports "N/M"; while open, the hit navigation is off. */
+    /**
+     * The in-viewer search of the shown HTML item reports "N/M". Every press of
+     * the search button turns the hit navigation off until the next load or
+     * until the part is shown again (legacy {@code App.java:1146-1162,1172-1173}).
+     */
     private void searchInViewerShowsTheCount() throws InterruptedException {
         bot.toolbarButtonWithId(preview.widgetId(AbstractViewerPart.SEARCH)).click();
         SWTBotText text = bot.textWithId(preview.widgetId(AbstractViewerPart.SEARCH_TEXT));
@@ -463,8 +487,234 @@ public class ViewerPipelineTest {
             Thread.sleep(3_000);
         }
         bot.toolbarButtonWithId(preview.widgetId(AbstractViewerPart.SEARCH)).click();
-        assertTrue("closing the search turns the hit navigation back on",
-                bot.toolbarButtonWithId(preview.widgetId(AbstractViewerPart.PREV_HIT)).isEnabled());
+        String prev = preview.widgetId(AbstractViewerPart.PREV_HIT);
+        assertFalse("closing the search keeps the hit navigation off until the next load",
+                bot.toolbarButtonWithId(prev).isEnabled());
+        showPart(HEX_PART_ID);
+        showPart(PREVIEW_PART_ID);
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return bot.toolbarButtonWithId(prev).isEnabled();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "showing the preview again did not apply the hit navigation rule again";
+            }
+        }, LOAD_TIMEOUT_MS);
+    }
+
+    // ------------------------------------------------------------------
+    // the loads of one multi-viewer never overlap
+
+    @Test
+    public void aMultiViewerPreparesOneInputAtATime() {
+        SlowProbeViewer probe = new SlowProbeViewer();
+        AtomicLong currentStamp = new AtomicLong(-1);
+        List<Long> shown = new CopyOnWriteArrayList<>();
+        AtomicReference<Shell> shell = new AtomicReference<>();
+        AtomicReference<SwtMultiViewer> multiViewer = new AtomicReference<>();
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            Display display = Display.getDefault();
+            Shell probeShell = new Shell(display);
+            probeShell.setLayout(new FillLayout());
+            SwtMultiViewer viewers = new SwtMultiViewer(probeShell, new ProbeHost(display),
+                    new SwtMultiViewer.Owner() {
+                        @Override
+                        public boolean isCurrent(ViewerInput input) {
+                            return input.stamp() == currentStamp.get();
+                        }
+
+                        @Override
+                        public void shown(ViewerInput input, ContentViewer viewer) {
+                            shown.add(input.stamp());
+                        }
+                    }, SwtMultiViewer.ContentRole.PREVIEW);
+            viewers.addViewer(probe);
+            shell.set(probeShell);
+            multiViewer.set(viewers);
+        });
+        try {
+            for (long stamp = 1; stamp <= PROBE_LOADS; stamp++) {
+                long loadStamp = stamp;
+                UIThreadRunnable.syncExec((VoidResult) () -> {
+                    currentStamp.set(loadStamp);
+                    multiViewer.get().load(probeInput(loadStamp));
+                });
+                // the next input comes while this prepare still runs
+                bot.waitUntil(new DefaultCondition() {
+                    @Override
+                    public boolean test() {
+                        return probe.started.contains(loadStamp);
+                    }
+
+                    @Override
+                    public String getFailureMessage() {
+                        return "the probe viewer never started to prepare input " + loadStamp;
+                    }
+                }, LOAD_TIMEOUT_MS);
+            }
+            bot.waitUntil(new DefaultCondition() {
+                @Override
+                public boolean test() {
+                    return shown.contains((long) PROBE_LOADS);
+                }
+
+                @Override
+                public String getFailureMessage() {
+                    return "the last input was never shown; shown: " + shown;
+                }
+            }, LOAD_TIMEOUT_MS);
+            assertEquals("two prepare calls of one multi-viewer overlapped", 1, probe.maxActive.get());
+            assertEquals("only the last input may be shown", List.of((long) PROBE_LOADS), shown);
+            assertEquals("the shown content must be the one its own prepare decoded", PROBE_LOADS, probe.installed);
+        } finally {
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                multiViewer.get().dispose();
+                shell.get().dispose();
+            });
+        }
+    }
+
+    private static ViewerInput probeInput(long stamp) {
+        return new ViewerInput(stamp, null, null, null, new FileContentSource(new File("t126-probe")), //$NON-NLS-1$
+                SlowProbeViewer.TYPE, SlowProbeViewer.TYPE, Set.of(), null, null, null, "probe " + stamp); //$NON-NLS-1$
+    }
+
+    /**
+     * A viewer whose {@code prepare} is slow and does not look at its monitor,
+     * like a legacy decoder: a load superseded during it keeps running until it
+     * returns.
+     */
+    private static final class SlowProbeViewer implements ContentViewer {
+        static final String TYPE = "application/x-iped-t126-probe"; //$NON-NLS-1$
+        final Set<Long> started = ConcurrentHashMap.newKeySet();
+        final AtomicInteger active = new AtomicInteger();
+        final AtomicInteger maxActive = new AtomicInteger();
+        /** Stamp of the content the last prepare decoded. */
+        volatile long decoded = -1;
+        /** Stamp of the content show installed (UI thread). */
+        volatile long installed = -1;
+
+        @Override
+        public String id() {
+            return "t126-probe"; //$NON-NLS-1$
+        }
+
+        @Override
+        public boolean supports(String mediaType) {
+            return TYPE.equals(mediaType);
+        }
+
+        @Override
+        public Control createControl(Composite parent, ViewerHost host) {
+            return new Composite(parent, SWT.NONE);
+        }
+
+        @Override
+        public void prepare(ViewerInput input, IProgressMonitor monitor) throws Exception {
+            maxActive.accumulateAndGet(active.incrementAndGet(), Math::max);
+            started.add(input.stamp());
+            try {
+                Thread.sleep(PROBE_PREPARE_MS);
+                decoded = input.stamp();
+            } finally {
+                active.decrementAndGet();
+            }
+        }
+
+        @Override
+        public void show(ViewerInput input) {
+            installed = decoded;
+        }
+
+        @Override
+        public void clear() {
+            installed = -1;
+        }
+
+        @Override
+        public void dispose() {
+            // nothing to release
+        }
+    }
+
+    /** Host of the probe multi-viewer. */
+    private record ProbeHost(Display display) implements ViewerHost {
+        @Override
+        public Display getDisplay() {
+            return display;
+        }
+
+        @Override
+        public <T> T getService(Class<T> type) {
+            return null;
+        }
+
+        @Override
+        public void chromeChanged(ContentViewer viewer) {
+            // no chrome
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // the items of a superseded input are released (legacy FileProcessor.disposeItem)
+
+    @Test
+    public void supersededItemsAreReleasedAfterTheLegacyDelay() throws Exception {
+        // subitems and carved items are read through temporary copies, and so
+        // is every item of a disk image; files of a folder source are not
+        List<ItemId> candidates = new ArrayList<>(
+                filesMatching(new TermQuery(new Term(BasicProps.SUBITEM, Boolean.TRUE.toString())), 20));
+        candidates.addAll(filesMatching(new TermQuery(new Term(BasicProps.CARVED, Boolean.TRUE.toString())), 20));
+        candidates.addAll(interleave(items("jpeg", "image/jpeg", 10), items("pdf", "application/pdf", 10),
+                items("html", "text/html", 10)));
+        assumeTrue("the case needs two items", candidates.size() >= 2);
+        // the preview stays hidden: no viewer reads the items, only the coordinator holds them
+        showPart(RESULTS_PART_ID);
+        IItem held = null;
+        ItemId heldId = null;
+        for (ItemId candidate : candidates) {
+            select(candidate);
+            waitResolved(candidate);
+            IItem item = UIThreadRunnable.syncExec((Result<IItem>) () -> coordinator.currentInput().item());
+            Long length = item.getLength();
+            if (length == null || length > MAX_COPY_BYTES) {
+                continue;
+            }
+            // what a viewer that needs a file does: a temporary copy owned by the item
+            item.getTempFile();
+            if (item.hasTmpFile()) {
+                held = item;
+                heldId = candidate;
+                break;
+            }
+        }
+        assumeTrue("no candidate item got a temporary copy (all are files of a folder source)", held != null);
+
+        // a re-render (the theme change) keeps the same item objects: nothing is released
+        UIThreadRunnable.syncExec((VoidResult) coordinator::reload);
+        Thread.sleep(ViewerLoadCoordinator.ITEM_RELEASE_DELAY_MS + 1_000);
+        assertTrue("a re-render must not release the shown item", held.hasTmpFile());
+
+        // another selection supersedes it: its item is released after the legacy delay
+        IItem superseded = held;
+        ItemId supersededId = heldId;
+        ItemId other = candidates.stream().filter(id -> !id.equals(supersededId)).findFirst().orElseThrow();
+        select(other);
+        waitResolved(other);
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return !superseded.hasTmpFile();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the item of the superseded input " + supersededId + " was not released";
+            }
+        }, LOAD_TIMEOUT_MS);
     }
 
     // ------------------------------------------------------------------
@@ -836,6 +1086,27 @@ public class ViewerPipelineTest {
                 IItem item = access.resolve(id);
                 if (item != null && item.getMediaType() != null && mediaType.equals(item.getMediaType().toString())
                         && !item.isDir()) {
+                    found.add(id);
+                }
+            }
+        } catch (IOException e) {
+            throw new AssertionError("item search failed: " + e, e);
+        }
+        return found;
+    }
+
+    /** Items that are not folders matching {@code query}, in index order, at most {@code max}. */
+    private static List<ItemId> filesMatching(Query query, int max) {
+        CaseSession session = service(ICaseSessionManager.class).getSession();
+        ItemAccessService access = service(ItemAccessService.class);
+        List<ItemId> found = new ArrayList<>();
+        try {
+            MultiSearchResult result = new IPEDSearcher(session.getSource(), query).multiSearch();
+            for (int i = 0; i < result.getLength() && found.size() < max; i++) {
+                IItemId engineId = result.getItem(i);
+                ItemId id = new ItemId(engineId.getSourceId(), engineId.getId());
+                IItem item = access.resolve(id);
+                if (item != null && !item.isDir()) {
                     found.add(id);
                 }
             }
