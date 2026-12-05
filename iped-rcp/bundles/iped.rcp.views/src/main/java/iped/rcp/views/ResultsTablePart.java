@@ -138,6 +138,9 @@ public class ResultsTablePart {
     private boolean sortAscending = true;
     private volatile long renderedGeneration = -1;
 
+    /** This table in the selection link with the gallery (task T106). */
+    private final ResultSelectionLink.Listener selectionLink = this::onLinkedSelection;
+
     private ToolItem timelineToggle;
     private Image timelineIconOff;
     private Image timelineIconOn;
@@ -162,6 +165,8 @@ public class ResultsTablePart {
         table.addListener(SWT.KeyDown, this::onKeyDown);
         table.addListener(SWT.MouseDoubleClick, this::onDoubleClick);
         createContextMenu();
+        ResultSelectionLink.register(selectionLink);
+        table.addListener(SWT.Dispose, event -> ResultSelectionLink.unregister(selectionLink));
 
         ResultSet current = searchService.getCurrent();
         if (current != null) {
@@ -463,31 +468,63 @@ public class ResultsTablePart {
      */
     private void onKeyDown(Event event) {
         ResultSet current = searchService.getCurrent();
+        // the shared keys of the results views (T106): Space (the native
+        // single-row space-check is suppressed: legacy semantics toggle ALL
+        // highlighted rows from the first row's state) and Ctrl/Alt+R/P/F/D
+        if (ResultKeyActions.handle(event,
+                new ResultKeyActions.Target(table.getSelectionIndices(), current, this::repaintRows),
+                bookmarkService, sessionManager, uiSync)) {
+            return;
+        }
         boolean ctrl = (event.stateMask & SWT.MOD1) != 0;
         boolean alt = (event.stateMask & SWT.ALT) != 0;
-        if (event.character == ' ' && !ctrl && !alt) {
-            // suppress the native single-row space-check: legacy semantics
-            // toggle ALL highlighted rows from the first row's state
-            event.doit = false;
-            CheckActions.toggleChecked(table, current, bookmarkService, uiSync);
-            return;
-        }
-        CheckActions.Related related = switch (event.keyCode) {
-            case 'r' -> CheckActions.Related.SUBITEMS;
-            case 'p' -> CheckActions.Related.PARENT;
-            case 'f' -> CheckActions.Related.REFERENCING;
-            case 'd' -> CheckActions.Related.REFERENCED_BY;
-            default -> null;
-        };
-        if (related != null && (ctrl ^ alt)) {
-            event.doit = false;
-            CheckActions.checkWithRelated(table, current, related, ctrl, sessionManager, bookmarkService, uiSync);
-            return;
-        }
         if (ctrl && !alt && event.keyCode == 'c') {
             event.doit = false;
             copySelectionToClipboard();
         }
+    }
+
+    /** Re-reads the visible rows (checked state, bookmark column). UI thread. */
+    private void repaintRows() {
+        if (table != null && !table.isDisposed()) {
+            table.clearAll();
+        }
+    }
+
+    /**
+     * Bookmarks or checked states changed (here, in the gallery or in the
+     * bookmark manager): the rows show them anew (task T106: the check box of
+     * a gallery cell and the check column of the table are the same state).
+     */
+    @Inject
+    @Optional
+    public void onBookmarksChanged(@UIEventTopic(UiEventTopics.BOOKMARKS_CHANGED) Object payload) {
+        uiSync.asyncExec(this::repaintRows);
+    }
+
+    /**
+     * The gallery selected rows of the result set the table shows (task
+     * T106): select the same rows, without a selection event, and scroll to
+     * the lead row.
+     */
+    private void onLinkedSelection(long generation, int[] rows, int lead) {
+        if (table == null || table.isDisposed() || generation != renderedGeneration) {
+            return;
+        }
+        table.setSelection(rows);
+        int count = table.getItemCount();
+        if (lead >= 0 && lead < count) {
+            table.showItem(table.getItem(lead));
+        } else if (rows.length > 0) {
+            table.showSelection();
+        }
+    }
+
+    /** Tells the gallery which rows the table selected (task T106). */
+    private void linkSelection(int lead) {
+        int[] rows = table.getSelectionIndices();
+        java.util.Arrays.sort(rows);
+        ResultSelectionLink.selected(selectionLink, renderedGeneration, rows, lead);
     }
 
     /**
@@ -551,6 +588,7 @@ public class ResultsTablePart {
             return;
         }
         publishSelection();
+        linkSelection(event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex());
     }
 
     private void publishSelection() {
@@ -646,6 +684,8 @@ public class ResultsTablePart {
                     table.select(resolved);
                     table.showSelection();
                 }
+                // the gallery follows the table, as in the legacy UI (T106)
+                linkSelection(resolved.length > 0 ? resolved[0] : -1);
             });
             return Status.OK_STATUS;
         });

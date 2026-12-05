@@ -2,6 +2,7 @@ package iped.rcp.views.gallery;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
 
 import org.eclipse.e4.core.di.annotations.Optional;
 import org.eclipse.e4.ui.di.UIEventTopic;
@@ -24,10 +26,12 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageDataProvider;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Listener;
 import org.eclipse.swt.widgets.ToolBar;
 import org.eclipse.swt.widgets.ToolItem;
 import org.slf4j.Logger;
@@ -37,12 +41,16 @@ import iped.data.IItemId;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.ResultKeyActions;
+import iped.rcp.views.ResultSelectionLink;
 import iped.rcp.views.SearchBarPart;
+import iped.rcp.views.common.ExternalOpenUi;
 import iped.rcp.views.common.SwtImageData;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -55,6 +63,15 @@ import jakarta.inject.Inject;
  * thumbnail pipeline running on a worker pool ({@link GalleryThumbProvider})
  * and an LRU image cache. Selection is published through the e4 selection
  * service (synchronized with viewers/panels).
+ *
+ * <p>
+ * Task T106 (GA-04, KB-06): every cell has the check box of the legacy cells
+ * ({@link CheckBoxItemRenderer}), the same checked state as the check column
+ * of the results table; the gallery and the table select each other's rows
+ * through the {@link ResultSelectionLink}, scrolling to the lead row; and the
+ * keys of the table that act on the highlighted items (Space, Ctrl/Alt+R/P/F/D,
+ * {@link ResultKeyActions}) act on the selected cells, with Shift+arrows
+ * extending the selection.
  */
 public class GalleryPart {
 
@@ -93,6 +110,27 @@ public class GalleryPart {
 
     @Inject
     private org.eclipse.e4.ui.model.application.MApplication application;
+
+    @Inject
+    private BookmarkService bookmarkService;
+
+    /** Data key of a cell with its row in the active result set (task T106). */
+    private static final String ROW_KEY = "iped.rcp.views.gallery.row"; //$NON-NLS-1$
+
+    /**
+     * Most rows the gallery selects when the table selects more (task T106):
+     * each selected cell is created and asks for its thumbnail, so a larger
+     * selection of the table (Ctrl+A over the whole case) selects only its
+     * lead row here.
+     */
+    static final int MAX_LINKED_SELECTION = 200;
+
+    /** This gallery in the selection link with the results table (task T106). */
+    private final ResultSelectionLink.Listener selectionLink = this::onLinkedSelection;
+
+    /** Rows selected before the key being handled (Shift+arrows, task T106). */
+    private int[] rowsBeforeKey = new int[0];
+    private Listener keyFilter;
 
     private Gallery gallery;
     private NoGroupRenderer groupRenderer;
@@ -152,12 +190,29 @@ public class GalleryPart {
         groupRenderer.setAutoMargin(true);
         gallery.setGroupRenderer(groupRenderer);
 
-        DefaultGalleryItemRenderer itemRenderer = new DefaultGalleryItemRenderer();
+        DefaultGalleryItemRenderer itemRenderer = new CheckBoxItemRenderer(this::isChecked);
         itemRenderer.setShowLabels(true);
         gallery.setItemRenderer(itemRenderer);
 
         gallery.addListener(SWT.SetData, this::fillItem);
         gallery.addListener(SWT.Selection, this::onSelection);
+        // T106: the check box of the cells, the keys shared with the results
+        // table and the selection link; T127: double click opens externally,
+        // as the legacy gallery passed its mouse events to the table
+        gallery.addListener(SWT.MouseDown, this::onMouseDown);
+        gallery.addListener(SWT.KeyDown, this::onKeyDown);
+        gallery.addListener(SWT.MouseDoubleClick, this::onDoubleClick);
+        keyFilter = event -> {
+            if (event.widget == gallery) {
+                rowsBeforeKey = selectedRows();
+            }
+        };
+        gallery.getDisplay().addFilter(SWT.KeyDown, keyFilter);
+        ResultSelectionLink.register(selectionLink);
+        gallery.addListener(SWT.Dispose, event -> {
+            ResultSelectionLink.unregister(selectionLink);
+            event.display.removeFilter(SWT.KeyDown, keyFilter);
+        });
 
         gallery.setItemCount(1);
         updateZoomButtons();
@@ -273,6 +328,7 @@ public class GalleryPart {
         }
         IItemId itemId = current.result().getItem(index);
         item.setData(itemId);
+        item.setData(ROW_KEY, index);
 
         Image cached = imageCache.get(itemId);
         if (cached != null && !cached.isDisposed()) {
@@ -351,6 +407,149 @@ public class GalleryPart {
         // content viewers (which consume the SELECTION_KEY context value) miss
         // gallery selections unless the shared key is set directly.
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
+        // the results table follows the gallery (T106, legacy GalleryListener)
+        int lead = event != null && event.item != null && event.item.getData(ROW_KEY) instanceof Integer row ? row
+                : -1;
+        ResultSelectionLink.selected(selectionLink, renderedGeneration, selectedRows(), lead);
+    }
+
+    /** Rows of the selected cells, ascending. */
+    private int[] selectedRows() {
+        if (gallery == null || gallery.isDisposed()) {
+            return new int[0];
+        }
+        GalleryItem[] selection = gallery.getSelection();
+        int[] rows = new int[selection.length];
+        int count = 0;
+        for (GalleryItem item : selection) {
+            if (item.getData(ROW_KEY) instanceof Integer row) {
+                rows[count++] = row;
+            }
+        }
+        rows = Arrays.copyOf(rows, count);
+        Arrays.sort(rows);
+        return rows;
+    }
+
+    private boolean isChecked(GalleryItem item) {
+        return item.getData() instanceof IItemId itemId && sessionManager.getSession() != null
+                && bookmarkService.isChecked(new ItemId(itemId.getSourceId(), itemId.getId()));
+    }
+
+    /** A click in the check box of a cell toggles the checked state of its item (task T106). */
+    private void onMouseDown(Event event) {
+        if (event.button != 1 || sessionManager.getSession() == null) {
+            return;
+        }
+        GalleryItem item = gallery.getItem(new Point(event.x, event.y));
+        if (item == null || item.getParentItem() == null || !(item.getData() instanceof IItemId itemId)
+                || !CheckBoxItemRenderer.checkBoxBounds(item.getBounds()).contains(event.x, event.y)) {
+            return;
+        }
+        ItemId apiId = new ItemId(itemId.getSourceId(), itemId.getId());
+        bookmarkService.setChecked(apiId, !bookmarkService.isChecked(apiId));
+        gallery.redraw();
+    }
+
+    /**
+     * Keys of the gallery (task T106): the keys shared with the results table
+     * ({@link ResultKeyActions}) and Shift with an arrow, which adds the cell
+     * the arrow moved to instead of replacing the selection (legacy
+     * {@code GalleryTable} arrow actions). The plain arrows, Page Up/Down,
+     * Home/End and Enter are handled by the gallery widget itself.
+     */
+    private void onKeyDown(Event event) {
+        if (sessionManager.getSession() == null) {
+            return;
+        }
+        if (ResultKeyActions.handle(event,
+                new ResultKeyActions.Target(selectedRows(), searchService.getCurrent(), gallery::redraw),
+                bookmarkService, sessionManager, uiSync)) {
+            return;
+        }
+        boolean arrow = event.keyCode == SWT.ARROW_LEFT || event.keyCode == SWT.ARROW_RIGHT
+                || event.keyCode == SWT.ARROW_UP || event.keyCode == SWT.ARROW_DOWN;
+        if (arrow && (event.stateMask & SWT.SHIFT) != 0 && (event.stateMask & (SWT.MOD1 | SWT.ALT)) == 0) {
+            // the widget already moved the selection to the next cell
+            int[] moved = selectedRows();
+            if (moved.length == 1 && rowsBeforeKey.length > 0) {
+                int[] union = IntStream.concat(Arrays.stream(rowsBeforeKey), Arrays.stream(moved)).distinct()
+                        .sorted().toArray();
+                selectRows(union, moved[0]);
+                onSelection(null);
+            }
+        }
+    }
+
+    /** Double click: opens the item of the cell externally (task T127). */
+    private void onDoubleClick(Event event) {
+        GalleryItem item = event.button == 1 ? gallery.getItem(new Point(event.x, event.y)) : null;
+        if (item != null && item.getParentItem() != null && item.getData() instanceof IItemId itemId) {
+            ExternalOpenUi.openItem(gallery.getShell(), new ItemId(itemId.getSourceId(), itemId.getId()),
+                    sessionManager);
+        }
+    }
+
+    /**
+     * The results table selected rows of the result set the gallery shows
+     * (task T106): select the same cells, without a selection event, and
+     * scroll to the lead row; a selection of more than
+     * {@link #MAX_LINKED_SELECTION} rows selects only the lead row.
+     */
+    private void onLinkedSelection(long generation, int[] rows, int lead) {
+        if (gallery == null || gallery.isDisposed() || generation != renderedGeneration
+                || gallery.getItemCount() == 0) {
+            return;
+        }
+        int[] shown = rows.length <= MAX_LINKED_SELECTION ? rows : lead >= 0 ? new int[] { lead } : new int[0];
+        selectRows(shown, lead >= 0 ? lead : shown.length > 0 ? shown[0] : -1);
+        // the part keeps its own selection in step, so activating the gallery
+        // republishes what both views show
+        ResultSet current = searchService.getCurrent();
+        if (current != null && current.generation() == generation) {
+            List<ItemId> selected = new ArrayList<>(shown.length);
+            for (int row : shown) {
+                if (row < current.size()) {
+                    IItemId itemId = current.result().getItem(row);
+                    selected.add(new ItemId(itemId.getSourceId(), itemId.getId()));
+                }
+            }
+            selectionService.setSelection(
+                    new SelectionContext(selected.isEmpty() ? null : selected.get(0), selected, part.getElementId()));
+        }
+    }
+
+    /** Selects the cells of {@code rows} and scrolls to the cell of {@code lead} (UI thread). */
+    private void selectRows(int[] rows, int lead) {
+        GalleryItem group = gallery.getItem(0);
+        if (group == null) {
+            return;
+        }
+        int count = group.getItemCount();
+        List<GalleryItem> items = new ArrayList<>(rows.length);
+        for (int row : rows) {
+            if (row >= 0 && row < count) {
+                items.add(group.getItem(row));
+            }
+        }
+        gallery.setSelection(items.toArray(GalleryItem[]::new));
+        if (lead >= 0 && lead < count) {
+            gallery.showItem(group.getItem(lead));
+        }
+    }
+
+    /**
+     * Bookmarks or checked states changed (here, in the table or in the
+     * bookmark manager): the cells redraw their check boxes (task T106).
+     */
+    @Inject
+    @Optional
+    public void onBookmarksChanged(@UIEventTopic(UiEventTopics.BOOKMARKS_CHANGED) Object payload) {
+        uiSync.asyncExec(() -> {
+            if (gallery != null && !gallery.isDisposed()) {
+                gallery.redraw();
+            }
+        });
     }
 
     /** New active result (search/filter/sort): rebuild the virtual gallery. */

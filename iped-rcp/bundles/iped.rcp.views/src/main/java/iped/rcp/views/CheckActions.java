@@ -9,7 +9,6 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.ui.di.UISynchronize;
-import org.eclipse.swt.widgets.Table;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,8 +22,10 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.session.ICaseSessionManager;
 
 /**
- * Checked-state keyboard actions of the results table (task T046, FR-021) —
- * ports of the legacy {@code ResultTableListener} shortcuts:
+ * Checked-state keyboard actions of the results views (task T046, FR-021) —
+ * ports of the legacy {@code ResultTableListener} shortcuts, shared by the
+ * results table and, since task T106, the gallery (the legacy gallery passed
+ * its keys to the table listeners), on the result rows highlighted in either:
  *
  * <ul>
  * <li>space: toggle the checked state of the highlighted rows (target value =
@@ -38,8 +39,10 @@ import iped.rcp.core.session.ICaseSessionManager;
  * <p>
  * Bulk writes go through {@link BookmarkService#setCheckedEngine} (single
  * save + single {@code bookmarks/CHANGED}); related-set resolution runs in a
- * Job off the UI thread (Principle V) and the table repaints at the end (the
- * virtual rows re-read the checked state on {@code SWT.SetData}).
+ * Job off the UI thread (Principle V) and the view that acted repaints at
+ * the end through its {@code repaint} callback, run on the UI thread (the
+ * virtual rows re-read the checked state on {@code SWT.SetData}); the other
+ * results views follow the {@code bookmarks/CHANGED} event.
  */
 public final class CheckActions {
 
@@ -54,9 +57,8 @@ public final class CheckActions {
     }
 
     /** Space: toggle the highlighted rows (legacy first-row semantics). */
-    public static void toggleChecked(Table table, ResultSet current, BookmarkService bookmarks,
+    public static void toggleChecked(int[] rows, ResultSet current, BookmarkService bookmarks, Runnable repaint,
             UISynchronize uiSync) {
-        int[] rows = table.getSelectionIndices();
         if (rows.length == 0 || current == null) {
             return;
         }
@@ -69,16 +71,15 @@ public final class CheckActions {
             }
         }
         bookmarks.setCheckedEngine(ids, target);
-        repaint(table, uiSync);
+        uiSync.asyncExec(repaint);
     }
 
     /**
      * Ctrl/Alt+R/P/F/D: applies {@code value} to the highlighted rows and to
      * every item related to them per {@code related}.
      */
-    public static void checkWithRelated(Table table, ResultSet current, Related related, boolean value,
-            ICaseSessionManager sessionManager, BookmarkService bookmarks, UISynchronize uiSync) {
-        int[] rows = table.getSelectionIndices();
+    public static void checkWithRelated(int[] rows, ResultSet current, Related related, boolean value,
+            ICaseSessionManager sessionManager, BookmarkService bookmarks, Runnable repaint, UISynchronize uiSync) {
         if (rows.length == 0 || current == null) {
             return;
         }
@@ -113,7 +114,7 @@ public final class CheckActions {
                     }
                 }
                 bookmarks.setCheckedEngine(all, value);
-                repaint(table, uiSync);
+                uiSync.asyncExec(repaint);
                 return Status.OK_STATUS;
             } catch (Exception e) {
                 LOGGER.error("Check-with-related ({}) failed", related, e);
@@ -124,13 +125,6 @@ public final class CheckActions {
         job.schedule();
     }
 
-    private static void repaint(Table table, UISynchronize uiSync) {
-        uiSync.asyncExec(() -> {
-            if (!table.isDisposed()) {
-                table.clearAll();
-            }
-        });
-    }
 
     private static iped.rcp.api.ItemId toApiId(IItemId itemId) {
         return new iped.rcp.api.ItemId(itemId.getSourceId(), itemId.getId());

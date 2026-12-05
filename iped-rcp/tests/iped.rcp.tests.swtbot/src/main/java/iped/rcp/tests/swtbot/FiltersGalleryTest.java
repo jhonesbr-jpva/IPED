@@ -5,12 +5,20 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
@@ -23,6 +31,19 @@ import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTree;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTreeItem;
 import org.junit.Test;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.ServiceReference;
+
+import iped.data.IItem;
+import iped.data.IItemId;
+import iped.properties.BasicProps;
+import iped.rcp.api.ItemId;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.items.ItemAccessService;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.ICaseSessionManager;
 
 /**
  * SWTBot flow for US2 (task T024, FR-008/FR-009/FR-016, SC-004): filter
@@ -41,6 +62,14 @@ import org.junit.Test;
  * <li>{@code iped.rcp.views.filters.duplicates} — duplicates filter toggle
  * of the filters panel.</li>
  * </ul>
+ *
+ * <p>
+ * Task T106 (GA-04, KB-06): a row selected in the results table selects the
+ * same cell of the gallery and scrolls to it; the check box of a cell and the
+ * check column of the table are the same state, both ways; and Space and
+ * Ctrl/Alt+P act on the selected cells as in the table. The checked states
+ * the tests change are put back, and so are the bookmark files of the case
+ * ({@link CaseBookmarkFiles}).
  */
 public class FiltersGalleryTest {
 
@@ -352,5 +381,206 @@ public class FiltersGalleryTest {
         }
         String digits = matcher.group(2).replaceAll("\\D", "");
         return digits.isEmpty() ? -1 : Integer.parseInt(digits);
+    }
+
+    // ------------------------------------------------------------------
+    // T106: table -> gallery selection, check box of the cells, shared keys
+
+    /** Data key of a gallery cell with its row ({@code GalleryPart.ROW_KEY}, contract of this test). */
+    private static final String ROW_KEY = "iped.rcp.views.gallery.row";
+
+    @Test
+    public void aTableSelectionSelectsAndScrollsTheGallery() throws Exception {
+        assumeCase();
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
+        int rows = table.rowCount();
+        assumeTrue("the case needs items", rows > 1);
+        Gallery gallery = showGallery(rows);
+        bot.cTabItem(RESULTS_TAB).activate();
+        int row = Math.min(rows - 1, 400);
+        table.select(row);
+        bot.cTabItem(GALLERY_TAB).activate();
+        waitUntil("the gallery must select row " + row + " and scroll to it",
+                () -> Arrays.equals(new int[] { row }, selectedRows(gallery)) && cellVisible(gallery, row));
+    }
+
+    @Test
+    public void theCellCheckBoxAndTheTableCheckColumnAreTheSameState() throws Exception {
+        assumeCase();
+        CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
+        BookmarkService bookmarks = service(BookmarkService.class);
+        Map<ItemId, Boolean> initial = new HashMap<>();
+        try {
+            SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
+            assumeTrue("the case needs items", table.rowCount() > 0);
+            Gallery gallery = showGallery(table.rowCount());
+            ItemId first = itemOfRow(0);
+            initial.put(first, bookmarks.isChecked(first));
+            boolean before = initial.get(first);
+
+            clickCheckBox(gallery, 0);
+            waitUntil("the check box of the cell must toggle the item", () -> bookmarks.isChecked(first) == !before);
+            bot.cTabItem(RESULTS_TAB).activate();
+            SWTBotTable shown = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+            waitUntil("the table must show the state set in the gallery",
+                    () -> shown.getTableItem(0).isChecked() == !before);
+
+            shown.getTableItem(0).toggleCheck();
+            waitUntil("the check column must toggle the item back", () -> bookmarks.isChecked(first) == before);
+        } finally {
+            putBack(bookmarks, initial, files);
+        }
+    }
+
+    @Test
+    public void spaceAndTheCheckKeysActOnTheSelectedCells() throws Exception {
+        assumeCase();
+        CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
+        BookmarkService bookmarks = service(BookmarkService.class);
+        Map<ItemId, Boolean> initial = new HashMap<>();
+        try {
+            SWTBotTable table = SearchBarDriver.runSearch(bot, BasicProps.SUBITEM + ":true", SEARCH_TIMEOUT_MS);
+            assumeTrue("the case needs two subitems", table.rowCount() >= 2);
+            Gallery gallery = showGallery(table.rowCount());
+            bot.cTabItem(RESULTS_TAB).activate();
+            table.select(0, 1);
+            bot.cTabItem(GALLERY_TAB).activate();
+            waitUntil("the gallery must follow the two selected rows",
+                    () -> Arrays.equals(new int[] { 0, 1 }, selectedRows(gallery)));
+
+            ItemId a = itemOfRow(0);
+            ItemId b = itemOfRow(1);
+            ItemId parent = parentOf(a);
+            for (ItemId id : List.of(a, b, parent)) {
+                initial.put(id, bookmarks.isChecked(id));
+            }
+            // Space: both cells take the inverse of the first one
+            boolean target = !bookmarks.isChecked(a);
+            pressKey(gallery, ' ', ' ', 0);
+            waitUntil("Space must set both cells", () -> bookmarks.isChecked(a) == target && bookmarks.isChecked(b) == target);
+            pressKey(gallery, ' ', ' ', 0);
+            waitUntil("Space again must reset both cells",
+                    () -> bookmarks.isChecked(a) == !target && bookmarks.isChecked(b) == !target);
+
+            // Ctrl+P checks the cells and their parents, Alt+P unchecks them
+            pressKey(gallery, (char) 0x10, 'p', SWT.MOD1);
+            waitUntil("Ctrl+P must check the cells and their parent",
+                    () -> bookmarks.isChecked(a) && bookmarks.isChecked(b) && bookmarks.isChecked(parent));
+            pressKey(gallery, (char) 0, 'p', SWT.ALT);
+            waitUntil("Alt+P must uncheck the cells and their parent",
+                    () -> !bookmarks.isChecked(a) && !bookmarks.isChecked(b) && !bookmarks.isChecked(parent));
+        } finally {
+            putBack(bookmarks, initial, files);
+        }
+    }
+
+    private static void assumeCase() {
+        String caseDir = System.getProperty(OpenRecentCasesTest.CASE_DIR_PROP);
+        assumeTrue("set -Dcase.dir=<reference case> to run the gallery tests", caseDir != null && !caseDir.isBlank());
+    }
+
+    /** Shows the gallery tab and waits until it lists {@code rows} cells. */
+    private Gallery showGallery(int rows) {
+        bot.cTabItem(GALLERY_TAB).activate();
+        Gallery gallery = findGallery();
+        assertNotNull("gallery part must publish its widget id", gallery);
+        waitForGalleryCount(gallery, rows);
+        return gallery;
+    }
+
+    private static int[] selectedRows(Gallery gallery) {
+        return UIThreadRunnable.syncExec((Result<int[]>) () -> {
+            GalleryItem[] selection = gallery.getSelection();
+            return Arrays.stream(selection).map(item -> item.getData(ROW_KEY)).filter(Integer.class::isInstance)
+                    .mapToInt(Integer.class::cast).sorted().toArray();
+        });
+    }
+
+    private static boolean cellVisible(Gallery gallery, int row) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            GalleryItem item = gallery.getItem(0).getItem(row);
+            Rectangle bounds = item.getBounds();
+            return bounds.intersects(gallery.getClientArea());
+        });
+    }
+
+    /** Clicks the check box of the cell of {@code row} (scrolled into view first). */
+    private static void clickCheckBox(Gallery gallery, int row) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            GalleryItem item = gallery.getItem(0).getItem(row);
+            gallery.showItem(item);
+            Rectangle bounds = item.getBounds();
+            Event event = new Event();
+            event.button = 1;
+            event.x = bounds.x + 3 + 6;
+            event.y = bounds.y + 3 + 6;
+            gallery.notifyListeners(SWT.MouseDown, event);
+            Event up = new Event();
+            up.button = 1;
+            up.x = event.x;
+            up.y = event.y;
+            gallery.notifyListeners(SWT.MouseUp, up);
+        });
+    }
+
+    private static void pressKey(Gallery gallery, char character, int keyCode, int stateMask) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            Event event = new Event();
+            event.character = character;
+            event.keyCode = keyCode;
+            event.stateMask = stateMask;
+            event.doit = true;
+            gallery.notifyListeners(SWT.KeyDown, event);
+        });
+    }
+
+    private static ItemId itemOfRow(int row) {
+        ResultSet current = service(SearchService.class).getCurrent();
+        IItemId itemId = current.result().getItem(row);
+        return new ItemId(itemId.getSourceId(), itemId.getId());
+    }
+
+    private static ItemId parentOf(ItemId item) {
+        IItem resolved = service(ItemAccessService.class).resolve(item);
+        Integer parentId = resolved == null ? null : resolved.getParentId();
+        assumeTrue("the subitem needs a parent", parentId != null);
+        return new ItemId(item.sourceId(), parentId);
+    }
+
+    /** Puts the changed checked states back, then the bookmark files of the case. */
+    private static void putBack(BookmarkService bookmarks, Map<ItemId, Boolean> initial, CaseBookmarkFiles files)
+            throws Exception {
+        try {
+            for (Map.Entry<ItemId, Boolean> entry : initial.entrySet()) {
+                if (bookmarks.isChecked(entry.getKey()) != entry.getValue()) {
+                    bookmarks.setChecked(entry.getKey(), entry.getValue());
+                }
+            }
+        } finally {
+            files.restore();
+        }
+    }
+
+    private static void waitUntil(String message, BooleanSupplier condition) {
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (!condition.getAsBoolean()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError(message);
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(message, e);
+            }
+        }
+    }
+
+    private static <T> T service(Class<T> type) {
+        BundleContext context = FrameworkUtil.getBundle(FiltersGalleryTest.class).getBundleContext();
+        ServiceReference<T> ref = context.getServiceReference(type);
+        T service = ref != null ? context.getService(ref) : null;
+        assertNotNull(type.getSimpleName() + " must be registered", service);
+        return service;
     }
 }
