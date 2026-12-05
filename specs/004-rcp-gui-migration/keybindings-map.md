@@ -31,8 +31,10 @@
 
 | Atalho | UI atual | UI RCP | Status |
 |---|---|---|---|
-| Setas / `Shift+Setas` | Navegação/extensão de seleção (`GalleryTable`) | Navegação nativa do Nebula Gallery | preservado (nativo) |
-| `Espaço` | Alterna o check dos destacados | — | pendente (lacuna T106, linha KB-06 do inventário; aplicar a mesma `CheckActions.toggleChecked`) |
+| Setas / `Shift+Setas` | Navegação/extensão de seleção a partir da âncora (`GalleryTable`: esquerda/direita passam de uma linha à outra, `GalleryTable.java:27-34,164-190`) | Filtro do `Display` na `GalleryPart` (T106), antes do widget: a célula vizinha pela geometria do Nebula Gallery a partir da célula líder, sozinha (vira a âncora) ou, com Shift, o intervalo âncora→célula; o Shift+clique também estende a partir da âncora | preservado |
+| `Page Up`/`Page Down`, `Home`/`End` (com Shift estendem) | Teclas padrão do `JTable` (Nimbus): página acima/abaixo; `Home`/`End` = primeira/última célula da linha, `Ctrl+Home`/`Ctrl+End` = primeira/última linha | Mesmo filtro, com a geometria do Nebula: página acima/abaixo; `Home`/`End` = primeira/última célula da galeria, com ou sem Ctrl | remapeado (`Home`/`End`: divergência DV-27 no §18 do inventário) |
+| `Espaço` | Alterna o check dos destacados (a galeria repassa as teclas aos listeners da tabela, `GalleryListener.java:95-99`) | Idêntico à tabela (`ResultKeyActions` → `CheckActions.toggleChecked`, T106) | preservado |
+| `Ctrl+R/P/F/D` / `Alt+R/P/F/D` | Marca/desmarca destacados + relacionados (repassadas à tabela, idem) | Idêntico à tabela (`ResultKeyActions` → `CheckActions.checkWithRelated`, T106) | preservado |
 
 ## Gerenciador de bookmarks
 
