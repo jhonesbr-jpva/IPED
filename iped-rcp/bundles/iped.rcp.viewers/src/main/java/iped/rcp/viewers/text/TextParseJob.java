@@ -149,20 +149,22 @@ public final class TextParseJob {
         ParseContext context = expander.getTikaContext(source);
         expander.setExtractEmbedded(false);
 
-        InputStream stream = item.getTikaStream();
-        CountingStream counting = null;
-        long total = textSize();
-        if (item.getLength() != null && !parser.hasSpecificParser(metadata)) {
-            // legacy: progress by the bytes read when no specific parser
-            total = item.getLength();
-            counting = new CountingStream(stream);
-            stream = counting;
-        }
-
+        // the file of the document first: when it cannot be created, no
+        // stream of the item is left open
         TextDocument.Builder builder = TextDocument.builder(directory);
         boolean built = false;
+        InputStream stream = null;
         ParsingReader reader = null;
         try {
+            stream = item.getTikaStream();
+            CountingStream counting = null;
+            long total = textSize();
+            if (item.getLength() != null && !parser.hasSpecificParser(metadata)) {
+                // legacy: progress by the bytes read when no specific parser
+                total = item.getLength();
+                counting = new CountingStream(stream);
+                stream = counting;
+            }
             reader = new ParsingReader(parser, stream, metadata, context);
             reader.startBackgroundParsing();
             boolean canceled = parse(reader, builder, counting, total, monitor);
@@ -176,15 +178,32 @@ public final class TextParseJob {
             if (!built) {
                 builder.abort();
             }
+            close(reader, stream, built && !monitor.isCanceled());
+        }
+    }
+
+    /**
+     * Closes the reader of the parse, or the stream of the item when the
+     * reader was not created. A failure to close is only logged: it neither
+     * hides the failure of the parse nor loses a document already built (its
+     * caller would never close it).
+     *
+     * @param finished whether the parse ended; otherwise its task is
+     *                 interrupted
+     */
+    private void close(ParsingReader reader, InputStream stream, boolean finished) {
+        try {
             if (reader != null) {
-                if (built && !monitor.isCanceled()) {
+                if (finished) {
                     reader.close();
                 } else {
                     reader.closeAndInterruptParsingTask(false);
                 }
-            } else {
+            } else if (stream != null) {
                 stream.close();
             }
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Could not close the text parse of item {}", item.getId(), e);
         }
     }
 
