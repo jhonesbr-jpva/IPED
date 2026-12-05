@@ -39,6 +39,7 @@ import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageLoader;
 import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
@@ -452,8 +453,12 @@ public class ViewItemTest {
 
     /**
      * Saves PNG screenshots of the preview and of the client area of the
-     * window, copied from the screen (the embedded legacy viewers do not
-     * print), in {@code target/screenshots-t094} of the test module.
+     * window, drawn by the platform ({@code Control.print}, the window child by
+     * child because a shell prints blank on Windows, like the T132 flow), in
+     * {@code target/screenshots-t094} of the test module. Nothing is copied
+     * from the screen, where other windows may cover the workbench (a copy
+     * taken that way came out blank); what the platform cannot print, such as
+     * the legacy viewers embedded through the AWT bridge, stays blank.
      */
     private void screenshot(String name) {
         Path folder = Path.of(System.getProperty("user.dir"), "target", "screenshots-t094");
@@ -461,9 +466,8 @@ public class ViewItemTest {
             try {
                 Files.createDirectories(folder);
                 Control control = preview.multiViewer().getControl();
-                control.getShell().forceActive();
-                copyFromScreen(control, folder.resolve(name + ".png"));
-                copyFromScreen(control.getShell(), folder.resolve(name + "-window.png"));
+                save(control, folder.resolve(name + ".png"));
+                saveWindow(control.getShell(), folder.resolve(name + "-window.png"));
             } catch (IOException | RuntimeException e) {
                 LOGGER.warn("T094 screenshot {} failed: {}", name, e.toString());
             }
@@ -472,29 +476,70 @@ public class ViewItemTest {
     }
 
     /** UI thread. */
-    private static void copyFromScreen(Control control, Path file) {
-        Point size = control instanceof Shell shell
-                ? new Point(shell.getClientArea().width, shell.getClientArea().height)
-                : control.getSize();
+    private static void save(Control control, Path file) {
+        Point size = control.getSize();
         if (size.x <= 0 || size.y <= 0) {
             return;
         }
-        Display display = control.getDisplay();
-        Image image = new Image(display, size.x, size.y);
+        Image image = print(control, size.x, size.y);
         try {
-            Point origin = control.toDisplay(0, 0);
-            GC screen = new GC(display);
-            try {
-                screen.copyArea(image, origin.x, origin.y);
-            } finally {
-                screen.dispose();
-            }
-            ImageLoader loader = new ImageLoader();
-            loader.data = new ImageData[] { image.getImageData() };
-            loader.save(file.toString(), SWT.IMAGE_PNG);
+            write(image, file);
         } finally {
             image.dispose();
         }
+    }
+
+    /** The client area of the window, its children printed in place. UI thread. */
+    private static void saveWindow(Shell shell, Path file) {
+        Rectangle area = shell.getClientArea();
+        if (area.width <= 0 || area.height <= 0) {
+            return;
+        }
+        Image image = new Image(shell.getDisplay(), area.width, area.height);
+        try {
+            GC gc = new GC(image);
+            try {
+                gc.setBackground(shell.getBackground());
+                gc.fillRectangle(0, 0, area.width, area.height);
+                for (Control child : shell.getChildren()) {
+                    Rectangle bounds = child.getBounds();
+                    if (!child.isVisible() || bounds.width <= 0 || bounds.height <= 0) {
+                        continue;
+                    }
+                    Image part = print(child, bounds.width, bounds.height);
+                    try {
+                        gc.drawImage(part, bounds.x - area.x, bounds.y - area.y);
+                    } finally {
+                        part.dispose();
+                    }
+                }
+            } finally {
+                gc.dispose();
+            }
+            write(image, file);
+        } finally {
+            image.dispose();
+        }
+    }
+
+    /** A new image of {@code control} printed by the platform, blank where it cannot print. UI thread. */
+    private static Image print(Control control, int width, int height) {
+        Image image = new Image(control.getDisplay(), width, height);
+        GC gc = new GC(image);
+        try {
+            if (!control.print(gc)) {
+                LOGGER.info("T094 screenshot: the platform cannot print {}", control);
+            }
+        } finally {
+            gc.dispose();
+        }
+        return image;
+    }
+
+    private static void write(Image image, Path file) {
+        ImageLoader loader = new ImageLoader();
+        loader.data = new ImageData[] { image.getImageData() };
+        loader.save(file.toString(), SWT.IMAGE_PNG);
     }
 
     private static String fileName(String mediaType) {

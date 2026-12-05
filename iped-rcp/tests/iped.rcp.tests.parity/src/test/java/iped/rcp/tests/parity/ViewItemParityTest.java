@@ -63,8 +63,9 @@ import iped.rcp.core.session.ICaseSessionManager;
  * that the viewer pipeline resolves for the preview
  * ({@link ItemAccessService#resolveForViewers}, {@link ItemAccessService#viewType})
  * are those of the legacy {@code FileProcessor} and {@code ViewerController}:
- * the stream of {@code IndexItem.getItem(doc, case, true)} (SHA-256) and the
- * type {@code new Tika().detect} finds in it ({@code FileProcessor.java:167-171},
+ * the stream of {@code IndexItem.getItem(doc, case, true)} (SHA-256; a preview
+ * that cannot be read must be unreadable on both sides) and the type
+ * {@code new Tika().detect} finds in it ({@code FileProcessor.java:167-171},
  * {@code ViewerController.java:360-375}). The item that Text, Hex and Metadata
  * render is still the item itself, the one {@link ItemAccessService#resolve}
  * gives (same source, type, length and leading bytes), and an item without a
@@ -161,7 +162,10 @@ class ViewItemParityTest {
     private record Sampled(ItemId id, String reason) {
     }
 
-    /** What the legacy path shows in the preview: its type and the SHA-256 of its content. */
+    /**
+     * What the legacy path shows in the preview: its type and the SHA-256 of
+     * its content ({@code null}: the content cannot be read).
+     */
     private record Shown(boolean view, String type, String sha256) {
     }
 
@@ -184,6 +188,7 @@ class ViewItemParityTest {
 
             Map<String, Integer> types = new TreeMap<>();
             int unreadable = 0;
+            int unreadablePreviews = 0;
             for (Sampled sampled : sample) {
                 Shown legacy = legacy(source, sampled.id(), tika);
                 ViewerItems items = access.resolveForViewers(sampled.id());
@@ -193,7 +198,11 @@ class ViewItemParityTest {
                     assertTrue(items.hasView(), "the RCP preview of " + sampled + " is the item itself");
                     String type = ItemAccessService.viewType(items);
                     assertEquals(legacy.type(), type, "type of the preview of " + sampled);
-                    assertEquals(legacy.sha256(), sha256(items.viewItem()), "content of the preview of " + sampled);
+                    String content = digestOrNull(items.viewItem(), Long.MAX_VALUE);
+                    assertEquals(legacy.sha256(), content, "content of the preview of " + sampled);
+                    if (content == null) {
+                        unreadablePreviews++;
+                    }
                     if (!sameItemAsResolve(access, sampled.id(), items.item())) {
                         unreadable++;
                     }
@@ -220,10 +229,11 @@ class ViewItemParityTest {
             List<String> lines = new ArrayList<>();
             lines.add(RESULT_LINE + String.format(Locale.ROOT,
                     "%d items with a preview and %d with a view file render the stream and the type of the legacy "
-                            + "path (%d types); the item itself kept for Text, Hex and Metadata (leading bytes "
-                            + "compared for %d, %d without readable content); %d items without either render "
-                            + "themselves",
-                    previews, viewFiles, types.size(), sample.size() - unreadable, unreadable, plain));
+                            + "path (%d types; %d previews unreadable on both sides); the item itself kept for "
+                            + "Text, Hex and Metadata (leading bytes compared for %d, %d without readable content); "
+                            + "%d items without either render themselves",
+                    previews, viewFiles, types.size(), unreadablePreviews, sample.size() - unreadable, unreadable,
+                    plain));
             types.forEach((key, count) -> lines.add(TYPE_LINE + key + " x" + count));
             lines.add(FACES_LINE + faces(source));
             return lines;
@@ -251,7 +261,7 @@ class ViewItemParityTest {
                     viewType = contentType;
                 }
             }
-            return new Shown(viewItem != item, viewType, sha256(viewItem));
+            return new Shown(viewItem != item, viewType, digestOrNull(viewItem, Long.MAX_VALUE));
         } finally {
             item.dispose();
             if (viewItem != item) {
@@ -276,8 +286,8 @@ class ViewItemParityTest {
             assertEquals(resolved.getInputStreamFactory() == null ? null : resolved.getInputStreamFactory().getClass(),
                     item.getInputStreamFactory() == null ? null : item.getInputStreamFactory().getClass(),
                     "content factory of the item " + id);
-            String expected = head(resolved);
-            String actual = head(item);
+            String expected = digestOrNull(resolved, HEAD_BYTES);
+            String actual = digestOrNull(item, HEAD_BYTES);
             assertEquals(expected, actual, "leading bytes of the item " + id);
             return expected != null;
         } finally {
@@ -285,18 +295,15 @@ class ViewItemParityTest {
         }
     }
 
-    /** SHA-256 of the first {@value #HEAD_BYTES} bytes, or null when the content cannot be read. */
-    private static String head(IItem item) {
+    /**
+     * SHA-256 of the first {@code max} bytes of the content, or null when it
+     * cannot be read (the viewers then show nothing, on either side).
+     */
+    private static String digestOrNull(IItem item, long max) {
         try (InputStream in = item.getSeekableInputStream()) {
-            return HexFormat.of().formatHex(digest(in, HEAD_BYTES));
+            return HexFormat.of().formatHex(digest(in, max));
         } catch (IOException | RuntimeException e) {
             return null;
-        }
-    }
-
-    private static String sha256(IItem item) throws IOException {
-        try (InputStream in = item.getSeekableInputStream()) {
-            return HexFormat.of().formatHex(digest(in, Long.MAX_VALUE));
         }
     }
 
