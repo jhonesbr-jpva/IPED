@@ -63,22 +63,30 @@ public final class ImageRenderer {
     public static Rendered render(ImageDecoder.Decoded content, State state) {
         ArgbImage decoded = content.image();
         ArgbImage image = decoded;
+        // whether the legacy image at each step had an alpha channel: it picks
+        // the conversion of the gray filter
+        boolean alphaChannel = content.alphaChannel();
         VideoMosaic.Layout mosaic = null;
         if (content.videoComment() != null && state.width() > 0 && state.height() > 0) {
             mosaic = VideoMosaic.layout(image.width(), image.height(), content.videoComment(), state.width(),
                     state.height());
             if (mosaic != null) {
                 image = VideoMosaic.apply(image, mosaic);
+                // ImageUtil.getBestFramesFit draws the frames into a TYPE_INT_BGR image
+                alphaChannel = false;
             }
         }
         if (state.rotation() != 0) {
+            // ImageUtil.rotate keeps the image type
             image = AwtImages.rotate(image, state.rotation());
         }
         if (state.blur()) {
             image = AwtImages.blur(image, MAX_BLUR_DIM, BLUR_INTENSITY);
+            // ImageUtil.blur returns a TYPE_4BYTE_ABGR image
+            alphaChannel = true;
         }
         if (state.gray()) {
-            image = AwtImages.grayscale(image);
+            image = AwtImages.grayscale(image, alphaChannel);
         }
         FaceOverlay.Placement placement = new FaceOverlay.Placement(decoded.width(), decoded.height(), mosaic,
                 state.rotation(), image.width(), image.height());

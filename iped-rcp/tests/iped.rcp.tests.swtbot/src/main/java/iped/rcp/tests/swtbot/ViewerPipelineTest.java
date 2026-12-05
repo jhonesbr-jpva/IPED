@@ -88,6 +88,8 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.SwtMultiViewer;
+import iped.rcp.viewers.image.ImageContentViewer;
+import iped.rcp.viewers.image.TiffContentViewer;
 import iped.rcp.viewers.part.AbstractBridgedViewerPart;
 import iped.rcp.viewers.part.AbstractViewerPart;
 import iped.rcp.viewers.part.HitsViewerPart;
@@ -103,8 +105,9 @@ import iped.utils.FileContentSource;
  * SWTBot flow of the SWT viewer pipeline (task T126, which absorbs T092;
  * inventory VW-13, VW-16, VW-25, VW-30): the {@code ViewerLoadCoordinator}
  * resolves the selection in a Job, the preview part loads it with the
- * {@code SwtMultiViewer} in a Job of its own (today through the transitional
- * {@code LegacyPreviewFallbackViewer}) and shows only the current input.
+ * {@code SwtMultiViewer} in a Job of its own (the SWT image and TIFF viewers of
+ * task T132, the transitional {@code LegacyPreviewFallbackViewer} for the other
+ * types) and shows only the current input.
  *
  * <ul>
  * <li>heavy content (a large JPEG, a multipage TIFF and a PDF whose pages draw
@@ -150,7 +153,8 @@ public class ViewerPipelineTest {
     private static final int HEARTBEAT_MS = 50;
     /**
      * How long the heartbeat keeps running after a load is shown: the legacy
-     * PDF and TIFF viewers keep decoding in threads of their own.
+     * PDF viewer keeps decoding in threads of its own, and the SWT image viewer
+     * paints the large image it was given.
      */
     private static final long SETTLE_MS = 3_000;
     /**
@@ -242,9 +246,9 @@ public class ViewerPipelineTest {
             UiHeartbeat heartbeat = UiHeartbeat.start(display, HEARTBEAT_MS);
             long worstGap;
             try {
-                showContentAndSettle(bigJpeg, "image/jpeg");
-                showContentAndSettle(tiff, "image/tiff");
-                showContentAndSettle(pdf, "application/pdf");
+                showContentAndSettle(bigJpeg, "image/jpeg", ImageContentViewer.class);
+                showContentAndSettle(tiff, "image/tiff", TiffContentViewer.class);
+                showContentAndSettle(pdf, "application/pdf", LegacyPreviewFallbackViewer.class);
                 for (ItemId item : caseItems) {
                     select(item);
                     waitPreviewShows(item);
@@ -258,20 +262,23 @@ public class ViewerPipelineTest {
             assertTrue("the UI thread went " + worstGap + " ms without processing events while the viewers loaded",
                     worstGap < MAX_UI_GAP_MS);
         } finally {
-            // the legacy PDF and TIFF viewers keep their file open until cleared
+            // the legacy PDF viewer keeps its file open until cleared
             select(null);
             waitPreviewEmpty();
             deleteTree(dir);
         }
     }
 
-    private void showContentAndSettle(Path file, String mediaType) throws InterruptedException {
+    private void showContentAndSettle(Path file, String mediaType, Class<? extends ContentViewer> viewer)
+            throws InterruptedException {
         long stamp = UIThreadRunnable.syncExec((Result<Long>) () -> coordinator
                 .showContent(file.getFileName().toString(), new FileContentSource(file.toFile()), mediaType));
         Render render = waitRendered(PREVIEW_PART_ID, stamp);
-        assertTrue(file.getFileName() + " must be shown by the legacy fallback viewer, not " + render.viewer(),
-                render.viewer() instanceof LegacyPreviewFallbackViewer);
-        assertEquals("the legacy viewers must hold " + file.getFileName(), stamp, fallback().loadedStamp());
+        assertEquals(file.getFileName() + " must be shown by " + viewer.getSimpleName(), viewer,
+                render.viewer().getClass());
+        if (render.viewer() instanceof LegacyPreviewFallbackViewer fallback) {
+            assertEquals("the legacy viewers must hold " + file.getFileName(), stamp, fallback.loadedStamp());
+        }
         Thread.sleep(SETTLE_MS);
     }
 

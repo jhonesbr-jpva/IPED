@@ -54,6 +54,21 @@ public final class AwtImages {
     /** Converter of the images ImageIO cannot decode, created on first use. */
     private static ExternalImageConverter externalConverter;
 
+    /**
+     * A decoded image and the trait of the decoded {@code BufferedImage} that
+     * its pixels do not keep: whether its type has an alpha channel, also when
+     * every pixel is opaque (an RGBA PNG, a GIF with a transparent color). The
+     * legacy gray filter picks its conversion by that trait
+     * ({@code ImageUtil.grayscale}); see {@link #grayscale(ArgbImage, boolean)}.
+     *
+     * @param image
+     *            the pixels
+     * @param alphaChannel
+     *            whether the color model of the decoded image has alpha
+     */
+    public record DecodedImage(ArgbImage image, boolean alphaChannel) {
+    }
+
     private AwtImages() {
     }
 
@@ -86,8 +101,17 @@ public final class AwtImages {
      *         errors also yield null, as in the engine)
      */
     public static ArgbImage subsampled(InputStream in, int targetSize, String mimeType) {
-        BufferedImage image = ImageUtil.getSubSampledImage(in, targetSize, mimeType);
-        return image == null ? null : toArgb(image);
+        return pixels(subsampledImage(in, targetSize, mimeType));
+    }
+
+    /**
+     * {@link #subsampled(InputStream, int, String)} with the alpha channel trait
+     * of the decoded image, for the image viewer.
+     *
+     * @return the image, or null when no reader decodes the stream
+     */
+    public static DecodedImage subsampledImage(InputStream in, int targetSize, String mimeType) {
+        return decoded(ImageUtil.getSubSampledImage(in, targetSize, mimeType));
     }
 
     /**
@@ -98,12 +122,12 @@ public final class AwtImages {
      *
      * @param mimeType
      *            media type of the item, or null
-     * @return the image, or null when no reader decodes the item (decoding
-     *         errors also yield null, as in the engine)
+     * @return the image and its alpha channel trait, or null when no reader
+     *         decodes the item (decoding errors also yield null, as in the
+     *         engine)
      */
-    public static ArgbImage subsampled(IItemReader item, int targetSize, String mimeType) {
-        BufferedImage image = ImageUtil.getSubSampledImage(item, targetSize, mimeType);
-        return image == null ? null : toArgb(image);
+    public static DecodedImage subsampledImage(IItemReader item, int targetSize, String mimeType) {
+        return decoded(ImageUtil.getSubSampledImage(item, targetSize, mimeType));
     }
 
     /**
@@ -155,8 +179,19 @@ public final class AwtImages {
      *         times out
      */
     public static ArgbImage external(InputStream in, int maxDimension, boolean highRes, Long imageSize) {
-        BufferedImage image = externalConverter().getImage(in, maxDimension, highRes, imageSize);
-        return image == null ? null : toArgb(image);
+        return pixels(externalImage(in, maxDimension, highRes, imageSize));
+    }
+
+    /**
+     * {@link #external(InputStream, int, boolean, Long)} with the alpha channel
+     * trait of the converted image (the PNG the converter writes), for the
+     * image viewer.
+     *
+     * @return the image, or null when the converter is disabled, fails or
+     *         times out
+     */
+    public static DecodedImage externalImage(InputStream in, int maxDimension, boolean highRes, Long imageSize) {
+        return decoded(externalConverter().getImage(in, maxDimension, highRes, imageSize));
     }
 
     /**
@@ -168,8 +203,17 @@ public final class AwtImages {
      *         disagrees with the image or when the data is unreadable
      */
     public static ArgbImage exifThumb(InputStream in) {
-        BufferedImage image = ImageMetadataUtil.getThumb(in);
-        return image == null ? null : toArgb(image);
+        return pixels(exifThumbImage(in));
+    }
+
+    /**
+     * {@link #exifThumb(InputStream)} with the alpha channel trait of the
+     * thumbnail, for the image viewer.
+     *
+     * @return the thumbnail, or null as {@link #exifThumb(InputStream)}
+     */
+    public static DecodedImage exifThumbImage(InputStream in) {
+        return decoded(ImageMetadataUtil.getThumb(in));
     }
 
     /**
@@ -212,13 +256,31 @@ public final class AwtImages {
 
     /**
      * Gray filter of the legacy gallery and image viewer
-     * ({@code ImageUtil.grayscale}). An opaque image goes through the 8-bit gray
-     * conversion the legacy applies to the decoded images, which have no alpha;
-     * a translucent one through the color conversion that keeps its alpha.
+     * ({@code ImageUtil.grayscale}) for an image without the alpha channel
+     * trait: an opaque image goes through the 8-bit gray conversion the legacy
+     * applies to the decoded images that have no alpha; a translucent one
+     * through the color conversion that keeps its alpha.
+     *
+     * @see #grayscale(ArgbImage, boolean)
      */
     public static ArgbImage grayscale(ArgbImage image) {
-        BufferedImage source = toBufferedImage(image,
-                image.isOpaque() ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB);
+        return grayscale(image, false);
+    }
+
+    /**
+     * Gray filter of the legacy image viewer ({@code ImageUtil.grayscale}) for
+     * an image whose legacy type had an alpha channel or not: with one, the
+     * conversion into the gray color space that keeps the alpha, also when
+     * every pixel is opaque; without, the 8-bit gray conversion of the Java2D
+     * loops. A translucent image always takes the first.
+     *
+     * @param alphaChannel
+     *            whether the image the legacy viewer would gray has an alpha
+     *            channel (see {@link DecodedImage})
+     */
+    public static ArgbImage grayscale(ArgbImage image, boolean alphaChannel) {
+        boolean alpha = alphaChannel || !image.isOpaque();
+        BufferedImage source = toBufferedImage(image, alpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
         return toArgb(ImageUtil.grayscale(source));
     }
 
@@ -346,6 +408,15 @@ public final class AwtImages {
     // ------------------------------------------------------------------
     // Conversions
     // ------------------------------------------------------------------
+
+    /** The pixels and the alpha channel trait of a decoded image, or null. */
+    private static DecodedImage decoded(BufferedImage image) {
+        return image == null ? null : new DecodedImage(toArgb(image), image.getColorModel().hasAlpha());
+    }
+
+    private static ArgbImage pixels(DecodedImage decoded) {
+        return decoded == null ? null : decoded.image();
+    }
 
     /**
      * The pixels of a {@code BufferedImage}: {@code getRGB}, except the gray and

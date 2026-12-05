@@ -341,7 +341,10 @@ public class ImageContentViewer implements ContentViewer {
         new ToolItem(bar, SWT.SEPARATOR);
     }
 
-    /** Shows or hides a widget of the toolbar row. */
+    /**
+     * Shows or hides a widget of the toolbar row, and lays the viewer out again
+     * (the row may wrap to another height).
+     */
     protected final void setVisible(Control widget, boolean visible) {
         if (widget.getVisible() == visible) {
             return;
@@ -355,7 +358,7 @@ public class ImageContentViewer implements ContentViewer {
             rowData.exclude = !visible;
             widget.setLayoutData(rowData);
         }
-        widget.getParent().layout(true, true);
+        control.layout(true, true);
     }
 
     /** A text of the legacy viewer catalog. */

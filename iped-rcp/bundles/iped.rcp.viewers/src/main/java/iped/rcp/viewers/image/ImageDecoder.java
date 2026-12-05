@@ -65,11 +65,14 @@ public final class ImageDecoder {
      * @param faceAgeLabels  age label of each face, never null
      * @param videoComment   the {@code Frames=} JPEG comment of a video frame
      *                       mosaic, or null
+     * @param alphaChannel   whether the image the legacy viewer decoded had an
+     *                       alpha channel, which picks the conversion of its
+     *                       gray filter ({@link AwtImages.DecodedImage})
      */
     public record Decoded(ArgbImage image, ImageSize original, List<String> faceLocations, List<String> faceAgeLabels,
-            String videoComment) {
+            String videoComment, boolean alphaChannel) {
 
-        public static final Decoded NOTHING = new Decoded(null, null, List.of(), List.of(), null);
+        public static final Decoded NOTHING = new Decoded(null, null, List.of(), List.of(), null, false);
     }
 
     private ImageDecoder() {
@@ -81,7 +84,7 @@ public final class ImageDecoder {
             return Decoded.NOTHING;
         }
         ImageSize original = null;
-        ArgbImage image = null;
+        AwtImages.DecodedImage image = null;
         List<String> faces = List.of();
         List<String> ages = List.of();
         String comment = null;
@@ -89,24 +92,24 @@ public final class ImageDecoder {
             original = loadDimension(content);
             if (content instanceof IItemReader item) {
                 // the media type picks the reader of embedded JBIG2 images
-                image = AwtImages.subsampled(item, MAX_DIM, MediaTypes.getMimeTypeString(item));
+                image = AwtImages.subsampledImage(item, MAX_DIM, MediaTypes.getMimeTypeString(item));
                 faces = faceLocations(item);
                 ages = faceAgeLabels(item);
             }
             if (image == null) {
                 try (InputStream in = new BufferedInputStream(content.getSeekableInputStream())) {
-                    image = AwtImages.subsampled(in, MAX_DIM, null);
+                    image = AwtImages.subsampledImage(in, MAX_DIM, null);
                 }
             }
             if (image == null) {
                 try (SeekableInputStream sis = content.getSeekableInputStream();
                         InputStream in = new BufferedInputStream(sis)) {
-                    image = AwtImages.external(in, MAX_DIM, true, sis.size());
+                    image = AwtImages.externalImage(in, MAX_DIM, true, sis.size());
                 }
             }
             if (image == null) {
                 try (InputStream in = new BufferedInputStream(content.getSeekableInputStream())) {
-                    image = AwtImages.exifThumb(in);
+                    image = AwtImages.exifThumbImage(in);
                 }
             }
             if (image != null) {
@@ -115,7 +118,9 @@ public final class ImageDecoder {
                     orientation = AwtImages.orientation(in);
                 }
                 if (orientation > 0) {
-                    image = AwtImages.applyOrientation(image, orientation);
+                    // ImageUtil.applyOrientation keeps the image type, and so the alpha channel
+                    image = new AwtImages.DecodedImage(AwtImages.applyOrientation(image.image(), orientation),
+                            image.alphaChannel());
                 }
                 try (InputStream in = content.getSeekableInputStream()) {
                     comment = ImageUtil.readJpegMetaDataComment(in);
@@ -129,7 +134,8 @@ public final class ImageDecoder {
             LOGGER.warn("Could not decode the image: {}", e.toString());
             LOGGER.debug("Image decoding failure", e);
         }
-        return new Decoded(image, original, faces, ages, comment);
+        return image == null ? new Decoded(null, original, faces, ages, comment, false)
+                : new Decoded(image.image(), original, faces, ages, comment, image.alphaChannel());
     }
 
     /**

@@ -49,6 +49,7 @@ iped/rcp/core/awt/AwtImages -> java/awt/image/RenderedImage ; image parameter of
 iped/rcp/core/awt/AwtImages -> javax/imageio/ImageIO ; decoding with the reader plugins of the engine and JPEG encoding ; boundary
 iped/rcp/core/awt/AwtImages -> iped/viewers/util/ImageMetadataUtil ; EXIF thumbnail and orientation reader of the image viewers, headless (metadata-extractor and ImageIO) ; boundary
 iped/rcp/core/awt/AwtImages -> java/awt/Dimension ; dimensions of an encoded image (ImageUtil.getImageFileDimension and the external converter) converted to ImageSize ; boundary
+iped/rcp/core/awt/AwtImages -> java/awt/image/ColorModel ; alpha channel of the decoded images (ColorModel.hasAlpha), which picks the conversion of the legacy gray filter ; boundary
 iped/rcp/core/awt/AwtPagedImage -> java/awt/image/BufferedImage ; destination of the subsampled page read of the TIFF viewer, converted to ArgbImage pixels ; boundary
 iped/rcp/core/awt/AwtPagedImage -> javax/imageio/ImageIO ; reader lookup and cached input stream of the multi-page images of the TIFF viewer ; boundary
 iped/rcp/core/awt/AwtPagedImage -> javax/imageio/ImageReader ; page count, page sizes and page reads of the multi-page images of the TIFF viewer ; boundary
@@ -56,6 +57,7 @@ iped/rcp/core/awt/AwtPagedImage -> javax/imageio/ImageReadParam ; subsampling of
 iped/rcp/core/awt/AwtPagedImage -> javax/imageio/ImageTypeSpecifier ; image type of the page reads of the TIFF viewer ; boundary
 iped/rcp/core/awt/AwtPagedImage -> javax/imageio/stream/ImageInputStream ; input of the ImageIO reader of the multi-page images ; boundary
 iped/rcp/core/awt/AwtPagedImage -> javax/imageio/stream/ImageInputStreamImpl ; base of the seekable input over the content of the items, read in place instead of cached ; boundary
+iped/rcp/core/awt/AwtPagedImage -> java/awt/image/ColorModel ; alpha channel of the pages of the TIFF viewer (ColorModel.hasAlpha), which picks the conversion of the legacy gray filter ; boundary
 iped/rcp/core/awt/AwtBookmarkValues -> java/awt/Color ; bookmark colors of the engine bookmark API (IMultiBookmarks) and of the legacy color memory, converted to RGB ints ; boundary
 iped/rcp/core/awt/AwtBookmarkValues -> javax/swing/KeyStroke ; bookmark keys of the engine bookmark API (IMultiBookmarks), a value converted to SWT accelerators ; boundary
 iped/rcp/core/awt/AwtBookmarkValues -> java/awt/event/KeyEvent ; virtual key constants (VK_*) of the SWT to KeyStroke key mapping, inlined by javac, which records the class without loading it (the modifier masks are mirrored literals) ; boundary

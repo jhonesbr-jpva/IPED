@@ -13,6 +13,9 @@ import javax.imageio.ImageTypeSpecifier;
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageInputStreamImpl;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import iped.io.SeekableInputStream;
 import iped.rcp.core.image.ArgbImage;
 import iped.utils.IOUtil;
@@ -41,11 +44,26 @@ import iped.utils.IOUtil;
  */
 public final class AwtPagedImage implements AutoCloseable {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(AwtPagedImage.class);
+
     /** Size the legacy TIFF viewer subsamples the pages to ({@code TiffViewer.displayPage}). */
     public static final int PAGE_TARGET_SIZE = 1000;
 
-    /** One decoded page: its pixels and the dimensions of the page in the file. */
-    public record Page(ArgbImage image, int width, int height) {
+    /**
+     * One decoded page.
+     *
+     * @param image
+     *            its pixels
+     * @param width
+     *            width of the page in the file
+     * @param height
+     *            height of the page in the file
+     * @param alphaChannel
+     *            whether the page image has an alpha channel (the legacy viewer
+     *            copied it into a translucent screen image then; see
+     *            {@link AwtImages.DecodedImage})
+     */
+    public record Page(ArgbImage image, int width, int height, boolean alphaChannel) {
     }
 
     private final InputStream in;
@@ -103,12 +121,15 @@ public final class AwtPagedImage implements AutoCloseable {
     /**
      * Reads a page subsampled by {@code max(width, height) / 1000} (at least 1)
      * into an image of the first type the reader offers for it, as the legacy
-     * TIFF viewer does.
+     * TIFF viewer does. When the reader fails on the pixels of the page, the
+     * page holds what it decoded before failing, as the legacy viewer showed
+     * it (a truncated or damaged page shows its readable part).
      *
      * @param index
      *            page index, from 0
      * @throws IOException
-     *             when the reader fails on the page
+     *             when the reader cannot tell the dimensions or the image type
+     *             of the page
      */
     public Page readPage(int index) throws IOException {
         int width = reader.getWidth(index);
@@ -127,8 +148,12 @@ public final class AwtPagedImage implements AutoCloseable {
         }
         BufferedImage image = types.next().createBufferedImage(finalWidth, finalHeight);
         params.setDestination(image);
-        reader.read(index, params);
-        return new Page(AwtImages.toArgb(image), width, height);
+        try {
+            reader.read(index, params);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not read all of page {} of the image: {}", index + 1, e.toString());
+        }
+        return new Page(AwtImages.toArgb(image), width, height, image.getColorModel().hasAlpha());
     }
 
     @Override
