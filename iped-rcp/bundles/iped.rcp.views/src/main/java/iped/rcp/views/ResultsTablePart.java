@@ -60,7 +60,7 @@ import org.eclipse.jface.wizard.WizardDialog;
 
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
-import iped.rcp.views.gallery.SwtImages;
+import iped.rcp.views.common.SwtImageData;
 import iped.rcp.views.export.ExportActions;
 import iped.rcp.views.report.ReportWizard;
 import iped.rcp.views.similarity.SimilarityActions;
@@ -201,7 +201,8 @@ public class ResultsTablePart {
 
     /**
      * Loads a legacy iped-app toolbar icon ({@code iped/app/ui/<name>.png}) as
-     * an SWT image scaled per monitor zoom. The art is embedded in the
+     * an SWT image scaled per monitor zoom (pure Java area averaging since
+     * T122, {@link SwtImageData#scaledTo}). The art is embedded in the
      * {@code iped.rcp.libs} wrapper, so it is reached through a wrapper class
      * loader ({@link Version}) - same technique as {@code CategoryIcons}.
      */
@@ -213,7 +214,7 @@ public class ResultsTablePart {
             ImageData source = new ImageData(is);
             ImageDataProvider provider = zoom -> {
                 int size = Math.max(1, Math.round(16 * zoom / 100f));
-                return SwtImages.scaledTo(source, size, size);
+                return SwtImageData.scaledTo(source, size, size);
             };
             return new Image(display, provider);
         } catch (Exception e) {

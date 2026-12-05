@@ -1,14 +1,11 @@
 package iped.rcp.views.gallery;
 
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicReference;
-
-import javax.imageio.ImageIO;
 
 import org.apache.lucene.document.Document;
 import org.apache.lucene.util.BytesRef;
@@ -30,10 +27,10 @@ import iped.engine.task.video.VideoThumbTask;
 import iped.engine.util.Util;
 import iped.parsers.util.MetadataUtil;
 import iped.properties.ExtraProperties;
-import iped.utils.ExternalImageConverter;
+import iped.rcp.core.awt.AwtImages;
+import iped.rcp.core.image.ArgbImage;
+import iped.rcp.views.common.SwtImageData;
 import iped.utils.HashValue;
-import iped.utils.ImageUtil;
-import iped.viewers.util.ImageMetadataUtil;
 
 /**
  * Thumbnail production for the gallery (task T026, FR-008, research R12):
@@ -41,7 +38,11 @@ import iped.viewers.util.ImageMetadataUtil;
  * (index THUMB field, view/preview repository, embedded jpeg thumb,
  * subsampled decode, external converter fallback), decoupled from Swing —
  * the output is an SWT {@code ImageData} instead of an {@code ImageIcon}.
- * Instances are driven by the gallery's worker pool, never by the UI thread.
+ * Since T122 (FR-031) every decode and the resize go through the headless
+ * boundary {@link AwtImages}, which hands out {@link ArgbImage} pixels, and
+ * {@link SwtImageData} turns them into image data: this class names no AWT
+ * type. Instances are driven by the gallery's worker pool, never by the UI
+ * thread.
  */
 class GalleryThumbProvider {
 
@@ -59,7 +60,6 @@ class GalleryThumbProvider {
 
     private final IPEDMultiSource source;
     private ImageThumbTask imgThumbTask;
-    private ExternalImageConverter externalImageConverter;
     private int galleryThreads = 1;
     private boolean logRendering = false;
 
@@ -88,7 +88,7 @@ class GalleryThumbProvider {
 
     /** Decodes the thumbnail of an item (worker thread). */
     Thumb decode(IItemId id) {
-        BufferedImage image = null;
+        ArgbImage image = null;
         InputStream stream = null;
         String name = "";
         boolean unsupported = false;
@@ -109,7 +109,7 @@ class GalleryThumbProvider {
                             || useVideoThumbsInGallery)) {
                 byte[] thumb = bytesRef.bytes;
                 if (thumb.length > 0) {
-                    image = ImageIO.read(new ByteArrayInputStream(thumb));
+                    image = AwtImages.decode(thumb);
                 }
             }
 
@@ -135,28 +135,28 @@ class GalleryThumbProvider {
 
                 if (image == null && stream != null && imgThumbTask != null
                         && imgThumbTask.getImageThumbConfig().isExtractThumb() && "image/jpeg".equals(mediaType)) {
-                    image = ImageMetadataUtil.getThumb(closeShield(stream));
+                    image = AwtImages.exifThumb(closeShield(stream));
                     stream.reset();
                 }
 
                 if (image == null && stream != null) {
-                    image = ImageUtil.getSubSampledImage(stream, getThumbSize());
+                    image = AwtImages.subsampled(stream, getThumbSize(), null);
                     stream.reset();
                 }
 
                 if (image == null && stream != null) {
                     String sizeStr = doc.get(IndexItem.LENGTH);
                     Long size = sizeStr == null ? null : Long.parseLong(sizeStr);
-                    image = externalConverter().getImage(stream, getThumbSize(), false, size);
+                    image = AwtImages.external(stream, getThumbSize(), size);
                 }
             }
 
             if (image != null) {
                 // resize only if too large (> 2x the desired thumb size)
-                if (image.getWidth() > getThumbSize() * 2 || image.getHeight() > getThumbSize() * 2) {
-                    image = ImageUtil.resizeImage(image, getThumbSize(), getThumbSize());
+                if (image.width() > getThumbSize() * 2 || image.height() > getThumbSize() * 2) {
+                    image = AwtImages.resizeIfLarger(image, getThumbSize());
                 }
-                return new Thumb(name, SwtImages.toImageData(image), false);
+                return new Thumb(name, SwtImageData.toImageData(image), false);
             }
         } catch (Throwable e) {
             LOGGER.warn("Error rendering gallery thumb of item {}", id, e);
@@ -173,7 +173,7 @@ class GalleryThumbProvider {
     }
 
     /** Legacy {@code GalleryModel.getViewImage}: thumb/preview from the case. */
-    private BufferedImage getViewImage(int docId, String hash, boolean isVideo) throws IOException {
+    private ArgbImage getViewImage(int docId, String hash, boolean isVideo) throws IOException {
         File modulesDir = source.getAtomicSource(docId).getModuleDir();
         File baseFolder;
         String ext;
@@ -188,13 +188,13 @@ class GalleryThumbProvider {
 
         File hashFile = Util.getFileFromHash(baseFolder, hash, ext);
         if (hashFile.exists()) {
-            return ImageIO.read(hashFile);
+            return AwtImages.decode(Files.readAllBytes(hashFile.toPath()));
         }
         try {
             PreviewKey key = new PreviewKey(new HashValue(hash).getBytes());
-            AtomicReference<BufferedImage> result = new AtomicReference<>();
+            AtomicReference<ArgbImage> result = new AtomicReference<>();
             PreviewRepositoryManager.get(baseFolder.getParentFile()).consumePreview(key, inputStream -> {
-                result.set(ImageIO.read(inputStream));
+                result.set(AwtImages.decode(inputStream.readAllBytes()));
             });
             return result.get();
         } catch (Exception e) {
@@ -205,13 +205,6 @@ class GalleryThumbProvider {
 
     void setUseVideoThumbsInGallery(boolean useVideoThumbs) {
         this.useVideoThumbsInGallery = useVideoThumbs;
-    }
-
-    private synchronized ExternalImageConverter externalConverter() {
-        if (externalImageConverter == null) {
-            externalImageConverter = new ExternalImageConverter();
-        }
-        return externalImageConverter;
     }
 
     private static boolean isSupportedImage(String mediaType) {

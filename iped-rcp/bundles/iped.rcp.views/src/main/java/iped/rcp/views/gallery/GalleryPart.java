@@ -43,6 +43,7 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
+import iped.rcp.views.common.SwtImageData;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
@@ -218,8 +219,10 @@ public class GalleryPart {
     }
 
     /**
-     * Loads a 16px toolbar icon from this bundle's {@code icons/} folder,
-     * scaled per monitor zoom from the 32px source (HiDPI-crisp, alpha kept).
+     * Loads a toolbar icon from this bundle's {@code icons/} folder, scaled per
+     * monitor zoom from the larger source art ({@link SwtImageData#scaledTo}:
+     * the transparent palette index of these icons stays with the native SWT
+     * scaler).
      */
     private Image loadToolIcon(Composite owner, String name) {
         try (InputStream is = GalleryPart.class.getResourceAsStream("/icons/" + name + ".png")) {
@@ -229,7 +232,7 @@ public class GalleryPart {
             ImageData source = new ImageData(is);
             ImageDataProvider provider = zoom -> {
                 int size = Math.max(1, Math.round(TOOLBAR_ICON_SIZE * zoom / 100f));
-                return SwtImages.scaledTo(source, size, size);
+                return SwtImageData.scaledTo(source, size, size);
             };
             return new Image(owner.getDisplay(), provider);
         } catch (Exception e) {

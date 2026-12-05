@@ -16,10 +16,12 @@ Require-Bundle: iped.rcp.api,
  org.eclipse.e4.ui.model.workbench
 Import-Package: jakarta.annotation,
  org.osgi.service.event
-Export-Package: iped.rcp.core.bookmarks;x-internal:=true,
+Export-Package: iped.rcp.core.awt;x-internal:=true,
+ iped.rcp.core.bookmarks;x-internal:=true,
  iped.rcp.core.events;x-internal:=true,
  iped.rcp.core.filters;x-internal:=true,
  iped.rcp.core.i18n;x-internal:=true,
+ iped.rcp.core.image;x-internal:=true,
  iped.rcp.core.items;x-internal:=true,
  iped.rcp.core.metadata;x-internal:=true,
  iped.rcp.core.processing;x-internal:=true,

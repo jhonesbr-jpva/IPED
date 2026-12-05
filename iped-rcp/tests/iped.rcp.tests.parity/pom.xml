@@ -60,6 +60,22 @@
             <groupId>iped</groupId>
             <artifactId>iped-engine</artifactId>
             <version>${project.version}</version>
+            <exclusions>
+                <!-- T122: iped-viewers-impl brings the win32 SWT 4.527 of
+                     2015 (noa-libre, legacy LibreOffice viewer). On the flat
+                     test class path it came before the product SWT
+                     (${swt.bundle} 3.126, below), so org.eclipse.swt.* was
+                     the old win32 SWT on every OS: the SWT image tests
+                     (SwtImageDataTest, the SWT constants mirrored by
+                     AwtBookmarkValues) and the progress window legs of
+                     HeadlessProgressTest ran against it on Windows, and on
+                     Linux its win32 natives cannot load, so those legs could
+                     not open a window. No class of this harness needs it. -->
+                <exclusion>
+                    <groupId>org.eclipse</groupId>
+                    <artifactId>swt</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <!-- T037 (US4): standalone SWT progress window + the iped-app
              progress UI selection classes (ProgressUiChooser/ProgressConsole).
@@ -189,7 +205,13 @@
                     <!-- Same JVM contract as the legacy launchers (003
                          migration) + product .ini: engine module opens and
                          the SecurityManager opt-in used by
-                         Configuration.loadConfigurables. -->
+                         Configuration.loadConfigurables. The two add-exports
+                         are the ones of the product vmArgs (iped-ui.product):
+                         the patched PNG reader of the engine (png-reader,
+                         com.sun.imageio.plugins.png2) reaches into
+                         java.desktop internals, and without them ImageIO
+                         cannot read a PNG in the headless image boundary tests
+                         (T122, AwtImagesTest) and the gallery parity test. -->
                     <argLine>-Xmx4g
                         -Djava.security.manager=allow
                         --add-opens=java.base/java.util=ALL-UNNAMED
@@ -200,7 +222,9 @@
                         --add-opens=java.base/java.io=ALL-UNNAMED
                         --add-opens=java.base/java.nio=ALL-UNNAMED
                         --add-opens=java.base/java.text=ALL-UNNAMED
-                        --add-opens=java.base/sun.nio.ch=ALL-UNNAMED</argLine>
+                        --add-opens=java.base/sun.nio.ch=ALL-UNNAMED
+                        --add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED
+                        --add-exports=java.desktop/sun.awt.image=ALL-UNNAMED</argLine>
                     <systemPropertyVariables>
                         <case.dir>${case.dir}</case.dir>
                         <iped.install.dir>${iped.install.dir}</iped.install.dir>
