@@ -43,12 +43,12 @@ import iped.utils.ImageUtil;
  * <p>
  * Blocks on I/O and on the CPU: call it from a Job, never from the UI thread.
  */
-final class ImageDecoder {
+public final class ImageDecoder {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ImageDecoder.class);
 
     /** Largest side of the decoded image ({@code ImageViewer.maxDim}). */
-    static final int MAX_DIM = 2400;
+    public static final int MAX_DIM = 2400;
 
     /** Prefix of the JPEG comment of a video frame mosaic. */
     static final String FRAMES_COMMENT_PREFIX = "Frames="; //$NON-NLS-1$
@@ -66,17 +66,17 @@ final class ImageDecoder {
      * @param videoComment   the {@code Frames=} JPEG comment of a video frame
      *                       mosaic, or null
      */
-    record Decoded(ArgbImage image, ImageSize original, List<String> faceLocations, List<String> faceAgeLabels,
+    public record Decoded(ArgbImage image, ImageSize original, List<String> faceLocations, List<String> faceAgeLabels,
             String videoComment) {
 
-        static final Decoded NOTHING = new Decoded(null, null, List.of(), List.of(), null);
+        public static final Decoded NOTHING = new Decoded(null, null, List.of(), List.of(), null);
     }
 
     private ImageDecoder() {
     }
 
     /** Decodes {@code content}; never throws: a failure yields what was decoded before it. */
-    static Decoded decode(IStreamSource content) {
+    public static Decoded decode(IStreamSource content) {
         if (content == null) {
             return Decoded.NOTHING;
         }

@@ -32,14 +32,18 @@ import iped.rcp.viewers.spi.ViewerInput;
 
 /**
  * SWT TIFF viewer of the preview (task T132, inventory VW-27): the port of the
- * legacy {@code iped.viewers.TiffViewer}, for {@code image/tiff} only. The
- * image viewer's tools, a new page fitted to the width of the panel, and the
- * page navigation of the legacy toolbar — first, previous, the page field,
- * "/ N", next and last — shown only for a document of several pages.
+ * legacy {@code iped.viewers.TiffViewer}, for {@code image/tiff} and the types
+ * under it. The image viewer's tools, a new page fitted to the width of the
+ * panel, and the page navigation of the legacy toolbar — first, previous, the
+ * page field, "/ N", next and last — shown only for a document of several
+ * pages.
  *
  * <ul>
  * <li>each page is read through the ImageIO reader of the boundary
- * ({@link AwtPagedImage}), subsampled to about 1000 pixels, in a Job;</li>
+ * ({@link AwtPagedImage}), subsampled to about 1000 pixels, in a Job: the
+ * first page in the load Job of the pipeline, the others in a Job of this
+ * viewer, which opens the document for the read and closes it after, so no
+ * reader outlives its Job;</li>
  * <li>the EXIF orientation of the file applies to every page, and the rotation
  * of the toolbar stays from page to page;</li>
  * <li>the faces of the item and of a similar-faces search are drawn on the
@@ -67,6 +71,17 @@ public class TiffContentViewer extends ImageContentViewer {
 
     private static final String TIFF = "image/tiff"; //$NON-NLS-1$
 
+    /**
+     * The document the last {@link #prepare} read: its page count and EXIF
+     * orientation, for the input of {@code stamp}.
+     */
+    private record Document(long stamp, int pages, int orientation) {
+    }
+
+    /** One page read: the decoded page and the number of pages of the document. */
+    record PageRead(ImageDecoder.Decoded page, int pages) {
+    }
+
     /** Serializes the page reads of one viewer. */
     private final ISchedulingRule pageRule = new ISchedulingRule() {
         @Override
@@ -80,15 +95,9 @@ public class TiffContentViewer extends ImageContentViewer {
         }
     };
 
-    private final Object handoff = new Object();
-    /** Document the last {@link #prepare} opened and no {@link #show} took yet. */
-    private AwtPagedImage preparedDocument;
-    private long preparedStamp = -1;
-    private int preparedPages;
-    private int preparedOrientation;
+    private volatile Document preparedDocument;
 
     // UI thread state
-    private AwtPagedImage document;
     private IStreamSource content;
     private int pageCount;
     private int currentPage;
@@ -111,7 +120,7 @@ public class TiffContentViewer extends ImageContentViewer {
         return "tiff"; //$NON-NLS-1$
     }
 
-    /** {@code image/tiff} only ({@code TiffViewer.isSupportedType}). */
+    /** {@code image/tiff} only ({@code TiffViewer.isSupportedType}); the multi-viewer adds its subtypes. */
     @Override
     public boolean supports(String mediaType) {
         return TIFF.equals(mediaType);
@@ -165,84 +174,77 @@ public class TiffContentViewer extends ImageContentViewer {
     // ------------------------------------------------------------------
     // loading
 
-    /** Opens the document and decodes its first page (load Job). */
+    /** Reads the first page and the page count of the document (load Job). */
     @Override
     protected ImageDecoder.Decoded decodeContent(ViewerInput input, IProgressMonitor monitor) {
-        closePrepared();
+        preparedDocument = null;
         IStreamSource source = input.stream();
-        AwtPagedImage opened = null;
-        int pages = 0;
-        int tiffOrientation = 0;
-        ImageDecoder.Decoded first = ImageDecoder.Decoded.NOTHING;
-        try {
-            opened = AwtPagedImage.open(source.getSeekableInputStream());
-            pages = opened.pageCount();
-        } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Could not open the TIFF document: {}", e.toString());
-        }
+        int tiffOrientation = orientationOf(source);
+        PageRead first = readPage(source, 0, tiffOrientation);
+        preparedDocument = new Document(input.stamp(), first.pages(), tiffOrientation);
+        return first.page();
+    }
+
+    /** The EXIF orientation of the file ({@code TiffViewer.openContent}), or 0. */
+    static int orientationOf(IStreamSource source) {
         try (InputStream in = new BufferedInputStream(source.getSeekableInputStream())) {
-            tiffOrientation = AwtImages.orientation(in);
+            return Math.max(0, AwtImages.orientation(in));
         } catch (IOException | RuntimeException e) {
             LOGGER.debug("Could not read the TIFF orientation: {}", e.toString());
+            return 0;
         }
-        if (opened != null && pages > 0) {
-            first = readPage(opened, 0, tiffOrientation, source);
-        }
-        synchronized (handoff) {
-            preparedDocument = opened;
-            preparedStamp = input.stamp();
-            preparedPages = pages;
-            preparedOrientation = tiffOrientation;
-        }
-        return first;
     }
 
     /**
-     * Reads one page: subsampled, oriented, with the faces of the item on the
-     * first page. Off the UI thread; a failure yields no image.
+     * Opens the document, reads page {@code index} (from 0) subsampled and
+     * oriented, with the faces of the item on the first page, and closes it.
+     * Off the UI thread; a failure yields no image (and no pages when the
+     * document does not open).
      */
-    private static ImageDecoder.Decoded readPage(AwtPagedImage doc, int index, int tiffOrientation,
-            IStreamSource source) {
+    static PageRead readPage(IStreamSource source, int index, int tiffOrientation) {
+        AwtPagedImage document;
         try {
-            AwtPagedImage.Page page = doc.readPage(index);
-            ArgbImage image = page.image();
-            if (tiffOrientation > 0) {
-                image = AwtImages.applyOrientation(image, tiffOrientation);
-            }
-            List<String> faces = List.of();
-            List<String> ages = List.of();
-            if (index == 0 && source instanceof IItemReader item) {
-                faces = ImageDecoder.faceLocations(item);
-                ages = ImageDecoder.faceAgeLabels(item);
-            }
-            return new ImageDecoder.Decoded(image, new ImageSize(page.width(), page.height()), faces, ages, null);
+            document = AwtPagedImage.open(source.getSeekableInputStream());
         } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Could not read page {} of the TIFF document: {}", index + 1, e.toString());
-            return ImageDecoder.Decoded.NOTHING;
+            LOGGER.warn("Could not open the TIFF document: {}", e.toString());
+            return new PageRead(ImageDecoder.Decoded.NOTHING, 0);
+        }
+        try (document) {
+            int pages = document.pageCount();
+            if (index >= pages) {
+                return new PageRead(ImageDecoder.Decoded.NOTHING, pages);
+            }
+            try {
+                AwtPagedImage.Page page = document.readPage(index);
+                ArgbImage image = page.image();
+                if (tiffOrientation > 0) {
+                    image = AwtImages.applyOrientation(image, tiffOrientation);
+                }
+                List<String> faces = List.of();
+                List<String> ages = List.of();
+                if (index == 0 && source instanceof IItemReader item) {
+                    faces = ImageDecoder.faceLocations(item);
+                    ages = ImageDecoder.faceAgeLabels(item);
+                }
+                return new PageRead(new ImageDecoder.Decoded(image, new ImageSize(page.width(), page.height()), faces,
+                        ages, null), pages);
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn("Could not read page {} of the TIFF document: {}", index + 1, e.toString());
+                return new PageRead(ImageDecoder.Decoded.NOTHING, pages);
+            }
         }
     }
 
     @Override
     public void show(ViewerInput input) {
         cancelPageJob();
-        AwtPagedImage taken = null;
-        int pages = 0;
-        int tiffOrientation = 0;
-        synchronized (handoff) {
-            if (preparedStamp == input.stamp()) {
-                taken = preparedDocument;
-                pages = preparedPages;
-                tiffOrientation = preparedOrientation;
-                preparedDocument = null;
-                preparedStamp = -1;
-            }
-        }
-        closeDocument();
-        document = taken;
+        Document document = preparedDocument;
+        preparedDocument = null;
+        boolean current = document != null && document.stamp() == input.stamp();
         content = input.stream();
-        pageCount = pages;
+        pageCount = current ? document.pages() : 0;
+        orientation = current ? document.orientation() : 0;
         currentPage = 1;
-        orientation = tiffOrientation;
         super.show(input);
         updatePageControls();
     }
@@ -250,8 +252,7 @@ public class TiffContentViewer extends ImageContentViewer {
     @Override
     public void clear() {
         cancelPageJob();
-        closeDocument();
-        closePrepared();
+        preparedDocument = null;
         content = null;
         pageCount = 0;
         currentPage = 0;
@@ -262,8 +263,8 @@ public class TiffContentViewer extends ImageContentViewer {
     @Override
     public void dispose() {
         cancelPageJob();
-        closeDocument();
-        closePrepared();
+        preparedDocument = null;
+        content = null;
         super.dispose();
     }
 
@@ -278,7 +279,7 @@ public class TiffContentViewer extends ImageContentViewer {
 
     private void goTo(int page, boolean allowed) {
         // legacy: no tool acts without an image
-        if (!allowed || document == null || !hasShownImage()) {
+        if (!allowed || content == null || !hasShownImage()) {
             return;
         }
         displayPage(page);
@@ -292,36 +293,43 @@ public class TiffContentViewer extends ImageContentViewer {
             page = Integer.parseInt(value);
         } catch (NumberFormatException e) {
             MessageDialog.openInformation(pageText.getShell(), viewerText("TiffViewer.Page").trim(), //$NON-NLS-1$
-                    "<" + value + "> " + viewerText("TiffViewer.InvalidPage") + pageCount); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    invalidPageMessage(value, pageCount));
             return;
         }
-        if (page > pageCount || page < 1 || document == null) {
+        if (page > pageCount || page < 1 || content == null) {
             return;
         }
         displayPage(page);
     }
 
+    /** The legacy message of a page field that is not a number ({@code TiffViewer.java:88-89}). */
+    static String invalidPageMessage(String value, int pages) {
+        return "<" + value + "> " + viewerText("TiffViewer.InvalidPage") + pages; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
     /** Reads and shows a page in a Job, keeping the rotation ({@code TiffViewer.displayPage}). UI thread. */
     private void displayPage(int page) {
-        AwtPagedImage doc = document;
-        if (doc == null) {
+        IStreamSource source = content;
+        if (source == null) {
             return;
         }
         currentPage = page;
         updatePageControls();
         cancelPageJob();
-        RenderState state = pageState();
-        IStreamSource source = content;
+        ImageRenderer.State state = pageState();
         int tiffOrientation = orientation;
         Set<String> terms = page == 1 ? highlightTerms() : Set.of();
         long gen = generation();
         long seq = ++pageSequence;
         Job job = Job.create("Read a page of the TIFF document", (IProgressMonitor monitor) -> { //$NON-NLS-1$
-            ImageDecoder.Decoded decodedPage = readPage(doc, page - 1, tiffOrientation, source);
-            Rendered result = null;
+            if (monitor.isCanceled()) {
+                return Status.CANCEL_STATUS;
+            }
+            ImageDecoder.Decoded decodedPage = readPage(source, page - 1, tiffOrientation).page();
+            ImageRenderer.Rendered result = null;
             if (decodedPage.image() != null && !monitor.isCanceled()) {
                 try {
-                    result = render(decodedPage, state);
+                    result = ImageRenderer.render(decodedPage, state);
                 } catch (RuntimeException e) {
                     LOGGER.warn("Could not render page {} of the TIFF document: {}", page, e.toString());
                 }
@@ -329,9 +337,9 @@ public class TiffContentViewer extends ImageContentViewer {
             if (monitor.isCanceled()) {
                 return Status.CANCEL_STATUS;
             }
-            Rendered shown = result;
+            ImageRenderer.Rendered shown = result;
             runOnUi(() -> {
-                if (gen == generation() && seq == pageSequence && doc == document) {
+                if (gen == generation() && seq == pageSequence && source == content) {
                     showPage(decodedPage, shown, terms);
                     updatePageControls();
                 }
@@ -350,26 +358,6 @@ public class TiffContentViewer extends ImageContentViewer {
         pageJob = null;
         if (job != null) {
             job.cancel();
-        }
-    }
-
-    private void closeDocument() {
-        AwtPagedImage doc = document;
-        document = null;
-        if (doc != null) {
-            doc.close();
-        }
-    }
-
-    private void closePrepared() {
-        AwtPagedImage doc;
-        synchronized (handoff) {
-            doc = preparedDocument;
-            preparedDocument = null;
-            preparedStamp = -1;
-        }
-        if (doc != null) {
-            doc.close();
         }
     }
 

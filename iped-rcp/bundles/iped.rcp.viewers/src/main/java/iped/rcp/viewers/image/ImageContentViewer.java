@@ -6,7 +6,6 @@ import java.util.Set;
 
 import org.apache.lucene.index.FieldInfos;
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
@@ -21,6 +20,7 @@ import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.layout.RowData;
 import org.eclipse.swt.layout.RowLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
@@ -37,9 +37,7 @@ import iped.engine.config.ConfigurationManager;
 import iped.engine.config.FaceRecognitionConfig;
 import iped.engine.data.IPEDMultiSource;
 import iped.properties.ExtraProperties;
-import iped.rcp.core.awt.AwtImages;
 import iped.rcp.core.i18n.Messages;
-import iped.rcp.core.image.ArgbImage;
 import iped.rcp.core.items.ViewFilterState;
 import iped.rcp.core.items.ViewFilterState.Filter;
 import iped.rcp.core.items.ViewFilterState.Scope;
@@ -50,7 +48,6 @@ import iped.rcp.viewers.part.ViewerIcons;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
-import iped.rcp.views.common.SwtImageData;
 
 /**
  * SWT image viewer of the preview (task T132, inventory VW-03, VW-12, VW-19,
@@ -68,8 +65,9 @@ import iped.rcp.views.common.SwtImageData;
  * when the case or its configuration has face recognition or age estimation
  * ({@code ViewerController.notifyAppLoaded});</li>
  * <li>rotation, blur ({@code ImageUtil.blur} into at most 512 pixels), gray
- * and brightness in a Job, then fitted to the panel like a new image, except
- * the brightness, which keeps zoom and position;</li>
+ * and brightness rendered in a Job ({@link ImageRenderer}), then fitted to the
+ * panel like a new image, except the brightness, which keeps zoom and
+ * position;</li>
  * <li>face rectangles drawn by the {@code GC} over the image
  * ({@link FaceOverlay});</li>
  * <li>a video frame mosaic ({@code Frames=} JPEG comment) rearranged to the
@@ -108,10 +106,6 @@ public class ImageContentViewer implements ContentViewer {
 
     /** Zoom step of the toolbar buttons. */
     static final double BUTTON_ZOOM = 1.2;
-    /** Blur: the image is shrunk into this size first ({@code ImageViewer.maxBlurDim}). */
-    static final int MAX_BLUR_DIM = 512;
-    /** Blur window relative to the image ({@code ImageViewer.blurIntensity}). */
-    static final double BLUR_INTENSITY = 0.02f;
     /** Size of the toolbar art of the legacy viewer. */
     static final int ICON_SIZE = 24;
     /** Debounce of the mosaic rearrangement after a resize. */
@@ -119,24 +113,9 @@ public class ImageContentViewer implements ContentViewer {
     /** Debounce of the brightness slider. */
     static final int BRIGHTNESS_DEBOUNCE_MS = 40;
 
-    /**
-     * What a render produced from the decoded image.
-     *
-     * @param base      the image after the mosaic, the rotation and the
-     *                  filters, before the brightness
-     * @param data      the shown pixels (with the brightness)
-     * @param placement how the decoded image became the shown one
-     */
-    record Rendered(ArgbImage base, ImageData data, FaceOverlay.Placement placement) {
-    }
-
-    /** The state a render applies. */
-    record RenderState(int rotation, boolean blur, boolean gray, int brightness, int width, int height) {
-    }
-
     /** What {@link #prepare} left for {@link #show}. */
-    record Prepared(long stamp, ImageDecoder.Decoded decoded, Rendered rendered, RenderState state,
-            boolean faceButton, boolean ageButton) {
+    private record Prepared(long stamp, ImageDecoder.Decoded decoded, ImageRenderer.Rendered rendered,
+            ImageRenderer.State state, boolean faceButton, boolean ageButton) {
     }
 
     /** Serializes the render Jobs of one viewer. */
@@ -154,9 +133,9 @@ public class ImageContentViewer implements ContentViewer {
 
     private final int initialFitMode;
 
-    protected ViewerHost host;
-    protected Display display;
+    private Display display;
     private ViewFilterState filters;
+    private ICaseSessionManager sessions;
     private LocalResourceManager resources;
     private ViewerIcons icons;
 
@@ -174,15 +153,15 @@ public class ImageContentViewer implements ContentViewer {
     private Runnable filterSubscription;
     private Runnable ageSubscription;
 
-    /** Last client size of the canvas, read by the load Job for the mosaic. */
+    /** Last size of the canvas, read by the load Job for the mosaic. */
     private volatile Point canvasSize = new Point(0, 0);
     /** What the last {@link #prepare} produced. */
     private volatile Prepared prepared;
 
     // UI thread state of the shown content
     private ImageDecoder.Decoded decoded;
-    private java.util.Set<String> highlightTerms = Set.of();
-    private Rendered rendered;
+    private Set<String> highlightTerms = Set.of();
+    private ImageRenderer.Rendered rendered;
     private int rotation;
     private boolean highlightFaces;
     private boolean toolbarVisible = true;
@@ -235,9 +214,9 @@ public class ImageContentViewer implements ContentViewer {
 
     @Override
     public Control createControl(Composite parent, ViewerHost viewerHost) {
-        this.host = viewerHost;
         this.display = viewerHost.getDisplay();
         this.filters = viewerHost.getService(ViewFilterState.class);
+        this.sessions = viewerHost.getService(ICaseSessionManager.class);
         control = new Composite(parent, SWT.NONE);
         GridLayout layout = new GridLayout(1, false);
         layout.marginWidth = 0;
@@ -311,7 +290,7 @@ public class ImageContentViewer implements ContentViewer {
         brightness.setIncrement(1);
         brightness.setPageIncrement(10);
         brightness.setSelection(0);
-        brightness.setLayoutData(new org.eclipse.swt.layout.RowData(60, SWT.DEFAULT));
+        brightness.setLayoutData(new RowData(60, SWT.DEFAULT));
         brightness.setData(AbstractViewerPart.SWTBOT_KEY, widgetId(BRIGHTNESS));
         brightness.addListener(SWT.Selection, event -> brightnessChanged());
 
@@ -369,10 +348,10 @@ public class ImageContentViewer implements ContentViewer {
         }
         widget.setVisible(visible);
         Object data = widget.getLayoutData();
-        if (data instanceof org.eclipse.swt.layout.RowData rowData) {
+        if (data instanceof RowData rowData) {
             rowData.exclude = !visible;
         } else {
-            org.eclipse.swt.layout.RowData rowData = new org.eclipse.swt.layout.RowData();
+            RowData rowData = new RowData();
             rowData.exclude = !visible;
             widget.setLayoutData(rowData);
         }
@@ -394,24 +373,24 @@ public class ImageContentViewer implements ContentViewer {
         if (monitor.isCanceled()) {
             return;
         }
-        RenderState state = initialState();
-        Rendered result = content.image() == null ? null : render(content, state);
+        ImageRenderer.State state = initialState();
+        ImageRenderer.Rendered result = content.image() == null ? null : ImageRenderer.render(content, state);
         boolean[] caps = capabilities();
         prepared = new Prepared(input.stamp(), content, result, state, caps[0], caps[1]);
     }
 
     /**
      * Decodes the content of {@code input} (in the load Job). The TIFF viewer
-     * opens the document and decodes its first page.
+     * decodes the first page of the document instead.
      */
     protected ImageDecoder.Decoded decodeContent(ViewerInput input, IProgressMonitor monitor) {
         return ImageDecoder.decode(input.stream());
     }
 
     /** The state of a new content: no rotation, no brightness, the filters of the preview. */
-    private RenderState initialState() {
+    private ImageRenderer.State initialState() {
         Point size = canvasSize;
-        return new RenderState(0, isFilterOn(Filter.BLUR), isFilterOn(Filter.GRAY), 0, size.x, size.y);
+        return new ImageRenderer.State(0, isFilterOn(Filter.BLUR), isFilterOn(Filter.GRAY), 0, size.x, size.y);
     }
 
     private boolean isFilterOn(Filter filter) {
@@ -421,23 +400,25 @@ public class ImageContentViewer implements ContentViewer {
     @Override
     public void show(ViewerInput input) {
         Prepared ready = prepared;
+        prepared = null;
         generation++;
         cancelRender();
+        // legacy cleanState: the slider goes back to 0 for a new content
+        brightness.setSelection(0);
         if (ready == null || ready.stamp() != input.stamp()) {
+            rotation = 0;
             showContent(ImageDecoder.Decoded.NOTHING, null, Set.of());
             return;
         }
         faceButtonEnabled = ready.faceButton();
         ageButtonEnabled = ready.ageButton();
         rotation = ready.state().rotation();
-        if (!brightness.isDisposed()) {
-            // legacy cleanState: the slider goes back to 0 for a new content
-            brightness.setSelection(0);
-        }
         showContent(ready.decoded(), ready.rendered(), input.highlightTerms());
-        RenderState now = currentState();
-        if (ready.rendered() != null && (now.blur() != ready.state().blur() || now.gray() != ready.state().gray()
-                || needsMosaicLayout(ready.state(), now))) {
+        ImageRenderer.State now = currentState();
+        boolean mosaicMoved = ready.decoded().videoComment() != null
+                && (ready.state().width() != now.width() || ready.state().height() != now.height());
+        if (ready.rendered() != null
+                && (now.blur() != ready.state().blur() || now.gray() != ready.state().gray() || mosaicMoved)) {
             // the filters or the panel changed while it loaded
             requestRender(true);
         }
@@ -448,19 +429,18 @@ public class ImageContentViewer implements ContentViewer {
      * goes back to 0 and the rotation stays ({@code ImageViewer.cleanState(false)}).
      * UI thread.
      */
-    protected final void showPage(ImageDecoder.Decoded content, Rendered render, Set<String> terms) {
+    protected final void showPage(ImageDecoder.Decoded content, ImageRenderer.Rendered render, Set<String> terms) {
         generation++;
         cancelRender();
-        if (!brightness.isDisposed()) {
-            brightness.setSelection(0);
-        }
+        brightness.setSelection(0);
         showContent(content, render, terms);
     }
 
     /** The state a new page is rendered with: the rotation and the filters, no brightness. UI thread. */
-    protected final RenderState pageState() {
+    protected final ImageRenderer.State pageState() {
         Point size = canvasSize;
-        return new RenderState(rotation, isFilterOn(Filter.BLUR), isFilterOn(Filter.GRAY), 0, size.x, size.y);
+        return new ImageRenderer.State(rotation, isFilterOn(Filter.BLUR), isFilterOn(Filter.GRAY), 0, size.x,
+                size.y);
     }
 
     /** Counter of the shown contents and pages: work for an older value is dropped. UI thread. */
@@ -474,19 +454,20 @@ public class ImageContentViewer implements ContentViewer {
     }
 
     /** Installs decoded content and its first render. UI thread. */
-    protected final void showContent(ImageDecoder.Decoded content, Rendered render, Set<String> terms) {
+    protected final void showContent(ImageDecoder.Decoded content, ImageRenderer.Rendered render, Set<String> terms) {
         decoded = content;
         highlightTerms = terms == null ? Set.of() : terms;
         rendered = null;
+        // the row first, so that the image is fitted to the final size of the canvas
+        setVisible(facesBar, faceButtonEnabled);
+        setVisible(ageBar, highlightFaces && ageButtonEnabled);
+        updateRowVisibility();
         if (render == null) {
             canvas.setOverlay(null);
             canvas.setImage(null);
         } else {
             install(render, true);
         }
-        setVisible(facesBar, faceButtonEnabled);
-        setVisible(ageBar, highlightFaces && ageButtonEnabled);
-        updateRowVisibility();
     }
 
     @Override
@@ -496,7 +477,11 @@ public class ImageContentViewer implements ContentViewer {
         prepared = null;
         decoded = null;
         rendered = null;
+        rotation = 0;
         highlightTerms = Set.of();
+        if (brightness != null && !brightness.isDisposed()) {
+            brightness.setSelection(0);
+        }
         if (canvas != null && !canvas.isDisposed()) {
             canvas.setOverlay(null);
             canvas.setImage(null);
@@ -525,40 +510,11 @@ public class ImageContentViewer implements ContentViewer {
     // rendering
 
     /** The state the tools set now. UI thread. */
-    private RenderState currentState() {
+    private ImageRenderer.State currentState() {
         Point size = canvasSize;
         int bright = brightness == null || brightness.isDisposed() ? 0 : brightness.getSelection();
-        return new RenderState(rotation, isFilterOn(Filter.BLUR), isFilterOn(Filter.GRAY), bright, size.x, size.y);
-    }
-
-    /**
-     * Renders the decoded image: the mosaic rearranged to the panel, the
-     * rotation, the blur, the gray filter and the brightness, in the legacy
-     * order ({@code ImageViewer.update}). Off the UI thread.
-     */
-    static Rendered render(ImageDecoder.Decoded content, RenderState state) {
-        ArgbImage image = content.image();
-        VideoMosaic.Layout mosaic = null;
-        if (content.videoComment() != null && state.width() > 0 && state.height() > 0) {
-            mosaic = VideoMosaic.layout(image.width(), image.height(), content.videoComment(), state.width(),
-                    state.height());
-            if (mosaic != null) {
-                image = VideoMosaic.apply(image, mosaic);
-            }
-        }
-        if (state.rotation() != 0) {
-            image = AwtImages.rotate(image, state.rotation());
-        }
-        if (state.blur()) {
-            image = AwtImages.blur(image, MAX_BLUR_DIM, BLUR_INTENSITY);
-        }
-        if (state.gray()) {
-            image = AwtImages.grayscale(image);
-        }
-        ArgbImage shown = state.brightness() != 0 ? AwtImages.brightness(image, state.brightness()) : image;
-        FaceOverlay.Placement placement = new FaceOverlay.Placement(content.image().width(),
-                content.image().height(), mosaic, state.rotation(), image.width(), image.height());
-        return new Rendered(image, SwtImageData.toImageData(shown), placement);
+        return new ImageRenderer.State(rotation, isFilterOn(Filter.BLUR), isFilterOn(Filter.GRAY), bright, size.x,
+                size.y);
     }
 
     /**
@@ -570,14 +526,14 @@ public class ImageContentViewer implements ContentViewer {
         if (content == null || content.image() == null) {
             return;
         }
-        RenderState state = currentState();
+        ImageRenderer.State state = currentState();
         long gen = generation;
         long seq = ++renderSequence;
         cancelRender();
         Job job = Job.create("Render the image", (IProgressMonitor monitor) -> { //$NON-NLS-1$
-            Rendered result;
+            ImageRenderer.Rendered result;
             try {
-                result = render(content, state);
+                result = ImageRenderer.render(content, state);
             } catch (RuntimeException e) {
                 LOGGER.warn("Could not render the image: {}", e.toString());
                 return Status.OK_STATUS;
@@ -604,7 +560,7 @@ public class ImageContentViewer implements ContentViewer {
      * position ({@code ImageViewPanel.adjustBrightness}). UI thread.
      */
     private void requestBrightness() {
-        Rendered base = rendered;
+        ImageRenderer.Rendered base = rendered;
         if (base == null) {
             return;
         }
@@ -613,8 +569,13 @@ public class ImageContentViewer implements ContentViewer {
         long seq = ++renderSequence;
         cancelRender();
         Job job = Job.create("Adjust the image brightness", (IProgressMonitor monitor) -> { //$NON-NLS-1$
-            ArgbImage shown = factor != 0 ? AwtImages.brightness(base.base(), factor) : base.base();
-            Rendered result = new Rendered(base.base(), SwtImageData.toImageData(shown), base.placement());
+            ImageRenderer.Rendered result;
+            try {
+                result = ImageRenderer.withBrightness(base, factor);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Could not adjust the image brightness: {}", e.toString());
+                return Status.OK_STATUS;
+            }
             if (monitor.isCanceled()) {
                 return Status.CANCEL_STATUS;
             }
@@ -641,7 +602,7 @@ public class ImageContentViewer implements ContentViewer {
     }
 
     /** Shows a render. UI thread. */
-    private void install(Rendered render, boolean refit) {
+    private void install(ImageRenderer.Rendered render, boolean refit) {
         rendered = render;
         Image image = new Image(display, render.data());
         if (refit) {
@@ -658,7 +619,7 @@ public class ImageContentViewer implements ContentViewer {
             return;
         }
         ImageDecoder.Decoded content = decoded;
-        Rendered render = rendered;
+        ImageRenderer.Rendered render = rendered;
         if (content == null || content.image() == null || render == null) {
             canvas.setOverlay(null);
             return;
@@ -702,11 +663,6 @@ public class ImageContentViewer implements ContentViewer {
     /** Rotation in quarter turns clockwise. */
     protected final int rotation() {
         return rotation;
-    }
-
-    /** Keeps the rotation of the shown content (the TIFF pages keep it). UI thread. */
-    protected final void setRotation(int quarterTurns) {
-        rotation = Math.floorMod(quarterTurns, 4);
     }
 
     private void toggleFilter(Filter filter) {
@@ -775,10 +731,6 @@ public class ImageContentViewer implements ContentViewer {
         });
     }
 
-    private static boolean needsMosaicLayout(RenderState prepared, RenderState now) {
-        return prepared.width() != now.width() || prepared.height() != now.height();
-    }
-
     // ------------------------------------------------------------------
     // toolbar row and chrome
 
@@ -819,26 +771,24 @@ public class ImageContentViewer implements ContentViewer {
 
     /**
      * The shown image over white with its face rectangles, at the size of the
-     * shown image ({@code ImageViewer.copyScreen} copied the opaque shown
-     * image).
+     * shown image ({@code ImageViewer.copyScreen} copied the shown image made
+     * opaque).
      */
     @Override
     public ImageData snapshot() {
-        Image shown = canvas == null || canvas.isDisposed() ? null : canvas.getImage();
-        if (shown == null || shown.isDisposed()) {
+        ImageRenderer.Rendered render = rendered;
+        if (render == null || canvas == null || canvas.isDisposed() || canvas.getImage() == null) {
             return null;
         }
-        Rectangle bounds = shown.getBounds();
-        Image copy = new Image(display, bounds.width, bounds.height);
+        ImageData opaque = ImageRenderer.overWhite(render.data());
+        ImageCanvas.Overlay overlay = canvas.getOverlay();
+        if (overlay == null) {
+            return opaque;
+        }
+        Image copy = new Image(display, opaque);
         GC gc = new GC(copy);
         try {
-            gc.setBackground(display.getSystemColor(SWT.COLOR_WHITE));
-            gc.fillRectangle(0, 0, bounds.width, bounds.height);
-            gc.drawImage(shown, 0, 0);
-            ImageCanvas.Overlay overlay = canvas.getOverlay();
-            if (overlay != null) {
-                overlay.paint(gc, 1, 0, 0);
-            }
+            overlay.paint(gc, 1, 0, 0);
         } finally {
             gc.dispose();
         }
@@ -864,13 +814,19 @@ public class ImageContentViewer implements ContentViewer {
 
     /** Size of the shown image {width, height}, or null. */
     public final int[] shownImageSize() {
-        Rendered render = rendered;
+        ImageRenderer.Rendered render = rendered;
         return render == null ? null : new int[] { render.data().width, render.data().height };
+    }
+
+    /** The shown pixels (with the brightness), or null. */
+    public final ImageData shownImageData() {
+        ImageRenderer.Rendered render = rendered;
+        return render == null ? null : render.data();
     }
 
     /** Whether a video mosaic is shown rearranged. */
     public final boolean isMosaicRearranged() {
-        Rendered render = rendered;
+        ImageRenderer.Rendered render = rendered;
         return render != null && render.placement().mosaic() != null;
     }
 
@@ -890,6 +846,16 @@ public class ImageContentViewer implements ContentViewer {
         return facesBar.getVisible();
     }
 
+    /** Whether the age filter button is shown. */
+    public final boolean isAgeButtonVisible() {
+        return ageBar.getVisible();
+    }
+
+    /** Whether face rectangles are drawn over the image. */
+    public final boolean hasFaceOverlay() {
+        return canvas != null && canvas.getOverlay() != null;
+    }
+
     // ------------------------------------------------------------------
     // capabilities of the face buttons (ViewerController.notifyAppLoaded)
 
@@ -899,7 +865,6 @@ public class ImageContentViewer implements ContentViewer {
      * Off the UI thread, cached per case source.
      */
     private boolean[] capabilities() {
-        ICaseSessionManager sessions = host == null ? null : host.getService(ICaseSessionManager.class);
         CaseSession session = sessions == null ? null : sessions.getSession();
         IPEDMultiSource source = session == null ? null : session.getSource();
         if (source == null) {

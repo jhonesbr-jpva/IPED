@@ -17,7 +17,7 @@ import iped.rcp.core.image.ArgbImage;
  * The legacy image viewer rearranged the mosaic when it loaded it and after
  * each tool; the SWT viewer also does it when the panel is resized.
  */
-final class VideoMosaic {
+public final class VideoMosaic {
 
     /** Border around and between the frames of a mosaic ({@code ImageUtil.getBestFramesFit}). */
     private static final int BORDER = 2;
@@ -25,14 +25,14 @@ final class VideoMosaic {
     private static final int OUTLINE = 0xFF000000 | 22 << 16 | 22 << 8 | 22;
 
     /** One frame copied from the source mosaic to the rearranged one (top-left corners). */
-    record Frame(int srcX, int srcY, int dstX, int dstY) {
+    public record Frame(int srcX, int srcY, int dstX, int dstY) {
     }
 
     /**
      * A rearrangement: the size of the new mosaic, the size of a frame and the
      * frames it shows, in order.
      */
-    record Layout(int width, int height, int frameWidth, int frameHeight, List<Frame> frames) {
+    public record Layout(int width, int height, int frameWidth, int frameHeight, List<Frame> frames) {
 
         /**
          * Where a point of the source mosaic lands in the rearranged one, as the

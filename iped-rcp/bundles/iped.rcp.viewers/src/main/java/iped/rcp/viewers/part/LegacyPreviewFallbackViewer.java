@@ -41,16 +41,15 @@ import iped.rcp.viewers.spi.ViewerInput;
 import iped.viewers.EmailViewer;
 import iped.viewers.HtmlViewer;
 import iped.viewers.IcePDFViewer;
-import iped.viewers.ImageViewer;
 import iped.viewers.MultiViewer;
-import iped.viewers.TiffViewer;
 import iped.viewers.api.AbstractViewer;
 import iped.viewers.search.HitsUpdater;
 
 /**
  * Transitional viewer of the preview (task T126; removed with the bridge in
- * task T143): the legacy {@link MultiViewer} with the image, HTML, e-mail, PDF
- * and TIFF viewers, hosted in an {@link SwtAwtBridgeHost}, registered first
+ * task T143): the legacy {@link MultiViewer} with the HTML, e-mail and PDF
+ * viewers (the image and TIFF viewers left it for their SWT ports in task
+ * T132), hosted in an {@link SwtAwtBridgeHost}, registered first
  * in the {@code SwtMultiViewer} so that every SWT viewer registered after it
  * (tasks T095 and T132-T136) wins over it for the types it renders. This is
  * the only place left where the preview touches AWT/Swing, and the toolkit
@@ -120,12 +119,11 @@ public final class LegacyPreviewFallbackViewer implements ContentViewer {
         try {
             viewer = new MultiViewer();
             RcpAttachmentSearcher attachments = new RcpAttachmentSearcher(sessions);
-            // legacy relative order of these viewers (ViewerController.java:105-114)
-            viewer.addViewer(new ImageViewer());
+            // legacy relative order of these viewers (ViewerController.java:105-114);
+            // the image and TIFF viewers are the SWT ones of task T132
             viewer.addViewer(new HtmlViewer());
             viewer.addViewer(new EmailViewer(attachments));
             viewer.addViewer(new IcePDFViewer());
-            viewer.addViewer(new TiffViewer());
         } catch (RuntimeException | LinkageError e) {
             LOGGER.error("Could not build the legacy preview viewers", e);
             constructed.countDown();
@@ -260,9 +258,9 @@ public final class LegacyPreviewFallbackViewer implements ContentViewer {
     }
 
     /**
-     * The image the legacy viewer copies ({@code copyScreen()}: the whole image
-     * of the image viewer, the current page of the PDF viewer, the visible
-     * panel otherwise), read back from the AWT clipboard it writes to. Runs
+     * The image the legacy viewer copies ({@code copyScreen()}: the current
+     * page of the PDF viewer, the visible panel otherwise), read back from the
+     * AWT clipboard it writes to. Runs
      * the legacy copy on the EDT and waits for it at most
      * {@value #SNAPSHOT_TIMEOUT_MS} ms.
      */

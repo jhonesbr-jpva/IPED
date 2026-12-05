@@ -4,25 +4,35 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Iterator;
+import java.util.Objects;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReadParam;
 import javax.imageio.ImageReader;
 import javax.imageio.ImageTypeSpecifier;
 import javax.imageio.stream.ImageInputStream;
+import javax.imageio.stream.ImageInputStreamImpl;
 
+import iped.io.SeekableInputStream;
 import iped.rcp.core.image.ArgbImage;
 import iped.utils.IOUtil;
 
 /**
  * Multi-page image (TIFF) read page by page through its ImageIO reader, as the
  * legacy TIFF viewer reads it ({@code TiffViewer.openContent} and
- * {@code displayPage}, task T132): the reader stays open between pages, and each
- * page is subsampled while reading so that its larger side gets close to
+ * {@code displayPage}, task T132): the first reader that recognizes the data,
+ * and each page subsampled while reading so that its larger side gets close to
  * {@link #PAGE_TARGET_SIZE} pixels. Unlike the legacy viewer, the page is not
  * converted into a screen-compatible image ({@code getCompatibleImage} needs a
  * display and throws {@code HeadlessException} on a headless JVM); its pixels
  * cross as an {@link ArgbImage}, read as {@link AwtImages} reads every image.
+ *
+ * <p>
+ * A {@link SeekableInputStream} (the content of a case item or of a file) is
+ * read in place, seeking to the directories and pages the reader asks for, so
+ * that opening a document again for each page costs only what that page
+ * needs; any other stream goes through the cached stream of ImageIO, as in
+ * the legacy viewer.
  *
  * <p>
  * Part of the headless image boundary of the RCP (T122): only this package may
@@ -62,7 +72,8 @@ public final class AwtPagedImage implements AutoCloseable {
         ImageInputStream iis = null;
         ImageReader reader = null;
         try {
-            iis = ImageIO.createImageInputStream(in);
+            iis = in instanceof SeekableInputStream seekable ? new SeekableImageInputStream(seekable)
+                    : ImageIO.createImageInputStream(in);
             if (iis == null) {
                 throw new IOException("No ImageIO input stream for the data");
             }
@@ -129,5 +140,82 @@ public final class AwtPagedImage implements AutoCloseable {
         }
         IOUtil.closeQuietly(iis);
         IOUtil.closeQuietly(in);
+    }
+
+    /**
+     * An {@code ImageInputStream} over a {@link SeekableInputStream}: seeks are
+     * forwarded instead of caching every byte before the position, and reads go
+     * through a buffer, since the readers fetch their directories a few bytes
+     * at a time. Closing it closes the seekable stream.
+     */
+    private static final class SeekableImageInputStream extends ImageInputStreamImpl {
+
+        private static final int BUFFER_SIZE = 1 << 16;
+
+        private final SeekableInputStream in;
+        private final byte[] buffer = new byte[BUFFER_SIZE];
+        /** Stream position of {@code buffer[0]}. */
+        private long bufferStart;
+        /** Valid bytes in the buffer. */
+        private int bufferLength;
+
+        SeekableImageInputStream(SeekableInputStream in) {
+            this.in = in;
+        }
+
+        @Override
+        public int read() throws IOException {
+            checkClosed();
+            bitOffset = 0;
+            if (!fill()) {
+                return -1;
+            }
+            int value = buffer[(int) (streamPos - bufferStart)] & 0xFF;
+            streamPos++;
+            return value;
+        }
+
+        @Override
+        public int read(byte[] bytes, int offset, int length) throws IOException {
+            checkClosed();
+            Objects.checkFromIndexSize(offset, length, bytes.length);
+            if (length == 0) {
+                return 0;
+            }
+            bitOffset = 0;
+            if (!fill()) {
+                return -1;
+            }
+            int count = (int) Math.min(length, bufferStart + bufferLength - streamPos);
+            System.arraycopy(buffer, (int) (streamPos - bufferStart), bytes, offset, count);
+            streamPos += count;
+            return count;
+        }
+
+        /** Makes the buffer hold the current position; false at the end of the stream. */
+        private boolean fill() throws IOException {
+            if (streamPos >= bufferStart && streamPos < bufferStart + bufferLength) {
+                return true;
+            }
+            in.seek(streamPos);
+            bufferStart = streamPos;
+            bufferLength = Math.max(0, in.readNBytes(buffer, 0, BUFFER_SIZE));
+            return bufferLength > 0;
+        }
+
+        @Override
+        public long length() {
+            try {
+                return in.size();
+            } catch (IOException e) {
+                return -1;
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            super.close();
+            in.close();
+        }
     }
 }

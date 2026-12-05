@@ -33,14 +33,14 @@ import iped.rcp.core.image.ImageSize;
  * original image, prefixed with {@link #HIGHLIGHT_LOCATION}; it is scaled by
  * the ratio between the larger sides of the decoded and the original images.
  */
-final class FaceOverlay {
+public final class FaceOverlay {
 
     /**
      * Prefix of a face location among the highlight terms: the literal value of
      * the legacy {@code ImageViewer.HIGHLIGHT_LOCATION}, redefined here because
      * referencing it would load the Swing viewer (FR-031).
      */
-    static final String HIGHLIGHT_LOCATION = "iped.viewers.ImageViewerHighlightLocation:"; //$NON-NLS-1$
+    public static final String HIGHLIGHT_LOCATION = "iped.viewers.ImageViewerHighlightLocation:"; //$NON-NLS-1$
 
     /** Age labels of the age estimation, in the legacy menu order. */
     static final List<String> AGE_OPTIONS = List.of("Child", "Teenager", "Adult", "MiddleAge", "Aged"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
@@ -76,7 +76,7 @@ final class FaceOverlay {
      * frames (null for none), its rotation in quarter turns clockwise, and the
      * size of the shown image (the blur shrinks it to at most 512 pixels).
      */
-    record Placement(int decodedWidth, int decodedHeight, VideoMosaic.Layout mosaic, int rotation, int shownWidth,
+    public record Placement(int decodedWidth, int decodedHeight, VideoMosaic.Layout mosaic, int rotation, int shownWidth,
             int shownHeight) {
     }
 
