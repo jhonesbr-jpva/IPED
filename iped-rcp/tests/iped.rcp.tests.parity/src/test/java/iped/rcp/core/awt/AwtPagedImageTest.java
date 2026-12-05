@@ -99,7 +99,7 @@ class AwtPagedImageTest {
 
     @Test
     void readsFillTheRequestAcrossTheBuffer() throws IOException {
-        int size = 3 * AwtPagedImage.SeekableImageInputStream.BUFFER_SIZE + 123;
+        int size = 4 * AwtPagedImage.SeekableImageInputStream.BUFFER_SIZE + 123;
         byte[] data = new byte[size];
         new Random(7).nextBytes(data);
         try (ImageInputStream stream = new AwtPagedImage.SeekableImageInputStream(
