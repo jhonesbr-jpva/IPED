@@ -95,7 +95,9 @@ import iped.utils.LocalizedFormat;
  * <li>without highlight terms a hidden Text part does not load, and the Hits
  * part reads "No hits";</li>
  * <li>Ctrl+C in the text copies the whole lines of the selection, each ended by
- * CRLF (legacy {@code ATextViewer.java:256-275});</li>
+ * CRLF (legacy {@code ATextViewer.java:256-275}); the test writes the system
+ * clipboard and puts its former text back, and is skipped in a session that
+ * cannot write the clipboard;</li>
  * <li>a text of 100,000,000 characters (200 MB in the temporary file, fifty
  * times the 2,000,000-character cut of the bridged viewer) scrolls from end to
  * end while the UI thread never goes a second without processing events
@@ -269,6 +271,8 @@ public class TextHitsViewerTest {
         ViewerLoadCoordinator coordinator = sync(() -> ViewerLoadCoordinator.forWindow(window));
         InputRecorder inputs = new InputRecorder();
         UIThreadRunnable.syncExec((VoidResult) () -> coordinator.addListener(inputs));
+        // the text of the developer's clipboard comes back at the end
+        String savedClipboard = sync(TextHitsViewerTest::clipboardText);
         try {
             ItemId shownItem = null;
             int line = -1;
@@ -296,6 +300,9 @@ public class TextHitsViewerTest {
                     shownItem, inputs);
         } finally {
             UIThreadRunnable.syncExec((VoidResult) () -> coordinator.removeListener(inputs));
+            if (savedClipboard != null) {
+                setClipboard(savedClipboard);
+            }
         }
     }
 
@@ -314,8 +321,13 @@ public class TextHitsViewerTest {
      */
     private static Copy copyWithCtrlC(TextViewerPart textPart, int first, int last, boolean select)
             throws InterruptedException {
+        boolean writable = false;
         for (int attempt = 1; attempt <= CLIPBOARD_ATTEMPTS; attempt++) {
-            setClipboard(CLIPBOARD_SENTINEL);
+            if (!setClipboard(CLIPBOARD_SENTINEL)) {
+                Thread.sleep(500); // another process holds the clipboard
+                continue;
+            }
+            writable = true;
             Copy copy = sync(() -> {
                 TextDocument document = textPart.textViewer().shownDocument();
                 ViewerInput input = textPart.multiViewer().shownInput();
@@ -338,6 +350,9 @@ public class TextHitsViewerTest {
             }
             Thread.sleep(500); // another process held the clipboard
         }
+        // a session without access to the system clipboard (sandboxed, no
+        // interactive desktop) cannot run this leg
+        assumeTrue("the system clipboard is not writable in this session", writable);
         throw new AssertionError("Ctrl+C put nothing on the clipboard in " + CLIPBOARD_ATTEMPTS + " attempts");
     }
 
@@ -504,12 +519,20 @@ public class TextHitsViewerTest {
         return listed.get();
     }
 
+    /**
+     * Waits until the Text part shows {@code item} under the latest stamp:
+     * selecting again the item shown already gets a new stamp (and a new
+     * document), so the input shown before must not satisfy the wait.
+     */
     private TextDocument waitTextShows(TextViewerPart textPart, ItemId item) {
+        ViewerLoadCoordinator coordinator = sync(() -> ViewerLoadCoordinator.forWindow(window));
         AtomicReference<TextDocument> shown = new AtomicReference<>();
         waitUntil("the Text part did not show " + item, () -> sync(() -> {
+            ViewerInput current = coordinator.currentInput();
             ViewerInput input = textPart.multiViewer().shownInput();
             shown.set(textPart.textViewer().shownDocument());
-            return input != null && item.equals(input.itemId()) && shown.get() != null
+            return current != null && input != null && !coordinator.isPending() && current.stamp() == input.stamp()
+                    && item.equals(input.itemId()) && shown.get() != null
                     && textPart.textViewer().shownStamp() == input.stamp();
         }));
         return shown.get();
@@ -663,13 +686,16 @@ public class TextHitsViewerTest {
         }
     }
 
-    private static void setClipboard(String value) {
-        UIThreadRunnable.syncExec((VoidResult) () -> {
+    /** @return whether the text reached the system clipboard */
+    private static boolean setClipboard(String value) {
+        return sync(() -> {
             Clipboard clipboard = new Clipboard(Display.getDefault());
             try {
                 clipboard.setContents(new Object[] { value }, new Transfer[] { TextTransfer.getInstance() });
+                return true;
             } catch (SWTError e) {
-                // another process holds the clipboard: the sentinel check retries the copy
+                // another process holds the clipboard: the caller retries
+                return false;
             } finally {
                 clipboard.dispose();
             }
