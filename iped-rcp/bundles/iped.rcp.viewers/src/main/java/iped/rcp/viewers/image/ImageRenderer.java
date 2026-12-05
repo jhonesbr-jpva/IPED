@@ -42,14 +42,18 @@ public final class ImageRenderer {
     /**
      * What a render produced.
      *
-     * @param base      the image after the mosaic, the rotation and the
-     *                  filters, before the brightness
-     * @param data      the shown pixels, with the brightness; without alpha
-     *                  channel when the image is opaque
-     * @param placement how the decoded image became the shown one, for the face
-     *                  rectangles
+     * @param base             the image after the mosaic, the rotation and the
+     *                         filters, before the brightness
+     * @param data             the shown pixels, with the brightness; without
+     *                         alpha channel when the image is opaque
+     * @param placement        how the decoded image became the shown one, for
+     *                         the face rectangles
+     * @param brightnessRedraw whether the legacy brightness would first draw
+     *                         the base into a {@code TYPE_4BYTE_ABGR} image
+     *                         ({@code AwtImages.DecodedImage})
      */
-    public record Rendered(ArgbImage base, ImageData data, FaceOverlay.Placement placement) {
+    public record Rendered(ArgbImage base, ImageData data, FaceOverlay.Placement placement,
+            boolean brightnessRedraw) {
     }
 
     private ImageRenderer() {
@@ -63,9 +67,11 @@ public final class ImageRenderer {
     public static Rendered render(ImageDecoder.Decoded content, State state) {
         ArgbImage decoded = content.image();
         ArgbImage image = decoded;
-        // whether the legacy image at each step had an alpha channel: it picks
-        // the conversion of the gray filter
+        // traits of the type of the legacy image at each step: the alpha
+        // channel picks the conversion of the gray filter, and the custom,
+        // indexed and premultiplied types are redrawn by the brightness
         boolean alphaChannel = content.alphaChannel();
+        boolean brightnessRedraw = content.brightnessRedraw();
         VideoMosaic.Layout mosaic = null;
         if (content.videoComment() != null && state.width() > 0 && state.height() > 0) {
             mosaic = VideoMosaic.layout(image.width(), image.height(), content.videoComment(), state.width(),
@@ -74,6 +80,7 @@ public final class ImageRenderer {
                 image = VideoMosaic.apply(image, mosaic);
                 // ImageUtil.getBestFramesFit draws the frames into a TYPE_INT_BGR image
                 alphaChannel = false;
+                brightnessRedraw = false;
             }
         }
         if (state.rotation() != 0) {
@@ -84,13 +91,18 @@ public final class ImageRenderer {
             image = AwtImages.blur(image, MAX_BLUR_DIM, BLUR_INTENSITY);
             // ImageUtil.blur returns a TYPE_4BYTE_ABGR image
             alphaChannel = true;
+            brightnessRedraw = false;
         }
         if (state.gray()) {
+            // ImageUtil.grayscale: a custom gray and alpha type when converting
+            // an image with alpha, else TYPE_BYTE_GRAY
+            brightnessRedraw = alphaChannel || !image.isOpaque();
             image = AwtImages.grayscale(image, alphaChannel);
         }
         FaceOverlay.Placement placement = new FaceOverlay.Placement(decoded.width(), decoded.height(), mosaic,
                 state.rotation(), image.width(), image.height());
-        return new Rendered(image, imageData(AwtImages.brightness(image, state.brightness())), placement);
+        return new Rendered(image, imageData(AwtImages.brightness(image, state.brightness(), brightnessRedraw)),
+                placement, brightnessRedraw);
     }
 
     /**
@@ -98,8 +110,9 @@ public final class ImageRenderer {
      * (the slider keeps zoom and position). Off the UI thread.
      */
     public static Rendered withBrightness(Rendered render, int brightness) {
-        return new Rendered(render.base(), imageData(AwtImages.brightness(render.base(), brightness)),
-                render.placement());
+        return new Rendered(render.base(),
+                imageData(AwtImages.brightness(render.base(), brightness, render.brightnessRedraw())),
+                render.placement(), render.brightnessRedraw());
     }
 
     /**

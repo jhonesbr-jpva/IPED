@@ -87,8 +87,11 @@ public final class TiffPages {
                     faces = ImageDecoder.faceLocations(item);
                     ages = ImageDecoder.faceAgeLabels(item);
                 }
+                // the legacy page was redrawn into an image of the screen configuration
+                // (getCompatibleImage), an RGB or ARGB type its brightness does not redraw
+                // (premultiplied under Direct3D: there it rounds translucent pages again)
                 return new PageRead(new ImageDecoder.Decoded(image, new ImageSize(page.width(), page.height()), faces,
-                        ages, null, page.alphaChannel()), pages);
+                        ages, null, page.alphaChannel(), false), pages);
             } catch (IOException | RuntimeException e) {
                 LOGGER.warn("Could not read page {} of the TIFF document: {}", index + 1, e.toString());
                 return new PageRead(ImageDecoder.Decoded.NOTHING, pages);

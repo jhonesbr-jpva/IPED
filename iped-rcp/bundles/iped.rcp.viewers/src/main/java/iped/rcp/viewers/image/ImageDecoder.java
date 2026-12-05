@@ -68,11 +68,14 @@ public final class ImageDecoder {
      * @param alphaChannel   whether the image the legacy viewer decoded had an
      *                       alpha channel, which picks the conversion of its
      *                       gray filter ({@link AwtImages.DecodedImage})
+     * @param brightnessRedraw whether the legacy brightness filter would first
+     *                       draw that image into a {@code TYPE_4BYTE_ABGR} one
+     *                       ({@link AwtImages.DecodedImage})
      */
     public record Decoded(ArgbImage image, ImageSize original, List<String> faceLocations, List<String> faceAgeLabels,
-            String videoComment, boolean alphaChannel) {
+            String videoComment, boolean alphaChannel, boolean brightnessRedraw) {
 
-        public static final Decoded NOTHING = new Decoded(null, null, List.of(), List.of(), null, false);
+        public static final Decoded NOTHING = new Decoded(null, null, List.of(), List.of(), null, false, false);
     }
 
     private ImageDecoder() {
@@ -118,9 +121,9 @@ public final class ImageDecoder {
                     orientation = AwtImages.orientation(in);
                 }
                 if (orientation > 0) {
-                    // ImageUtil.applyOrientation keeps the image type, and so the alpha channel
+                    // ImageUtil.applyOrientation keeps the image type, and so its traits
                     image = new AwtImages.DecodedImage(AwtImages.applyOrientation(image.image(), orientation),
-                            image.alphaChannel());
+                            image.alphaChannel(), image.brightnessRedraw());
                 }
                 try (InputStream in = content.getSeekableInputStream()) {
                     comment = ImageUtil.readJpegMetaDataComment(in);
@@ -134,8 +137,9 @@ public final class ImageDecoder {
             LOGGER.warn("Could not decode the image: {}", e.toString());
             LOGGER.debug("Image decoding failure", e);
         }
-        return image == null ? new Decoded(null, original, faces, ages, comment, false)
-                : new Decoded(image.image(), original, faces, ages, comment, image.alphaChannel());
+        return image == null ? new Decoded(null, original, faces, ages, comment, false, false)
+                : new Decoded(image.image(), original, faces, ages, comment, image.alphaChannel(),
+                        image.brightnessRedraw());
     }
 
     /**

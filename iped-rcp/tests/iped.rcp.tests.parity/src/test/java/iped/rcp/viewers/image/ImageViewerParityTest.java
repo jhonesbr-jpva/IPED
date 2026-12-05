@@ -9,8 +9,12 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.awt.AlphaComposite;
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.Transparency;
+import java.awt.color.ColorSpace;
 import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
+import java.awt.image.ComponentColorModel;
+import java.awt.image.DataBuffer;
 import java.awt.image.WritableRaster;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
@@ -112,6 +116,15 @@ import iped.viewers.util.ImageMetadataUtil;
  * rotation of the decoded colors instead, and the tally notes it.
  *
  * <p>
+ * The one known difference: the gray filter applied straight to a translucent
+ * image of a custom type (16-bit RGBA, gray and alpha) converts its samples in
+ * the legacy ({@code ColorConvertOp} at 16 bits, or the plain copy of a gray
+ * source), and the 8-bit sRGB colors of the decoded pixels in the SWT viewer:
+ * there a translucent pixel may differ by up to {@value #CUSTOM_GRAY_TOLERANCE}
+ * levels on screen, which the tally notes. After the blur (an ABGR image) the
+ * two are equal again.
+ *
+ * <p>
  * Both legs run in a child JVM ({@link Child}): the case leg reads item
  * content (see {@code ChildJvm} of the parity package: in the JVM shared by
  * the tests of this module a Sleuthkit server could never start), and the
@@ -142,6 +155,12 @@ class ImageViewerParityTest {
     private static final int CASE_TIFFS = 6;
     /** Items probed across the case listing. */
     private static final int SPREAD_PROBES = 4000;
+
+    /**
+     * Levels a translucent pixel may differ on screen under the gray filter of
+     * a custom image type (see the class comment).
+     */
+    static final int CUSTOM_GRAY_TOLERANCE = 3;
 
     /** Panel sizes the video mosaic is rearranged to (and the panel of the other fixtures, the first). */
     private static final int[][] PANELS = { { 800, 600 }, { 320, 900 }, { 1400, 300 } };
@@ -453,6 +472,9 @@ class ImageViewerParityTest {
         files.add(new Fixture(write(dir, "indexed.gif", convert(pattern, BufferedImage.TYPE_BYTE_INDEXED), "gif"),
                 true));
         files.add(new Fixture(write(dir, "translucent.png", translucent(300, 200), "png"), true));
+        // translucent custom types: the brightness of the legacy redraws them first
+        files.add(new Fixture(write(dir, "gray-alpha.png", grayAlpha(300, 200), "png"), true));
+        files.add(new Fixture(write(dir, "rgba16.png", rgba16(300, 200), "png"), true));
         // an alpha channel without transparency: the gray filter of the legacy converts it as translucent
         files.add(new Fixture(write(dir, "opaque-rgba.png", convert(pattern, BufferedImage.TYPE_INT_ARGB), "png"),
                 true));
@@ -541,6 +563,36 @@ class ImageViewerParityTest {
             }
         }
         return image;
+    }
+
+    /** A gray and alpha image (a custom type), translucent from left to right. */
+    private static BufferedImage grayAlpha(int width, int height) {
+        ComponentColorModel model = new ComponentColorModel(ColorSpace.getInstance(ColorSpace.CS_GRAY), true, false,
+                Transparency.TRANSLUCENT, DataBuffer.TYPE_BYTE);
+        WritableRaster raster = model.createCompatibleWritableRaster(width, height);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                raster.setSample(x, y, 0, y * 255 / (height - 1));
+                raster.setSample(x, y, 1, x * 255 / (width - 1));
+            }
+        }
+        return new BufferedImage(model, raster, false, null);
+    }
+
+    /** A 16-bit RGBA image (a custom type), translucent from left to right. */
+    private static BufferedImage rgba16(int width, int height) {
+        ComponentColorModel model = new ComponentColorModel(ColorSpace.getInstance(ColorSpace.CS_sRGB),
+                new int[] { 16, 16, 16, 16 }, true, false, Transparency.TRANSLUCENT, DataBuffer.TYPE_USHORT);
+        WritableRaster raster = model.createCompatibleWritableRaster(width, height);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                raster.setSample(x, y, 0, y * 65535 / (height - 1));
+                raster.setSample(x, y, 1, 0x4000 + x * 37);
+                raster.setSample(x, y, 2, 65535 - x * 200);
+                raster.setSample(x, y, 3, x * 65535 / (width - 1));
+            }
+        }
+        return new BufferedImage(model, raster, false, null);
     }
 
     private static BufferedImage convert(BufferedImage image, int type) {
@@ -702,12 +754,20 @@ class ImageViewerParityTest {
         assertNotNull(decoded.image(), label + ": the SWT viewer decoded nothing");
         BufferedImage loaded = legacy.shown;
         assertEquals(loaded.getColorModel().hasAlpha(), decoded.alphaChannel(), label + ": alpha channel");
+        int loadedType = loaded.getType();
+        assertEquals(loadedType == BufferedImage.TYPE_BYTE_INDEXED || loadedType == BufferedImage.TYPE_CUSTOM
+                || loadedType == BufferedImage.TYPE_INT_ARGB_PRE || loadedType == BufferedImage.TYPE_4BYTE_ABGR_PRE,
+                decoded.brightnessRedraw(), label + ": brightness redraw");
         tally.images++;
         tally.types.merge(label.substring(label.lastIndexOf('.') + 1), 1, Integer::sum);
+        // the gray filter straight on a translucent custom type (see the class comment)
+        int grayTolerance = loadedType == BufferedImage.TYPE_CUSTOM && loaded.getColorModel().hasAlpha()
+                ? CUSTOM_GRAY_TOLERANCE
+                : 0;
 
         compare(legacy.shown, decoded, state(0, false, false, 0, panel), label + " load", tally);
         legacy.command("gray-scale");
-        compare(legacy.shown, decoded, state(0, false, true, 0, panel), label + " gray", tally);
+        compare(legacy.shown, decoded, state(0, false, true, 0, panel), label + " gray", tally, grayTolerance);
         legacy.command("blur-image");
         compare(legacy.shown, decoded, state(0, true, true, 0, panel), label + " gray and blur", tally);
         legacy.brightness(40);
@@ -779,12 +839,30 @@ class ImageViewerParityTest {
     /** Compares the image the legacy panel shows with the render of {@code state}. */
     private static void compare(BufferedImage expected, ImageDecoder.Decoded decoded, ImageRenderer.State state,
             String label, Tally tally) {
+        compare(expected, decoded, state, label, tally, 0);
+    }
+
+    /**
+     * Compares the image the legacy panel shows with the render of
+     * {@code state}, accepting translucent pixels that differ on screen by up
+     * to {@code tolerance} levels (noted in the tally when needed).
+     */
+    private static void compare(BufferedImage expected, ImageDecoder.Decoded decoded, ImageRenderer.State state,
+            String label, Tally tally, int tolerance) {
         assertNotNull(expected, label + ": the legacy panel is empty");
         ImageRenderer.Rendered rendered = ImageRenderer.render(decoded, state);
         assertEquals(expected.getWidth(), rendered.data().width, label + ": width");
         assertEquals(expected.getHeight(), rendered.data().height, label + ": height");
         tally.renders++;
-        if (comparePixels(legacyPixels(expected), swtPixels(rendered.data()), rendered.data().width, label)) {
+        int[] legacyPixels = legacyPixels(expected);
+        int[] swtPixels = swtPixels(rendered.data());
+        int worst = worstScreenDifference(legacyPixels, swtPixels);
+        if (worst > 0 && tolerance > 0) {
+            assertTrue(worst <= tolerance, label + ": translucent pixels differ by " + worst + " levels on screen");
+            tally.notes.add(label + " within " + worst + " levels on screen");
+            return;
+        }
+        if (comparePixels(legacyPixels, swtPixels, rendered.data().width, label)) {
             tally.identical++;
         }
     }
@@ -808,6 +886,29 @@ class ImageViewerParityTest {
             }
         }
         return identical;
+    }
+
+    /**
+     * The largest difference of a premultiplied channel between pixels of the
+     * same alpha (Integer.MAX_VALUE when an alpha differs).
+     */
+    private static int worstScreenDifference(int[] expected, int[] actual) {
+        assertEquals(expected.length, actual.length, "pixel count");
+        int worst = 0;
+        for (int i = 0; i < expected.length; i++) {
+            if (expected[i] == actual[i]) {
+                continue;
+            }
+            int alpha = expected[i] >>> 24;
+            if (alpha != actual[i] >>> 24) {
+                return Integer.MAX_VALUE;
+            }
+            for (int shift = 0; shift <= 16; shift += 8) {
+                worst = Math.max(worst, Math.abs(
+                        mul8(alpha, (expected[i] >> shift) & 0xFF) - mul8(alpha, (actual[i] >> shift) & 0xFF)));
+            }
+        }
+        return worst;
     }
 
     /** The pixels the legacy panel paints: the image copied into an ARGB image as the Java2D loops do. */

@@ -55,18 +55,26 @@ public final class AwtImages {
     private static ExternalImageConverter externalConverter;
 
     /**
-     * A decoded image and the trait of the decoded {@code BufferedImage} that
-     * its pixels do not keep: whether its type has an alpha channel, also when
-     * every pixel is opaque (an RGBA PNG, a GIF with a transparent color). The
-     * legacy gray filter picks its conversion by that trait
-     * ({@code ImageUtil.grayscale}); see {@link #grayscale(ArgbImage, boolean)}.
+     * A decoded image and the traits of the type of the decoded
+     * {@code BufferedImage} that its pixels do not keep, by which the filters
+     * of the legacy image viewer pick their conversions.
      *
      * @param image
      *            the pixels
      * @param alphaChannel
-     *            whether the color model of the decoded image has alpha
+     *            whether the color model of the decoded image has alpha, also
+     *            when every pixel is opaque (an RGBA PNG, a GIF with a
+     *            transparent color): the gray filter picks its conversion by it
+     *            ({@code ImageUtil.grayscale}; see
+     *            {@link #grayscale(ArgbImage, boolean)})
+     * @param brightnessRedraw
+     *            whether the type is one the brightness filter first draws into
+     *            a {@code TYPE_4BYTE_ABGR} image (custom, indexed and
+     *            premultiplied types, {@code ImageViewPanel.adjustBrightness}),
+     *            which rounds the colors of the translucent pixels; see
+     *            {@link #brightness(ArgbImage, float, boolean)}
      */
-    public record DecodedImage(ArgbImage image, boolean alphaChannel) {
+    public record DecodedImage(ArgbImage image, boolean alphaChannel, boolean brightnessRedraw) {
     }
 
     private AwtImages() {
@@ -352,16 +360,38 @@ public final class AwtImages {
      * the color channels are scaled by {@code 1 + factor * factor / 2000} and
      * offset by {@code factor / 1.5} with a {@code RescaleOp}, alpha unchanged;
      * any other factor returns the image unchanged.
+     *
+     * @see #brightness(ArgbImage, float, boolean)
      */
     public static ArgbImage brightness(ArgbImage image, float factor) {
+        return brightness(image, factor, false);
+    }
+
+    /**
+     * {@link #brightness(ArgbImage, float)} of an image whose legacy type the
+     * filter first draws into a {@code TYPE_4BYTE_ABGR} image, or not: that
+     * blend rounds the colors of the translucent pixels (a pixel of alpha 1
+     * keeps no color), and the filter then scales the rounded colors.
+     *
+     * @param redraw
+     *            whether the image the legacy viewer would brighten has a
+     *            custom, indexed or premultiplied type (see
+     *            {@link DecodedImage})
+     */
+    public static ArgbImage brightness(ArgbImage image, float factor, boolean redraw) {
         if (!(factor > 0 && factor <= 100)) {
             return image;
         }
         float scale = 1 + factor * factor / 2000f;
         float offset = factor / 1.5f;
+        BufferedImage source = toBufferedImage(image);
+        if (redraw && !image.isOpaque()) {
+            // the blend changes only translucent pixels: an opaque image is drawn as it is
+            source = ImageUtil.getImageFromType(source, BufferedImage.TYPE_4BYTE_ABGR);
+        }
         RescaleOp op = new RescaleOp(new float[] { scale, scale, scale, 1 }, new float[] { offset, offset, offset, 0 },
                 null);
-        return toArgb(op.filter(toBufferedImage(image), null));
+        return toArgb(op.filter(source, null));
     }
 
     // ------------------------------------------------------------------
@@ -409,9 +439,21 @@ public final class AwtImages {
     // Conversions
     // ------------------------------------------------------------------
 
-    /** The pixels and the alpha channel trait of a decoded image, or null. */
+    /** The pixels and the type traits of a decoded image, or null. */
     private static DecodedImage decoded(BufferedImage image) {
-        return image == null ? null : new DecodedImage(toArgb(image), image.getColorModel().hasAlpha());
+        return image == null ? null
+                : new DecodedImage(toArgb(image), image.getColorModel().hasAlpha(),
+                        isRedrawnByBrightness(image.getType()));
+    }
+
+    /**
+     * The image types the legacy brightness filter draws into a
+     * {@code TYPE_4BYTE_ABGR} image before scaling them
+     * ({@code ImageViewPanel.adjustBrightness}).
+     */
+    private static boolean isRedrawnByBrightness(int type) {
+        return type == BufferedImage.TYPE_BYTE_INDEXED || type == BufferedImage.TYPE_CUSTOM
+                || type == BufferedImage.TYPE_INT_ARGB_PRE || type == BufferedImage.TYPE_4BYTE_ABGR_PRE;
     }
 
     private static ArgbImage pixels(DecodedImage decoded) {
