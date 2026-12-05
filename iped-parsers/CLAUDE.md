@@ -268,7 +268,7 @@ Fork patched do `javadbf` (pacote `com.linuxense.javadbf`, 7 classes; artefato `
 ## 12. Consumo pela nova GUI RCP (`iped-rcp`)
 
 Classes deste módulo importadas diretamente pela GUI RCP (features 004/005):
-- `iped.rcp.viewers.part.TextExtraction` — `new StandardParser()` + `MetadataUtil.clone(...)` para extrair o texto exibido no viewer de texto/hits.
+- `iped.rcp.viewers.text.TextParseJob` (T129, no lugar do `TextExtraction` apagado) — `StandardParser` com `setForkParserAllowed(false)` (T116: o parsing sob demanda do Texto e das Ocorrências nunca sobe processo externo, como o `UICaseDataLoader` do Swing) + `MetadataUtil.clone(...)`, lido pelo `ParsingReader` do engine.
 - `iped.rcp.views.gallery.GalleryThumbProvider` — `MetadataUtil.isImageType/isImageSequence/isVideoType`.
 - `iped.rcp.views.RelatedItemsQueries` — `KnownMetParser.isKnownMetMimeType(...)` (aceita `application/x-emule-known-met` e o legado `application/x-emule` de casos processados antes do #2424) e as constantes `AresParser.ARES_MIME_TYPE`, `ShareazaLibraryDatParser.LIBRARY_DAT_MIME_TYPE` para escolher o campo de hash (eDonkey/SHA-1/MD5) da consulta de `ExtraProperties.SHARED_HASHES` (itens relacionados P2P).
 - `iped.rcp.progress.ProgressWindow` — lê o contador estático `StandardParser.parsingErrors` (estatísticas de progresso).
