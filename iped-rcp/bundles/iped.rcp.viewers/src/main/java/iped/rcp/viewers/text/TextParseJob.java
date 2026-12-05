@@ -1,0 +1,268 @@
+package iped.rcp.viewers.text;
+
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.nio.channels.ClosedByInterruptException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+
+import org.apache.lucene.analysis.Analyzer;
+import org.apache.lucene.search.Query;
+import org.apache.tika.metadata.Metadata;
+import org.apache.tika.parser.ParseContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.data.IItem;
+import iped.engine.config.ConfigurationManager;
+import iped.engine.data.IPEDSource;
+import iped.engine.io.ParsingReader;
+import iped.engine.task.ParsingTask;
+import iped.engine.task.index.IndexTask;
+import iped.parsers.standard.StandardParser;
+import iped.parsers.util.MetadataUtil;
+
+/**
+ * Parse of the text of an item for the Text and Hits parts (task T129): the
+ * port of the legacy {@code TextParser.parseText}
+ * ({@code iped-app/.../TextParser.java:222-392}), run in the load Job of the
+ * viewer that asks first for the shared {@link TextDocument} of a stamp.
+ *
+ * <ul>
+ * <li>the item is parsed by a {@link ParsingTask} context without extracting
+ * embedded items ({@code setExtractEmbedded(false)}) and a
+ * {@link StandardParser} that never delegates to an external parsing process
+ * ({@link #newParser()}, legacy {@code UICaseDataLoader.java:120-124}, task
+ * T116), read through a {@link ParsingReader};</li>
+ * <li>the text is read in blocks of {@value #BLOCK_SIZE} characters, the
+ * blanks at the start of the first block trimmed as the legacy viewer did;</li>
+ * <li>each block is cut into fragments and scored by the
+ * {@link LuceneHitCollector} and appended to the document with its hits.</li>
+ * </ul>
+ * Canceling keeps the text read until then (legacy: the rows already shown
+ * stayed), and so does a failure of the parser.
+ *
+ * <p>
+ * No Eclipse or toolkit type (the {@link Monitor} stands for the Job monitor):
+ * the parity harness runs it in a plain JVM.
+ */
+public final class TextParseJob {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(TextParseJob.class);
+
+    /** Characters read and highlighted at a time ({@code App.TEXT_BREAK_SIZE}). */
+    public static final int BLOCK_SIZE = 1_000_000;
+
+    /** Progress and cancellation of a parse. Called from the parsing thread. */
+    public interface Monitor {
+
+        /** Whether the parse must stop (keeping the text read so far). */
+        boolean isCanceled();
+
+        /**
+         * Progress of the parse: {@code done} of {@code total} (bytes of the
+         * item, or characters of the text when the parser is specific to the
+         * type); {@code total} is negative when unknown.
+         */
+        default void progress(long done, long total) {
+            // no progress by default
+        }
+
+        /** Number of hits found so far. */
+        default void hitsFound(int hits) {
+            // nothing by default
+        }
+    }
+
+    private final IItem item;
+    private final IPEDSource source;
+    private final Analyzer analyzer;
+    private final Query query;
+    private final Path directory;
+
+    /**
+     * @param item     the item to parse
+     * @param source   the case of the item (parse context; legacy
+     *                 {@code App.getLastSelectedSource()})
+     * @param analyzer analyzer of the case
+     * @param query    query whose hits are kept, or {@code null} for none
+     * @param directory folder of the temporary file, or {@code null} for the
+     *                 default one
+     */
+    public TextParseJob(IItem item, IPEDSource source, Analyzer analyzer, Query query, Path directory) {
+        this.item = Objects.requireNonNull(item);
+        this.source = Objects.requireNonNull(source);
+        this.analyzer = Objects.requireNonNull(analyzer);
+        this.query = query;
+        this.directory = directory;
+    }
+
+    /**
+     * The parser of the viewers: it always parses in this process, even when
+     * the case enables external parsing (legacy
+     * {@code UICaseDataLoader.java:120-124}, upstream #3101; task T116), so the
+     * user never waits for an external parsing process to start.
+     */
+    public static StandardParser newParser() {
+        StandardParser parser = new StandardParser();
+        parser.setForkParserAllowed(false);
+        return parser;
+    }
+
+    /**
+     * The legacy trim of the first block ({@code TextParser.java:275-281}):
+     * the blanks around all but its last character go away.
+     */
+    public static String trimFirstBlock(String contents) {
+        int lastIndex = contents.length() - 1;
+        if (lastIndex > 0) {
+            return contents.substring(0, lastIndex).trim() + contents.charAt(lastIndex);
+        }
+        return contents;
+    }
+
+    /**
+     * Parses the item into a new document. The caller owns the document
+     * (closing it deletes its file).
+     *
+     * @throws Exception when the parse cannot start (no document)
+     */
+    public TextDocument run(Monitor monitor) throws Exception {
+        StandardParser parser = newParser();
+        Metadata metadata = MetadataUtil.clone(item.getMetadata());
+        ParsingTask.fillMetadata(item, metadata);
+        ParsingTask expander = new ParsingTask(item, parser);
+        expander.init(ConfigurationManager.get());
+        ParseContext context = expander.getTikaContext(source);
+        expander.setExtractEmbedded(false);
+
+        InputStream stream = item.getTikaStream();
+        CountingStream counting = null;
+        long total = textSize();
+        if (item.getLength() != null && !parser.hasSpecificParser(metadata)) {
+            // legacy: progress by the bytes read when no specific parser
+            total = item.getLength();
+            counting = new CountingStream(stream);
+            stream = counting;
+        }
+
+        TextDocument.Builder builder = TextDocument.builder(directory);
+        boolean built = false;
+        ParsingReader reader = null;
+        try {
+            reader = new ParsingReader(parser, stream, metadata, context);
+            reader.startBackgroundParsing();
+            boolean canceled = parse(reader, builder, counting, total, monitor);
+            TextDocument document = builder.build(canceled);
+            built = true;
+            return document;
+        } finally {
+            if (!built) {
+                builder.abort();
+            }
+            if (reader != null) {
+                if (built && !monitor.isCanceled()) {
+                    reader.close();
+                } else {
+                    reader.closeAndInterruptParsingTask(false);
+                }
+            } else {
+                stream.close();
+            }
+        }
+    }
+
+    /** @return whether the parse was canceled */
+    private boolean parse(ParsingReader reader, TextDocument.Builder builder, CountingStream counting, long total,
+            Monitor monitor) throws IOException {
+        LuceneHitCollector collector = new LuceneHitCollector(query, analyzer);
+        char[] buffer = new char[BLOCK_SIZE];
+        boolean first = true;
+        long chars = 0;
+        int read = 0;
+        try {
+            while (read != -1) {
+                if (monitor.isCanceled()) {
+                    return true;
+                }
+                int offset = 0;
+                while (offset != buffer.length && (read = reader.read(buffer, offset, buffer.length - offset)) != -1) {
+                    offset += read;
+                    chars += read;
+                    monitor.progress(counting != null ? counting.count : chars, total);
+                    if (monitor.isCanceled()) {
+                        return true;
+                    }
+                }
+                if (offset == 0) {
+                    continue;
+                }
+                String contents = new String(buffer, 0, offset);
+                if (first) {
+                    contents = trimFirstBlock(contents);
+                    first = false;
+                }
+                List<LuceneHitCollector.Fragment> fragments = collector.fragments(contents);
+                if (monitor.isCanceled()) {
+                    return true;
+                }
+                boolean more = builder.append(contents, fragments);
+                monitor.hitsFound(builder.hitCount());
+                if (!more) {
+                    break;
+                }
+            }
+        } catch (InterruptedIOException | ClosedByInterruptException e) {
+            // the parse was interrupted (canceled): keep the text read so far
+            LOGGER.debug("Text parse of item {} interrupted", item.getId());
+            return true;
+        } catch (IOException | RuntimeException e) {
+            // legacy: a failing parser leaves the text read until then
+            LOGGER.warn("Text of item {} parsed only up to {} characters", item.getId(), builder.textLength(), e);
+        }
+        return false;
+    }
+
+    private long textSize() {
+        Object size = item.getExtraAttribute(IndexTask.TEXT_SIZE);
+        return size instanceof Number number ? number.longValue() : -1;
+    }
+
+    /** Counts the bytes read from the item (legacy {@code CountInputStream}). */
+    private static final class CountingStream extends FilterInputStream {
+
+        volatile long count;
+
+        CountingStream(InputStream in) {
+            super(in);
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b >= 0) {
+                count++;
+            }
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n > 0) {
+                count += n;
+            }
+            return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            long skipped = super.skip(n);
+            count += skipped;
+            return skipped;
+        }
+    }
+}
