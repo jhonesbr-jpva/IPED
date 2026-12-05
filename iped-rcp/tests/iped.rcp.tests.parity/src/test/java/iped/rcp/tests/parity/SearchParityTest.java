@@ -22,6 +22,8 @@ import org.junit.jupiter.api.Test;
 import iped.data.IItemId;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
+import iped.engine.search.TimelineResults;
+import iped.engine.search.TimelineResults.TimeItemId;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.search.ResultSet;
@@ -188,6 +190,41 @@ class SearchParityTest {
         MultiSearchResult reference = ResultSorter.sort(session.getSource(), engine, field, ascending);
         assertSameOrder(query + " sorted by " + field + (ascending ? " ascending" : " descending"), reference,
                 listed.result());
+    }
+
+    /**
+     * T164 with the timeline view of the table (T081): a sort by the time
+     * stamp chosen before the toggle reaches the rows of the view, one per
+     * time stamp and event of an item, each in the order of its own time
+     * stamp, as the legacy {@code RowComparator} sorts them
+     * ({@code RowComparator.java:259-267}), and not the rows of each item
+     * together; the rows are those of the expansion of the same query.
+     */
+    @Test
+    void aTimeStampSortReachesTheTimelineViewRowByRow() throws Exception {
+        SearchService sorting = new SearchService(manager);
+        String folders = BasicProps.ISDIR + ":true";
+        sorting.runSearch(folders);
+        sorting.sortBy(BasicProps.TIMESTAMP, true);
+        ResultSet timeline = sorting.setTimelineView(true);
+        assertNotNull(timeline);
+        assertFalse(timeline.fromSort(), "the timeline toggle refreshes the query");
+        assertEquals(BasicProps.TIMESTAMP, timeline.sortField());
+        assertTrue(timeline.sortAscending());
+
+        MultiSearchResult expanded = new TimelineResults(session.getSource())
+                .expandTimestamps(new IPEDSearcher(session.getSource(), folders).multiSearch());
+        assertTrue(expanded.getLength() > 1, "the reference case must have time stamps of folders");
+        assertSameOrder("engine order of the timeline view", expanded, timeline.engineOrder());
+        assertEquals(expanded.getLength(), timeline.size());
+        int previous = Integer.MIN_VALUE;
+        for (int i = 0; i < timeline.size(); i++) {
+            int ord = ((TimeItemId) timeline.result().getItem(i)).getTimeStampOrd();
+            if (ord < previous) {
+                fail("row " + i + " of the timeline view has the time stamp ordinal " + ord + " after " + previous);
+            }
+            previous = ord;
+        }
     }
 
     private static void assertSameOrder(String message, MultiSearchResult expected, MultiSearchResult actual) {
