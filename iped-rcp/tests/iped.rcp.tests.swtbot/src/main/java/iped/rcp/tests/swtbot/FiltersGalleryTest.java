@@ -388,7 +388,7 @@ public class FiltersGalleryTest {
     // ------------------------------------------------------------------
     // T106: table -> gallery selection, check box of the cells, shared keys
 
-    /** Data key of a gallery cell with its row ({@code GalleryPart.ROW_KEY}, contract of this test). */
+    /** Data key of a gallery cell with its row ({@code ResultGallery.ROW_KEY}, contract of this test). */
     private static final String ROW_KEY = "iped.rcp.views.gallery.row";
 
     @Test
