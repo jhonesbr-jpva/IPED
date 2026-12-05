@@ -65,11 +65,13 @@ import iped.rcp.core.session.ICaseSessionManager;
  *
  * <p>
  * Task T106 (GA-04, KB-06): a row selected in the results table selects the
- * same cell of the gallery and scrolls to it; the check box of a cell and the
- * check column of the table are the same state, both ways; and Space and
- * Ctrl/Alt+P act on the selected cells as in the table. The checked states
- * the tests change are put back, and so are the bookmark files of the case
- * ({@link CaseBookmarkFiles}).
+ * same cell of the gallery and scrolls to it; Shift+arrows and Shift+click
+ * select the cells from the anchor cell, a click on one of several selected
+ * cells selects it alone, and the table follows the gallery; the check box of
+ * a cell and the check column of the table are the same state, both ways; and
+ * Space and Ctrl/Alt+P act on the selected cells as in the table. The checked
+ * states the tests change are put back, and so are the bookmark files of the
+ * case ({@link CaseBookmarkFiles}).
  */
 public class FiltersGalleryTest {
 
@@ -405,6 +407,47 @@ public class FiltersGalleryTest {
     }
 
     @Test
+    public void shiftArrowsAndShiftClickSelectFromTheAnchorAndTheTableFollows() throws Exception {
+        assumeCase();
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
+        int rows = table.rowCount();
+        assumeTrue("the case needs four items", rows >= 4);
+        Gallery gallery = showGallery(rows);
+        bot.cTabItem(RESULTS_TAB).activate();
+        table.select(1);
+        bot.cTabItem(GALLERY_TAB).activate();
+        waitUntil("the gallery must follow the table", () -> Arrays.equals(new int[] { 1 }, selectedRows(gallery)));
+
+        // the anchor is the row the table selected: Shift+Right twice selects 1..3
+        pressKey(gallery, (char) 0, SWT.ARROW_RIGHT, SWT.SHIFT);
+        pressKey(gallery, (char) 0, SWT.ARROW_RIGHT, SWT.SHIFT);
+        waitUntil("Shift+Right must select from the anchor: " + Arrays.toString(selectedRows(gallery)),
+                () -> Arrays.equals(new int[] { 1, 2, 3 }, selectedRows(gallery)));
+        // Shift+Left three times crosses the anchor: 0..1
+        for (int i = 0; i < 3; i++) {
+            pressKey(gallery, (char) 0, SWT.ARROW_LEFT, SWT.SHIFT);
+        }
+        waitUntil("Shift+Left must cross the anchor: " + Arrays.toString(selectedRows(gallery)),
+                () -> Arrays.equals(new int[] { 0, 1 }, selectedRows(gallery)));
+        waitUntil("the table must follow the gallery", () -> Arrays.equals(new int[] { 0, 1 }, tableRows(table)));
+
+        // Shift+click ranges from the anchor too, not from the cell selected last
+        click(gallery, 3, SWT.SHIFT);
+        waitUntil("Shift+click must select from the anchor: " + Arrays.toString(selectedRows(gallery)),
+                () -> Arrays.equals(new int[] { 1, 2, 3 }, selectedRows(gallery)));
+        // a click on one of the selected cells selects it alone, and the table follows
+        click(gallery, 2, 0);
+        waitUntil("a click on a selected cell must select it alone",
+                () -> Arrays.equals(new int[] { 2 }, selectedRows(gallery))
+                        && Arrays.equals(new int[] { 2 }, tableRows(table)));
+        // an arrow without Shift selects the next cell alone
+        pressKey(gallery, (char) 0, SWT.ARROW_RIGHT, 0);
+        waitUntil("Right must select the next cell alone",
+                () -> Arrays.equals(new int[] { 3 }, selectedRows(gallery))
+                        && Arrays.equals(new int[] { 3 }, tableRows(table)));
+    }
+
+    @Test
     public void theCellCheckBoxAndTheTableCheckColumnAreTheSameState() throws Exception {
         assumeCase();
         CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
@@ -496,6 +539,14 @@ public class FiltersGalleryTest {
         });
     }
 
+    private static int[] tableRows(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<int[]>) () -> {
+            int[] rows = table.widget.getSelectionIndices();
+            Arrays.sort(rows);
+            return rows;
+        });
+    }
+
     private static boolean cellVisible(Gallery gallery, int row) {
         return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
             GalleryItem item = gallery.getItem(0).getItem(row);
@@ -506,20 +557,33 @@ public class FiltersGalleryTest {
 
     /** Clicks the check box of the cell of {@code row} (scrolled into view first). */
     private static void clickCheckBox(Gallery gallery, int row) {
+        clickAt(gallery, row, false, 0);
+    }
+
+    /** Clicks the middle of the cell of {@code row} (scrolled into view first) with the {@code stateMask} keys. */
+    private static void click(Gallery gallery, int row, int stateMask) {
+        clickAt(gallery, row, true, stateMask);
+    }
+
+    /** A left click on the cell of {@code row}: its middle, or its check box (top-left corner). */
+    private static void clickAt(Gallery gallery, int row, boolean middle, int stateMask) {
         UIThreadRunnable.syncExec((VoidResult) () -> {
             GalleryItem item = gallery.getItem(0).getItem(row);
             gallery.showItem(item);
+            // paint (and lay out) the scrolled cells before reading their bounds
+            gallery.redraw();
+            gallery.update();
             Rectangle bounds = item.getBounds();
-            Event event = new Event();
-            event.button = 1;
-            event.x = bounds.x + 3 + 6;
-            event.y = bounds.y + 3 + 6;
-            gallery.notifyListeners(SWT.MouseDown, event);
-            Event up = new Event();
-            up.button = 1;
-            up.x = event.x;
-            up.y = event.y;
-            gallery.notifyListeners(SWT.MouseUp, up);
+            int x = middle ? bounds.x + bounds.width / 2 : bounds.x + 3 + 6;
+            int y = middle ? bounds.y + bounds.height / 2 : bounds.y + 3 + 6;
+            for (int type : new int[] { SWT.MouseDown, SWT.MouseUp }) {
+                Event event = new Event();
+                event.button = 1;
+                event.x = x;
+                event.y = y;
+                event.stateMask = stateMask;
+                gallery.notifyListeners(type, event);
+            }
         });
     }
 

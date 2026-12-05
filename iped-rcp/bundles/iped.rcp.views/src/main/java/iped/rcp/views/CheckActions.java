@@ -125,7 +125,6 @@ public final class CheckActions {
         job.schedule();
     }
 
-
     private static iped.rcp.api.ItemId toApiId(IItemId itemId) {
         return new iped.rcp.api.ItemId(itemId.getSourceId(), itemId.getId());
     }

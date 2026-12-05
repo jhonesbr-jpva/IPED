@@ -1,5 +1,6 @@
 package iped.rcp.views.gallery;
 
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import org.eclipse.nebula.widgets.gallery.DefaultGalleryItemRenderer;
@@ -9,6 +10,8 @@ import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Display;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Gallery cell renderer with the check box of the legacy gallery cells
@@ -17,9 +20,13 @@ import org.eclipse.swt.widgets.Display;
  * table): the default thumbnail and label, plus a check box drawn in the
  * top-left corner of every cell that shows an item. The box is drawn with
  * the system colors (SWT has no native check box painter); a click inside
- * {@link #checkBoxBounds} toggles the state ({@link GalleryPart}).
+ * {@link #checkBoxBounds} toggles the state ({@link GalleryPart}). The part is
+ * also told when a cell of an item is drawn, which is when it asks for the
+ * thumbnail of the cell.
  */
 final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(CheckBoxItemRenderer.class);
 
     /** Side of the box, in points (SWT scales the drawing with the monitor zoom). */
     static final int BOX_SIZE = 13;
@@ -27,10 +34,15 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
     static final int BOX_INSET = 3;
 
     private final Predicate<GalleryItem> checked;
+    private final Consumer<GalleryItem> drawn;
 
-    /** {@code checked} answers the checked state of a cell that shows an item. */
-    CheckBoxItemRenderer(Predicate<GalleryItem> checked) {
+    /**
+     * @param checked answers the checked state of a cell that shows an item
+     * @param drawn   told about every cell of an item being drawn (UI thread)
+     */
+    CheckBoxItemRenderer(Predicate<GalleryItem> checked, Consumer<GalleryItem> drawn) {
         this.checked = checked;
+        this.drawn = drawn;
     }
 
     /** Box of the cell whose bounds are {@code cell} (gallery coordinates). */
@@ -40,8 +52,17 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
 
     @Override
     public void draw(GC gc, GalleryItem item, int index, int x, int y, int width, int height) {
+        boolean cell = item.getParentItem() != null && item.getData() != null;
+        if (cell) {
+            try {
+                drawn.accept(item);
+            } catch (RuntimeException e) {
+                // the session is closing: the cell is drawn without a thumbnail
+                LOGGER.debug("Thumbnail of a gallery cell not requested: {}", e.toString());
+            }
+        }
         super.draw(gc, item, index, x, y, width, height);
-        if (item.getParentItem() == null || item.getData() == null) {
+        if (!cell) {
             return;
         }
         boolean isChecked;

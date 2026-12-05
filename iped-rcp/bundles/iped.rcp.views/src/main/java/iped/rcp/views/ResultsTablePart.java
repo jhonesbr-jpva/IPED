@@ -3,6 +3,7 @@ package iped.rcp.views;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -83,7 +84,9 @@ import jakarta.inject.Inject;
  * model) and selection publication through {@code ESelectionService}
  * (data-model {@code SelectionContext}). With the option of the columns
  * dialog on, the columns follow each search (task T162,
- * {@link AutoManagedColumns}).
+ * {@link AutoManagedColumns}). Since task T106 the gallery and the table
+ * select each other's rows ({@link ResultSelectionLink}) and share the keys
+ * that act on the highlighted items ({@link ResultKeyActions}).
  */
 public class ResultsTablePart {
 
@@ -471,8 +474,9 @@ public class ResultsTablePart {
         // the shared keys of the results views (T106): Space (the native
         // single-row space-check is suppressed: legacy semantics toggle ALL
         // highlighted rows from the first row's state) and Ctrl/Alt+R/P/F/D
-        if (ResultKeyActions.handle(event,
-                new ResultKeyActions.Target(table.getSelectionIndices(), current, this::repaintRows),
+        int[] rows = table.getSelectionIndices();
+        Arrays.sort(rows);
+        if (ResultKeyActions.handle(event, new ResultKeyActions.Target(rows, current, this::repaintRows),
                 bookmarkService, sessionManager, uiSync)) {
             return;
         }
@@ -503,28 +507,39 @@ public class ResultsTablePart {
     }
 
     /**
-     * The gallery selected rows of the result set the table shows (task
-     * T106): select the same rows, without a selection event, and scroll to
-     * the lead row.
+     * The gallery selected rows (ascending) of the result set the table shows
+     * (task T106, legacy {@code GalleryListener.java:38-61}): select the same
+     * rows, without a selection event, scrolled to the lead row, which gets
+     * the focus when it is selected (a Ctrl+click can unselect it), and keep
+     * the item selection the gallery published as the selection of this part.
      */
-    private void onLinkedSelection(long generation, int[] rows, int lead) {
+    private void onLinkedSelection(long generation, int[] rows, int lead, SelectionContext selection) {
         if (table == null || table.isDisposed() || generation != renderedGeneration) {
             return;
         }
-        table.setSelection(rows);
         int count = table.getItemCount();
-        if (lead >= 0 && lead < count) {
-            table.showItem(table.getItem(lead));
-        } else if (rows.length > 0) {
-            table.showSelection();
+        if (lead >= 0 && lead < count && Arrays.binarySearch(rows, lead) >= 0) {
+            // focus (the anchor of Shift+click and Shift+arrows) and scroll on the lead
+            table.setSelection(lead);
+            table.select(rows);
+        } else {
+            table.setSelection(rows);
+            if (lead >= 0 && lead < count) {
+                table.showItem(table.getItem(lead));
+            }
         }
+        selectionService.setSelection(selection);
     }
 
-    /** Tells the gallery which rows the table selected (task T106). */
-    private void linkSelection(int lead) {
+    /**
+     * Tells the gallery which rows the table selected (task T106), with the
+     * row acted on ({@code -1}: none) and the item selection published or
+     * followed.
+     */
+    private void linkSelection(int lead, SelectionContext selection) {
         int[] rows = table.getSelectionIndices();
-        java.util.Arrays.sort(rows);
-        ResultSelectionLink.selected(selectionLink, renderedGeneration, rows, lead);
+        Arrays.sort(rows);
+        ResultSelectionLink.selected(selectionLink, renderedGeneration, rows, lead, selection);
     }
 
     /**
@@ -587,11 +602,12 @@ public class ResultsTablePart {
             }
             return;
         }
-        publishSelection();
-        linkSelection(event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex());
+        SelectionContext published = publishSelection();
+        linkSelection(event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex(),
+                published);
     }
 
-    private void publishSelection() {
+    private SelectionContext publishSelection() {
         TableItem[] selection = table.getSelection();
         List<ItemId> selected = new ArrayList<>(selection.length);
         for (TableItem item : selection) {
@@ -608,6 +624,7 @@ public class ResultsTablePart {
         // aggregator, which depends on real window focus (absent under the
         // SWTBot harness) - publishing parts set the shared key themselves
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
+        return context;
     }
 
     /** Engine-side sort off the UI thread (FR-007). */
@@ -672,7 +689,7 @@ public class ResultsTablePart {
                     rows[found++] = i;
                 }
             }
-            int[] resolved = found == rows.length ? rows : java.util.Arrays.copyOf(rows, found);
+            int[] resolved = found == rows.length ? rows : Arrays.copyOf(rows, found);
             uiSync.asyncExec(() -> {
                 ResultSet active = searchService.getCurrent();
                 if (table.isDisposed() || active == null || active.generation() != generation) {
@@ -684,8 +701,11 @@ public class ResultsTablePart {
                     table.select(resolved);
                     table.showSelection();
                 }
-                // the gallery follows the table, as in the legacy UI (T106)
-                linkSelection(resolved.length > 0 ? resolved[0] : -1);
+                // the part keeps the followed selection (e4 replays it when the
+                // part is activated), and the gallery follows the table, as in
+                // the legacy UI (T106)
+                selectionService.setSelection(selection);
+                linkSelection(resolved.length > 0 ? resolved[0] : -1, selection);
             });
             return Status.OK_STATUS;
         });
