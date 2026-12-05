@@ -3,8 +3,6 @@ package iped.rcp.views.export;
 import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
@@ -22,22 +20,23 @@ import org.eclipse.swt.widgets.Shell;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.data.IItem;
 import iped.engine.data.IPEDMultiSource;
-import iped.engine.util.Util;
 import iped.rcp.api.ItemId;
+import iped.rcp.core.export.ItemFileExporter;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.ResultColumns;
 
 /**
  * Item export actions (task T022, FR-015): copies the selected items to a
- * folder (legacy {@code CopyFiles} parity: true-extension names validated by
- * {@code Util.getValidFilename}, duplicate names deduplicated with
- * {@code Util.concat}, 1000-files-per-subfolder layout) and exports item
- * properties to CSV (legacy {@code CopyProperties} parity: UTF-8 with BOM,
- * semicolon separator, localized headers). Both run in Jobs off the UI
- * thread; output is deterministic for identical input (Principle IV).
+ * folder through {@link ItemFileExporter} (legacy {@code CopyFiles} parity:
+ * true-extension names validated by {@code Util.getValidFilename}, duplicate
+ * names deduplicated with {@code Util.concat}, 1000-files-per-subfolder
+ * layout; since T115 the fast NIO copy and the modification date of the
+ * legacy export) and exports item properties to CSV (legacy
+ * {@code CopyProperties} parity: UTF-8 with BOM, semicolon separator,
+ * localized headers). Both run in Jobs off the UI thread; output is
+ * deterministic for identical input (Principle IV).
  *
  * <p>
  * Test hook: {@code -Diped.rcp.export.dir} bypasses the native directory
@@ -49,8 +48,6 @@ public final class ExportActions {
     public static final String EXPORT_DIR_PROP = "iped.rcp.export.dir";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExportActions.class);
-
-    private static final int MAX_FILES_PER_SUBDIR = 1000;
 
     private ExportActions() {
     }
@@ -105,39 +102,24 @@ public final class ExportActions {
     private static void copyItems(IPEDMultiSource source, List<ItemId> items, File dir, IProgressMonitor monitor)
             throws IOException {
         monitor.beginTask(Messages.getString("ExportItems.Exporting"), items.size());
-        File subdir = dir;
-        int exported = 0;
-        int subdirCount = 1;
-        for (ItemId itemId : items) {
-            if (monitor.isCanceled()) {
-                return;
-            }
-            if (items.size() > MAX_FILES_PER_SUBDIR && exported % MAX_FILES_PER_SUBDIR == 0) {
-                do {
-                    subdir = new File(dir, Integer.toString(subdirCount++));
-                } while (!subdir.mkdir());
-            }
-            IItem item = source.getItemByItemId(new iped.engine.data.ItemId(itemId.sourceId(), itemId.id()));
-            if (item != null && !item.isDir()) {
-                String dstName = Util.getValidFilename(Util.getNameWithTrueExt(item));
-                File dst = new File(subdir, dstName);
-                int num = 1;
-                while (dst.exists()) {
-                    dst = new File(subdir, Util.concat(dstName, num++));
-                }
-                try (InputStream in = item.getBufferedInputStream();
-                        OutputStream out = new BufferedOutputStream(Files.newOutputStream(dst.toPath()))) {
-                    in.transferTo(out);
-                } catch (IOException e) {
-                    LOGGER.warn("Error exporting item {}", item.getPath(), e);
-                } finally {
-                    item.dispose();
-                }
-            }
-            exported++;
-            monitor.worked(1);
+        try {
+            ItemFileExporter.Result result = ItemFileExporter.export(source, items, dir,
+                    new ItemFileExporter.Progress() {
+                        @Override
+                        public boolean isCanceled() {
+                            return monitor.isCanceled();
+                        }
+
+                        @Override
+                        public void worked() {
+                            monitor.worked(1);
+                        }
+                    });
+            LOGGER.info("Exported {} files to {} ({} skipped, {} failed{})", result.copied(), dir, result.skipped(),
+                    result.failed(), result.canceled() ? ", canceled" : "");
+        } finally {
+            monitor.done();
         }
-        monitor.done();
     }
 
     private static void writeProperties(IPEDMultiSource source, List<ItemId> items, List<String> fields, File csv)

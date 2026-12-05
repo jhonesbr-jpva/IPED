@@ -148,6 +148,41 @@ public final class FieldGroups {
             }
             return ordered;
         }
+
+        /**
+         * {@link #displayOrder()} with only the fields that pass the name filter
+         * of the columns dialog ({@link FieldGroups#matchesNameFilter}; task
+         * T162, parity inventory TB-12); every field for an empty filter.
+         */
+        public List<String> displayOrder(String filterText) {
+            List<String> ordered = displayOrder();
+            if (normalizedFilter(filterText).isEmpty()) {
+                return ordered;
+            }
+            List<String> matching = new ArrayList<>();
+            for (String field : ordered) {
+                if (matchesNameFilter(field, filterText)) {
+                    matching.add(field);
+                }
+            }
+            return matching;
+        }
+    }
+
+    /**
+     * Name filter of the columns dialog (task T162, parity inventory TB-12):
+     * as the legacy {@code ColumnsManagerUI.updatePanelList()}, a field passes
+     * when its {@link #labelOf label} contains the typed text, trimmed and
+     * ignoring case; every field passes an empty filter.
+     */
+    public static boolean matchesNameFilter(String field, String filterText) {
+        String filter = normalizedFilter(filterText);
+        return filter.isEmpty() || labelOf(field).toLowerCase().indexOf(filter) >= 0;
+    }
+
+    /** The legacy normalization of the typed filter: trimmed, lower case. */
+    private static String normalizedFilter(String filterText) {
+        return filterText == null ? "" : filterText.trim().toLowerCase();
     }
 
     /**

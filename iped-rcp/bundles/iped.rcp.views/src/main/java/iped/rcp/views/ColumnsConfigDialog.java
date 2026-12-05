@@ -17,6 +17,7 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableItem;
+import org.eclipse.swt.widgets.Text;
 import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeItem;
 
@@ -26,7 +27,12 @@ import iped.rcp.core.metadata.FieldGroups.Group;
 
 /**
  * Visible columns configuration (task T018, parity {@code ColumnsManager}
- * dialog; groups since T097, parity inventory TB-07).
+ * dialog; groups since T097, parity inventory TB-07; name filter and
+ * automatic columns since T162, TB-12 and TB-13).
+ *
+ * <p>
+ * Top, the legacy check box that manages the columns automatically after
+ * each search ({@link ResultColumns#isAutoManage()}, applied on OK).
  *
  * <p>
  * Left, the fields grouped as the legacy dialog groups them
@@ -36,7 +42,10 @@ import iped.rcp.core.metadata.FieldGroups.Group;
  * index field), so all its nodes follow the same check state. A group node
  * only mirrors its fields (checked when all are shown, grayed when some are):
  * the legacy dialog has no per-group action, so checking a group node changes
- * nothing.
+ * nothing. The name filter above the tree keeps, in every group, the fields
+ * whose label contains the typed text ({@link FieldGroups#matchesNameFilter},
+ * the legacy rule, which filters the one group its combo shows); while it
+ * filters, groups without a match are left out and the others are expanded.
  *
  * <p>
  * Right, the columns in display order, reordered with up/down. Unchecking a
@@ -52,12 +61,20 @@ public class ColumnsConfigDialog extends Dialog {
     /** SWTBot widget id of the ordered column list. */
     public static final String COLUMNS_WIDGET_ID = "iped.rcp.views.columns.order";
 
+    /** SWTBot widget id of the field name filter. */
+    public static final String FILTER_WIDGET_ID = "iped.rcp.views.columns.filter";
+
+    /** SWTBot widget id of the automatic columns check box. */
+    public static final String AUTO_MANAGE_WIDGET_ID = "iped.rcp.views.columns.automanage";
+
     private final ResultColumns columns;
     private final List<Group> groups;
 
     /** Tree nodes of each field, one per group that lists it. */
     private final Map<String, List<TreeItem>> fieldNodes = new HashMap<>();
 
+    private Button autoManageButton;
+    private Text filterText;
     private Tree groupsTree;
     private Table columnsTable;
 
@@ -88,39 +105,42 @@ public class ColumnsConfigDialog extends Dialog {
         content.setLayout(new GridLayout(3, false));
         content.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
 
+        // legacy ColumnsManagerUI: the check box above everything
+        autoManageButton = new Button(content, SWT.CHECK);
+        autoManageButton.setText(Messages.getString("ColumnsManager.AutoManageCols"));
+        autoManageButton.setSelection(columns.isAutoManage());
+        autoManageButton.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1));
+        autoManageButton.setData(SearchBarPart.SWTBOT_KEY, AUTO_MANAGE_WIDGET_ID);
+
         Label groupsLabel = new Label(content, SWT.NONE);
         groupsLabel.setText(Messages.getString("ColumnsManager.ShowCols"));
         Label columnsLabel = new Label(content, SWT.NONE);
         columnsLabel.setText(Messages.getString("ColumnsManager.Title"));
         new Label(content, SWT.NONE);
 
-        groupsTree = new Tree(content, SWT.CHECK | SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL);
-        GridData treeData = new GridData(SWT.FILL, SWT.FILL, true, true);
-        treeData.heightHint = 400;
-        treeData.widthHint = 320;
-        groupsTree.setLayoutData(treeData);
-        groupsTree.setData(SearchBarPart.SWTBOT_KEY, GROUPS_WIDGET_ID);
+        // the filter above the tree; the column list and the buttons span both rows
+        filterText = new Text(content, SWT.SEARCH | SWT.ICON_SEARCH | SWT.ICON_CANCEL | SWT.BORDER);
+        filterText.setMessage(Messages.getString("ColumnsManager.Filter"));
+        filterText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        filterText.setData(SearchBarPart.SWTBOT_KEY, FILTER_WIDGET_ID);
+        // Enter in the filter must not press OK, the default button of the dialog: the legacy
+        // filter has no action on Enter, and the filter already applies as the user types
+        filterText.addListener(SWT.Traverse, event -> {
+            if (event.detail == SWT.TRAVERSE_RETURN) {
+                event.doit = false;
+            }
+        });
 
         columnsTable = new Table(content, SWT.CHECK | SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL | SWT.FULL_SELECTION);
-        GridData tableData = new GridData(SWT.FILL, SWT.FILL, true, true);
+        GridData tableData = new GridData(SWT.FILL, SWT.FILL, true, true, 1, 2);
         tableData.heightHint = 400;
         tableData.widthHint = 260;
         columnsTable.setLayoutData(tableData);
         columnsTable.setData(SearchBarPart.SWTBOT_KEY, COLUMNS_WIDGET_ID);
 
-        // the visible columns first, in their current order
-        for (String field : columns.getVisibleFields()) {
-            addColumnRow(field, true, -1);
-        }
-        for (Group group : groups) {
-            addGroupNode(group);
-        }
-        groupsTree.addListener(SWT.Selection, this::onGroupsTreeCheck);
-        columnsTable.addListener(SWT.Selection, this::onColumnsTableCheck);
-
         Composite buttons = new Composite(content, SWT.NONE);
         buttons.setLayout(new GridLayout(1, true));
-        buttons.setLayoutData(new GridData(SWT.FILL, SWT.TOP, false, false));
+        buttons.setLayoutData(new GridData(SWT.FILL, SWT.TOP, false, false, 1, 2));
 
         Button up = new Button(buttons, SWT.PUSH);
         up.setText(Messages.getString("ColumnsDialog.MoveUp"));
@@ -132,14 +152,59 @@ public class ColumnsConfigDialog extends Dialog {
         down.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         down.addListener(SWT.Selection, event -> move(1));
 
+        groupsTree = new Tree(content, SWT.CHECK | SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL);
+        GridData treeData = new GridData(SWT.FILL, SWT.FILL, true, true);
+        treeData.heightHint = 400;
+        treeData.widthHint = 320;
+        groupsTree.setLayoutData(treeData);
+        groupsTree.setData(SearchBarPart.SWTBOT_KEY, GROUPS_WIDGET_ID);
+
+        // the visible columns first, in their current order: the tree reads
+        // its check states from them
+        for (String field : columns.getVisibleFields()) {
+            addColumnRow(field, true, -1);
+        }
+        populateGroups();
+        groupsTree.addListener(SWT.Selection, this::onGroupsTreeCheck);
+        columnsTable.addListener(SWT.Selection, this::onColumnsTableCheck);
+        filterText.addListener(SWT.Modify, event -> populateGroups());
+
         return area;
     }
 
-    private void addGroupNode(Group group) {
+    /**
+     * (Re)builds the group tree under the name filter: every group when the
+     * filter is empty; otherwise only the groups with a matching field,
+     * expanded, each with its matching fields.
+     */
+    private void populateGroups() {
+        String filter = filterText.getText();
+        // the legacy normalization: the typed text, trimmed
+        boolean filtering = !filter.trim().isEmpty();
+        groupsTree.setRedraw(false);
+        try {
+            groupsTree.removeAll();
+            fieldNodes.clear();
+            for (Group group : groups) {
+                List<String> fields = group.displayOrder(filter);
+                if (filtering && fields.isEmpty()) {
+                    continue;
+                }
+                TreeItem groupNode = addGroupNode(group, fields);
+                if (filtering) {
+                    groupNode.setExpanded(true);
+                }
+            }
+        } finally {
+            groupsTree.setRedraw(true);
+        }
+    }
+
+    private TreeItem addGroupNode(Group group, List<String> fields) {
         TreeItem groupNode = new TreeItem(groupsTree, SWT.NONE);
         groupNode.setText(group.label());
         groupNode.setData(group.key());
-        for (String field : group.displayOrder()) {
+        for (String field : fields) {
             TreeItem fieldNode = new TreeItem(groupNode, SWT.NONE);
             fieldNode.setText(FieldGroups.labelOf(field));
             fieldNode.setData(field);
@@ -147,6 +212,7 @@ public class ColumnsConfigDialog extends Dialog {
             fieldNodes.computeIfAbsent(field, key -> new ArrayList<>()).add(fieldNode);
         }
         updateGroupNode(groupNode);
+        return groupNode;
     }
 
     private void onGroupsTreeCheck(Event event) {
@@ -245,6 +311,7 @@ public class ColumnsConfigDialog extends Dialog {
             }
         }
         columns.setVisibleFields(visible);
+        columns.setAutoManage(autoManageButton.getSelection());
         super.okPressed();
     }
 }

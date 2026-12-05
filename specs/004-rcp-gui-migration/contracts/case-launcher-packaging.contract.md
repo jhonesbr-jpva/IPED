@@ -21,13 +21,27 @@ iped-<ver>/
 │   ├── iped-ui.ini         # -vm ../jre/bin (Windows); args fixos
 │   ├── plugins/            # bundles do produto (incl. iped.rcp.libs)
 │   ├── configuration/
-│   └── plugins-ext/        # drop-in de extensões de terceiros (vazio)
+│   ├── plugins-ext/        # drop-in de extensões de terceiros (vazio)
+│   └── progress/           # janela de progresso SWT do processamento (T098, FR-026): só
+│                           #   iped.rcp.progress-<ver>.jar + o jar SWT da plataforma
+│                           #   (org.eclipse.swt.<ws>.<os>.x86_64-<versão>.jar); só nos
+│                           #   releases win32 e linux; fora do produto p2 (jar plano,
+│                           #   carregado pelo SwtProgressBridge da JVM de processamento)
 ├── conf/, profiles/, scripts/, tools/, models/, localization/, plugins/  # INALTERADOS
 └── ...
 ```
 
 - O produto Linux é materializado em build multi-plataforma (mesma pasta `ui/`
   por release de SO; release Windows carrega só o produto win32).
+- `ui/progress/` (T098): o processamento procura a janela de progresso SWT em
+  `<raiz da instalação>/ui/progress` depois do classpath e de
+  `-Diped.progress.ui.dir`/`IPED_PROGRESS_UI_DIR`
+  (`iped-app/src/main/java/iped/app/processing/ui/SwtProgressBridge.java`), e
+  sem ela cai no `ProgressFrame` Swing (até o cut-over T059). O build do produto
+  limpa a pasta, copia os 2 jars (perfis `rcp-product-windows`/`rcp-product-linux`
+  de `iped-rcp/products/iped.rcp.product/pom.xml`) e falha se ela não tiver
+  exatamente os 2. No macOS não há cópia: a janela de progresso fica fora do
+  alvo de produto (`iped-rcp/CLAUDE.md` §13).
 - `lib/iped-webapi.jar` e `lib/iped-hashdb.jar` permanecem (fora do escopo).
 
 ## Layout do caso autocontido (`<caso>/`)
@@ -36,7 +50,8 @@ iped-<ver>/
 <caso>/
 ├── IPED-SearchApp.exe       # shim na RAIZ do caso (hábito do usuário mantido)
 ├── iped/
-│   ├── ui/                  # cópia do produto RCP do release que processou
+│   ├── ui/                  # cópia do produto RCP do release que processou (com
+│   │                        #   ui/progress/, T098)
 │   ├── jre/                 # JRE copiada (Windows)
 │   ├── lib/                 # libs do processamento (sem jar de UI Swing; proposta:
 │   │                        #   sem iped-search-app.jar — decisão pendente, T059)
@@ -111,3 +126,8 @@ release ou T103 pós-cut-over, decisão do usuário pendente); o T102 foi supera
    T145).
 6. Sem o runtime do `Browser` (WebView2 no Windows, WebKitGTK no Linux), o
    produto abre o caso e degrada só as parts web, com mensagem localizada (T128).
+7. O release `mvn -P rcp clean install` contém `ui/progress/` com os 2 jars do
+   layout acima (Windows e Linux), e processar uma pasta pequena **sem**
+   `IPED_PROGRESS_UI_DIR` abre a janela de progresso SWT (log
+   `SWT progress window loaded from …/ui/progress`); `--nogui` inalterado
+   (T098, inventário PG-12).

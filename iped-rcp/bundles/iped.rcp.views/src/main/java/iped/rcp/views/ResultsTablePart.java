@@ -3,8 +3,11 @@ package iped.rcp.views;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Set;
 
 import org.apache.lucene.document.Document;
@@ -43,6 +46,7 @@ import iped.data.IItemId;
 import iped.engine.Version;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.localization.CategoryLocalization;
+import iped.engine.search.MultiSearchResult;
 import iped.engine.search.TimelineResults.TimeItemId;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
@@ -50,6 +54,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.metadata.AutoManagedColumns;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
@@ -74,12 +79,22 @@ import jakarta.inject.Inject;
  * lazy row fetch from the Lucene stored fields, engine-side sorting off the
  * UI thread, legacy checkbox semantics (checked state lives in the bookmarks
  * model) and selection publication through {@code ESelectionService}
- * (data-model {@code SelectionContext}).
+ * (data-model {@code SelectionContext}). With the option of the columns
+ * dialog on, the columns follow each search (task T162,
+ * {@link AutoManagedColumns}).
  */
 public class ResultsTablePart {
 
     /** SWTBot widget id (consumed by TriageFlowTest - T014). */
     public static final String TABLE_WIDGET_ID = "iped.rcp.views.results.table";
+
+    /**
+     * Table data key holding the generation ({@code Long}) of the newest
+     * result set whose automatic columns (task T162) are settled: applied,
+     * left as they were or skipped. Lets the SWTBot tests wait until the
+     * columns stop changing after a search.
+     */
+    public static final String COLUMNS_GENERATION_KEY = "iped.rcp.views.results.columnsGeneration";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ResultsTablePart.class);
 
@@ -110,6 +125,9 @@ public class ResultsTablePart {
     private Table table;
     private ResultColumns columns;
     private List<String> visibleFields = new ArrayList<>();
+
+    /** Last width of each field's column, kept while it is hidden (legacy {@code ColumnsManagerUI.lastWidths}). */
+    private final Map<String, Integer> lastWidths = new HashMap<>();
 
     private String sortField;
     private boolean sortAscending = true;
@@ -229,9 +247,19 @@ public class ResultsTablePart {
         }
     }
 
-    /** Rebuilds the column set (initial creation and columns dialog apply). */
+    /**
+     * Rebuilds the column set (initial creation, columns dialog apply and
+     * automatic columns). A field keeps the width its column had, also after
+     * being hidden, and the sorted column keeps the sort indicator.
+     */
     private void rebuildColumns() {
+        TableColumn sortColumn = table.getSortColumn();
+        Object sortedField = sortColumn == null ? null : sortColumn.getData();
+        int sortDirection = table.getSortDirection();
         for (TableColumn column : table.getColumns()) {
+            if (column.getData() instanceof String field) {
+                lastWidths.put(field, column.getWidth());
+            }
             column.dispose();
         }
         visibleFields = columns.getVisibleFields();
@@ -244,11 +272,91 @@ public class ResultsTablePart {
         for (String field : visibleFields) {
             TableColumn column = new TableColumn(table, SWT.LEFT);
             column.setText(ResultColumns.labelOf(field));
-            column.setWidth(columns.widthOf(field));
+            column.setWidth(lastWidths.getOrDefault(field, columns.widthOf(field)));
             column.setData(field);
             column.addListener(SWT.Selection, event -> sortBy(column));
+            if (field.equals(sortedField)) {
+                table.setSortColumn(column);
+                table.setSortDirection(sortDirection);
+            }
         }
         table.clearAll();
+    }
+
+    /**
+     * Columns managed automatically after a search (task T162, legacy
+     * {@code ColumnsManagerUI.updateDinamicCols()}, called after every search
+     * of the legacy UI): with the option on, after a result set that does not
+     * come from a sort and is neither the whole case nor empty, a Job samples
+     * the fields the result uses and the UI thread arranges the columns by
+     * the legacy rule ({@link AutoManagedColumns}), without saving them. A
+     * newer result set drops the sample. Runs on the UI thread.
+     */
+    private void autoManageColumns(ResultSet resultSet) {
+        long generation = resultSet.generation();
+        CaseSession session = sessionManager.getSession();
+        if (resultSet.sortField() != null || session == null || !columns.isAutoManage()) {
+            markColumnsSettled(generation);
+            return;
+        }
+        MultiSearchResult result = resultSet.result();
+        IPEDMultiSource source = result.getIPEDSource() instanceof IPEDMultiSource own ? own : session.getSource();
+        // the total of the source the result was computed on: a near-live reload may already have
+        // swapped a bigger source into the session, and a listing of the whole case is never sampled
+        if (!AutoManagedColumns.appliesTo(resultSet.size(), source.getTotalItems())) {
+            markColumnsSettled(generation);
+            return;
+        }
+        Job job = Job.create(Messages.getString("ColumnsManager.LoadingCols"), (IProgressMonitor monitor) -> {
+            NavigableSet<String> used = null;
+            try {
+                used = AutoManagedColumns.usedFields(source, result,
+                        () -> monitor.isCanceled() || searchService.getCurrent() != resultSet);
+            } catch (RuntimeException e) {
+                if (searchService.getCurrent() == resultSet) {
+                    LOGGER.warn("Could not sample the fields of result {} for the automatic columns", generation, e);
+                } else {
+                    // the case closed or reloaded under the sample: a newer result set follows
+                    LOGGER.debug("Automatic columns of result {} not sampled", generation, e);
+                }
+            }
+            NavigableSet<String> sampled = used;
+            uiSync.asyncExec(() -> {
+                if (table.isDisposed()) {
+                    return;
+                }
+                try {
+                    if (sampled != null && searchService.getCurrent() == resultSet && columns.isAutoManage()) {
+                        applyAutoManagedColumns(sampled);
+                    }
+                } finally {
+                    markColumnsSettled(generation);
+                }
+            });
+            return Status.OK_STATUS;
+        });
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    private void applyAutoManagedColumns(Set<String> used) {
+        List<String> shown = columns.getVisibleFields();
+        List<String> arranged = AutoManagedColumns.arrange(shown, used, AutoManagedColumns.DEFAULT_PINNED_COLUMNS);
+        if (!arranged.equals(shown)) {
+            columns.showWithoutSaving(arranged);
+            rebuildColumns();
+        }
+    }
+
+    /** Records that the automatic columns of {@code generation} are settled (never goes back). */
+    private void markColumnsSettled(long generation) {
+        if (table.isDisposed()) {
+            return;
+        }
+        Object settled = table.getData(COLUMNS_GENERATION_KEY);
+        if (!(settled instanceof Long previous) || previous < generation) {
+            table.setData(COLUMNS_GENERATION_KEY, generation);
+        }
     }
 
     private void fillRow(Event event) {
@@ -543,6 +651,7 @@ public class ResultsTablePart {
             }
             table.setItemCount(current.size());
             table.clearAll();
+            autoManageColumns(current);
         });
     }
 
@@ -550,8 +659,9 @@ public class ResultsTablePart {
      * Case closed (Open Case, Recent Cases and the near-live open after New
      * Case close the open case first): the rows hold item ids of the closed
      * case, which would resolve to unrelated items of the next one, so the
-     * table is emptied. {@link SearchService} already dropped the result set.
-     * When the next case opens, the search bar lists it (task T150).
+     * table is emptied, and the columns go back to the saved layout (task
+     * T162). {@link SearchService} already dropped the result set. When the
+     * next case opens, the search bar lists it (task T150).
      */
     @Inject
     @Optional
@@ -568,6 +678,11 @@ public class ResultsTablePart {
         // the service resets the timeline view mode with the result set
         timelineToggle.setSelection(searchService.isTimelineView());
         updateTimelineIcon();
+        // the next case starts with the saved columns, not with the ones the
+        // automatic management chose for this case (T162)
+        if (columns.restoreSaved()) {
+            rebuildColumns();
+        }
         // drop the part's own selection too: e4 replays a part's last
         // selection when the part is tracked again
         selectionService.setSelection(null);

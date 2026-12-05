@@ -89,6 +89,95 @@
                             </target>
                         </configuration>
                     </execution>
+                    <!-- T098 (inventory PG-12): ui/progress/ of the release, see
+                         the dependency plugin below. Unbound here (phase none);
+                         the win32 and linux profiles bind these executions.
+                         Clear first, so a jar of an earlier build (another SWT
+                         version) never stays next to the new ones... -->
+                    <execution>
+                        <id>clear-progress-window-in-release-ui</id>
+                        <phase>none</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <delete dir="${rcp.release.ui.dir}/progress"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <!-- ...and check the layout once the release ui/ is
+                         complete: exactly the progress jar and the SWT jar of
+                         the platform. -->
+                    <execution>
+                        <id>check-progress-window-in-release-ui</id>
+                        <phase>none</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <fail message="T098: ${rcp.release.ui.dir}/progress must hold exactly iped.rcp.progress-${project.version}.jar and ${swt.bundle}-${swt.version}.jar">
+                                    <condition>
+                                        <not>
+                                            <and>
+                                                <available file="${rcp.release.ui.dir}/progress/iped.rcp.progress-${project.version}.jar"/>
+                                                <available file="${rcp.release.ui.dir}/progress/${swt.bundle}-${swt.version}.jar"/>
+                                                <resourcecount count="2">
+                                                    <fileset dir="${rcp.release.ui.dir}/progress"/>
+                                                </resourcecount>
+                                            </and>
+                                        </not>
+                                    </condition>
+                                </fail>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- T098 (inventory PG-12, contract case-launcher-packaging): the
+                 SWT progress window of the processing JVM (iped.rcp.progress, a
+                 plain jar outside the p2 product, research R10) and the SWT jar
+                 of the platform go to ui/progress/ of the release, the folder
+                 iped.app.processing.ui.SwtProgressBridge looks up under the
+                 install root, so processing opens the SWT window without
+                 IPED_PROGRESS_UI_DIR. Manager.prepareOutputFolder copies ui/
+                 into the case with it. Only on win32 and linux: the parent's
+                 swt-linux profile activates by the unix family, which also
+                 matches macOS, and there is no macOS SWT profile, so the
+                 rcp-product-windows and rcp-product-linux profiles below bind
+                 this execution and rcp-product-macos does not (the progress
+                 window on macOS is out of scope, iped-rcp/CLAUDE.md §13).
+                 The progress module comes before this one in the reactor, so
+                 its jar resolves from the reactor, not from the local
+                 repository. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.8.1</version>
+                <executions>
+                    <execution>
+                        <id>copy-progress-window-to-release-ui</id>
+                        <phase>none</phase>
+                        <goals>
+                            <goal>copy</goal>
+                        </goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>iped.rcp</groupId>
+                                    <artifactId>iped.rcp.progress</artifactId>
+                                    <version>${project.version}</version>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>org.eclipse.platform</groupId>
+                                    <artifactId>${swt.bundle}</artifactId>
+                                    <version>${swt.version}</version>
+                                </artifactItem>
+                            </artifactItems>
+                            <outputDirectory>${rcp.release.ui.dir}/progress</outputDirectory>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
         </plugins>
@@ -140,6 +229,25 @@
                                     </target>
                                 </configuration>
                             </execution>
+                            <!-- T098: ui/progress/ (executions of the main build) -->
+                            <execution>
+                                <id>clear-progress-window-in-release-ui</id>
+                                <phase>prepare-package</phase>
+                            </execution>
+                            <execution>
+                                <id>check-progress-window-in-release-ui</id>
+                                <phase>verify</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>copy-progress-window-to-release-ui</id>
+                                <phase>package</phase>
+                            </execution>
                         </executions>
                     </plugin>
                 </plugins>
@@ -183,6 +291,25 @@
                                         </chmod>
                                     </target>
                                 </configuration>
+                            </execution>
+                            <!-- T098: ui/progress/ (executions of the main build) -->
+                            <execution>
+                                <id>clear-progress-window-in-release-ui</id>
+                                <phase>prepare-package</phase>
+                            </execution>
+                            <execution>
+                                <id>check-progress-window-in-release-ui</id>
+                                <phase>verify</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>copy-progress-window-to-release-ui</id>
+                                <phase>package</phase>
                             </execution>
                         </executions>
                     </plugin>
