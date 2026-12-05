@@ -6,26 +6,40 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.IOException;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.NavigableSet;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 
+import org.apache.lucene.document.Document;
+import org.apache.lucene.index.IndexableField;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.TableColumn;
+import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.results.StringResult;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
 import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotCheckBox;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotText;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTree;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTreeItem;
 import org.junit.Before;
@@ -34,11 +48,16 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 
+import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.LoadIndexFields;
+import iped.engine.search.MultiSearchResult;
+import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.metadata.FieldGroups.Group;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
@@ -56,6 +75,15 @@ import iped.rcp.core.session.SessionState;
  * Also checks that a field shown from one group is checked in every group
  * that lists it, and that OK applies the columns (T018 persistence); the
  * column added by the test is removed again through the dialog.
+ *
+ * <p>
+ * Task T162 (TB-12, TB-13): the name filter of the dialog keeps, in every
+ * group, the fields whose label contains the typed text (trimmed, ignoring
+ * case); the "manage columns automatically" check box starts on (the
+ * {@code autoManageCols} of the case configuration), and with it a search for
+ * the folders of the case makes the columns follow the legacy sample of the
+ * result, while with it off the search leaves the columns alone. The test
+ * puts the columns back through the dialog.
  */
 public class ColumnsDialogTest {
 
@@ -63,9 +91,18 @@ public class ColumnsDialogTest {
     public static final String RESULTS_TABLE_ID = "iped.rcp.views.results.table";
     public static final String GROUPS_TREE_ID = "iped.rcp.views.columns.groups";
     public static final String COLUMNS_TABLE_ID = "iped.rcp.views.columns.order";
+    public static final String FILTER_ID = "iped.rcp.views.columns.filter";
+    public static final String AUTO_MANAGE_ID = "iped.rcp.views.columns.automanage";
 
     private static final long UI_TIMEOUT_MS = 30_000;
     private static final long OPEN_TIMEOUT_MS = 300_000;
+    private static final long SEARCH_TIMEOUT_MS = 120_000;
+
+    /** Legacy {@code ColumnsManager.getUsedCols}: one sampled item every size / 50. */
+    private static final int LEGACY_SAMPLE_DIVISOR = 50;
+
+    /** First columns the automatic management never hides (legacy firstColsToPin without the fixed columns). */
+    private static final int PINNED_COLUMNS = 8;
 
     private final SWTBot bot = new SWTBot();
 
@@ -144,6 +181,249 @@ public class ColumnsDialogTest {
             setShown(groups, field, false);
         }
         waitUntil("OK must remove the column of " + label, () -> !resultColumns().contains(field), UI_TIMEOUT_MS);
+    }
+
+    /**
+     * T162 (TB-12): the name filter keeps, in every group, the fields whose
+     * label contains the text, trimmed and ignoring case; the groups without
+     * a match leave the tree while it filters. Also the legacy texts of the
+     * filter hint and of the TB-13 check box, on by default.
+     */
+    @Test
+    public void theNameFilterKeepsTheFieldsWhoseLabelContainsTheText() {
+        List<Group> groups = FieldGroups.of(session.getSource());
+        String needle = filterNeedle(groups);
+        SWTBotShell dialog = openDialog();
+        try {
+            SWTBotCheckBox autoManage = dialog.bot().checkBoxWithId(AUTO_MANAGE_ID);
+            assertEquals("legacy label of the check box", Messages.getString("ColumnsManager.AutoManageCols"),
+                    autoManage.getText());
+            assertTrue("on by default (autoManageCols of the case configuration)", autoManage.isChecked());
+
+            SWTBotText filter = dialog.bot().textWithId(FILTER_ID);
+            assertEquals("legacy hint of the filter", Messages.getString("ColumnsManager.Filter"),
+                    UIThreadRunnable.syncExec((StringResult) () -> filter.widget.getMessage()));
+
+            // the legacy filter trims the typed text and ignores case
+            filter.setText("  " + needle.toUpperCase(Locale.ROOT) + " ");
+            List<String> expectedGroups = new ArrayList<>();
+            List<List<String>> expectedLabels = new ArrayList<>();
+            for (Group group : groups) {
+                List<String> labels = new ArrayList<>();
+                for (String field : group.displayOrder()) {
+                    String label = FieldGroups.labelOf(field);
+                    if (label.toLowerCase().contains(needle.toLowerCase())) {
+                        labels.add(label);
+                    }
+                }
+                if (!labels.isEmpty()) {
+                    expectedGroups.add(group.label());
+                    expectedLabels.add(labels);
+                }
+            }
+            assertFalse("the filter text must match some field: " + needle, expectedGroups.isEmpty());
+            SWTBotTree tree = dialog.bot().treeWithId(GROUPS_TREE_ID);
+            waitUntil("only the groups with a field matching '" + needle + "' must be listed",
+                    () -> texts(tree.getAllItems()).equals(expectedGroups), UI_TIMEOUT_MS);
+            SWTBotTreeItem[] nodes = tree.getAllItems();
+            for (int i = 0; i < nodes.length; i++) {
+                assertTrue("a group with matches is expanded while filtering: " + expectedGroups.get(i),
+                        nodes[i].isExpanded());
+                assertEquals("fields of '" + expectedGroups.get(i) + "' matching '" + needle + "'",
+                        expectedLabels.get(i), nodes[i].getNodes());
+            }
+
+            filter.setText("");
+            waitUntil("clearing the filter must list every group again",
+                    () -> tree.getAllItems().length == FieldGroups.GROUP_KEYS.size(), UI_TIMEOUT_MS);
+        } finally {
+            dialog.bot().button(IDialogConstants.CANCEL_LABEL).click();
+            bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+        }
+    }
+
+    /**
+     * T162 (TB-13): with the check box off a search keeps the columns; with it
+     * on, a search for the folders of the case (neither the whole case nor
+     * empty) shows every field the legacy sample of the result uses (one item
+     * every size / 50, stored fields read here directly from the index) and
+     * keeps no other column but the first ones and the size; the listing of
+     * the whole case keeps the columns. The columns are put back through the
+     * dialog.
+     */
+    @Test
+    public void theColumnsFollowEachSearchWhileTheBoxIsOn() throws IOException {
+        List<Group> groups = FieldGroups.of(session.getSource());
+        List<String> original = resultColumns();
+        String folders = BasicProps.ISDIR + ":true";
+        SWTBot main = mainWindow().bot();
+        try {
+            setAutoManage(false);
+            SearchBarDriver.runSearch(main, folders, SEARCH_TIMEOUT_MS);
+            assertEquals("with the box off a search keeps the columns", original, resultColumns());
+
+            setAutoManage(true);
+            SearchBarDriver.runSearch(main, folders, SEARCH_TIMEOUT_MS);
+            ResultSet result = service(SearchService.class).getCurrent();
+            assumeTrue("the case must have folders, and not only folders",
+                    result.size() > 0 && result.size() < session.getSource().getTotalItems());
+            NavigableSet<String> used = legacySample(result);
+            List<String> shown = resultColumns();
+            for (String field : used) {
+                assertTrue(field + " is used by the sampled folders and must be shown: " + shown,
+                        shown.contains(field));
+            }
+            List<String> first = original.subList(0, Math.min(PINNED_COLUMNS, original.size()));
+            for (String field : shown) {
+                assertTrue(field + " is shown although the sample does not use it, and it is neither one of the "
+                        + "first columns nor the size", used.contains(field) || first.contains(field)
+                                || BasicProps.LENGTH.equals(field));
+            }
+            for (String field : original) {
+                assertFalse(field + " is used by the sample but was hidden",
+                        !shown.contains(field) && used.contains(field));
+            }
+            // without message, communication or UFED columns to move: the kept
+            // columns as they were, then the new ones in the order of the sample
+            List<String> added = new ArrayList<>();
+            for (String field : used) {
+                if (!original.contains(field)) {
+                    added.add(field);
+                }
+            }
+            if (Stream.concat(added.stream(), shown.stream()).noneMatch(ColumnsDialogTest::movesForward)) {
+                List<String> expected = new ArrayList<>();
+                for (String field : original) {
+                    if (shown.contains(field)) {
+                        expected.add(field);
+                    }
+                }
+                expected.addAll(added);
+                assertEquals("the kept columns first, then the used fields", expected, shown);
+            }
+        } finally {
+            setAutoManage(true);
+            restoreColumns(groups, original);
+        }
+        assertEquals("the columns are put back", original, resultColumns());
+
+        SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+        assertEquals("the listing of the whole case keeps the columns", original, resultColumns());
+    }
+
+    /** Turns the automatic columns on or off in the dialog and presses OK. */
+    private void setAutoManage(boolean on) {
+        SWTBotShell dialog = openDialog();
+        SWTBotCheckBox box = dialog.bot().checkBoxWithId(AUTO_MANAGE_ID);
+        if (box.isChecked() != on) {
+            if (on) {
+                box.select();
+            } else {
+                box.deselect();
+            }
+        }
+        dialog.bot().button(IDialogConstants.OK_LABEL).click();
+        bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+    }
+
+    /**
+     * Puts the columns back to {@code original} through the dialog: checks the
+     * hidden ones again, unchecks the added ones, moves each one up to its
+     * place and presses OK.
+     */
+    private void restoreColumns(List<Group> groups, List<String> original) {
+        if (original.equals(resultColumns())) {
+            return;
+        }
+        SWTBotShell dialog = openDialog();
+        boolean ok = false;
+        try {
+            SWTBotTable rows = dialog.bot().tableWithId(COLUMNS_TABLE_ID);
+            SWTBotTreeItem[] groupNodes = dialog.bot().treeWithId(GROUPS_TREE_ID).getAllItems();
+            for (String field : original) {
+                int row = rowIndex(rows, field);
+                if (row < 0 || !rows.getTableItem(row).isChecked()) {
+                    SWTBotTreeItem groupNode = groupNodes[groupOf(groups, field)];
+                    groupNode.expand();
+                    groupNode.getNode(FieldGroups.labelOf(field)).check();
+                }
+            }
+            for (int row = 0; row < rows.rowCount(); row++) {
+                if (!original.contains(rowField(rows, row)) && rows.getTableItem(row).isChecked()) {
+                    rows.getTableItem(row).uncheck();
+                }
+            }
+            SWTBotButton up = dialog.bot().button(Messages.getString("ColumnsDialog.MoveUp"));
+            for (int target = 0; target < original.size(); target++) {
+                for (int row = rowIndex(rows, original.get(target)); row > target; row--) {
+                    rows.select(row);
+                    up.click();
+                }
+            }
+            dialog.bot().button(IDialogConstants.OK_LABEL).click();
+            ok = true;
+        } finally {
+            if (!ok) {
+                dialog.bot().button(IDialogConstants.CANCEL_LABEL).click();
+            }
+            bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+        }
+    }
+
+    /** Index of the row of {@code field} in the column list of the dialog, -1 when absent. */
+    private static int rowIndex(SWTBotTable rows, String field) {
+        return UIThreadRunnable.syncExec((Result<Integer>) () -> {
+            TableItem[] items = rows.widget.getItems();
+            for (int i = 0; i < items.length; i++) {
+                if (field.equals(items[i].getData())) {
+                    return i;
+                }
+            }
+            return -1;
+        });
+    }
+
+    private static String rowField(SWTBotTable rows, int row) {
+        return UIThreadRunnable.syncExec((StringResult) () -> (String) rows.widget.getItem(row).getData());
+    }
+
+    /**
+     * The fields the legacy {@code ColumnsManager.getUsedCols} finds in a
+     * result: the index fields stored in every size / 50-th item, in a set
+     * that ignores case and accents.
+     */
+    private NavigableSet<String> legacySample(ResultSet resultSet) throws IOException {
+        IPEDMultiSource source = session.getSource();
+        MultiSearchResult result = resultSet.result();
+        Set<String> indexFields = new HashSet<>(Arrays.asList(LoadIndexFields.getFields(source.getAtomicSources())));
+        Collator collator = Collator.getInstance();
+        collator.setStrength(Collator.PRIMARY);
+        NavigableSet<String> used = new TreeSet<>(collator);
+        int interval = Math.max(1, result.getLength() / LEGACY_SAMPLE_DIVISOR);
+        for (int i = 0; i < result.getLength(); i += interval) {
+            Document doc = source.getReader().document(source.getLuceneId(result.getItem(i)));
+            for (IndexableField field : doc.getFields()) {
+                if (indexFields.contains(field.name())) {
+                    used.add(field.name());
+                }
+            }
+        }
+        return used;
+    }
+
+    /** Columns the legacy rule moves next to the first ones: message, communication and UFED. */
+    private static boolean movesForward(String field) {
+        return field.startsWith(ExtraProperties.MESSAGE_PREFIX) || field.startsWith(ExtraProperties.COMMUNICATION_PREFIX)
+                || field.toLowerCase(Locale.ROOT).startsWith(ExtraProperties.UFED_META_PREFIX);
+    }
+
+    /** Text to filter by: "yara" when the case has YARA fields, otherwise the label of a field of the case. */
+    private String filterNeedle(List<Group> groups) {
+        if (!yaraFieldsOfTheCase().isEmpty()) {
+            return "yara";
+        }
+        List<String> all = groups.get(FieldGroups.GROUP_KEYS.indexOf(FieldGroups.ALL_GROUP)).fields();
+        return FieldGroups.labelOf(all.get(all.size() / 2));
     }
 
     /** Checks or unchecks {@code field} in its group and presses OK. */

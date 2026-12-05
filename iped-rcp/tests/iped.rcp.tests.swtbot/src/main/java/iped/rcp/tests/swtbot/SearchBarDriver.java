@@ -1,6 +1,8 @@
 package iped.rcp.tests.swtbot;
 
 import org.eclipse.swtbot.swt.finder.SWTBot;
+import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
@@ -25,14 +27,29 @@ import iped.rcp.core.search.SearchService;
  * <li>the run button is disabled from the click until the search job ends
  * ({@code SearchBarPart}; SWTBot delivers the click synchronously);</li>
  * <li>the active result set is a newer one produced by this query;</li>
- * <li>the results table shows the row count of that result set.</li>
+ * <li>the results table shows the row count of that result set;</li>
+ * <li>the columns the results table manages automatically after a search
+ * (task T162) are settled for that result set, so the columns do not change
+ * under the test afterwards.</li>
  * </ul>
  * A failed search re-enables the button without a new result set, so it fails
  * the wait with a descriptive message instead of passing on old rows.
  */
 final class SearchBarDriver {
 
+    /** {@code ResultsTablePart.COLUMNS_GENERATION_KEY} (contract of the tests with the views bundle). */
+    static final String COLUMNS_GENERATION_KEY = "iped.rcp.views.results.columnsGeneration";
+
     private SearchBarDriver() {
+    }
+
+    /**
+     * Generation of the newest result set whose automatic columns the results
+     * table settled ({@link Long#MIN_VALUE} before the first one).
+     */
+    static long columnsSettled(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<Long>) () -> table.widget
+                .getData(COLUMNS_GENERATION_KEY) instanceof Long generation ? generation : Long.MIN_VALUE);
     }
 
     /**
@@ -61,7 +78,8 @@ final class SearchBarDriver {
             public boolean test() {
                 ResultSet current = searchService.getCurrent();
                 return run.isEnabled() && current != null && current.generation() > previousGeneration
-                        && queryText.equals(current.queryText()) && table.rowCount() == current.size();
+                        && queryText.equals(current.queryText()) && table.rowCount() == current.size()
+                        && columnsSettled(table) >= current.generation();
             }
 
             @Override
@@ -72,7 +90,8 @@ final class SearchBarDriver {
                                 + current.size() + " items)";
                 return "search '" + queryText + "' did not finish: run button enabled=" + run.isEnabled()
                         + ", active result " + active + " (generation before the click " + previousGeneration
-                        + "), table rows=" + table.rowCount();
+                        + "), table rows=" + table.rowCount() + ", columns settled for generation "
+                        + columnsSettled(table);
             }
         }, timeoutMs);
         return table;

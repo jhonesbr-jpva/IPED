@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.task.index.IndexItem;
+import iped.rcp.core.metadata.AutoManagedColumns;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.ResultSorter;
 
@@ -23,7 +24,8 @@ import iped.rcp.core.search.ResultSorter;
  * {@code ~/.iped/ui-workspaces/...} - R5; divergence from the legacy
  * {@code visibleCols.dat} location is recorded in the parity inventory). The
  * columns dialog offers the fields grouped as the legacy dialog does
- * ({@link FieldGroups}, task T097).
+ * ({@link FieldGroups}, task T097), and the columns can follow each search
+ * ({@link AutoManagedColumns}, task T162). Used on the UI thread only.
  */
 public final class ResultColumns {
 
@@ -48,6 +50,13 @@ public final class ResultColumns {
 
     private final List<String> visibleFields = new ArrayList<>();
 
+    /**
+     * Whether the columns follow each search (task T162); {@code null} until
+     * the columns dialog sets it, meaning the {@code autoManageCols} option of
+     * the open case's configuration. Not persisted, as in the legacy UI.
+     */
+    private Boolean autoManage;
+
     public ResultColumns() {
         load();
     }
@@ -57,10 +66,55 @@ public final class ResultColumns {
         return new ArrayList<>(visibleFields);
     }
 
+    /** Shows {@code fields} in this order and persists them (columns dialog). */
     public void setVisibleFields(List<String> fields) {
+        showWithoutSaving(fields);
+        save();
+    }
+
+    /**
+     * Shows {@code fields} in this order without persisting them: the columns
+     * the automatic management chose after a search (task T162). The legacy
+     * automatic management never saves either (the legacy UI saves the
+     * columns only from its "save layout" menu), so the saved layout stays the
+     * one of the columns dialog (T018).
+     */
+    public void showWithoutSaving(List<String> fields) {
         visibleFields.clear();
         visibleFields.addAll(new LinkedHashSet<>(fields));
-        save();
+    }
+
+    /**
+     * Shows the saved columns again, dropping what the automatic management
+     * chose (task T162). The results table calls it when the case closes, so
+     * the next case opened in this window starts with the layout of the
+     * columns dialog (the legacy UI never switches cases in one process).
+     *
+     * @return whether the visible columns changed
+     */
+    public boolean restoreSaved() {
+        List<String> shown = new ArrayList<>(visibleFields);
+        load();
+        return !shown.equals(visibleFields);
+    }
+
+    /**
+     * Whether the columns are managed automatically after each search (legacy
+     * {@code ColumnsManager.isAutoManageCols()}, task T162): the value set in
+     * the columns dialog, otherwise the {@code autoManageCols} option of the
+     * open case ({@link AutoManagedColumns#enabledByConfiguration()}).
+     */
+    public boolean isAutoManage() {
+        Boolean value = autoManage;
+        return value != null ? value : AutoManagedColumns.enabledByConfiguration();
+    }
+
+    /**
+     * Sets {@link #isAutoManage()} until the window closes, also across case
+     * switches, without persisting it (columns dialog).
+     */
+    public void setAutoManage(boolean enabled) {
+        autoManage = enabled;
     }
 
     /** Default width of a field (legacy widths for defaults, 155 otherwise). */
