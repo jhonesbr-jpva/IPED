@@ -6,14 +6,18 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -23,6 +27,8 @@ import org.apache.lucene.index.MultiBits;
 import org.apache.lucene.util.Bits;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.data.IItem;
 import iped.data.IItemId;
@@ -46,26 +52,105 @@ import iped.rcp.core.session.ICaseSessionManager;
  * processing time or larger than {@value #MAX_LENGTH} bytes are left out.
  *
  * <p>
+ * The export reads item content, so it runs in a child JVM whose only case is
+ * the reference copy ({@link Child}, {@link ChildJvm}): in the JVM shared by
+ * the tests of this module the engine configuration can belong to an earlier
+ * temporary case, already deleted, and the Sleuthkit server that reads the
+ * image would then never start. The child gets {@value #CHILD_TIMEOUT_MINUTES}
+ * minutes; past that it is killed with its Sleuthkit servers and the test
+ * fails.
+ *
+ * <p>
  * Needs {@code -Dcase.dir} (a disposable copy of the reference case); skipped
  * without it, and when the case has no MD5. The timing against the Swing
  * export is {@code ItemExportTimingTest}.
  */
 class ItemExportCaseTest {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ItemExportCaseTest.class);
+
     private static final int SAMPLE = 60;
     private static final long MAX_LENGTH = 8L << 20;
     private static final String MD5 = HashTask.HASH.MD5.toString();
+
+    /**
+     * Bound of the child JVM. Opening the case and exporting the sample take
+     * well under a minute; a Sleuthkit server that never signals would block
+     * it forever.
+     */
+    private static final long CHILD_TIMEOUT_MINUTES = 10;
+
+    /** Prefix of the line the child prints when every exported file matched. */
+    private static final String RESULT_LINE = "T115-CASE-EXPORT ";
+
+    /** Prefix of the line the child prints when the case has nothing to compare. */
+    private static final String SKIP_LINE = "T115-CASE-SKIP ";
+
+    /** Prefix of the line the child prints when the comparison failed. */
+    private static final String FAILED_LINE = "T115-CASE-FAILED ";
 
     @Test
     void theExportedFilesHoldTheBytesTheProcessingHashed(@TempDir Path tmp) throws Exception {
         String caseDir = System.getProperty("case.dir");
         assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping the case export test");
+
+        List<String> lines = ChildJvm.run(Child.class, Duration.ofMinutes(CHILD_TIMEOUT_MINUTES), caseDir,
+                tmp.toString());
+        Optional<String> skip = lineStartingWith(lines, SKIP_LINE);
+        assumeTrue(skip.isEmpty(), () -> skip.orElseThrow().substring(SKIP_LINE.length()));
+        String result = lineStartingWith(lines, RESULT_LINE).orElseThrow(
+                () -> new AssertionError("the child JVM printed no result:\n" + String.join("\n", lines)));
+        // evidence in the surefire report (the test output is kept there)
+        System.out.println("T115 case export: " + result.substring(RESULT_LINE.length()));
+    }
+
+    private static Optional<String> lineStartingWith(List<String> lines, String prefix) {
+        return lines.stream().filter(line -> line.startsWith(prefix)).findFirst();
+    }
+
+    /**
+     * Entry point of the child JVM: exports the sample of the case given as
+     * the first argument into the folder given as the second, compares it and
+     * prints the result line, or the reason to skip; on a failure it prints the
+     * failure and exits with status 1.
+     */
+    static final class Child {
+
+        private Child() {
+        }
+
+        public static void main(String[] args) {
+            PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+            int status = 0;
+            try {
+                out.println(exportAndCompare(Path.of(args[0]), Path.of(args[1])));
+            } catch (Throwable e) {
+                LOGGER.error("T115 case export failed", e);
+                out.println(FAILED_LINE + e);
+                status = 1;
+            }
+            // threads of the engine would keep the JVM alive after the session closed
+            System.exit(status);
+        }
+    }
+
+    /**
+     * Opens the case, exports the sample into {@code tmp} and checks the bytes
+     * and the modification dates.
+     *
+     * @return the result line, or the skip line when the case has no item to
+     *         compare
+     * @throws AssertionError on the first difference
+     */
+    private static String exportAndCompare(Path caseDir, Path tmp) throws Exception {
         ICaseSessionManager manager = new CaseSessionService();
         try {
-            CaseSession session = manager.open(List.of(Path.of(caseDir)));
+            CaseSession session = manager.open(List.of(caseDir));
             IPEDMultiSource source = session.getSource();
             List<Sampled> sample = sample(source);
-            assumeTrue(!sample.isEmpty(), "the case has no item with an MD5 to compare");
+            if (sample.isEmpty()) {
+                return SKIP_LINE + "the case has no item with an MD5 to compare";
+            }
 
             List<ItemId> ids = new ArrayList<>();
             for (Sampled item : sample) {
@@ -106,9 +191,8 @@ class ItemExportCaseTest {
                 }
                 resolved.dispose();
             }
-            // evidence in the surefire report (the test output is kept there)
-            System.out.println(String.format(Locale.ROOT,
-                    "T115 case export: %d items exported with the MD5 the processing stored", sample.size()));
+            return RESULT_LINE + String.format(Locale.ROOT,
+                    "%d items exported with the MD5 the processing stored", sample.size());
         } finally {
             manager.close();
         }

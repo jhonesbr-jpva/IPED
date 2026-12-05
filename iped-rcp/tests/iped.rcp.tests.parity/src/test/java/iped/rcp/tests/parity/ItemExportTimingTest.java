@@ -5,12 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -22,7 +18,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -239,54 +234,13 @@ class ItemExportTimingTest {
         return nanos.stream().map(n -> String.valueOf(n / 1_000_000)).toList().toString();
     }
 
-    /** Launches {@link ExportTimingChild} in a plain JVM with this JVM's classpath and returns its output. */
+    /**
+     * Runs {@link ExportTimingChild} in a plain JVM with this JVM's classpath
+     * ({@link ChildJvm}: killed with its child processes past
+     * {@value #CHILD_TIMEOUT_MINUTES} minutes) and returns its output.
+     */
     private static List<String> runChild(String... args) throws Exception {
-        String javaBin = Path.of(System.getProperty("java.home"), "bin",
-                System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java")
-                .toString();
-        List<String> cmd = new ArrayList<>(List.of(javaBin, "-Xmx2g",
-                "-Djava.security.manager=allow",
-                "-Dfile.encoding=UTF-8",
-                "--add-opens=java.base/java.util=ALL-UNNAMED",
-                "--add-opens=java.base/java.util.concurrent=ALL-UNNAMED",
-                "--add-opens=java.base/java.lang=ALL-UNNAMED",
-                "--add-opens=java.base/java.math=ALL-UNNAMED",
-                "--add-opens=java.base/java.net=ALL-UNNAMED",
-                "--add-opens=java.base/java.io=ALL-UNNAMED",
-                "--add-opens=java.base/java.nio=ALL-UNNAMED",
-                "--add-opens=java.base/java.text=ALL-UNNAMED",
-                "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
-                ExportTimingChild.class.getName()));
-        cmd.addAll(List.of(args));
-
-        ProcessBuilder pb = new ProcessBuilder(cmd);
-        // surefire classpaths overflow the Windows command line (error=206);
-        // the CLASSPATH environment variable has no such limit
-        pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
-        pb.redirectErrorStream(true);
-        Process process = pb.start();
-        List<String> lines = Collections.synchronizedList(new ArrayList<>());
-        Thread reader = new Thread(() -> {
-            try (BufferedReader in = new BufferedReader(
-                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = in.readLine()) != null) {
-                    lines.add(line);
-                }
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        }, "T115 child output");
-        reader.setDaemon(true);
-        reader.start();
-        if (!process.waitFor(CHILD_TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
-            process.destroyForcibly();
-            throw new AssertionError("child JVM did not end in " + CHILD_TIMEOUT_MINUTES + " min: " + lines);
-        }
-        reader.join(TimeUnit.SECONDS.toMillis(30));
-        int exit = process.exitValue();
-        assertEquals(0, exit, "child JVM failed (exit " + exit + "): " + String.join("\n", lines));
-        return new ArrayList<>(lines);
+        return ChildJvm.run(ExportTimingChild.class, Duration.ofMinutes(CHILD_TIMEOUT_MINUTES), args);
     }
 
     private static Path installRootOrSkip() {
