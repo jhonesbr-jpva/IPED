@@ -95,6 +95,17 @@ public class MetadataAggregator {
         return isCategory;
     }
 
+    /**
+     * The sorted set doc values of the field loaded last, or {@code null}
+     * (legacy {@code MetadataSearch.getDocValuesSet}): the alphanumeric sort of
+     * the categories reads the category names from it ({@link FacetValues},
+     * task T109). Lucene doc values are not thread-safe: read it in the thread
+     * that counted, before the aggregator is shared with a filter.
+     */
+    public SortedSetDocValues getDocValuesSet() {
+        return docValuesSet;
+    }
+
     /** Single-valued field probe, after the last load (legacy surface). */
     public boolean isSingleValuedField() {
         return numValues != null || docValues != null;

@@ -2,9 +2,11 @@ package iped.rcp.views.metadata;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
@@ -27,13 +29,15 @@ import org.slf4j.LoggerFactory;
 
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
-import iped.localization.LocalizedProperties;
-import iped.properties.BasicProps;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
-import iped.rcp.core.metadata.CountComparator;
 import iped.rcp.core.metadata.FacetHighlight;
+import iped.rcp.core.metadata.FacetScale;
+import iped.rcp.core.metadata.FacetSort;
+import iped.rcp.core.metadata.FacetValues;
+import iped.rcp.core.metadata.FieldGroups;
+import iped.rcp.core.metadata.FieldGroups.Group;
 import iped.rcp.core.metadata.MetadataAggregator;
 import iped.rcp.core.metadata.ValueCount;
 import iped.rcp.core.metadata.ValueCountFilter;
@@ -41,7 +45,7 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
-import iped.rcp.views.ResultColumns;
+import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
 import jakarta.annotation.PostConstruct;
@@ -51,25 +55,48 @@ import jakarta.inject.Inject;
  * Metadata facets part (task T030, FR-010/MD-01..03): per-field value/range
  * aggregation over the ACTIVE result (legacy {@code MetadataPanel} via the
  * ported {@link MetadataAggregator}) with multi-selection filtering
- * ({@link ValueCountFilter} on the {@code metadata} slot). Counting runs in
- * a Job on demand ("Update", legacy discipline), values are listed in a
- * virtual table sorted by count.
+ * ({@link ValueCountFilter} on the {@code metadata} slot).
  *
  * <p>
- * Filtering by values of a field of literal values (regex matches, named
- * entities, YARA matched strings) also highlights them in the content viewers
- * (Text, Hits, Hex), besides the terms of the query (task T096, inventory
- * MD-05, {@link FacetHighlight}); "Clear" removes that highlight with the
- * filter.
+ * Laid out as the legacy panel (task T109, MD-06): a combo with the legacy
+ * groups of the case fields ({@link FieldGroups}) and a combo with the
+ * properties of the chosen group ({@link Group#facetLabels()}), then the
+ * sort of the values ({@link FacetSort}: by count or alphanumeric) and the
+ * scale of numeric fields ({@link FacetScale}: no ranges, linear or
+ * logarithmic), enabled only for numeric fields, above the virtual table of
+ * values. As in the legacy panel, choosing a property counts its values,
+ * "Update" counts them again, another scale counts them again, and another
+ * sort sorts the values again without counting, keeping the chosen values
+ * chosen ({@link FacetValues}). Choosing a group counts nothing: it lists the
+ * properties of the group, with the property counted last chosen when the
+ * group lists it (else the first one, or none before the first count). Counts
+ * run in a Job, and only the latest one shows its values.
+ *
+ * <p>
+ * "Filter" applies the chosen values. Filtering by values of a field of
+ * literal values (regex matches, named entities, YARA matched strings) also
+ * highlights them in the content viewers (Text, Hits, Hex), besides the terms
+ * of the query (task T096, inventory MD-05, {@link FacetHighlight}). "Clear"
+ * removes the filter and its highlight and, as the legacy reset, empties the
+ * panel: no group, property or value, sort by count and linear scale.
  */
 public class MetadataPanelPart {
 
     /** SWTBot widget ids. */
+    public static final String GROUP_WIDGET_ID = "iped.rcp.views.metadata.group";
     public static final String FIELD_WIDGET_ID = "iped.rcp.views.metadata.field";
     public static final String UPDATE_WIDGET_ID = "iped.rcp.views.metadata.update";
+    public static final String SORT_WIDGET_ID = "iped.rcp.views.metadata.sort";
+    public static final String SCALE_WIDGET_ID = "iped.rcp.views.metadata.scale";
     public static final String VALUES_WIDGET_ID = "iped.rcp.views.metadata.values";
     public static final String FILTER_WIDGET_ID = "iped.rcp.views.metadata.filter";
     public static final String CLEAR_WIDGET_ID = "iped.rcp.views.metadata.clear";
+
+    /** Visible items of the group combo (legacy maximum row count). */
+    private static final int GROUP_ROWS = 15;
+
+    /** Visible items of the property combo (legacy maximum row count). */
+    private static final int PROPERTY_ROWS = 30;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MetadataPanelPart.class);
 
@@ -85,32 +112,86 @@ public class MetadataPanelPart {
     @Inject
     private UISynchronize uiSync;
 
+    private Combo groupCombo;
     private Combo fieldCombo;
-    private Table valuesTable;
     private Button updateButton;
+    private Combo sortCombo;
+    private Label scaleLabel;
+    private Combo scaleCombo;
+    private Table valuesTable;
     private Button filterButton;
     private Button clearButton;
 
+    /** Field groups of the open case, one per item of the group combo. */
+    private List<Group> groups = List.of();
+
+    /** Property counted last (legacy {@code lastPropSel}), chosen again in the groups that list it. */
+    private String lastProperty;
+
+    /** Scale of the last count request: choosing it again counts nothing. */
+    private FacetScale scale = FacetScale.LINEAR;
+
     private MetadataAggregator aggregator;
     private String aggregatedField;
-    private List<ValueCount> values = new ArrayList<>();
+    private FacetValues values = FacetValues.EMPTY;
+
+    /** Number of the latest count request: a count shows its values only while it is the latest. */
+    private final AtomicLong countRequests = new AtomicLong();
+    private Job countJob;
 
     @PostConstruct
     public void createComposite(Composite parent) {
         Composite area = new Composite(parent, SWT.NONE);
         area.setLayout(new GridLayout(3, false));
 
+        Label groupLabel = new Label(area, SWT.NONE);
+        groupLabel.setText(Messages.getString("MetadataPanel.Group"));
+
+        groupCombo = new Combo(area, SWT.DROP_DOWN | SWT.READ_ONLY);
+        groupCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        groupCombo.setVisibleItemCount(GROUP_ROWS);
+        groupCombo.setData(SearchBarPart.SWTBOT_KEY, GROUP_WIDGET_ID);
+        groupCombo.addListener(SWT.Selection, event -> listProperties());
+
         Label propertyLabel = new Label(area, SWT.NONE);
         propertyLabel.setText(Messages.getString("MetadataPanel.Property"));
 
         fieldCombo = new Combo(area, SWT.DROP_DOWN | SWT.READ_ONLY);
         fieldCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        fieldCombo.setVisibleItemCount(PROPERTY_ROWS);
         fieldCombo.setData(SearchBarPart.SWTBOT_KEY, FIELD_WIDGET_ID);
+        fieldCombo.addListener(SWT.Selection, event -> countValues());
 
         updateButton = new Button(area, SWT.PUSH);
         updateButton.setText(Messages.getString("MetadataPanel.Update"));
         updateButton.setData(SearchBarPart.SWTBOT_KEY, UPDATE_WIDGET_ID);
-        updateButton.addListener(SWT.Selection, event -> updateCounts());
+        updateButton.addListener(SWT.Selection, event -> countValues());
+
+        // sort and scale, right-aligned under the combos as in the legacy panel
+        Composite options = new Composite(area, SWT.NONE);
+        options.setLayoutData(new GridData(SWT.END, SWT.CENTER, true, false, 3, 1));
+        GridLayout optionsLayout = new GridLayout(4, false);
+        optionsLayout.marginWidth = 0;
+        optionsLayout.marginHeight = 0;
+        options.setLayout(optionsLayout);
+
+        Label sortLabel = new Label(options, SWT.NONE);
+        sortLabel.setText(Messages.getString("MetadataPanel.Sort"));
+        sortCombo = new Combo(options, SWT.DROP_DOWN | SWT.READ_ONLY);
+        for (FacetSort sort : FacetSort.values()) {
+            sortCombo.add(sort.label());
+        }
+        sortCombo.setData(SearchBarPart.SWTBOT_KEY, SORT_WIDGET_ID);
+        sortCombo.addListener(SWT.Selection, event -> sortValues());
+
+        scaleLabel = new Label(options, SWT.NONE);
+        scaleLabel.setText(Messages.getString("MetadataPanel.Scale"));
+        scaleCombo = new Combo(options, SWT.DROP_DOWN | SWT.READ_ONLY);
+        for (FacetScale option : FacetScale.values()) {
+            scaleCombo.add(option.label());
+        }
+        scaleCombo.setData(SearchBarPart.SWTBOT_KEY, SCALE_WIDGET_ID);
+        scaleCombo.addListener(SWT.Selection, event -> changeScale());
 
         valuesTable = new Table(area, SWT.VIRTUAL | SWT.MULTI | SWT.BORDER | SWT.FULL_SELECTION);
         GridData tableData = new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1);
@@ -134,75 +215,182 @@ public class MetadataPanelPart {
         clearButton.setData(SearchBarPart.SWTBOT_KEY, CLEAR_WIDGET_ID);
         clearButton.addListener(SWT.Selection, event -> clearFilter());
 
-        loadFields();
+        loadGroups();
     }
 
-    private void loadFields() {
-        fieldCombo.removeAll();
-        if (sessionManager.getSession() == null) {
-            return;
-        }
-        List<String> fields = new ArrayList<>();
-        for (String field : ResultColumns.availableFields()) {
-            if (!ResultColumns.SCORE.equals(field) && !ResultColumns.BOOKMARK.equals(field)) {
-                fields.add(LocalizedProperties.getLocalizedField(field));
-            }
-        }
-        for (String field : fields) {
-            fieldCombo.add(field);
-        }
-        int defaultIndex = fields.indexOf(LocalizedProperties.getLocalizedField(BasicProps.CATEGORY));
-        fieldCombo.select(Math.max(0, defaultIndex));
-    }
-
-    /** Aggregation over the active result, engine-side (Job). */
-    private void updateCounts() {
+    /**
+     * The groups of the open case in the group combo, with the panel as the
+     * legacy panel starts: no group chosen.
+     */
+    private void loadGroups() {
+        resetPanel();
+        groupCombo.removeAll();
         CaseSession session = sessionManager.getSession();
-        String field = fieldCombo.getText();
-        if (session == null || field.isBlank()) {
+        // index metadata already in memory, as the columns dialog reads it
+        groups = session == null ? List.of() : FieldGroups.of(session.getSource());
+        for (Group group : groups) {
+            groupCombo.add(group.label());
+        }
+    }
+
+    /**
+     * Lists the properties of the chosen group (legacy
+     * {@code MetadataPanel.updateProps}) without counting: the property
+     * counted last stays chosen when the group lists it, else the first
+     * property is shown; before the first count none is.
+     */
+    private void listProperties() {
+        fieldCombo.removeAll();
+        int index = groupCombo.getSelectionIndex();
+        if (index < 0 || index >= groups.size()) {
             return;
         }
+        List<String> labels = groups.get(index).facetLabels();
+        fieldCombo.setItems(labels.toArray(String[]::new));
+        if (lastProperty != null && !labels.isEmpty()) {
+            fieldCombo.select(Math.max(0, labels.indexOf(lastProperty)));
+        }
+    }
+
+    /**
+     * Counts the values of the chosen property over the active result in a
+     * Job, with the chosen scale and sort (legacy
+     * {@code MetadataPanel.populateList}/{@code countValues}); the scale is
+     * enabled only for numeric fields. Without a property the panel shows no
+     * value.
+     */
+    private void countValues() {
+        CaseSession session = sessionManager.getSession();
+        if (session == null) {
+            return;
+        }
+        long request = countRequests.incrementAndGet();
+        if (countJob != null) {
+            countJob.cancel();
+        }
+        FacetScale countScale = currentScale();
+        scale = countScale;
+        String field = fieldCombo.getText();
+        if (field.isBlank()) {
+            showValues(request, null, null, FacetValues.EMPTY);
+            return;
+        }
+        lastProperty = field;
+        setScaleEnabled(FacetScale.appliesTo(field));
+        FacetSort sort = currentSort();
         updateButton.setEnabled(false);
         Job job = Job.create(Messages.getString("MetadataPanel.Update"), (IProgressMonitor monitor) -> {
             try {
                 MetadataAggregator newAggregator = new MetadataAggregator(session.getSource());
+                countScale.applyTo(newAggregator);
                 ResultSet active = searchService.getCurrent();
                 MultiSearchResult result = active != null ? active.result()
                         : new IPEDSearcher(session.getSource(), "").multiSearch();
                 List<ValueCount> counts = newAggregator.countValues(field, result);
-                counts.sort(new CountComparator());
-                uiSync.asyncExec(() -> {
-                    if (valuesTable.isDisposed()) {
-                        return;
-                    }
-                    aggregator = newAggregator;
-                    aggregatedField = field;
-                    values = counts;
-                    valuesTable.setItemCount(counts.size());
-                    valuesTable.clearAll();
-                    updateButton.setEnabled(true);
-                });
+                // the category names are read here, by the thread that counted
+                FacetValues counted = FacetValues.counted(counts, newAggregator).sortedBy(sort);
+                uiSync.asyncExec(() -> showValues(request, newAggregator, field, counted));
                 return Status.OK_STATUS;
             } catch (Exception e) {
+                uiSync.asyncExec(() -> countEnded(request));
+                if (e instanceof SessionClosedException || request != countRequests.get()
+                        || sessionManager.getSession() != session) {
+                    // superseded by another count, or the case closed or changed
+                    LOGGER.debug("Metadata aggregation of field {} canceled", field, e);
+                    return Status.CANCEL_STATUS;
+                }
                 LOGGER.error("Metadata aggregation failed for field {}", field, e);
-                uiSync.asyncExec(() -> {
-                    if (!updateButton.isDisposed()) {
-                        updateButton.setEnabled(true);
-                    }
-                });
                 return Status.error(e.getMessage(), e);
             }
         });
         job.setUser(true);
+        countJob = job;
         job.schedule();
+    }
+
+    /** Shows the values of count {@code request}, unless a later request superseded it. */
+    private void showValues(long request, MetadataAggregator newAggregator, String field, FacetValues counted) {
+        if (request != countRequests.get() || valuesTable == null || valuesTable.isDisposed()) {
+            return;
+        }
+        aggregator = newAggregator;
+        aggregatedField = field;
+        // the sort may have changed while the values were counted
+        values = counted.sortedBy(currentSort());
+        valuesTable.deselectAll();
+        valuesTable.setItemCount(values.size());
+        valuesTable.clearAll();
+        updateButton.setEnabled(true);
+    }
+
+    /** Count {@code request} ended without values: "Update" is available again if it was the latest. */
+    private void countEnded(long request) {
+        if (request == countRequests.get() && updateButton != null && !updateButton.isDisposed()) {
+            updateButton.setEnabled(true);
+        }
+    }
+
+    /**
+     * Another sort sorts the values again without counting (legacy
+     * {@code MetadataPanel.stateChanged} of the sort slider); the chosen values
+     * stay chosen, as the legacy {@code updateList} keeps the selection.
+     */
+    private void sortValues() {
+        FacetValues sorted = values.sortedBy(currentSort());
+        if (sorted == values) {
+            return;
+        }
+        Set<ValueCount> chosen = new HashSet<>();
+        List<ValueCount> shown = values.shown();
+        for (int row : valuesTable.getSelectionIndices()) {
+            if (row < shown.size()) {
+                chosen.add(shown.get(row));
+            }
+        }
+        values = sorted;
+        shown = values.shown();
+        valuesTable.setItemCount(shown.size());
+        valuesTable.clearAll();
+        int[] rows = new int[chosen.size()];
+        int count = 0;
+        for (int row = 0; row < shown.size() && count < rows.length; row++) {
+            if (chosen.contains(shown.get(row))) {
+                rows[count++] = row;
+            }
+        }
+        valuesTable.setSelection(Arrays.copyOf(rows, count));
+    }
+
+    /** Another scale counts the values again (legacy {@code MetadataPanel.stateChanged} of the scale slider). */
+    private void changeScale() {
+        if (currentScale() != scale) {
+            countValues();
+        }
+    }
+
+    private FacetSort currentSort() {
+        int index = sortCombo.getSelectionIndex();
+        return index < 0 ? FacetSort.COUNT : FacetSort.values()[index];
+    }
+
+    private FacetScale currentScale() {
+        int index = scaleCombo.getSelectionIndex();
+        return index < 0 ? FacetScale.LINEAR : FacetScale.values()[index];
+    }
+
+    /** The scale and its label, enabled only for numeric fields (legacy {@code MetadataPanel.countValues}). */
+    private void setScaleEnabled(boolean enabled) {
+        scaleCombo.setEnabled(enabled);
+        scaleLabel.setEnabled(enabled);
     }
 
     private void fillRow(Event event) {
         TableItem item = (TableItem) event.item;
         int row = event.index;
-        if (row < values.size()) {
-            item.setText(values.get(row).toString());
-            item.setData(values.get(row));
+        List<ValueCount> shown = values.shown();
+        if (row < shown.size()) {
+            item.setText(shown.get(row).toString());
+            item.setData(shown.get(row));
         }
     }
 
@@ -220,10 +408,11 @@ public class MetadataPanelPart {
         }
         int[] rows = valuesTable.getSelectionIndices();
         Arrays.sort(rows);
+        List<ValueCount> shown = values.shown();
         List<ValueCount> selected = new ArrayList<>(rows.length);
         for (int row : rows) {
-            if (row < values.size()) {
-                selected.add(values.get(row));
+            if (row < shown.size()) {
+                selected.add(shown.get(row));
             }
         }
         if (selected.isEmpty()) {
@@ -260,37 +449,72 @@ public class MetadataPanelPart {
         return label.toString();
     }
 
+    /** "Clear": removes the facet filter and resets the panel, as the legacy reset does. */
     private void clearFilter() {
-        valuesTable.deselectAll();
+        resetPanel();
         filterState.clear(FilterStateService.METADATA);
         SearchJobs.refresh(searchService);
+    }
+
+    /**
+     * The panel as the legacy {@code MetadataPanel.resetPanel} leaves it: no
+     * group, property or value, sort by count and linear scale; a count in
+     * progress no longer shows its values. The scale stays disabled until a
+     * numeric field is counted.
+     */
+    private void resetPanel() {
+        countRequests.incrementAndGet();
+        if (countJob != null) {
+            countJob.cancel();
+            countJob = null;
+        }
+        aggregator = null;
+        aggregatedField = null;
+        values = FacetValues.EMPTY;
+        lastProperty = null;
+        valuesTable.deselectAll();
+        valuesTable.setItemCount(0);
+        valuesTable.clearAll();
+        fieldCombo.removeAll();
+        groupCombo.deselectAll();
+        sortCombo.select(FacetSort.COUNT.ordinal());
+        scaleCombo.select(FacetScale.LINEAR.ordinal());
+        scale = FacetScale.LINEAR;
+        setScaleEnabled(false);
+        updateButton.setEnabled(true);
     }
 
     @Inject
     @Optional
     public void onCaseOpened(@UIEventTopic(UiEventTopics.CASE_OPENED) Object payload) {
         uiSync.asyncExec(() -> {
-            if (fieldCombo != null && !fieldCombo.isDisposed()) {
-                loadFields();
+            if (groupCombo != null && !groupCombo.isDisposed()) {
+                loadGroups();
             }
         });
     }
 
     /**
      * Near-live reload (FR-029): fields first indexed by the commits since the
-     * last load join the field list; the chosen field stays selected.
+     * last load join their groups; the chosen group and property stay chosen.
      */
     @Inject
     @Optional
     public void onCaseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
-        if (fieldCombo == null || fieldCombo.isDisposed() || sessionManager.getSession() == null) {
+        CaseSession session = sessionManager.getSession();
+        if (groupCombo == null || groupCombo.isDisposed() || session == null) {
             return;
         }
-        String selected = fieldCombo.getText();
-        loadFields();
-        int index = fieldCombo.indexOf(selected);
-        if (index >= 0) {
-            fieldCombo.select(index);
+        int group = groupCombo.getSelectionIndex();
+        String property = fieldCombo.getText();
+        groups = FieldGroups.of(session.getSource());
+        if (group >= 0 && group < groups.size()) {
+            List<String> labels = groups.get(group).facetLabels();
+            fieldCombo.setItems(labels.toArray(String[]::new));
+            int index = labels.indexOf(property);
+            if (index >= 0) {
+                fieldCombo.select(index);
+            }
         }
     }
 
@@ -299,12 +523,9 @@ public class MetadataPanelPart {
     public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
         uiSync.asyncExec(() -> {
             if (valuesTable != null && !valuesTable.isDisposed()) {
-                aggregator = null;
-                aggregatedField = null;
-                values = new ArrayList<>();
-                valuesTable.setItemCount(0);
-                valuesTable.clearAll();
-                fieldCombo.removeAll();
+                resetPanel();
+                groups = List.of();
+                groupCombo.removeAll();
             }
         });
     }

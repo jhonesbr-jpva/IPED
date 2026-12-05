@@ -15,11 +15,13 @@ import org.apache.tika.metadata.Message;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.Item;
 import iped.engine.search.LoadIndexFields;
+import iped.engine.search.SimilarFacesSearch;
 import iped.engine.task.LanguageDetectTask;
 import iped.engine.task.NamedEntityTask;
 import iped.engine.task.PhotoDNALookup;
 import iped.engine.task.index.IndexItem;
 import iped.engine.task.regex.RegexTask;
+import iped.engine.task.similarity.ImageSimilarityTask;
 import iped.localization.LocalizedProperties;
 import iped.parsers.evtx.EvtxParser;
 import iped.parsers.ocr.OCRParser;
@@ -31,7 +33,8 @@ import iped.utils.StringUtil;
 
 /**
  * Groups of the fields that the columns dialog offers (task T097, parity
- * inventory TB-07; the facet panel reuses them in T109). Toolkit-free port of
+ * inventory TB-07) and that the metadata facet panel lists in its group combo
+ * (task T109, MD-06, {@link Group#facetLabels()}). Toolkit-free port of
  * the legacy {@code ColumnsManager.groupNames} and
  * {@code ColumnsManager.updateDinamicFields()}, which live in the Swing UI
  * module and read the case through the {@code App} singleton: same groups,
@@ -147,6 +150,32 @@ public final class FieldGroups {
                 ordered.add(entry[0]);
             }
             return ordered;
+        }
+
+        /**
+         * Labels of the properties the metadata facet panel lists for this
+         * group (task T109, parity inventory MD-06), as the legacy
+         * {@code MetadataPanel.updateProps()} lists them with an empty property
+         * filter: the {@link #displayOrder()} labels without the score and
+         * bookmark columns and without the image and face similarity features
+         * (labels that start with {@link ImageSimilarityTask#IMAGE_FEATURES} or
+         * {@link SimilarFacesSearch#FACE_FEATURES}), which have no values to
+         * count. The legacy code compares the labels with the column headers.
+         */
+        public List<String> facetLabels() {
+            String scoreHeader = legacyName(SCORE);
+            String bookmarkHeader = legacyName(BOOKMARK);
+            List<String> labels = new ArrayList<>();
+            for (String field : displayOrder()) {
+                String label = labelOf(field);
+                if (label.equals(bookmarkHeader) || label.equals(scoreHeader)
+                        || label.startsWith(ImageSimilarityTask.IMAGE_FEATURES)
+                        || label.startsWith(SimilarFacesSearch.FACE_FEATURES)) {
+                    continue;
+                }
+                labels.add(label);
+            }
+            return labels;
         }
 
         /**
