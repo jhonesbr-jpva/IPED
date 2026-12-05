@@ -225,6 +225,10 @@ public class ImageViewerTest {
 
         ImageContentViewer viewer = show(file, "image/png", ImageContentViewer.class);
         assertTrue("the toolbar row shows with an image", ui(viewer::isToolbarRowVisible));
+        assertLegacyArt(viewer, ImageContentViewer.ROTATE_LEFT, ImageContentViewer.ROTATE_RIGHT,
+                ImageContentViewer.ZOOM_IN, ImageContentViewer.ZOOM_OUT, ImageContentViewer.FIT_WINDOW,
+                ImageContentViewer.FIT_WIDTH, ImageContentViewer.GRAY, ImageContentViewer.BLUR,
+                ImageContentViewer.HIGHLIGHT_FACES);
         assertPixels("load", painted(decoded), viewer);
         screenshot("image-viewer", viewer);
 
@@ -438,6 +442,8 @@ public class ImageViewerTest {
             assertTrue(id + " shows for several pages", isShown(viewer.widgetId(id)));
         }
         assertEquals("1", bot.textWithId(viewer.widgetId(TiffContentViewer.PAGE)).getText());
+        assertLegacyArt(viewer, TiffContentViewer.FIRST_PAGE, TiffContentViewer.PREVIOUS_PAGE,
+                TiffContentViewer.NEXT_PAGE, TiffContentViewer.LAST_PAGE);
         assertEquals(" / " + PAGE_COLORS.length, bot.labelWithId(viewer.widgetId(TiffContentViewer.PAGES)).getText());
         // a new TIFF is fitted to the width of the panel, at most 2x
         assertTrue("fit of a new page", zoom(ui(viewer::canvas)) <= 2 + EPSILON);
@@ -855,6 +861,25 @@ public class ImageViewerTest {
 
     // ------------------------------------------------------------------
     // helpers: widgets, parts and screenshots
+
+    /**
+     * The buttons of {@code actions} show the legacy art of
+     * {@code /iped/viewers/res/} (WS-07): an image, not the text fallback of a
+     * missing resource.
+     */
+    private static void assertLegacyArt(ImageContentViewer viewer, String... actions) {
+        for (String action : actions) {
+            String id = viewer.widgetId(action);
+            ui(() -> {
+                Widget widget = findWidget(id);
+                assertTrue("no button " + id, widget instanceof ToolItem);
+                ToolItem item = (ToolItem) widget;
+                assertNotNull(id + ": legacy art", item.getImage());
+                assertEquals(id + ": no text fallback", "", item.getText());
+                return null;
+            });
+        }
+    }
 
     /** Whether the widget with the SWTBot id {@code id} is shown (a tool item: its tool bar). */
     private boolean isShown(String id) {
