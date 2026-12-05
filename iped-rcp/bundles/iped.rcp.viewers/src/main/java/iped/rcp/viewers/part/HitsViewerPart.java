@@ -54,6 +54,9 @@ public class HitsViewerPart {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HitsViewerPart.class);
 
+    /** SWTBot widget id of the hits table (task T126). */
+    public static final String TABLE_WIDGET_ID = "iped.rcp.viewers.hits.table"; //$NON-NLS-1$
+
     private static final int SNIPPET_MAX_LEN = 300;
     private static final String TEXT_PART_ID = "iped.rcp.viewers.part.text"; //$NON-NLS-1$
 
@@ -76,6 +79,12 @@ public class HitsViewerPart {
     private UISynchronize uiSync;
 
     private Table table;
+    /**
+     * Latest selection, kept before the table exists: the e4 injector delivers
+     * the selection before {@code @PostConstruct}, so a part created after an
+     * item was selected (the tab is opened later) replays it (task T126).
+     */
+    private SelectionContext pendingSelection;
     private final AtomicLong stamp = new AtomicLong();
     /** Match offsets parallel to the table rows, for navigation. */
     private final List<Integer> hitOffsets = new ArrayList<>();
@@ -85,12 +94,16 @@ public class HitsViewerPart {
     public void createComposite(Composite parent) {
         parent.setLayout(new FillLayout());
         table = new Table(parent, SWT.BORDER | SWT.FULL_SELECTION);
+        table.setData(AbstractViewerPart.SWTBOT_KEY, TABLE_WIDGET_ID);
         table.setHeaderVisible(false);
         TableColumn seq = new TableColumn(table, SWT.RIGHT);
         seq.setWidth(50);
         TableColumn content = new TableColumn(table, SWT.LEFT);
         content.setWidth(2000);
         table.addListener(SWT.Selection, e -> onHitActivated());
+        if (pendingSelection != null) {
+            onSelectionChanged(pendingSelection);
+        }
     }
 
     /** Selection sync: rebuild the hits list for the new active item. */
@@ -98,6 +111,7 @@ public class HitsViewerPart {
     @Optional
     public void onSelectionChanged(
             @Named(UiEventTopics.SELECTION_KEY) @Optional SelectionContext selection) {
+        pendingSelection = selection;
         if (table == null || table.isDisposed()) {
             return;
         }

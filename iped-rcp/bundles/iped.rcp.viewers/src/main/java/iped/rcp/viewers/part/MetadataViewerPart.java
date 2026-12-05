@@ -29,6 +29,16 @@ public class MetadataViewerPart extends AbstractBridgedViewerPart {
             public boolean isNumeric(String field) {
                 return IndexItem.isIntegerNumber(field) || IndexItem.isRealNumber(field);
             }
+
+            /**
+             * Legacy "fix viewer" ({@code ViewerController.java:91-95}): while
+             * fixed, a metadata entry keeps the selected tab instead of
+             * switching to the metadata tab.
+             */
+            @Override
+            public boolean isFixed() {
+                return isViewerFixed();
+            }
         };
         metadataViewer = viewer;
         return viewer.getPanel();

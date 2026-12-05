@@ -10,6 +10,7 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.di.annotations.Optional;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.IPartListener;
 import org.eclipse.swt.SWT;
@@ -25,6 +26,7 @@ import java.util.Set;
 import iped.data.IItem;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
+import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.items.ItemAccessService;
@@ -32,6 +34,7 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.bridge.SwtAwtBridgeHost;
+import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
@@ -59,6 +62,11 @@ import jakarta.inject.Named;
  * <li>EDT marshalling and disposal.</li>
  * </ul>
  * Subclasses provide the concrete viewer through the {@code *Viewer} hooks.
+ *
+ * <p>
+ * Transitional since task T126: the preview moved to the SWT base
+ * {@link AbstractViewerPart}; Text, Hex and Metadata stay here until tasks
+ * T129, T130 and T131, and this class goes away with the bridge (T143).
  */
 public abstract class AbstractBridgedViewerPart {
 
@@ -80,8 +88,13 @@ public abstract class AbstractBridgedViewerPart {
     @Inject
     private EPartService partService;
 
+    @Inject
+    private MWindow window;
+
     private SwtAwtBridgeHost bridge;
     private IPartListener partListener;
+    /** Holds the "fix viewer" state shared with the SWT viewer parts (task T126). */
+    private volatile ViewerLoadCoordinator coordinator;
 
     /** Bumped on every selection; renders carrying a stale stamp are dropped. */
     private final AtomicLong loadStamp = new AtomicLong();
@@ -92,9 +105,13 @@ public abstract class AbstractBridgedViewerPart {
     private volatile boolean partVisible;
 
     private volatile IItem currentItem;
+    private volatile ItemId currentItemId;
     private volatile IPEDSource currentSource;
     private volatile String currentContentType;
     private volatile Set<String> currentHighlightTerms;
+    /** Item last pushed into the viewer ({@code null} after a clear); probe of the SWTBot tests. */
+    private volatile ItemId renderedItemId;
+    private volatile boolean rendered;
     /**
      * Latest selection seen, kept even before the viewer exists: the e4 DI calls
      * {@link #onSelectionChanged} once during injection — before {@code @PostConstruct}
@@ -129,6 +146,10 @@ public abstract class AbstractBridgedViewerPart {
             partService.addPartListener(partListener);
         } else {
             partVisible = true;
+        }
+        if (window != null) {
+            // shared "fix viewer" state of the viewer chrome (UI thread here)
+            coordinator = ViewerLoadCoordinator.forWindow(window);
         }
 
         // Build the Swing viewer on the EDT, attach it to the bridge, then run
@@ -177,6 +198,7 @@ public abstract class AbstractBridgedViewerPart {
         long stamp = loadStamp.incrementAndGet();
         if (selection == null || selection.activeItem() == null) {
             currentItem = null;
+            currentItemId = null;
             currentSource = null;
             currentContentType = null;
             currentHighlightTerms = null;
@@ -197,6 +219,7 @@ public abstract class AbstractBridgedViewerPart {
                     return Status.OK_STATUS;
                 }
                 currentItem = item;
+                currentItemId = selection.activeItem();
                 currentSource = source;
                 currentContentType = contentType;
                 // Query highlight terms are the same for the whole result set;
@@ -229,6 +252,7 @@ public abstract class AbstractBridgedViewerPart {
         }
         renderedStamp = stamp;
         IItem item = currentItem;
+        ItemId itemId = currentItemId;
         IPEDSource source = currentSource;
         String contentType = currentContentType;
         Set<String> highlightTerms = currentHighlightTerms;
@@ -239,9 +263,12 @@ public abstract class AbstractBridgedViewerPart {
             try {
                 if (item == null) {
                     clearViewer();
+                    renderedItemId = null;
                 } else {
                     loadIntoViewer(item, source, contentType, highlightTerms);
+                    renderedItemId = itemId;
                 }
+                rendered = true;
             } catch (RuntimeException e) {
                 LOGGER.warn("Error rendering item in viewer part {}", elementId(), e);
             }
@@ -289,6 +316,26 @@ public abstract class AbstractBridgedViewerPart {
 
     protected final String elementId() {
         return part == null ? getClass().getSimpleName() : part.getElementId();
+    }
+
+    /**
+     * The "fix viewer" state of the viewer chrome (legacy
+     * {@code ViewerController.isFixed}), shared through the window's
+     * {@link ViewerLoadCoordinator}. Any thread.
+     */
+    protected final boolean isViewerFixed() {
+        ViewerLoadCoordinator current = coordinator;
+        return current != null && current.isViewerFixed();
+    }
+
+    /** Item last pushed into the viewer, {@code null} after a clear (SWTBot probe). Any thread. */
+    public final ItemId renderedItemId() {
+        return renderedItemId;
+    }
+
+    /** Whether the viewer rendered anything yet (SWTBot probe). Any thread. */
+    public final boolean hasRendered() {
+        return rendered;
     }
 
     // ------------------------------------------------------------------

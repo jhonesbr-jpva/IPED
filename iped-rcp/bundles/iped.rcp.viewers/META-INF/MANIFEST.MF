@@ -8,9 +8,11 @@ Bundle-RequiredExecutionEnvironment: JavaSE-21
 Automatic-Module-Name: iped.rcp.viewers
 Bundle-ActivationPolicy: lazy
 Require-Bundle: org.eclipse.swt,
+ org.eclipse.jface,
  iped.rcp.libs,
  iped.rcp.api,
  iped.rcp.core,
+ iped.rcp.views,
  org.eclipse.core.runtime,
  org.eclipse.core.jobs,
  org.eclipse.e4.ui.model.workbench,
@@ -19,6 +21,10 @@ Require-Bundle: org.eclipse.swt,
  org.eclipse.e4.core.di,
  org.eclipse.e4.core.contexts
 Import-Package: jakarta.annotation,
- jakarta.inject
-Export-Package: iped.rcp.viewers.bridge;x-internal:=true,
- iped.rcp.viewers.part;x-internal:=true
+ jakarta.inject,
+ org.osgi.service.event
+Export-Package: iped.rcp.viewers;x-internal:=true,
+ iped.rcp.viewers.bridge;x-internal:=true,
+ iped.rcp.viewers.part;x-internal:=true,
+ iped.rcp.viewers.pipeline;x-internal:=true,
+ iped.rcp.viewers.spi;x-internal:=true
