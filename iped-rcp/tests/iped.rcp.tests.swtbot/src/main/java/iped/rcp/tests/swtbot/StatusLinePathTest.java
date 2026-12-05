@@ -42,6 +42,8 @@ import iped.properties.BasicProps;
 import iped.rcp.core.events.IUiEventPublisher;
 import iped.rcp.core.events.StatusLineTopics;
 import iped.rcp.core.items.EvidenceOpening;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
@@ -57,6 +59,15 @@ import iped.rcp.core.session.SessionState;
  * events of {@code iped.rcp.core}, and the viewers loading an item of a
  * Sleuthkit, ZIP or AD1 evidence not opened yet in this process post them
  * around the opening.
+ *
+ * <p>
+ * The items are selected in the listing of the whole case, never in a
+ * narrower result: this class runs right after {@code SpecializedViewsTest},
+ * whose bridged legacy map may still be loading its page, and a narrower
+ * result leaves the selection events the map deferred with rows past its end.
+ * The map then prints their failure on the JavaFX thread, and when that is the
+ * first output of the run, surefire's output capture breaks for every later
+ * test class (2026-12-05, {@code iped-rcp/CLAUDE.md} §12.1).
  */
 public class StatusLinePathTest {
 
@@ -74,6 +85,8 @@ public class StatusLinePathTest {
     private static final long UI_TIMEOUT_MS = 30_000;
     /** Legacy {@code FileProcessor.STATUS_LENGTH}. */
     private static final int STATUS_LENGTH = 200;
+    /** Items the targets are looked for in. */
+    private static final int MAX_ROWS = 2_000;
 
     private final SWTBot bot = new SWTBot();
 
@@ -82,27 +95,25 @@ public class StatusLinePathTest {
         CaseSession session = openSession();
         assumeTrue("the multicase prefix is checked by the parity harness",
                 session.getSource().getAtomicSources().size() == 1);
-        // the longest path among some items, so a cut path is checked when the case has one
-        IItemId target = null;
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS); //$NON-NLS-1$
+        MultiSearchResult listed = listing();
+        // the longest path among the first rows, so a cut path is checked when the case has one
+        int targetRow = -1;
         String targetPath = null;
-        MultiSearchResult all = new IPEDSearcher(session.getSource(), "").multiSearch(); //$NON-NLS-1$
-        for (int i = 0; i < all.getLength() && i < 2_000; i++) {
-            IItem item = session.getSource().getItemByItemId(all.getItem(i));
+        for (int row = 0; row < listed.getLength() && row < MAX_ROWS; row++) {
+            IItem item = session.getSource().getItemByItemId(listed.getItem(row));
             String path = item == null ? null : item.getPath();
-            if (path != null && !path.isEmpty() && (targetPath == null || path.length() > targetPath.length())
-                    && uniqueId(session, all.getItem(i))) {
-                target = all.getItem(i);
+            if (path != null && !path.isEmpty() && (targetPath == null || path.length() > targetPath.length())) {
+                targetRow = row;
                 targetPath = path;
             }
         }
-        assumeTrue("the case needs an item with a path", target != null);
+        assumeTrue("the case needs an item with a path", targetRow >= 0);
         String expected = targetPath.length() > STATUS_LENGTH
                 ? "..." + targetPath.substring(targetPath.length() - STATUS_LENGTH) //$NON-NLS-1$
                 : targetPath;
 
-        SWTBotTable table = SearchBarDriver.runSearch(bot, BasicProps.ID + ":" + target.getId(), SEARCH_TIMEOUT_MS); //$NON-NLS-1$
-        assertEquals("the search must list the item alone", 1, table.rowCount());
-        table.select(0);
+        table.select(targetRow);
         waitUntil("the status line must show the path of the selected item: " + expected,
                 () -> expected.equals(labelText(PATH_ID)));
 
@@ -128,9 +139,10 @@ public class StatusLinePathTest {
     @Test
     public void theFirstAccessToAnEvidencePostsTheIndicator() throws Exception {
         CaseSession session = openSession();
-        IItemId target = firstUnopenedEvidenceItem(session);
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS); //$NON-NLS-1$
+        int targetRow = firstUnopenedEvidenceRow(session, listing());
         assumeTrue("the case needs an item of a Sleuthkit, ZIP or AD1 evidence not opened yet in this run",
-                target != null);
+                targetRow >= 0);
         List<Boolean> events = new CopyOnWriteArrayList<>();
         BundleContext context = FrameworkUtil.getBundle(StatusLinePathTest.class).getBundleContext();
         Dictionary<String, Object> properties = new Hashtable<>();
@@ -138,10 +150,7 @@ public class StatusLinePathTest {
         ServiceRegistration<EventHandler> registration = context.registerService(EventHandler.class,
                 event -> events.add((Boolean) event.getProperty(EVENT_DATA)), properties);
         try {
-            SWTBotTable table = SearchBarDriver.runSearch(bot, BasicProps.ID + ":" + target.getId(), //$NON-NLS-1$
-                    SEARCH_TIMEOUT_MS);
-            assertEquals("the search must list the item alone", 1, table.rowCount());
-            table.select(0);
+            table.select(targetRow);
             // the viewers load the selection only while a viewer part exists: the
             // first one shown creates their coordinator, which loads the selection
             showPart(ViewerPipelineTest.PREVIEW_PART_ID);
@@ -166,28 +175,36 @@ public class StatusLinePathTest {
         return session;
     }
 
-    /**
-     * An item of a container evidence whose first access in this process is
-     * still to come (subitems excluded: they are read from their parent), or
-     * {@code null}.
-     */
-    private static IItemId firstUnopenedEvidenceItem(CaseSession session) throws IOException {
-        MultiSearchResult result = new IPEDSearcher(session.getSource(),
-                new TermQuery(new Term(BasicProps.SUBITEM, Boolean.FALSE.toString()))).multiSearch();
-        for (int i = 0; i < result.getLength() && i < 2_000; i++) {
-            IItemId itemId = result.getItem(i);
-            IItem item = session.getSource().getItemByItemId(itemId);
-            if (item != null && !item.isDir() && EvidenceOpening.isFirstAccess(item) && uniqueId(session, itemId)) {
-                return itemId;
-            }
-        }
-        return null;
+    /** The result the results table lists (the search of the test has settled). */
+    private static MultiSearchResult listing() {
+        ResultSet current = service(SearchService.class).getCurrent();
+        assertNotNull("the results table must list a result", current);
+        return current.result();
     }
 
-    /** Whether the id query lists the item alone (a single case: ids are unique). */
-    private static boolean uniqueId(CaseSession session, IItemId itemId) throws IOException {
-        return session.getSource().getAtomicSources().size() == 1 && new IPEDSearcher(session.getSource(),
-                BasicProps.ID + ":" + itemId.getId()).multiSearch().getLength() == 1; //$NON-NLS-1$
+    /**
+     * Row in {@code listed} of an item of a container evidence whose first
+     * access in this process is still to come, or -1. The candidates are the
+     * first items of the case that are not subitems (those are read from their
+     * parent), looked for apart from the listing, where the items of an
+     * evidence opened later may come far down.
+     */
+    private static int firstUnopenedEvidenceRow(CaseSession session, MultiSearchResult listed) throws IOException {
+        MultiSearchResult candidates = new IPEDSearcher(session.getSource(),
+                new TermQuery(new Term(BasicProps.SUBITEM, Boolean.FALSE.toString()))).multiSearch();
+        for (int i = 0; i < candidates.getLength() && i < MAX_ROWS; i++) {
+            IItemId itemId = candidates.getItem(i);
+            IItem item = session.getSource().getItemByItemId(itemId);
+            if (item != null && !item.isDir() && EvidenceOpening.isFirstAccess(item)) {
+                for (int row = 0; row < listed.getLength(); row++) {
+                    if (itemId.equals(listed.getItem(row))) {
+                        return row;
+                    }
+                }
+                return -1;
+            }
+        }
+        return -1;
     }
 
     /** Shows and activates the part {@code partId} of the main window. */
