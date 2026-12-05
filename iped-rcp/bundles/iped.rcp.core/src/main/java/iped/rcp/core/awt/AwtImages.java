@@ -1,5 +1,6 @@
 package iped.rcp.core.awt;
 
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.awt.image.RescaleOp;
 import java.awt.image.WritableRaster;
@@ -12,7 +13,9 @@ import java.util.List;
 
 import javax.imageio.ImageIO;
 
+import iped.data.IItemReader;
 import iped.rcp.core.image.ArgbImage;
+import iped.rcp.core.image.ImageSize;
 import iped.utils.ExternalImageConverter;
 import iped.utils.ImageUtil;
 import iped.viewers.util.ImageMetadataUtil;
@@ -85,6 +88,44 @@ public final class AwtImages {
     public static ArgbImage subsampled(InputStream in, int targetSize, String mimeType) {
         BufferedImage image = ImageUtil.getSubSampledImage(in, targetSize, mimeType);
         return image == null ? null : toArgb(image);
+    }
+
+    /**
+     * Decodes the image of a case item subsampled while reading, through the
+     * item's own {@code ImageInputStream}, as the legacy image viewer reads
+     * items ({@code ImageUtil.getSubSampledImage(item, size, mimeType)}; the
+     * media type selects the JBIG2 reader of embedded images).
+     *
+     * @param mimeType
+     *            media type of the item, or null
+     * @return the image, or null when no reader decodes the item (decoding
+     *         errors also yield null, as in the engine)
+     */
+    public static ArgbImage subsampled(IItemReader item, int targetSize, String mimeType) {
+        BufferedImage image = ImageUtil.getSubSampledImage(item, targetSize, mimeType);
+        return image == null ? null : toArgb(image);
+    }
+
+    /**
+     * The dimensions of an encoded image as its ImageIO reader reports them,
+     * without decoding the pixels ({@code ImageUtil.getImageFileDimension}).
+     *
+     * @return the dimensions, or null when no reader recognizes the data
+     */
+    public static ImageSize dimension(InputStream in) {
+        Dimension dimension = ImageUtil.getImageFileDimension(in);
+        return dimension == null ? null : new ImageSize(dimension.width, dimension.height);
+    }
+
+    /**
+     * The dimensions of an image ImageIO cannot read, as ImageMagick (or
+     * GraphicsMagick) reports them ({@code ExternalImageConverter.getDimension}).
+     *
+     * @return the dimensions, or null when the converter is disabled or fails
+     */
+    public static ImageSize externalDimension(InputStream in) {
+        Dimension dimension = externalConverter().getDimension(in);
+        return dimension == null ? null : new ImageSize(dimension.width, dimension.height);
     }
 
     /**
