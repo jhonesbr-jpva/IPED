@@ -294,13 +294,18 @@ public class ResultsTablePart {
     private void autoManageColumns(ResultSet resultSet) {
         long generation = resultSet.generation();
         CaseSession session = sessionManager.getSession();
-        if (resultSet.sortField() != null || session == null || !columns.isAutoManage()
-                || !AutoManagedColumns.appliesTo(resultSet.size(), session.getSource().getTotalItems())) {
+        if (resultSet.sortField() != null || session == null || !columns.isAutoManage()) {
             markColumnsSettled(generation);
             return;
         }
         MultiSearchResult result = resultSet.result();
         IPEDMultiSource source = result.getIPEDSource() instanceof IPEDMultiSource own ? own : session.getSource();
+        // the total of the source the result was computed on: a near-live reload may already have
+        // swapped a bigger source into the session, and a listing of the whole case is never sampled
+        if (!AutoManagedColumns.appliesTo(resultSet.size(), source.getTotalItems())) {
+            markColumnsSettled(generation);
+            return;
+        }
         Job job = Job.create(Messages.getString("ColumnsManager.LoadingCols"), (IProgressMonitor monitor) -> {
             NavigableSet<String> used = null;
             try {

@@ -123,6 +123,13 @@ public class ColumnsConfigDialog extends Dialog {
         filterText.setMessage(Messages.getString("ColumnsManager.Filter"));
         filterText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         filterText.setData(SearchBarPart.SWTBOT_KEY, FILTER_WIDGET_ID);
+        // Enter in the filter must not press OK, the default button of the dialog: the legacy
+        // filter has no action on Enter, and the filter already applies as the user types
+        filterText.addListener(SWT.Traverse, event -> {
+            if (event.detail == SWT.TRAVERSE_RETURN) {
+                event.doit = false;
+            }
+        });
 
         columnsTable = new Table(content, SWT.CHECK | SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL | SWT.FULL_SELECTION);
         GridData tableData = new GridData(SWT.FILL, SWT.FILL, true, true, 1, 2);

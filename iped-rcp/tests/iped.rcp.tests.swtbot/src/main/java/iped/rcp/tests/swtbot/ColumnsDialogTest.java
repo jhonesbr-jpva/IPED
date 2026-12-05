@@ -23,7 +23,9 @@ import org.apache.lucene.document.Document;
 import org.apache.lucene.index.IndexableField;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
+import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
@@ -48,6 +50,8 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 
+import iped.engine.config.AnalysisConfig;
+import iped.engine.config.ConfigurationManager;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.LoadIndexFields;
 import iped.engine.search.MultiSearchResult;
@@ -79,11 +83,13 @@ import iped.rcp.core.session.SessionState;
  * <p>
  * Task T162 (TB-12, TB-13): the name filter of the dialog keeps, in every
  * group, the fields whose label contains the typed text (trimmed, ignoring
- * case); the "manage columns automatically" check box starts on (the
- * {@code autoManageCols} of the case configuration), and with it a search for
- * the folders of the case makes the columns follow the legacy sample of the
- * result, while with it off the search leaves the columns alone. The test
- * puts the columns back through the dialog.
+ * case), and Enter in it does not press OK; the "manage columns automatically"
+ * check box starts on (the {@code autoManageCols} of the case configuration,
+ * as the box showed the first time the class opened the dialog, in any test
+ * order), and with it a search for the folders of the case makes the columns
+ * follow the legacy sample of the result, while with it off the search leaves
+ * the columns alone. The test puts the columns and the box back through the
+ * dialog.
  */
 public class ColumnsDialogTest {
 
@@ -103,6 +109,14 @@ public class ColumnsDialogTest {
 
     /** First columns the automatic management never hides (legacy firstColsToPin without the fixed columns). */
     private static final int PINNED_COLUMNS = 8;
+
+    /**
+     * State of the "manage columns automatically" box the first time a test
+     * of this class opened the dialog. No other test class opens it, so this
+     * is the default of the window, whatever the order of the tests; the
+     * tests that change the box put it back as they found it.
+     */
+    private static Boolean boxAtFirstOpen;
 
     private final SWTBot bot = new SWTBot();
 
@@ -186,19 +200,27 @@ public class ColumnsDialogTest {
     /**
      * T162 (TB-12): the name filter keeps, in every group, the fields whose
      * label contains the text, trimmed and ignoring case; the groups without
-     * a match leave the tree while it filters. Also the legacy texts of the
-     * filter hint and of the TB-13 check box, on by default.
+     * a match leave the tree while it filters, and Enter in the filter does
+     * not press OK. Also the legacy texts of the filter hint and of the TB-13
+     * check box, on by default.
      */
     @Test
     public void theNameFilterKeepsTheFieldsWhoseLabelContainsTheText() {
         List<Group> groups = FieldGroups.of(session.getSource());
         String needle = filterNeedle(groups);
+        AnalysisConfig analysis = ConfigurationManager.get().findObject(AnalysisConfig.class);
+        assertNotNull("the configuration of the case must be loaded", analysis);
         SWTBotShell dialog = openDialog();
         try {
             SWTBotCheckBox autoManage = dialog.bot().checkBoxWithId(AUTO_MANAGE_ID);
             assertEquals("legacy label of the check box", Messages.getString("ColumnsManager.AutoManageCols"),
                     autoManage.getText());
-            assertTrue("on by default (autoManageCols of the case configuration)", autoManage.isChecked());
+            // whatever test opened the dialog first saw the default: no other test class opens it
+            assertEquals("the first time the dialog opened, the box showed autoManageCols of the case",
+                    Boolean.valueOf(analysis.isAutoManageCols()), boxAtFirstOpen);
+            assertTrue("on by default (autoManageCols of the reference case, the legacy default)", boxAtFirstOpen);
+            assertEquals("the tests put the box back as they found it", boxAtFirstOpen.booleanValue(),
+                    autoManage.isChecked());
 
             SWTBotText filter = dialog.bot().textWithId(FILTER_ID);
             assertEquals("legacy hint of the filter", Messages.getString("ColumnsManager.Filter"),
@@ -233,6 +255,13 @@ public class ColumnsDialogTest {
                         expectedLabels.get(i), nodes[i].getNodes());
             }
 
+            // Enter in the filter must not press OK, the default button of the dialog: the filter
+            // vetoes the RETURN traversal, which ends the walk SWT makes up to the shell (a native
+            // key press would depend on the focus of the desktop)
+            assertFalse("Enter in the filter must not reach the default button",
+                    traversalGoesOn(filter, SWT.TRAVERSE_RETURN));
+            assertTrue("Tab must still leave the filter", traversalGoesOn(filter, SWT.TRAVERSE_TAB_NEXT));
+
             filter.setText("");
             waitUntil("clearing the filter must list every group again",
                     () -> tree.getAllItems().length == FieldGroups.GROUP_KEYS.size(), UI_TIMEOUT_MS);
@@ -248,8 +277,8 @@ public class ColumnsDialogTest {
      * empty) shows every field the legacy sample of the result uses (one item
      * every size / 50, stored fields read here directly from the index) and
      * keeps no other column but the first ones and the size; the listing of
-     * the whole case keeps the columns. The columns are put back through the
-     * dialog.
+     * the whole case keeps the columns. The columns and the box are put back
+     * through the dialog.
      */
     @Test
     public void theColumnsFollowEachSearchWhileTheBoxIsOn() throws IOException {
@@ -257,8 +286,18 @@ public class ColumnsDialogTest {
         List<String> original = resultColumns();
         String folders = BasicProps.ISDIR + ":true";
         SWTBot main = mainWindow().bot();
+        boolean initial = setAutoManage(false);
         try {
-            setAutoManage(false);
+            checkTheColumnsFollowTheSearches(groups, original, folders, main);
+        } finally {
+            // the box as this test found it, so that the default can be checked in any test order
+            setAutoManage(initial);
+        }
+    }
+
+    private void checkTheColumnsFollowTheSearches(List<Group> groups, List<String> original, String folders,
+            SWTBot main) throws IOException {
+        try {
             SearchBarDriver.runSearch(main, folders, SEARCH_TIMEOUT_MS);
             assertEquals("with the box off a search keeps the columns", original, resultColumns());
 
@@ -311,11 +350,16 @@ public class ColumnsDialogTest {
         assertEquals("the listing of the whole case keeps the columns", original, resultColumns());
     }
 
-    /** Turns the automatic columns on or off in the dialog and presses OK. */
-    private void setAutoManage(boolean on) {
+    /**
+     * Turns the automatic columns on or off in the dialog and presses OK.
+     *
+     * @return the state the check box had when the dialog opened
+     */
+    private boolean setAutoManage(boolean on) {
         SWTBotShell dialog = openDialog();
         SWTBotCheckBox box = dialog.bot().checkBoxWithId(AUTO_MANAGE_ID);
-        if (box.isChecked() != on) {
+        boolean found = box.isChecked();
+        if (found != on) {
             if (on) {
                 box.select();
             } else {
@@ -324,6 +368,18 @@ public class ColumnsDialogTest {
         }
         dialog.bot().button(IDialogConstants.OK_LABEL).click();
         bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+        return found;
+    }
+
+    /** Whether the listeners of {@code text} let a traversal of kind {@code detail} go on. */
+    private static boolean traversalGoesOn(SWTBotText text, int detail) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            Event event = new Event();
+            event.detail = detail;
+            event.doit = true;
+            text.widget.notifyListeners(SWT.Traverse, event);
+            return event.doit;
+        });
     }
 
     /**
@@ -447,7 +503,11 @@ public class ColumnsDialogTest {
         WaitForObjectCondition<Shell> opened = Conditions
                 .waitForShell(WidgetMatcherFactory.withText(Messages.getString("MenuClass.ManageColumns")));
         bot.waitUntil(opened, UI_TIMEOUT_MS);
-        return new SWTBotShell(opened.get(0));
+        SWTBotShell dialog = new SWTBotShell(opened.get(0));
+        if (boxAtFirstOpen == null) {
+            boxAtFirstOpen = dialog.bot().checkBoxWithId(AUTO_MANAGE_ID).isChecked();
+        }
+        return dialog;
     }
 
     /**
