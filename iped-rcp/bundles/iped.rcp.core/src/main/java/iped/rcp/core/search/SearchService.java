@@ -2,12 +2,15 @@ package iped.rcp.core.search;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import org.apache.lucene.search.BooleanClause.Occur;
+import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.Query;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
@@ -32,6 +35,7 @@ import iped.rcp.api.ItemId;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.IUiEventPublisher;
 import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.metadata.FacetHighlight;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
@@ -552,6 +556,9 @@ public class SearchService implements ISearchService {
             active = null;
             lastQueryText = null;
             timelineView = false;
+            // the cached highlight holds the result set, and through its
+            // searcher the source, of the closed case (task T096)
+            highlightCache.set(null);
         }
     }
 
@@ -614,22 +621,93 @@ public class SearchService implements ISearchService {
     }
 
     /**
-     * Highlight terms (leaf terms of the current query) for the content viewers
-     * — the legacy {@code App.getHighlightTerms()}, derived from the query via
-     * {@link QueryBuilder#getQueryStrings(String)}. Empty when there is no
-     * query, no open session, or the query cannot be parsed. Never throws.
+     * The highlight of the result set it was last computed for, with the facet
+     * it was computed with (task T096): computed once per result set and facet,
+     * as the legacy UI computed it once per search.
+     */
+    private final AtomicReference<CachedHighlight> highlightCache = new AtomicReference<>();
+
+    private record CachedHighlight(ResultSet resultSet, FacetHighlight facet, ResultHighlight highlight) {
+    }
+
+    /**
+     * Highlight terms for the content viewers: the terms of
+     * {@link #getHighlight()} (the legacy {@code App.getHighlightTerms()}), in
+     * a new set the caller may change. Never throws.
      */
     public Set<String> getHighlightTerms() {
-        String text = lastQueryText;
-        if (text == null || text.isBlank()) {
-            return Collections.emptySet();
+        return new HashSet<>(getHighlight().terms());
+    }
+
+    /**
+     * What the content viewers highlight for the active result set (task T096,
+     * inventory MD-05): the legacy {@code App.getHighlightTerms()} and
+     * {@code App.getQuery()}, which {@code UICaseSearchFilterListener.saveHighlightTerms}
+     * sets at the end of every search ({@code UICaseSearchFilterListener.java:75-89}):
+     * <ul>
+     * <li>the terms are the leaf terms of the query of the result set
+     * ({@link QueryBuilder#getQueryStrings(String)}) plus the selected values
+     * of a facet of literal values filtered in the metadata panel
+     * ({@link FacetHighlight}: regex matches, named entities, YARA matched
+     * strings; at most {@value FacetHighlight#MAX_TERMS_TO_HIGHLIGHT});</li>
+     * <li>the query is the query of the searcher of the result set, in an OR
+     * with the query of the facet values when they add terms.</li>
+     * </ul>
+     * The facet is the one the filters hold now
+     * ({@link FilterStateService#facetHighlight()}): filtering by a facet and
+     * clearing it refresh the result set, and a new search keeps the facet
+     * filter, as the legacy panel kept its selection across searches.
+     *
+     * @return the highlight, or {@link ResultHighlight#NONE} when there is no
+     *         result set or no open session, or the highlight cannot be
+     *         derived; never throws
+     */
+    public ResultHighlight getHighlight() {
+        ResultSet current = getCurrent();
+        if (current == null) {
+            // also drops a highlight that a call racing the close cached
+            highlightCache.set(null);
+            return ResultHighlight.NONE;
         }
+        FilterStateService filters = filterState;
+        FacetHighlight facet = filters == null ? null : filters.facetHighlight();
+        CachedHighlight cached = highlightCache.get();
+        if (cached != null && cached.resultSet() == current && cached.facet() == facet) {
+            return cached.highlight();
+        }
+        ResultHighlight highlight;
         try {
-            return new QueryBuilder(activeSource()).getQueryStrings(text);
-        } catch (Exception e) {
-            LOGGER.debug("Could not derive highlight terms from query '{}'", text, e);
-            return Collections.emptySet();
+            highlight = highlightOf(current, facet, activeSource());
+        } catch (RuntimeException e) {
+            LOGGER.debug("Could not derive the highlight of query '{}'", current.queryText(), e);
+            return ResultHighlight.NONE;
         }
+        highlightCache.set(new CachedHighlight(current, facet, highlight));
+        return highlight;
+    }
+
+    /**
+     * The highlight of {@code resultSet} and {@code facet} on {@code source}
+     * ({@code UICaseSearchFilterListener.saveHighlightTerms}).
+     */
+    private static ResultHighlight highlightOf(ResultSet resultSet, FacetHighlight facet, IPEDMultiSource source) {
+        Set<String> terms = new HashSet<>();
+        String text = resultSet.queryText();
+        if (text != null && !text.isBlank()) {
+            terms.addAll(new QueryBuilder(source).getQueryStrings(text));
+        }
+        IPEDSearcher searcher = resultSet.result().getIpedSearcher();
+        Query query = searcher == null ? null : searcher.getQuery();
+        if (facet != null && !facet.isEmpty()) {
+            terms.addAll(facet.terms());
+            BooleanQuery.Builder builder = new BooleanQuery.Builder();
+            builder.add(facet.query(source), Occur.SHOULD);
+            if (query != null) {
+                builder.add(query, Occur.SHOULD);
+            }
+            query = builder.build();
+        }
+        return new ResultHighlight(terms, query);
     }
 
     private MultiSearchResult doSearch(IPEDMultiSource source, String queryText) {

@@ -1,6 +1,7 @@
 package iped.rcp.views.metadata;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -32,6 +33,7 @@ import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.CountComparator;
+import iped.rcp.core.metadata.FacetHighlight;
 import iped.rcp.core.metadata.MetadataAggregator;
 import iped.rcp.core.metadata.ValueCount;
 import iped.rcp.core.metadata.ValueCountFilter;
@@ -52,6 +54,13 @@ import jakarta.inject.Inject;
  * ({@link ValueCountFilter} on the {@code metadata} slot). Counting runs in
  * a Job on demand ("Update", legacy discipline), values are listed in a
  * virtual table sorted by count.
+ *
+ * <p>
+ * Filtering by values of a field of literal values (regex matches, named
+ * entities, YARA matched strings) also highlights them in the content viewers
+ * (Text, Hits, Hex), besides the terms of the query (task T096, inventory
+ * MD-05, {@link FacetHighlight}); "Clear" removes that highlight with the
+ * filter.
  */
 public class MetadataPanelPart {
 
@@ -197,25 +206,58 @@ public class MetadataPanelPart {
         }
     }
 
+    /**
+     * "Filter": keeps the items with the selected values. The values come
+     * from the model by row index, in the order the table lists them: the
+     * rows of the virtual table that were never painted hold no data, so a
+     * selection made with Shift+click or Ctrl+A reaches them too. The values
+     * of a facet of literal values also join the highlight of the content
+     * viewers (task T096, {@link FacetHighlight}).
+     */
     private void applyFilter() {
         if (aggregator == null || aggregatedField == null) {
             return;
         }
-        Set<Integer> ords = new LinkedHashSet<>();
-        StringBuilder label = new StringBuilder(aggregatedField).append(": ");
-        for (TableItem item : valuesTable.getSelection()) {
-            if (item.getData() instanceof ValueCount value) {
-                ords.add(value.getOrd());
-                label.append(value.getVal()).append(' ');
+        int[] rows = valuesTable.getSelectionIndices();
+        Arrays.sort(rows);
+        List<ValueCount> selected = new ArrayList<>(rows.length);
+        for (int row : rows) {
+            if (row < values.size()) {
+                selected.add(values.get(row));
             }
         }
-        if (ords.isEmpty()) {
+        if (selected.isEmpty()) {
             clearFilter();
             return;
         }
+        Set<Integer> ords = new LinkedHashSet<>();
+        for (ValueCount value : selected) {
+            ords.add(value.getOrd());
+        }
+        // read lazily: only a literal-value field looks the values up
+        FacetHighlight highlight = FacetHighlight.of(aggregatedField,
+                () -> selected.stream().map(ValueCount::getVal).iterator());
         filterState.setResultSetFilter(FilterStateService.METADATA,
-                new ValueCountFilter(aggregator, aggregatedField, ords), label.toString().trim());
+                new ValueCountFilter(aggregator, aggregatedField, ords, highlight), filterLabel(selected));
         SearchJobs.refresh(searchService);
+    }
+
+    /**
+     * Label of the filter in the filters panel: the field and the first
+     * selected values, cut after about 50 characters as the legacy
+     * {@code ValueCountQueryFilter.toString} cuts it (a selection can hold
+     * thousands of values).
+     */
+    private String filterLabel(List<ValueCount> selected) {
+        StringBuilder label = new StringBuilder(aggregatedField).append(':');
+        for (ValueCount value : selected) {
+            label.append(' ').append(value.getVal());
+            if (label.length() > 50) {
+                label.append(" (...)"); //$NON-NLS-1$
+                break;
+            }
+        }
+        return label.toString();
     }
 
     private void clearFilter() {
