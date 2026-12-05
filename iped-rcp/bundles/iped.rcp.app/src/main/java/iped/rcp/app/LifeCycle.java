@@ -34,9 +34,9 @@ import org.osgi.service.event.EventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.app.ui.utils.UiScale;
 import iped.engine.Version;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.app.startup.EarlyStartup;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.processing.RecentCasesStore;
@@ -85,6 +85,10 @@ public class LifeCycle {
 
     @PostContextCreate
     void postContextCreate(IApplicationContext appContext, IEclipseContext context) {
+        // T148: the early activator ran before the logging and kept what it
+        // could not apply; the UI log configuration (T149) goes before this
+        reportEarlyStartupProblem();
+
         Display display = Display.getDefault();
 
         // T065: point the legacy engine localization resolver
@@ -130,10 +134,10 @@ public class LifeCycle {
         // created (win32 dark chrome is fixed at widget creation)
         ThemeManager.applyAtStartup(display, context);
 
-        // T045 (FR-019): the SWT side of the user scale is applied by
-        // EarlyStartup before the display exists; this aligns the bridged
-        // AWT/Swing viewers with the same ~/.iped/UiScale.txt setting
-        UiScale.loadUserSetting();
+        // T045/T124 (FR-019): the user scale (~/.iped/UiScale.txt) is applied
+        // by EarlyStartup before the display exists (swt.autoScale). The
+        // legacy UiScale that also set sun.java2d.uiScale for the bridged AWT
+        // viewers is gone with the SWT/JFace-only UI (FR-031).
 
         if (hasCase) {
             ICaseSessionManager sessionManager = context.get(ICaseSessionManager.class);
@@ -281,6 +285,18 @@ public class LifeCycle {
         } catch (RuntimeException e) {
             LOGGER.warn("Could not record the startup case in Recent Cases", e);
         }
+    }
+
+    /**
+     * Logs what the {@link EarlyStartup} activator could not apply (task
+     * T148): it maps the UI scale setting before SWT, the engine and the
+     * logging load, so it keeps its failure instead of printing it on the
+     * console. The boot went on with native scaling.
+     */
+    private static void reportEarlyStartupProblem() {
+        // the problem names the file; resolving it again could fail the same way
+        EarlyStartup.takeStartupProblem()
+                .ifPresent(problem -> LOGGER.warn("UI scale setting not applied, native scaling used", problem));
     }
 
     private void localizeModelLabels(MApplication application, EModelService modelService) {

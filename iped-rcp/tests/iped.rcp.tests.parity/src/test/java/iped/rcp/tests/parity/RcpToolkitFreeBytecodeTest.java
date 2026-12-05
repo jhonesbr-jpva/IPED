@@ -298,10 +298,23 @@ class RcpToolkitFreeBytecodeTest {
                 "bibliothek/", "org/jfree/", "iped/jfextensions/", "org/kharon/", "com/toedter/", "org/icepdf/ri/",
                 "org/exbin/deltahex/swing/", "org/exbin/deltahex/highlight/swing/");
 
-        /** Legacy UI classes in packages that are not denied as a whole (with their nested classes). */
+        /**
+         * Legacy UI classes in packages that are not denied as a whole (with
+         * their nested classes). The top-level {@code iped.geo} package holds
+         * both: its AWT classes are denied — {@code AbstractMapCanvas}
+         * (extends {@code java.awt.Canvas}) and {@code MarkerEventListener}
+         * (takes {@code java.awt.event.MouseEvent}), the only ones of the
+         * package, read from the iped-geo jar on 2026-12-01 —, while
+         * {@code MapSelectionListener}, {@code MarkerCheckBoxListener},
+         * {@code iped.geo.localization} and {@code iped.geo.parsers} use no
+         * toolkit and stay allowed. The Swing {@code ProgressFrame} of the
+         * processing JVM is denied too: the SWT progress window replaces it.
+         */
         static final List<String> LEGACY_UI_CLASSES = List.of("iped/bfac/BfacDialog", "iped/bfac/BfacBackendSync",
                 "iped/bfac/SubmissionWorker", "iped/utils/SelectImagePathWithDialog", "iped/utils/IconUtil",
-                "iped/utils/QualityIcon", "iped/utils/UiUtil", "iped/utils/SpinnerDialog");
+                "iped/utils/QualityIcon", "iped/utils/UiUtil", "iped/utils/SpinnerDialog",
+                "iped/geo/AbstractMapCanvas", "iped/geo/MarkerEventListener",
+                "iped/app/processing/ui/ProgressFrame");
 
         /**
          * Members that open Swing dialogs: {@code Owner#name} denies every
@@ -824,6 +837,39 @@ class RcpToolkitFreeBytecodeTest {
         @Test
         void propertyChangeTypesAreNotDenied() throws IOException {
             assertEquals(List.of(), Rules.violations(scannedFixture(BeansFixture.class)));
+        }
+
+        /**
+         * Rules added on 2026-12-01 (review of the T121 wave): the AWT classes
+         * of the top-level {@code iped.geo} package and the Swing
+         * {@code ProgressFrame} of the processing JVM are legacy UI; the
+         * toolkit-free classes next to them are not. iped-geo is not on this
+         * module's class path, so the references are given by name.
+         */
+        @Test
+        void topLevelGeoAwtClassesAndTheProcessingProgressFrameAreDenied() {
+            for (String denied : List.of("iped/geo/AbstractMapCanvas", "iped/geo/AbstractMapCanvas$1",
+                    "iped/geo/MarkerEventListener", "iped/app/processing/ui/ProgressFrame",
+                    "iped/app/processing/ui/ProgressFrame$2")) {
+                assertTrue(Rules.isLegacyUiType(denied), denied);
+            }
+            for (String allowed : List.of("iped/geo/MapSelectionListener", "iped/geo/MarkerCheckBoxListener",
+                    "iped/geo/localization/Messages", "iped/geo/parsers/GeofileParser",
+                    "iped/geo/AbstractMapCanvasFactory", "iped/app/processing/ui/ProgressConsole",
+                    "iped/app/processing/ui/ProgressUiChooser", "iped/app/processing/ui/SwtProgressBridge")) {
+                assertFalse(Rules.isLegacyUiType(allowed), allowed);
+            }
+            // through the guard: a class naming them without an entry fails, naming the class and each reference
+            ClassRefs refs = new ClassRefs("iped/rcp/specialized/parts/SwtMapPart",
+                    Set.of("iped/geo/AbstractMapCanvas", "iped/app/processing/ui/ProgressFrame"),
+                    Set.of("iped/geo/MarkerEventListener"), Set.of(), Set.of());
+            List<String> problems = Guard.check(List.of(new ScannedClass("fixture", refs)), none, false);
+            assertEquals(1, problems.size(), problems::toString);
+            String problem = problems.get(0);
+            assertTrue(problem.contains("iped/rcp/specialized/parts/SwtMapPart")
+                    && problem.contains("iped/geo/AbstractMapCanvas (legacy UI type)")
+                    && problem.contains("iped/geo/MarkerEventListener (legacy UI type)")
+                    && problem.contains("iped/app/processing/ui/ProgressFrame (legacy UI type)"), problem);
         }
 
         @Test

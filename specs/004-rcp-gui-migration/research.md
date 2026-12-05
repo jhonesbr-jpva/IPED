@@ -783,7 +783,9 @@ não vê strings, não tem regra por membro, e o módulo `java.desktop` mistura 
 `org/eclipse/swt/awt/**`, `sun/awt/**`, `sun/swing/**`),
 UI legada (`iped/app/{ui,graph,timelinegraph}/**`, UI do `iped-geo`, implementações de
 `iped/viewers/**`, Swing do `iped-bfac`, Swing do `iped-utils`, DockingFrames, JFreeChart,
-Kharon, jcalendar, viewer do IcePDF, DeltaHex Swing) e membros (`IOUtil#isToOpenExternally`,
+Kharon, jcalendar, viewer do IcePDF, DeltaHex Swing; desde 2026-12-01 também as classes AWT
+do pacote de topo `iped.geo` e o `ProgressFrame` Swing do processamento, ajuste abaixo) e
+membros (`IOUtil#isToOpenExternally`,
 `#confirmOpenDialog`; construtores `IPEDSource(File)`, `IPEDSource(File, IndexWriter)`,
 `IPEDMultiSource(File)`, que perguntam o caminho por diálogo Swing). Allowlist por classe,
 de tipos `permitted` (tipo legado sem toolkit no fecho, ex.: `iped/viewers/api/IFilter`),
@@ -796,6 +798,18 @@ de produção; os valores AWT headless do harness (`BookmarkStateDump.java:3`,
 `EquivalenceEvidence.java:3`) e o `-Djava.awt.headless=true` que o
 `NearLiveProcessingTest.java:120` passa ao processamento (suprime o splash no teste)
 ficam fora das regras do FR-031 e do T123.
+
+**Ajuste das regras (2026-12-01, revisão do T121 na onda 1a)**: a regra da UI do `iped-geo`
+negava só os pacotes de implementação (`impl`, `openstreet`, `googlemaps`, `webkit`, `kml`,
+`js`) e deixava passar as classes AWT do pacote de topo `iped.geo`. Lidas do jar do
+`iped-geo` (constant pool), elas são duas: `AbstractMapCanvas` (estende `java.awt.Canvas`,
+com `ActionListener`) e `MarkerEventListener` (recebe `java.awt.event.MouseEvent`), agora
+negadas por classe; `MapSelectionListener`, `MarkerCheckBoxListener`, `iped.geo.parsers` e
+`iped.geo.localization` não usam AWT nem JavaFX e seguem liberados. Entrou também o
+`ProgressFrame` Swing do processamento (`iped/app/processing/ui/ProgressFrame`), que a janela
+SWT do `iped.rcp.progress` substitui. Nenhuma classe da RCP os referencia hoje (a guarda
+segue com as mesmas referências negadas), então a allowlist não muda; o unitário
+`topLevelGeoAwtClassesAndTheProcessingProgressFrameAreDenied` confere as regras novas.
 
 **Sonda de runtime** (T145): `-Djava.awt.headless=true` no produto e no SWTBot;
 `ToolkitProbe.assertToolkitFree()` em todo `@AfterClass` (nenhuma thread `AWT-EventQueue-*`,

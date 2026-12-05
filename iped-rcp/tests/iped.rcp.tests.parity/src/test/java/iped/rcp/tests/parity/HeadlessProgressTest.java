@@ -2,11 +2,13 @@ package iped.rcp.tests.parity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -36,17 +38,25 @@ import iped.rcp.progress.ProgressWindow;
  * folder in the window title, as the legacy {@code ProgressFrame} does, and
  * does not start the stopwatch of the rates and of the ETA; {@code close()}
  * returns once the display is disposed, so the next window of this class
- * does not race that disposal (one display per process on GTK).</li>
+ * does not race that disposal (one display per process on GTK);</li>
+ * <li>T123 (PG-11, FR-031): whether a display exists is an SWT probe, never
+ * AWT — on Linux the {@code DISPLAY}/{@code WAYLAND_DISPLAY} variables, then
+ * {@code new Display()} —, so a {@code -Djava.awt.headless=true} that reaches
+ * the processing JVM does not keep the window closed on a desktop.</li>
  * </ul>
  *
  * <p>
  * A real no-display environment cannot be simulated on a Windows desktop
  * (SWT always finds the interactive window station), so the deterministic
- * leg uses the {@link ProgressWindow#FORCE_HEADLESS_PROP} test hook; the
- * true no-X path is exercised by the Linux CI leg, where
- * {@code GraphicsEnvironment.isHeadless()} is naturally true.
+ * legs use the {@link ProgressWindow#FORCE_HEADLESS_PROP} test hook and the
+ * probe's rule over a given environment
+ * ({@link ProgressWindow#hasDisplay(String, Map)}); the true no-display path
+ * is the Linux leg of task T154, a CI step without {@code xvfb-run}, where
+ * {@code DISPLAY} and {@code WAYLAND_DISPLAY} are unset.
  */
 class HeadlessProgressTest {
+
+    private static final String AWT_HEADLESS_PROP = "java.awt.headless";
 
     @AfterEach
     void clearForcedHeadless() {
@@ -59,6 +69,54 @@ class HeadlessProgressTest {
         UIPropertyListenerProvider provider = UIPropertyListenerProvider.getInstance();
         ProgressWindow window = ProgressWindow.open(provider);
         assertNull(window, "ProgressWindow must not open in a headless environment");
+    }
+
+    /**
+     * T123: the display probe's rule. A Linux session without {@code DISPLAY}
+     * and without {@code WAYLAND_DISPLAY} has no display, and the window does
+     * not even try one; with either variable, and on the other systems, the
+     * {@code new Display()} of the window decides.
+     */
+    @Test
+    void displayProbeReadsTheDisplayVariablesOnLinux() {
+        assertFalse(ProgressWindow.hasDisplay("Linux", Map.of()), "no display variable: no display");
+        assertFalse(ProgressWindow.hasDisplay("Linux", Map.of("DISPLAY", "", "WAYLAND_DISPLAY", " ")),
+                "blank display variables: no display");
+        assertTrue(ProgressWindow.hasDisplay("Linux", Map.of("DISPLAY", ":0")), "X11 session");
+        assertTrue(ProgressWindow.hasDisplay("Linux", Map.of("WAYLAND_DISPLAY", "wayland-0")), "Wayland session");
+        assertTrue(ProgressWindow.hasDisplay("Windows 11", Map.of()), "Windows: new Display() decides");
+        assertTrue(ProgressWindow.hasDisplay("Mac OS X", Map.of()), "macOS: new Display() decides");
+    }
+
+    /**
+     * T123: {@code Bootstrap} forwards its JVM arguments to the processing
+     * JVM, so a {@code -Djava.awt.headless=true} there must not keep the
+     * window closed when a display exists. The window opens first without the
+     * flag (no display: the leg is skipped), then with it.
+     */
+    @Test
+    void theAwtHeadlessFlagDoesNotKeepTheWindowClosed() {
+        UIPropertyListenerProvider provider = UIPropertyListenerProvider.getInstance();
+        ProgressWindow baseline = ProgressWindow.open(provider);
+        assumeTrue(baseline != null, "no display available, window leg skipped");
+        baseline.close();
+
+        String previous = System.getProperty(AWT_HEADLESS_PROP);
+        ProgressWindow window = null;
+        try {
+            System.setProperty(AWT_HEADLESS_PROP, "true");
+            window = ProgressWindow.open(provider);
+            assertNotNull(window, "the window must open on a display whatever java.awt.headless says");
+        } finally {
+            if (previous == null) {
+                System.clearProperty(AWT_HEADLESS_PROP);
+            } else {
+                System.setProperty(AWT_HEADLESS_PROP, previous);
+            }
+            if (window != null) {
+                window.close();
+            }
+        }
     }
 
     @Test
