@@ -53,10 +53,12 @@ import org.osgi.framework.ServiceReference;
 import iped.engine.config.AnalysisConfig;
 import iped.engine.config.ConfigurationManager;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.search.IPEDSearcher;
 import iped.engine.search.LoadIndexFields;
 import iped.engine.search.MultiSearchResult;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
+import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.metadata.FieldGroups.Group;
@@ -90,6 +92,12 @@ import iped.rcp.core.session.SessionState;
  * follow the legacy sample of the result, while with it off the search leaves
  * the columns alone. The test puts the columns and the box back through the
  * dialog.
+ *
+ * <p>
+ * Task T164: with a sort chosen on a column header, each search arrives sorted
+ * by its keys and the columns still follow it, sampled in the engine order of
+ * its rows; a click on a header leaves the columns alone. That test reopens
+ * the case at the end: the sort keys belong to the session.
  */
 public class ColumnsDialogTest {
 
@@ -288,17 +296,56 @@ public class ColumnsDialogTest {
         SWTBot main = mainWindow().bot();
         boolean initial = setAutoManage(false);
         try {
-            checkTheColumnsFollowTheSearches(groups, original, folders, main);
+            checkTheColumnsFollowTheSearches(groups, original, folders, main, null);
         } finally {
             // the box as this test found it, so that the default can be checked in any test order
             setAutoManage(initial);
         }
     }
 
+    /**
+     * T164 with T162 (TB-13): with a sort chosen before the searches (a click
+     * on the name header), each search arrives sorted by its keys and the
+     * columns still follow it while the box is on, as in the legacy UI, which
+     * puts the sort keys back on each new result and then arranges the
+     * columns ({@code UICaseSearchFilterListener.java:52-61}) by a sample of
+     * its rows in the engine order; a click on a header sorts the listed rows
+     * without touching the columns, and the next search arranges them again.
+     * The case is reopened at the end, which drops the sort.
+     */
+    @Test
+    public void theColumnsFollowEachSortedSearchAndAHeaderClickLeavesThem() throws IOException {
+        List<Group> groups = FieldGroups.of(session.getSource());
+        List<String> original = resultColumns();
+        String folders = BasicProps.ISDIR + ":true";
+        SWTBot main = mainWindow().bot();
+        boolean initial = setAutoManage(false);
+        try {
+            SWTBotTable table = SearchBarDriver.runSearch(main, folders, SEARCH_TIMEOUT_MS);
+            assertEquals("with the box off a search keeps the columns", original, resultColumns());
+            SearchBarDriver.sortByHeader(main, table, BasicProps.NAME, SEARCH_TIMEOUT_MS);
+            assertEquals("a click on a header keeps the columns", original, resultColumns());
+            checkTheColumnsFollowTheSearches(groups, original, folders, main, BasicProps.NAME);
+            checkAHeaderClickLeavesTheColumns(groups, original, folders, main, table);
+        } finally {
+            try {
+                setAutoManage(initial);
+            } finally {
+                // the sort keys belong to the session: the next tests list in the engine order
+                SearchBarDriver.reopenCase(main, OPEN_TIMEOUT_MS);
+            }
+        }
+    }
+
+    /**
+     * @param sortedBy the field of the sort the searches carry (T164), or null
+     *                 when no sort was chosen
+     */
     private void checkTheColumnsFollowTheSearches(List<Group> groups, List<String> original, String folders,
-            SWTBot main) throws IOException {
+            SWTBot main, String sortedBy) throws IOException {
         try {
             SearchBarDriver.runSearch(main, folders, SEARCH_TIMEOUT_MS);
+            assertSortedBy(service(SearchService.class).getCurrent(), sortedBy);
             assertEquals("with the box off a search keeps the columns", original, resultColumns());
 
             setAutoManage(true);
@@ -306,6 +353,7 @@ public class ColumnsDialogTest {
             ResultSet result = service(SearchService.class).getCurrent();
             assumeTrue("the case must have folders, and not only folders",
                     result.size() > 0 && result.size() < session.getSource().getTotalItems());
+            assertSortedBy(result, sortedBy);
             NavigableSet<String> used = legacySample(result);
             List<String> shown = resultColumns();
             for (String field : used) {
@@ -348,6 +396,79 @@ public class ColumnsDialogTest {
 
         SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         assertEquals("the listing of the whole case keeps the columns", original, resultColumns());
+    }
+
+    /**
+     * T164 with T162: with the box on, a field the sample of the search does
+     * not use, shown through the dialog, stays after a click on a header (a
+     * sort leaves the columns alone, as the legacy header click), and the next
+     * search, sorted by the keys of that click, hides it again (the columns
+     * still follow the searches). The columns are put back through the dialog.
+     */
+    private void checkAHeaderClickLeavesTheColumns(List<Group> groups, List<String> original, String folders,
+            SWTBot main, SWTBotTable table) throws IOException {
+        try {
+            setAutoManage(true);
+            SearchBarDriver.runSearch(main, folders, SEARCH_TIMEOUT_MS);
+            String unused = fieldOutside(groups, legacySample(service(SearchService.class).getCurrent()));
+            setShown(groups, unused, true);
+            List<String> shown = resultColumns();
+            assertTrue(unused + " must be shown: " + shown, shown.contains(unused));
+
+            SearchBarDriver.sortByHeader(main, table, BasicProps.NAME, SEARCH_TIMEOUT_MS);
+            assertEquals("a click on a header must not touch the columns", shown, resultColumns());
+
+            SearchBarDriver.runSearch(main, folders, SEARCH_TIMEOUT_MS);
+            assertSortedBy(service(SearchService.class).getCurrent(), BasicProps.NAME);
+            assertFalse(unused + " is not used by the sample of the search: the search must hide it",
+                    resultColumns().contains(unused));
+        } finally {
+            restoreColumns(groups, original);
+        }
+        assertEquals("the columns are put back", original, resultColumns());
+    }
+
+    /**
+     * The sort a search carries (task T164): the keys of the sort chosen before
+     * it, or none; never marked as a sort. Sorted, its rows keep the engine
+     * order, which the sample of the automatic columns walks, as the legacy
+     * table model under its sorted view.
+     *
+     * @param sortedBy the field of the sort chosen before the search, or null
+     */
+    private void assertSortedBy(ResultSet result, String sortedBy) throws IOException {
+        assertFalse("a search is not a sort, even sorted", result.fromSort());
+        assertEquals("the sort keys of the search", sortedBy, result.sortField());
+        if (sortedBy == null) {
+            return;
+        }
+        FilterStateService filters = service(FilterStateService.class);
+        assertFalse("no filter may be active for the engine order check: " + filters.getActiveFilters(),
+                filters.hasFilters());
+        MultiSearchResult engine = new IPEDSearcher(session.getSource(), result.queryText()).multiSearch();
+        MultiSearchResult engineOrder = result.engineOrder();
+        assertEquals("rows of the engine order", engine.getLength(), engineOrder.getLength());
+        for (int i = 0; i < engine.getLength(); i++) {
+            assertEquals("row " + i + " of the engine order of '" + result.queryText() + "'", engine.getItem(i),
+                    engineOrder.getItem(i));
+        }
+    }
+
+    /**
+     * A field the results table does not show and {@code used} does not hold:
+     * a {@code yara:*} field when the case has one, otherwise the first such
+     * field of the "All" group.
+     */
+    private String fieldOutside(List<Group> groups, Set<String> used) {
+        List<String> shown = resultColumns();
+        List<String> candidates = new ArrayList<>(yaraFieldsOfTheCase());
+        candidates.addAll(groups.get(FieldGroups.GROUP_KEYS.indexOf(FieldGroups.ALL_GROUP)).fields());
+        for (String candidate : candidates) {
+            if (!shown.contains(candidate) && !used.contains(candidate)) {
+                return candidate;
+            }
+        }
+        throw new AssertionError("every field of the case is shown or used by the sample");
     }
 
     /**
@@ -446,11 +567,13 @@ public class ColumnsDialogTest {
     /**
      * The fields the legacy {@code ColumnsManager.getUsedCols} finds in a
      * result: the index fields stored in every size / 50-th item, in a set
-     * that ignores case and accents.
+     * that ignores case and accents. The legacy code walks its table model,
+     * which keeps the engine order under a sorted view: the sample walks the
+     * engine order of the result set (task T164).
      */
     private NavigableSet<String> legacySample(ResultSet resultSet) throws IOException {
         IPEDMultiSource source = session.getSource();
-        MultiSearchResult result = resultSet.result();
+        MultiSearchResult result = resultSet.engineOrder();
         Set<String> indexFields = new HashSet<>(Arrays.asList(LoadIndexFields.getFields(source.getAtomicSources())));
         Collator collator = Collator.getInstance();
         collator.setStrength(Collator.PRIMARY);

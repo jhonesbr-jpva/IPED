@@ -37,7 +37,8 @@ class SearchServiceSessionTest {
     private static final Path CASE_B = Path.of("case-b");
 
     private static ResultSet resultSet(String queryText) {
-        return new ResultSet(queryText, new MultiSearchResult(), 1, null, true);
+        MultiSearchResult rows = new MultiSearchResult();
+        return new ResultSet(queryText, rows, 1, null, true, false, rows);
     }
 
     @Test

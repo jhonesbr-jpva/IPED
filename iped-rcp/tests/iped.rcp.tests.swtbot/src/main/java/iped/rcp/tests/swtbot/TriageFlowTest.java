@@ -168,9 +168,12 @@ public class TriageFlowTest {
         bot.waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
+                // the indicator moves when the table lists the sorted rows (T164): the
+                // columns settle for a result set after the table took it
                 ResultSet current = searchService.getCurrent();
                 return current != null && current.generation() > unsortedGeneration
                         && BasicProps.NAME.equals(current.sortField()) && table.rowCount() == current.size()
+                        && SearchBarDriver.columnsSettled(table) >= current.generation()
                         && isSortedByName(namesOfCheckedRows(table, nameColumn), current.sortAscending());
             }
 

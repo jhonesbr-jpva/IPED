@@ -102,7 +102,10 @@ import jakarta.inject.Inject;
  * T110 the cells render as the legacy {@code TableCellRenderer}: the icon of
  * each item beside its name ({@link ItemIcons}), the hits of the query marked
  * in the name ({@link QueryHighlights}) and the bookmarks as chips in their
- * colors ({@link BookmarkChips}).
+ * colors ({@link BookmarkChips}). Since task T164 the sort chosen on a column
+ * header follows every new result set ({@link SearchService} puts the sort
+ * keys of the session back on it), and the sort indicator always shows the
+ * order of the listed result set.
  */
 public class ResultsTablePart {
 
@@ -170,6 +173,11 @@ public class ResultsTablePart {
     /** Last width of each field's column, kept while it is hidden (legacy {@code ColumnsManagerUI.lastWidths}). */
     private final Map<String, Integer> lastWidths = new HashMap<>();
 
+    /**
+     * The field (or special sort key) and the direction of the listed result
+     * set, the one the sort indicator shows; null in the engine order (task
+     * T164).
+     */
     private String sortField;
     private boolean sortAscending = true;
     private volatile long renderedGeneration = -1;
@@ -308,12 +316,10 @@ public class ResultsTablePart {
     /**
      * Rebuilds the column set (initial creation, columns dialog apply and
      * automatic columns). A field keeps the width its column had, also after
-     * being hidden, and the sorted column keeps the sort indicator.
+     * being hidden, and the column of the field the rows are sorted by keeps
+     * the sort indicator.
      */
     private void rebuildColumns() {
-        TableColumn sortColumn = table.getSortColumn();
-        Object sortedField = sortColumn == null ? null : sortColumn.getData();
-        int sortDirection = table.getSortDirection();
         for (TableColumn column : table.getColumns()) {
             if (column.getData() instanceof String field) {
                 lastWidths.put(field, column.getWidth());
@@ -335,31 +341,53 @@ public class ResultsTablePart {
             column.setWidth(lastWidths.getOrDefault(field, columns.widthOf(field)));
             column.setData(field);
             column.addListener(SWT.Selection, event -> sortBy(column));
-            if (field.equals(sortedField)) {
-                table.setSortColumn(column);
-                table.setSortDirection(sortDirection);
+        }
+        showSortIndicator();
+        table.clearAll();
+    }
+
+    /**
+     * Puts the sort indicator on the column of the field the listed rows are
+     * sorted by ({@link #sortField}), in their direction, or takes it off when
+     * the rows are in the engine order or the field has no visible column
+     * (task T164): the indicator always tells the order of the listed result
+     * set, never a sort that has not landed yet.
+     */
+    private void showSortIndicator() {
+        TableColumn sorted = null;
+        if (sortField != null) {
+            for (TableColumn column : table.getColumns()) {
+                if (sortField.equals(column.getData())) {
+                    sorted = column;
+                    break;
+                }
             }
         }
-        table.clearAll();
+        table.setSortColumn(sorted);
+        table.setSortDirection(sorted == null ? SWT.NONE : sortAscending ? SWT.UP : SWT.DOWN);
     }
 
     /**
      * Columns managed automatically after a search (task T162, legacy
      * {@code ColumnsManagerUI.updateDinamicCols()}, called after every search
      * of the legacy UI): with the option on, after a result set that does not
-     * come from a sort and is neither the whole case nor empty, a Job samples
-     * the fields the result uses and the UI thread arranges the columns by
-     * the legacy rule ({@link AutoManagedColumns}), without saving them. A
-     * newer result set drops the sample. Runs on the UI thread.
+     * come from a sort ({@link ResultSet#fromSort()}: a search sorted by the
+     * sort keys of the session still counts, task T164) and is neither the
+     * whole case nor empty, a Job samples the fields the result uses and the
+     * UI thread arranges the columns by the legacy rule
+     * ({@link AutoManagedColumns}), without saving them. The sample walks the
+     * rows in the engine order ({@link ResultSet#engineOrder()}), as the
+     * legacy code walks its table model, under the sorted view. A newer result
+     * set drops the sample. Runs on the UI thread.
      */
     private void autoManageColumns(ResultSet resultSet) {
         long generation = resultSet.generation();
         CaseSession session = sessionManager.getSession();
-        if (resultSet.sortField() != null || session == null || !columns.isAutoManage()) {
+        if (resultSet.fromSort() || session == null || !columns.isAutoManage()) {
             markColumnsSettled(generation);
             return;
         }
-        MultiSearchResult result = resultSet.result();
+        MultiSearchResult result = resultSet.engineOrder();
         IPEDMultiSource source = result.getIPEDSource() instanceof IPEDMultiSource own ? own : session.getSource();
         // the total of the source the result was computed on: a near-live reload may already have
         // swapped a bigger source into the session, and a listing of the whole case is never sampled
@@ -862,17 +890,20 @@ public class ResultsTablePart {
         return context;
     }
 
-    /** Engine-side sort off the UI thread (FR-007). */
+    /**
+     * Engine-side sort off the UI thread (FR-007): ascending, or the reverse
+     * of the order the rows are listed in when they are sorted by this column
+     * already. The indicator moves when the sorted rows are listed
+     * ({@link #onResultsChanged}), as in the legacy UI, where it moves when
+     * its background sort ends (task T164); from then on every new result set
+     * of the session arrives sorted by this column.
+     */
     private void sortBy(TableColumn column) {
         String field = (String) column.getData();
         if (field == null || searchService.getCurrent() == null) {
             return;
         }
         boolean ascending = !field.equals(sortField) || !sortAscending;
-        sortField = field;
-        sortAscending = ascending;
-        table.setSortColumn(column);
-        table.setSortDirection(ascending ? SWT.UP : SWT.DOWN);
 
         Job job = Job.create(Messages.getString("ResultsTable.Sorting"), (IProgressMonitor monitor) -> {
             try {
@@ -948,7 +979,11 @@ public class ResultsTablePart {
         job.schedule();
     }
 
-    /** New active result (search, sort or near-live refresh - FR-029). */
+    /**
+     * New active result (search, sort or near-live refresh - FR-029). The sort
+     * indicator follows the order of the new result set (task T164): the
+     * column and direction of its sort keys, or none in the engine order.
+     */
     @Inject
     @Optional
     public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation) {
@@ -968,6 +1003,9 @@ public class ResultsTablePart {
             }
             table.setItemCount(current.size());
             table.clearAll();
+            sortField = current.sortField();
+            sortAscending = current.sortField() == null || current.sortAscending();
+            showSortIndicator();
             autoManageColumns(current);
         });
     }
@@ -988,10 +1026,10 @@ public class ResultsTablePart {
         }
         renderedGeneration = -1;
         table.setItemCount(0);
+        // the service dropped the sort keys with the session (T164)
         sortField = null;
         sortAscending = true;
-        table.setSortColumn(null);
-        table.setSortDirection(SWT.NONE);
+        showSortIndicator();
         // the service resets the timeline view mode with the result set
         timelineToggle.setSelection(searchService.isTimelineView());
         updateTimelineIcon();
