@@ -25,7 +25,7 @@
 | `Ctrl+F` / `Alt+F` | Marca/desmarca destacados + itens referenciados | Idêntico (`REFERENCING`) | preservado |
 | `Ctrl+D` / `Alt+D` | Marca/desmarca destacados + itens que referenciam | Idêntico (`REFERENCED_BY`) | preservado |
 | `Ctrl+C` | Copia a CÉLULA selecionada | Copia as LINHAS destacadas (campos visíveis separados por tab) — `FULL_SELECTION` do SWT não tem foco de célula | remapeado (divergência DV-13 no §18 do inventário) |
-| digitar texto | Busca incremental na tabela (type-to-find do `JTable`) | Type-to-find nativo do SWT `Table` (primeira coluna) | preservado (nativo) |
+| digitar texto | Busca incremental na tabela (código próprio do `ResultTableListener.keyTyped`, `:392-430`; desligada quando algum bookmark tem tecla única sem modificador, `hasSingleKeyShortcut`, `:410`) | — (o `Table` VIRTUAL do SWT não tem type-to-find: no Windows responde -1 ao `LVN_ODFINDITEM`; correção de 2026-12-05, T108 — a linha dizia "type-to-find nativo") | pendente (KB-05, T151; um porte deve seguir a regra da tecla única) |
 
 ## Galeria
 
@@ -40,8 +40,9 @@
 
 | Atalho | UI atual (`BookmarksManager`) | UI RCP | Status |
 |---|---|---|---|
-| Tecla rápida por bookmark (`0-9`/`A-Z`, definida pelo usuário) | Adiciona a seleção ao bookmark da tecla | — | pendente (recurso dinâmico por bookmark; lacuna T108, linha KB-04 do inventário) |
-| `Alt+tecla` | Remove a seleção do bookmark da tecla | — | pendente (idem, T108) |
+| Tecla digitada na lista do gerenciador | Vira a tecla do bookmark selecionado, mostrada depois do nome; digitada de novo, sai; avisa com mais de um bookmark selecionado, com Alt, com a tecla de outro bookmark e com tecla de outra ação (`BookmarksManager.java:608-677`) | As mesmas regras no `BookmarkManagerDialog` (`BookmarkKeys`, T108), exceto: Enter e Esc ficam com o diálogo; Ctrl+B/Q/W e os bindings e4 avisam | remapeado (divergências DV-28 e DV-29 no §18 do inventário) |
+| Tecla rápida por bookmark (qualquer tecla ou combinação, definida pelo usuário no gerenciador) | Adiciona os destacados ao bookmark da tecla, na tabela e na galeria (`BookmarksManager.java:679-686`; a galeria repassa as teclas à tabela) | Idêntico: o `ResultKeyActions` da tabela e da galeria procura a tecla pelo `BookmarkService.getBookmarkOfKey` (o mapa `keystrokeToBookmark` legado, pela fronteira `AwtBookmarkValues`) e adiciona os destacados num Job (T108) | preservado |
+| `Alt+tecla` | Remove os destacados do bookmark da tecla (`getRemoveKey`, `:711-713`) | Idêntico (mesmo caminho, `removeFromBookmark`) | preservado |
 
 ## Viewers de conteúdo (foco no viewer)
 
