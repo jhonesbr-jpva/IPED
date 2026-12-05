@@ -277,8 +277,9 @@ public class MetadataPanelPart {
         }
         lastProperty = label;
         setScaleEnabled(FacetScale.appliesTo(label));
-        // the filter, its highlight and its label take the index field, as the
-        // legacy panel turns the chosen property into one
+        // the filter and its label take the index field, as the legacy filter
+        // does; the fields of literal values that highlight have no localized
+        // name, so the highlight sees the label the legacy panel checks
         String field = FieldGroups.fieldOf(label);
         FacetSort sort = currentSort();
         updateButton.setEnabled(false);
