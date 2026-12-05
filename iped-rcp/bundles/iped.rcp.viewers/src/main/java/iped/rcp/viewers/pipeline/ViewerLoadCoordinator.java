@@ -69,7 +69,13 @@ import jakarta.inject.Named;
  * readable one reload later;</li>
  * <li>releases the items of a superseded input ({@link IItem#dispose()}: their
  * temporary copies) two seconds after it was superseded, like the legacy
- * {@code FileProcessor.disposeItem};</li>
+ * {@code FileProcessor.disposeItem}, and those of the input shown when the
+ * window closes at once, like the legacy {@code FileProcessor.disposeLastItem}
+ * when the application closes;</li>
+ * <li>posts the status-line topics of {@code iped.rcp.core} (task T127,
+ * rule (8)): the path of the item being shown, as soon as its item is found,
+ * empty for an empty selection, and the "Opening evidence" indicator around
+ * the first access to an evidence ({@link ViewerResolveJob.StatusListener});</li>
  * <li>re-renders the current input with a new stamp when the theme changes
  * (inventory VW-30; legacy {@code App.java:964-972} calling
  * {@code ViewerController.reload()});</li>
@@ -271,22 +277,39 @@ public final class ViewerLoadCoordinator {
 
     private void resolve(long resolveStamp, SelectionContext toResolve) {
         ViewerResolveJob job = new ViewerResolveJob(resolveStamp, toResolve, itemAccess, searchService,
-                (input, statusText) -> runOnUi(() -> resolved(input, statusText)),
-                opening -> postStatus(StatusLineTopics.EVIDENCE_OPENING, opening));
+                input -> runOnUi(() -> resolved(input)), new ViewerResolveJob.StatusListener() {
+                    @Override
+                    public void itemFound(String statusText) {
+                        // the path of the item goes to the status line before the
+                        // viewers load it, unless another selection came meanwhile
+                        // (T127, legacy FileProcessor.java:78-93)
+                        runOnUi(() -> {
+                            if (!disposed && stamp == resolveStamp) {
+                                postStatus(StatusLineTopics.ITEM_PATH, statusText);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void evidenceOpening(boolean opening) {
+                        postStatus(StatusLineTopics.EVIDENCE_OPENING, opening);
+                    }
+                });
         resolveJob = job;
         job.schedule();
     }
 
-    private void resolved(ViewerInput input, String statusText) {
+    private void resolved(ViewerInput input) {
         if (disposed || input.stamp() != stamp) {
             // superseded meanwhile: no part shows the item resolved for it
-            releaseItemsLater(input, null);
+            releaseItems(input, null, ITEM_RELEASE_DELAY_MS);
             return;
         }
         publish(input);
-        // the path of the item the viewers show goes to the status line
-        // (T127, legacy FileProcessor.java:78-93)
-        postStatus(StatusLineTopics.ITEM_PATH, statusText);
+        if (input.item() == null) {
+            // the item could not be resolved: the parts show nothing, and so does the line
+            postStatus(StatusLineTopics.ITEM_PATH, ""); //$NON-NLS-1$
+        }
     }
 
     /** Posts a status-line topic of {@code iped.rcp.core} (rule (8): the views bundle shows it). */
@@ -310,21 +333,23 @@ public final class ViewerLoadCoordinator {
                 LOGGER.warn("Viewer listener failed on input {}", input.stamp(), e);
             }
         }
-        releaseItemsLater(previous, input);
+        releaseItems(previous, input, ITEM_RELEASE_DELAY_MS);
     }
 
     /**
      * Releases the items of a superseded input ({@link IItem#dispose()}: their
      * temporary copies and text cache) that {@code keep} does not show again (a
-     * re-render keeps the same item objects), after a delay that lets the
-     * viewers move to the new input — the legacy {@code FileProcessor} disposed
-     * the previous item two seconds after the next one started loading
-     * ({@code FileProcessor.java:154,248-260}). Every resolution creates item
-     * objects of its own, so no other input shares them. Only items the
-     * coordinator resolved itself are released; content shown through
-     * {@link #showContent} stays the caller's.
+     * re-render keeps the same item objects), after {@code delayMs}: a delay
+     * lets the viewers move to the new input — the legacy {@code FileProcessor}
+     * disposed the previous item two seconds after the next one started
+     * loading ({@code FileProcessor.java:154,248-260}) —, and no delay releases
+     * them in the calling thread (the window closes: legacy
+     * {@code FileProcessor.disposeLastItem}, {@code App.java:477}). Every
+     * resolution creates item objects of its own, so no other input shares
+     * them. Only items the coordinator resolved itself are released; content
+     * shown through {@link #showContent} stays the caller's.
      */
-    private static void releaseItemsLater(ViewerInput old, ViewerInput keep) {
+    private static void releaseItems(ViewerInput old, ViewerInput keep, long delayMs) {
         if (old == null) {
             return;
         }
@@ -342,22 +367,30 @@ public final class ViewerLoadCoordinator {
         if (items.isEmpty()) {
             return;
         }
+        if (delayMs <= 0) {
+            disposeAll(items);
+            return;
+        }
         Job job = Job.create("Release the items of a superseded viewer input", monitor -> { //$NON-NLS-1$
-            for (IItem item : items) {
-                try {
-                    item.dispose();
-                } catch (RuntimeException e) {
-                    LOGGER.debug("Could not release viewer item {}", item.getId(), e);
-                }
-            }
+            disposeAll(items);
             return Status.OK_STATUS;
         });
         job.setSystem(true);
         try {
-            job.schedule(ITEM_RELEASE_DELAY_MS);
+            job.schedule(delayMs);
         } catch (IllegalStateException e) {
             // the job manager is already shut down (the application is exiting)
             LOGGER.debug("Viewer items not released: {}", e.toString());
+        }
+    }
+
+    private static void disposeAll(Set<IItem> items) {
+        for (IItem item : items) {
+            try {
+                item.dispose();
+            } catch (RuntimeException e) {
+                LOGGER.debug("Could not release viewer item {}", item.getId(), e);
+            }
         }
     }
 
@@ -623,9 +656,10 @@ public final class ViewerLoadCoordinator {
         listeners.clear();
         renderListeners.clear();
         releaseSharedBefore(Long.MIN_VALUE);
-        // the window closes: what it showed is superseded too (legacy
-        // FileProcessor.disposeLastItem when the application closes)
-        releaseItemsLater(current, null);
+        // the window closes: what it showed is released at once, as the
+        // legacy FileProcessor.disposeLastItem when the application closes
+        // (a delayed job could be dropped by the job manager shutting down)
+        releaseItems(current, null, 0);
         current = null;
     }
 

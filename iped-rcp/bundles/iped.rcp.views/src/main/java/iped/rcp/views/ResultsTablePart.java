@@ -25,9 +25,9 @@ import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.graphics.Image;
-import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageDataProvider;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
@@ -528,11 +528,6 @@ public class ResultsTablePart {
     }
 
     /**
-     * Ctrl+C: copies the highlighted rows (visible fields, tab-separated).
-     * Divergence from the legacy single-CELL copy recorded in the inventory:
-     * SWT full-row selection has no cell focus.
-     */
-    /**
      * Double click: opens the clicked item with the program the operating
      * system associates with it, as the {@code openWithDoubleClick} policy
      * says (task T127, legacy {@code ResultTableListener.java:158-160}).
@@ -548,6 +543,11 @@ public class ResultsTablePart {
         ExternalOpenUi.openItem(table.getShell(), toApiId(itemId), sessionManager);
     }
 
+    /**
+     * Ctrl+C: copies the highlighted rows (visible fields, tab-separated).
+     * Divergence from the legacy single-CELL copy recorded in the inventory:
+     * SWT full-row selection has no cell focus.
+     */
     private void copySelectionToClipboard() {
         TableItem[] selection = table.getSelection();
         if (selection.length == 0) {
