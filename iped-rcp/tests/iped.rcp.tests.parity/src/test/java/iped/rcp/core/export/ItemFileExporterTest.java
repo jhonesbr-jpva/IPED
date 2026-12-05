@@ -3,12 +3,16 @@ package iped.rcp.core.export;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -34,7 +38,8 @@ import iped.utils.SeekableInputStreamFactory;
  * needed. Checks that the exported files hold the item bytes (sizes around the
  * 1 MiB buffer of the fast copy), carry the item modification date (legacy
  * {@code CopyFiles}), get the legacy names, skip folders and unknown ids, go
- * on after a failed item, use numbered subfolders past 1000 items and stop on
+ * on after a failed item, use numbered subfolders past 1000 items (skipping a
+ * number that is taken, failing when no subfolder can be created) and stop on
  * cancel. The same exporter over a real case is checked by
  * {@code ItemExportCaseTest} and timed against the Swing export by
  * {@code ItemExportTimingTest}.
@@ -137,6 +142,58 @@ class ItemFileExporterTest {
         assertEquals(ItemFileExporter.MAX_FILES_PER_SUBDIR, fileCount(out.resolve("1")));
         assertEquals(1, fileCount(out.resolve("2")));
         assertTrue(Files.isRegularFile(out.resolve("2").resolve("f1000.txt")));
+    }
+
+    @Test
+    void aSubfolderNumberTakenByAFileOrAFolderIsSkipped() throws IOException {
+        Path out = Files.createDirectories(tmp.resolve("export"));
+        Files.createFile(out.resolve("1"));
+        Files.createDirectory(out.resolve("2"));
+        add(fileItem("first.txt", new byte[] { 1 }, null));
+        for (int i = 1; i < ItemFileExporter.MAX_FILES_PER_SUBDIR; i++) {
+            ids.add(new ItemId(0, 100_000 + i)); // unknown ids: skipped, so the test stays fast
+        }
+        add(fileItem("last.txt", new byte[] { 2 }, null));
+
+        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(),
+                ItemFileExporter.Progress.NONE);
+
+        assertEquals(new ItemFileExporter.Result(2, ItemFileExporter.MAX_FILES_PER_SUBDIR - 1, 0, false), result);
+        assertTrue(Files.isRegularFile(out.resolve("1")), "the file named 1 is left alone");
+        assertEquals(0, fileCount(out.resolve("2")), "the folder named 2 is left alone");
+        assertTrue(Files.isRegularFile(out.resolve("3").resolve("first.txt")));
+        assertTrue(Files.isRegularFile(out.resolve("4").resolve("last.txt")));
+    }
+
+    @Test
+    void aSubfolderThatCannotBeCreatedEndsTheExport() {
+        for (int i = 0; i <= ItemFileExporter.MAX_FILES_PER_SUBDIR; i++) {
+            ids.add(new ItemId(0, i)); // never looked up: the export ends before the first item
+        }
+        Path out = tmp.resolve("export");
+        // the export folder disappears before the first subfolder, so no number can be created
+        ItemFileExporter.Progress removeTheFolder = new ItemFileExporter.Progress() {
+            @Override
+            public boolean isCanceled() {
+                try {
+                    Files.deleteIfExists(out);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                return false;
+            }
+
+            @Override
+            public void worked() {
+                // nothing to report
+            }
+        };
+
+        // the legacy loop tried the next number forever: bound the wait instead of hanging the build
+        IOException error = assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThrows(IOException.class,
+                () -> ItemFileExporter.export(lookup(), ids, out.toFile(), removeTheFolder)));
+        assertTrue(error.getMessage().contains(out.resolve("1").toString()), error.getMessage());
+        assertFalse(Files.exists(out));
     }
 
     @Test

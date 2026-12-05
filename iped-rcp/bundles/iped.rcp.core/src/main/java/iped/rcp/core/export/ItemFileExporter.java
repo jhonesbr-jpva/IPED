@@ -123,9 +123,16 @@ public final class ItemFileExporter {
                 return new Result(copied, skipped, failed, true);
             }
             if (items.size() > MAX_FILES_PER_SUBDIR && handled % MAX_FILES_PER_SUBDIR == 0) {
-                do {
+                // the next free number, like the legacy export; a name that exists (folder or file)
+                // is skipped, but a folder that cannot be created ends the export instead of
+                // trying the next number forever, as the legacy loop did
+                subdir = new File(dir, Integer.toString(subdirCount++));
+                while (!subdir.mkdir()) {
+                    if (!subdir.exists()) {
+                        throw new IOException("Could not create the export folder " + subdir);
+                    }
                     subdir = new File(dir, Integer.toString(subdirCount++));
-                } while (!subdir.mkdir());
+                }
             }
             IItem item = lookup.apply(itemId);
             if (item == null || item.isDir()) {
