@@ -32,6 +32,8 @@ import iped.data.IItem;
 import iped.io.IStreamSource;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.events.IUiEventPublisher;
+import iped.rcp.core.events.StatusLineTopics;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.viewers.spi.ContentViewer;
@@ -144,6 +146,11 @@ public final class ViewerLoadCoordinator {
     @Inject
     private SearchService searchService;
 
+    /** Publisher of the status-line topics (task T127); absent in a plain test context. */
+    @Inject
+    @Optional
+    private IUiEventPublisher eventPublisher;
+
     private final Display display;
     private final List<Listener> listeners = new ArrayList<>();
     private final List<RenderListener> renderListeners = new CopyOnWriteArrayList<>();
@@ -208,6 +215,7 @@ public final class ViewerLoadCoordinator {
         selection = null;
         cancelResolve();
         publish(ViewerInput.empty(++stamp, null));
+        postStatus(StatusLineTopics.ITEM_PATH, ""); //$NON-NLS-1$
     }
 
     /**
@@ -247,6 +255,7 @@ public final class ViewerLoadCoordinator {
         long newStamp = ++stamp;
         if (newSelection == null || newSelection.activeItem() == null) {
             publish(ViewerInput.empty(newStamp, newSelection == null ? null : newSelection.originPartId()));
+            postStatus(StatusLineTopics.ITEM_PATH, ""); //$NON-NLS-1$
             return;
         }
         pending = true;
@@ -262,18 +271,30 @@ public final class ViewerLoadCoordinator {
 
     private void resolve(long resolveStamp, SelectionContext toResolve) {
         ViewerResolveJob job = new ViewerResolveJob(resolveStamp, toResolve, itemAccess, searchService,
-                input -> runOnUi(() -> resolved(input)));
+                (input, statusText) -> runOnUi(() -> resolved(input, statusText)),
+                opening -> postStatus(StatusLineTopics.EVIDENCE_OPENING, opening));
         resolveJob = job;
         job.schedule();
     }
 
-    private void resolved(ViewerInput input) {
+    private void resolved(ViewerInput input, String statusText) {
         if (disposed || input.stamp() != stamp) {
             // superseded meanwhile: no part shows the item resolved for it
             releaseItemsLater(input, null);
             return;
         }
         publish(input);
+        // the path of the item the viewers show goes to the status line
+        // (T127, legacy FileProcessor.java:78-93)
+        postStatus(StatusLineTopics.ITEM_PATH, statusText);
+    }
+
+    /** Posts a status-line topic of {@code iped.rcp.core} (rule (8): the views bundle shows it). */
+    private void postStatus(String topic, Object payload) {
+        IUiEventPublisher publisher = eventPublisher;
+        if (publisher != null) {
+            publisher.post(topic, payload);
+        }
     }
 
     private void publish(ViewerInput input) {

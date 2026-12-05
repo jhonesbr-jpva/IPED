@@ -15,6 +15,7 @@ import iped.data.IItem;
 import iped.engine.search.IPEDSearcher;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
+import iped.rcp.core.items.EvidenceOpening;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
@@ -30,11 +31,29 @@ import iped.rcp.viewers.spi.ViewerInput;
  * parts show nothing instead of the previous item.
  *
  * <p>
+ * Since task T127 it also gathers the status-line text of the item (its
+ * path, legacy {@code FileProcessor.java:78-93}) and, on the first access to
+ * a Sleuthkit, ZIP or AD1 evidence, opens the evidence behind the "Opening
+ * evidence" indicator before the viewers read the item
+ * ({@link EvidenceOpening}, legacy {@code FileProcessor.java:202-246}).
+ *
+ * <p>
  * Not resolved here yet: the view or preview file of the processing (the
  * preview gets the item itself until task T094) and the similar-faces
  * locations (T094).
  */
 public final class ViewerResolveJob extends Job {
+
+    /** Receiver of a resolution. */
+    @FunctionalInterface
+    public interface Done {
+
+        /**
+         * {@code input} was resolved; {@code statusText} is the status-line
+         * text of its item (empty for an empty input). Job thread.
+         */
+        void resolved(ViewerInput input, String statusText);
+    }
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ViewerResolveJob.class);
 
@@ -42,7 +61,9 @@ public final class ViewerResolveJob extends Job {
     private final SelectionContext selection;
     private final ItemAccessService itemAccess;
     private final SearchService searchService;
-    private final Consumer<ViewerInput> done;
+    private final Done done;
+    private final Consumer<Boolean> openingIndicator;
+    private String statusText = ""; //$NON-NLS-1$
 
     /**
      * @param stamp         stamp of the coordinator for this selection
@@ -53,15 +74,20 @@ public final class ViewerResolveJob extends Job {
      *                      {@code null}
      * @param done          receives the resolved input (in the job thread)
      *                      unless the job was canceled
+     * @param openingIndicator receives {@code true} and then {@code false}
+     *                      around the first access to an evidence (job
+     *                      thread), or {@code null}
      */
     public ViewerResolveJob(long stamp, SelectionContext selection, ItemAccessService itemAccess,
-            SearchService searchService, Consumer<ViewerInput> done) {
+            SearchService searchService, Done done, Consumer<Boolean> openingIndicator) {
         super("Resolve the selected item for the viewers"); //$NON-NLS-1$
         this.stamp = stamp;
         this.selection = selection;
         this.itemAccess = itemAccess;
         this.searchService = searchService;
         this.done = done;
+        this.openingIndicator = openingIndicator == null ? opening -> {
+        } : openingIndicator;
         setSystem(true);
         setPriority(INTERACTIVE);
     }
@@ -72,7 +98,7 @@ public final class ViewerResolveJob extends Job {
         if (input == null || monitor.isCanceled()) {
             return Status.CANCEL_STATUS;
         }
-        done.accept(input);
+        done.resolved(input, input.item() == null ? "" : statusText); //$NON-NLS-1$
         return Status.OK_STATUS;
     }
 
@@ -86,6 +112,11 @@ public final class ViewerResolveJob extends Job {
             }
             if (item == null) {
                 return ViewerInput.empty(stamp, origin);
+            }
+            statusText = itemAccess.statusText(itemId, item);
+            if (!EvidenceOpening.awaitOpening(item, openingIndicator, monitor::isCanceled)
+                    || monitor.isCanceled()) {
+                return null;
             }
             String mediaType = item.getMediaType() == null ? null : item.getMediaType().toString();
             // the query terms are those of the whole result set (legacy

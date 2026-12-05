@@ -19,6 +19,7 @@ import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabFolder;
 import org.eclipse.swt.custom.CTabItem;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Table;
@@ -37,6 +38,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.common.ExternalOpenUi;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
@@ -241,6 +243,14 @@ public class AuxTablesPart {
             // Selecting a related item drives the content viewers, like the
             // results table (legacy: the aux tables share the viewer).
             table.addListener(SWT.Selection, e -> publishSelection(table));
+            // double click opens the item externally, as in the results
+            // table (T127, legacy BaseTableModel.java:121-125)
+            table.addListener(SWT.MouseDoubleClick, e -> {
+                TableItem row = e.button == 1 ? table.getItem(new Point(e.x, e.y)) : null;
+                if (row != null && row.getData() instanceof ItemId itemId) {
+                    ExternalOpenUi.openItem(table.getShell(), itemId, sessionManager);
+                }
+            });
             tabItem.setControl(table);
         }
 

@@ -25,6 +25,7 @@ import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageDataProvider;
 import org.eclipse.swt.layout.GridData;
@@ -65,6 +66,7 @@ import org.eclipse.jface.wizard.WizardDialog;
 
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
+import iped.rcp.views.common.ExternalOpenUi;
 import iped.rcp.views.common.SwtImageData;
 import iped.rcp.views.export.ExportActions;
 import iped.rcp.views.report.ReportWizard;
@@ -95,6 +97,9 @@ public class ResultsTablePart {
      * columns stop changing after a search.
      */
     public static final String COLUMNS_GENERATION_KEY = "iped.rcp.views.results.columnsGeneration";
+
+    /** SWTBot id of the "open view file" item of the context menu (task T127). */
+    public static final String OPEN_VIEW_FILE_WIDGET_ID = "iped.rcp.views.results.openViewFile";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ResultsTablePart.class);
 
@@ -155,6 +160,7 @@ public class ResultsTablePart {
         table.addListener(SWT.SetData, this::fillRow);
         table.addListener(SWT.Selection, this::onSelection);
         table.addListener(SWT.KeyDown, this::onKeyDown);
+        table.addListener(SWT.MouseDoubleClick, this::onDoubleClick);
         createContextMenu();
 
         ResultSet current = searchService.getCurrent();
@@ -489,6 +495,22 @@ public class ResultsTablePart {
      * Divergence from the legacy single-CELL copy recorded in the inventory:
      * SWT full-row selection has no cell focus.
      */
+    /**
+     * Double click: opens the clicked item with the program the operating
+     * system associates with it, as the {@code openWithDoubleClick} policy
+     * says (task T127, legacy {@code ResultTableListener.java:158-160}).
+     */
+    private void onDoubleClick(Event event) {
+        if (event.button != 1) {
+            return;
+        }
+        TableItem row = table.getItem(new Point(event.x, event.y));
+        if (row == null || !(row.getData() instanceof IItemId itemId)) {
+            return;
+        }
+        ExternalOpenUi.openItem(table.getShell(), toApiId(itemId), sessionManager);
+    }
+
     private void copySelectionToClipboard() {
         TableItem[] selection = table.getSelection();
         if (selection.length == 0) {
@@ -739,6 +761,18 @@ public class ResultsTablePart {
         similarDocs.setText(Messages.getString("MenuClass.FindSimilarDocs"));
         similarDocs.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarDocuments(table.getShell(),
                 firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
+
+        new MenuItem(menu, SWT.SEPARATOR);
+
+        // the view file or preview of the processing (T127, legacy
+        // MenuClass.java:324-327), enabled for the first highlighted item
+        MenuItem openViewFile = new MenuItem(menu, SWT.PUSH);
+        openViewFile.setText(Messages.getString("MenuClass.OpenViewFile"));
+        openViewFile.setData(SearchBarPart.SWTBOT_KEY, OPEN_VIEW_FILE_WIDGET_ID);
+        openViewFile.addListener(SWT.Selection,
+                event -> ExternalOpenUi.openViewFile(table.getShell(), firstSelectedApiId(), sessionManager));
+        menu.addListener(SWT.Show,
+                event -> openViewFile.setEnabled(ExternalOpenUi.hasViewFile(firstSelectedApiId(), sessionManager)));
 
         new MenuItem(menu, SWT.SEPARATOR);
 

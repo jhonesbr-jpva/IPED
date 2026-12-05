@@ -95,6 +95,17 @@ public class ItemAccessService implements IItemAccessService {
         return source.getItemByItemId(new iped.engine.data.ItemId(item.sourceId(), item.id()));
     }
 
+    /**
+     * Status-line text of {@code resolved}, the item of {@code item} (task
+     * T127): see {@link ItemStatusText}. Touches the file system in a
+     * multicase: off the UI thread.
+     */
+    public String statusText(ItemId item, IItem resolved) {
+        CaseSession session = sessionManager != null ? sessionManager.getSession() : null;
+        IPEDMultiSource source = session == null ? null : session.getSource();
+        return ItemStatusText.of(resolved, new iped.engine.data.ItemId(item.sourceId(), item.id()), source);
+    }
+
     private static Object normalize(Object value) {
         if (value != null && value.getClass().isArray()) {
             return Arrays.asList((Object[]) value);
