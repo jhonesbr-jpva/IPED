@@ -369,7 +369,7 @@ class FacetPanelParityTest {
             int log = sliderValue(FacetScale.LOG);
             legacyStep("logarithmic scale before the reset", () -> scale.setValue(log));
             AbstractButton reset = panelField("reset");
-            onEdt(reset::doClick);
+            onEdt(() -> reset.doClick());
             // the reset sorts and counts again in the background: wait until the list is quiet
             waitQuiet("the reset");
             check(onEdt(() -> groups.getSelectedIndex()) == -1, "a group is chosen after the reset");
