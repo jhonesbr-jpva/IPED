@@ -118,7 +118,8 @@ import iped.utils.ImageUtil;
  * rotation stays from page to page (VW-27);</li>
  * <li>the face buttons follow the face recognition and age estimation of the
  * configuration and of the case ({@code ViewerController.notifyAppLoaded});</li>
- * <li>screenshots of the viewers (FR-011) in {@code target/work/screenshots-t132}.</li>
+ * <li>screenshots of the viewers and of the window (FR-011) in
+ * {@code target/screenshots-t132}.</li>
  * </ul>
  * The pixels of the renders themselves are compared with the legacy viewer
  * by the parity harness ({@code ImageViewerParityTest}); here the expected
@@ -168,6 +169,8 @@ public class ImageViewerTest {
             renders.add(new Render(input.stamp(), viewer));
         }
     };
+    /** Quarter turns (clockwise) of the TIFF viewer that the page checks expect. */
+    private int tiffRotation;
     private MWindow window;
     private ViewerLoadCoordinator coordinator;
     private PreviewViewerPart preview;
@@ -470,18 +473,22 @@ public class ImageViewerTest {
         // the rotation stays from page to page
         click(viewer, ImageContentViewer.ROTATE_RIGHT);
         settle(viewer);
+        tiffRotation = 1;
         int[] rotated = ui(viewer::shownImageSize);
         assertTrue("the page is rotated: " + rotated[0] + "x" + rotated[1], rotated[1] > rotated[0]);
+        assertPage(viewer, 3, "abc");
         page(viewer, TiffContentViewer.NEXT_PAGE, 4);
         int[] next = ui(viewer::shownImageSize);
         assertArrayEquals("the next page keeps the rotation", rotated, next);
         screenshot("tiff-viewer-page-4-rotated", viewer);
 
-        // one page: no navigation
+        // one page: no navigation; a new document starts without rotation
         Path single = tiff("single.tif", 1);
         TiffContentViewer one = show(single, "image/tiff", TiffContentViewer.class);
         settlePages(one);
+        tiffRotation = 0;
         assertEquals(1, (int) ui(one::pageCount));
+        assertPage(one, 1);
         for (String id : new String[] { TiffContentViewer.FIRST_PAGE, TiffContentViewer.PAGE,
                 TiffContentViewer.LAST_PAGE }) {
             assertFalse(id + " hidden for one page", isShown(one.widgetId(id)));
@@ -499,15 +506,18 @@ public class ImageViewerTest {
         assertPage(viewer, page, String.valueOf(page));
     }
 
-    /** The viewer shows {@code page} and its field holds {@code field} (the legacy keeps a rejected entry). */
+    /**
+     * The viewer shows {@code page}, every pixel of it in the current rotation,
+     * and its field holds {@code field} (the legacy keeps a rejected entry).
+     */
     private void assertPage(TiffContentViewer viewer, int page, String field) {
         assertEquals("current page", page, (int) ui(viewer::currentPage));
         assertEquals("page field", field, ui(() -> textOf(viewer.widgetId(TiffContentViewer.PAGE))));
-        int expected = PAGE_COLORS[page - 1];
-        ImageData data = ui(viewer::shownImageData);
-        assertNotNull("page " + page + " shown", data);
-        int pixel = data.getPixel(data.width / 2, data.height / 2) & 0xFFFFFF;
-        assertEquals("color of page " + page, Integer.toHexString(expected), Integer.toHexString(pixel));
+        BufferedImage expected = tiffPage(page - 1);
+        if (tiffRotation != 0) {
+            expected = ImageUtil.rotate(expected, tiffRotation);
+        }
+        assertPixels("page " + page + ", rotation " + tiffRotation, painted(expected), viewer);
     }
 
     private void enterPage(TiffContentViewer viewer, String value) {
@@ -818,20 +828,29 @@ public class ImageViewerTest {
             ImageWriteParam param = writer.getDefaultWriteParam();
             writer.prepareWriteSequence(null);
             for (int page = 0; page < pages; page++) {
-                BufferedImage image = new BufferedImage(300, 200, BufferedImage.TYPE_INT_RGB);
-                Graphics2D graphics = image.createGraphics();
-                graphics.setColor(new Color(PAGE_COLORS[page]));
-                graphics.fillRect(0, 0, 300, 200);
-                graphics.setColor(Color.WHITE);
-                graphics.fillRect(10, 10, 40 + 20 * page, 20);
-                graphics.dispose();
-                writer.writeToSequence(new IIOImage(image, null, null), param);
+                writer.writeToSequence(new IIOImage(tiffPage(page), null, null), param);
             }
             writer.endWriteSequence();
         } finally {
             writer.dispose();
         }
         return file;
+    }
+
+    /**
+     * Page {@code page} (from 0) of the TIFF fixture: its color with a white
+     * mark whose width tells the page. Written without compression: the
+     * strips cross the read buffer of the page reads.
+     */
+    private static BufferedImage tiffPage(int page) {
+        BufferedImage image = new BufferedImage(300, 200, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        graphics.setColor(new Color(PAGE_COLORS[page]));
+        graphics.fillRect(0, 0, 300, 200);
+        graphics.setColor(Color.WHITE);
+        graphics.fillRect(10, 10, 40 + 20 * page, 20);
+        graphics.dispose();
+        return image;
     }
 
     // ------------------------------------------------------------------
@@ -886,16 +905,18 @@ public class ImageViewerTest {
 
     /**
      * Saves PNG screenshots of the viewer (toolbar and canvas) and of the
-     * window (FR-011), drawn by the platform ({@code Control.print}).
+     * client area of the window (FR-011), drawn by the platform
+     * ({@code Control.print}), in {@code target/screenshots-t132} of the test
+     * module (the working folder of the UI harness).
      */
     private static void screenshot(String name, ImageContentViewer viewer) {
-        Path folder = Path.of(System.getProperty("user.dir"), "screenshots-t132");
+        Path folder = Path.of(System.getProperty("user.dir"), "target", "screenshots-t132");
         UIThreadRunnable.syncExec((VoidResult) () -> {
             try {
                 Files.createDirectories(folder);
                 Control viewerControl = viewer.canvas().getParent();
                 save(viewerControl, folder.resolve(name + ".png"));
-                save(viewerControl.getShell(), folder.resolve(name + "-window.png"));
+                saveWindow(viewerControl.getShell(), folder.resolve(name + "-window.png"));
             } catch (IOException | RuntimeException e) {
                 LOGGER.warn("T132 screenshot {} failed: {}", name, e.toString());
             }
@@ -909,32 +930,78 @@ public class ImageViewerTest {
         if (size.x <= 0 || size.y <= 0) {
             return;
         }
-        Display display = control.getDisplay();
-        Image image = new Image(display, size.x, size.y);
+        Image image = print(control, size.x, size.y);
         try {
-            GC gc = new GC(image);
-            boolean printed;
-            try {
-                printed = control.print(gc);
-            } finally {
-                gc.dispose();
-            }
-            if (!printed) {
-                // the platform cannot print the control: copy it from the screen
-                Point origin = control.toDisplay(0, 0);
-                GC screen = new GC(display);
-                try {
-                    screen.copyArea(image, origin.x, origin.y);
-                } finally {
-                    screen.dispose();
-                }
-            }
-            ImageLoader loader = new ImageLoader();
-            loader.data = new ImageData[] { image.getImageData() };
-            loader.save(file.toString(), SWT.IMAGE_PNG);
+            write(image, file);
         } finally {
             image.dispose();
         }
+    }
+
+    /**
+     * The client area of the window, its children printed in place: a shell
+     * prints blank on Windows. UI thread.
+     */
+    private static void saveWindow(Shell shell, Path file) {
+        Rectangle area = shell.getClientArea();
+        if (area.width <= 0 || area.height <= 0) {
+            return;
+        }
+        Image image = new Image(shell.getDisplay(), area.width, area.height);
+        try {
+            GC gc = new GC(image);
+            try {
+                gc.setBackground(shell.getBackground());
+                gc.fillRectangle(0, 0, area.width, area.height);
+                for (Control child : shell.getChildren()) {
+                    Rectangle bounds = child.getBounds();
+                    if (!child.isVisible() || bounds.width <= 0 || bounds.height <= 0) {
+                        continue;
+                    }
+                    Image part = print(child, bounds.width, bounds.height);
+                    try {
+                        gc.drawImage(part, bounds.x - area.x, bounds.y - area.y);
+                    } finally {
+                        part.dispose();
+                    }
+                }
+            } finally {
+                gc.dispose();
+            }
+            write(image, file);
+        } finally {
+            image.dispose();
+        }
+    }
+
+    /** A new image of {@code control} printed by the platform, or copied from the screen. UI thread. */
+    private static Image print(Control control, int width, int height) {
+        Display display = control.getDisplay();
+        Image image = new Image(display, width, height);
+        GC gc = new GC(image);
+        boolean printed;
+        try {
+            printed = control.print(gc);
+        } finally {
+            gc.dispose();
+        }
+        if (!printed) {
+            // the platform cannot print the control: copy it from the screen
+            Point origin = control.toDisplay(0, 0);
+            GC screen = new GC(display);
+            try {
+                screen.copyArea(image, origin.x, origin.y);
+            } finally {
+                screen.dispose();
+            }
+        }
+        return image;
+    }
+
+    private static void write(Image image, Path file) {
+        ImageLoader loader = new ImageLoader();
+        loader.data = new ImageData[] { image.getImageData() };
+        loader.save(file.toString(), SWT.IMAGE_PNG);
     }
 
     private void showPart(String partId) {

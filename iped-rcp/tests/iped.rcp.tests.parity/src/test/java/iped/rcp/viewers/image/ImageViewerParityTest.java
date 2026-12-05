@@ -104,10 +104,10 @@ import iped.viewers.util.ImageMetadataUtil;
  * </ul>
  * The fixtures are generated (JPEG, PNG, BMP, GIF, gray, translucent, RGBA
  * without transparency, large, the EXIF orientations, CMYK through the
- * external converter, multi-page TIFF, mosaic) or taken from the repository
- * (PSD, TIFF, the Lena images, JPEG 2000 through the external converter) and
- * from the test resources (WebP). With {@code -Dcase.dir}, the images and
- * TIFFs of the case are compared too.
+ * external converter, multi-page TIFF with and without compression, mosaic)
+ * or taken from the repository (PSD, TIFF, the Lena images, JPEG 2000 through
+ * the external converter) and from the test resources (WebP). With
+ * {@code -Dcase.dir}, the images and TIFFs of the case are compared too.
  *
  * <p>
  * Where the legacy viewer cannot rotate an image (its rotation creates the
@@ -522,7 +522,9 @@ class ImageViewerParityTest {
         List<BufferedImage> pages = List.of(pattern(2600, 1800),
                 convert(pattern(900, 600), BufferedImage.TYPE_BYTE_GRAY),
                 convert(pattern(1200, 1000), BufferedImage.TYPE_BYTE_BINARY));
-        files.add(multipageTiff(dir.resolve("pages.tif"), pages));
+        files.add(multipageTiff(dir.resolve("pages.tif"), pages, true));
+        // uncompressed strips: some readers fetch a strip with one read call
+        files.add(multipageTiff(dir.resolve("pages-uncompressed.tif"), pages, false));
         if (root != null) {
             for (String name : new String[] { "test_lenaTiff.tiff", "test_OCR.tiff" }) {
                 Path tiff = root.resolve(TEST_FILES + name);
@@ -708,13 +710,13 @@ class ImageViewerParityTest {
         return file;
     }
 
-    /** A multi-page TIFF (LZW when the writer offers it). */
-    private static Path multipageTiff(Path file, List<BufferedImage> pages) throws IOException {
+    /** A multi-page TIFF (LZW when asked and the writer offers it, else uncompressed). */
+    private static Path multipageTiff(Path file, List<BufferedImage> pages, boolean lzw) throws IOException {
         ImageWriter writer = ImageIO.getImageWritersByFormatName("tiff").next();
         try (ImageOutputStream out = ImageIO.createImageOutputStream(file.toFile())) {
             writer.setOutput(out);
             ImageWriteParam param = writer.getDefaultWriteParam();
-            if (param.canWriteCompressed()) {
+            if (lzw && param.canWriteCompressed()) {
                 param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
                 if (Arrays.asList(param.getCompressionTypes()).contains("LZW")) {
                     param.setCompressionType("LZW");

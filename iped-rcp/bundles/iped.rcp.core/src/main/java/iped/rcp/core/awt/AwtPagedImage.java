@@ -171,11 +171,12 @@ public final class AwtPagedImage implements AutoCloseable {
      * An {@code ImageInputStream} over a {@link SeekableInputStream}: seeks are
      * forwarded instead of caching every byte before the position, and reads go
      * through a buffer, since the readers fetch their directories a few bytes
-     * at a time. Closing it closes the seekable stream.
+     * at a time. Closing it closes the seekable stream. Package-private for its
+     * unit test.
      */
-    private static final class SeekableImageInputStream extends ImageInputStreamImpl {
+    static final class SeekableImageInputStream extends ImageInputStreamImpl {
 
-        private static final int BUFFER_SIZE = 1 << 16;
+        static final int BUFFER_SIZE = 1 << 16;
 
         private final SeekableInputStream in;
         private final byte[] buffer = new byte[BUFFER_SIZE];
@@ -200,6 +201,14 @@ public final class AwtPagedImage implements AutoCloseable {
             return value;
         }
 
+        /**
+         * Reads all {@code length} bytes unless the stream ends first, as the
+         * cached streams of ImageIO do: some decoders read a whole strip with
+         * a single call and leave what it did not return blank (the TIFF
+         * reader of jai-imageio does so for uncompressed strips). Requests of
+         * a buffer or more that the buffer does not hold go straight into
+         * {@code bytes}.
+         */
         @Override
         public int read(byte[] bytes, int offset, int length) throws IOException {
             checkClosed();
@@ -208,13 +217,27 @@ public final class AwtPagedImage implements AutoCloseable {
                 return 0;
             }
             bitOffset = 0;
-            if (!fill()) {
-                return -1;
+            int total = 0;
+            while (total < length) {
+                int count;
+                if (streamPos >= bufferStart && streamPos < bufferStart + bufferLength) {
+                    count = (int) Math.min(length - total, bufferStart + bufferLength - streamPos);
+                    System.arraycopy(buffer, (int) (streamPos - bufferStart), bytes, offset + total, count);
+                } else if (length - total >= BUFFER_SIZE) {
+                    in.seek(streamPos);
+                    count = in.readNBytes(bytes, offset + total, length - total);
+                    if (count <= 0) {
+                        break;
+                    }
+                } else if (fill()) {
+                    continue;
+                } else {
+                    break;
+                }
+                streamPos += count;
+                total += count;
             }
-            int count = (int) Math.min(length, bufferStart + bufferLength - streamPos);
-            System.arraycopy(buffer, (int) (streamPos - bufferStart), bytes, offset, count);
-            streamPos += count;
-            return count;
+            return total == 0 ? -1 : total;
         }
 
         /** Makes the buffer hold the current position; false at the end of the stream. */
