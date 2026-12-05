@@ -103,7 +103,11 @@ public class TextViewerPart extends AbstractViewerPart {
         /** SWTBot id of the text widget. */
         public static final String TEXT_WIDGET_ID = "iped.rcp.viewers.text.content"; //$NON-NLS-1$
 
-        /** Highlight of the terms of the hits (legacy {@code ATextViewer.HIGHLIGHT_START_TAG}). */
+        /*
+         * Colors without a device hold no system resource (SWT 4.17 and later):
+         * shared constants, never disposed.
+         */
+        /** Highlight of the terms of the hits (legacy {@code ATextViewer.HIGHLIGHT_START_TAG}: black on yellow). */
         static final Color HIT_BACKGROUND = new Color(255, 255, 0);
         /** Highlight of the terms of the current hit. */
         static final Color CURRENT_HIT_BACKGROUND = new Color(255, 165, 0);
@@ -124,7 +128,11 @@ public class TextViewerPart extends AbstractViewerPart {
         private record Prepared(long stamp, TextDocument document) {
         }
 
-        SwtTextViewer(Supplier<ViewerLoadCoordinator> coordinator) {
+        /**
+         * @param coordinator the coordinator of the part, asked for the shared
+         *                    document of each input
+         */
+        public SwtTextViewer(Supplier<ViewerLoadCoordinator> coordinator) {
             this.coordinator = coordinator;
         }
 
@@ -160,6 +168,11 @@ public class TextViewerPart extends AbstractViewerPart {
             TextDocument document = TextDocumentLoader.acquire(coordinator.get(), input, sessions,
                     host.getDisplay(), () -> text.isDisposed() ? null : text.getShell(), monitor);
             if (document == null) {
+                throw new OperationCanceledException();
+            }
+            if (monitor.isCanceled()) {
+                // superseded while parsing: nobody will show it from here
+                document.release();
                 throw new OperationCanceledException();
             }
             prepared = new Prepared(input.stamp(), document);
@@ -369,6 +382,17 @@ public class TextViewerPart extends AbstractViewerPart {
         /** The shown document, or {@code null}. */
         public TextDocument shownDocument() {
             return shown;
+        }
+
+        /**
+         * Shows {@code document}, built outside the load pipeline, as the
+         * content of stamp {@code stamp}, taking over one of its references
+         * (the large text probe of the SWTBot tests).
+         */
+        public void showDocument(TextDocument document, long stamp) {
+            releasePrepared();
+            pendingGoto = null;
+            install(document, stamp);
         }
 
         /** The stamp of the shown document, -1 without one. */

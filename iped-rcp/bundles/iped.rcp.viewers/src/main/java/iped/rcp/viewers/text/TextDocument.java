@@ -93,6 +93,8 @@ public final class TextDocument implements AutoCloseable {
     private final int[] hitEnds;
     private final int[] matchStarts;
     private final int[] matchEnds;
+    /** Document offsets of the line breaks the document added, ascending. */
+    private final int[] addedBreaks;
     private final boolean canceled;
     private final boolean truncated;
 
@@ -125,6 +127,7 @@ public final class TextDocument implements AutoCloseable {
         this.hitEnds = Arrays.copyOf(builder.hitEnds, builder.hitCount);
         this.matchStarts = builder.matchStarts.toArray();
         this.matchEnds = builder.matchEnds.toArray();
+        this.addedBreaks = builder.addedBreaks.toArray();
         this.canceled = canceled;
         this.truncated = builder.truncated;
         this.currentHit = builder.hitCount > 0 ? 0 : -1;
@@ -248,6 +251,43 @@ public final class TextDocument implements AutoCloseable {
         return copy.toString();
     }
 
+    /**
+     * Offset in the parsed text of document offset {@code offset}: the line
+     * breaks the document added before it are not counted.
+     */
+    public long textOffset(int offset) {
+        int index = Arrays.binarySearch(addedBreaks, offset);
+        int before = index >= 0 ? index : -index - 1;
+        return (long) offset - before;
+    }
+
+    /** Number of line breaks the document added to the text. */
+    public int addedBreakCount() {
+        return addedBreaks.length;
+    }
+
+    /**
+     * The parsed text between document offsets {@code start} and {@code end},
+     * without the line breaks the document added: the characters the parser
+     * gave.
+     */
+    public synchronized String parsedText(int start, int end) {
+        String text = text(start, end - start);
+        int first = Arrays.binarySearch(addedBreaks, start);
+        first = first >= 0 ? first : -first - 1;
+        if (first >= addedBreaks.length || addedBreaks[first] >= end) {
+            return text;
+        }
+        StringBuilder parsed = new StringBuilder(text.length());
+        int from = 0;
+        for (int b = first; b < addedBreaks.length && addedBreaks[b] < end; b++) {
+            parsed.append(text, from, addedBreaks[b] - start);
+            from = addedBreaks[b] - start + 1;
+        }
+        parsed.append(text, from, text.length());
+        return parsed.toString();
+    }
+
     /** {@code text} with every control character but the tab as a space (same length). */
     public static String displayText(String text) {
         char[] chars = null;
@@ -264,7 +304,7 @@ public final class TextDocument implements AutoCloseable {
     }
 
     private static boolean isHidden(char c) {
-        return (c < 0x20 && c != '\t') || (c >= 0x7F && c <= 0x9F) || c == ' ' || c == ' ';
+        return (c < 0x20 && c != '\t') || (c >= 0x7F && c <= 0x9F) || c == '\u2028' || c == '\u2029';
     }
 
     private char charAt(int offset) {
@@ -496,6 +536,7 @@ public final class TextDocument implements AutoCloseable {
         private int hitCount;
         private final LuceneHitCollector.IntList matchStarts = new LuceneHitCollector.IntList();
         private final LuceneHitCollector.IntList matchEnds = new LuceneHitCollector.IntList();
+        private final LuceneHitCollector.IntList addedBreaks = new LuceneHitCollector.IntList();
         private boolean matchesCut;
         private boolean truncated;
         private boolean built;
@@ -539,6 +580,7 @@ public final class TextDocument implements AutoCloseable {
                 return false;
             }
             long blockOffset = textLength;
+            int appended = 0;
             for (LuceneHitCollector.Fragment fragment : fragments) {
                 if (docLength + (fragment.end() - fragment.start()) * 2L + 2 > MAX_DOC_LENGTH) {
                     truncated = true;
@@ -546,9 +588,29 @@ public final class TextDocument implements AutoCloseable {
                     break;
                 }
                 appendFragment(block, fragment, blockOffset);
+                appended = fragment.end();
             }
-            textLength = blockOffset + block.length();
+            textLength = blockOffset + (truncated ? appended : block.length());
             return !truncated;
+        }
+
+        /**
+         * Appends {@code notice} on a line of its own after the text (the
+         * notice of a cut text), outside the text: no hit, no match, not
+         * counted in {@link #textLength()}.
+         */
+        public void appendNotice(String notice) throws IOException {
+            if (notice == null || notice.isEmpty() || channel == null) {
+                return;
+            }
+            if (lineLength > 0 || pendingBreak) {
+                writeBreak();
+                pendingBreak = false;
+            }
+            for (int i = 0; i < notice.length(); i++) {
+                char c = notice.charAt(i);
+                write(c == '\n' ? ' ' : c);
+            }
         }
 
         private void appendFragment(String block, LuceneHitCollector.Fragment fragment, long blockOffset)
@@ -626,6 +688,7 @@ public final class TextDocument implements AutoCloseable {
         }
 
         private void writeBreak() throws IOException {
+            addedBreaks.add((int) docLength);
             write('\n');
             newLine();
         }

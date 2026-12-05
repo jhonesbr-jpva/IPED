@@ -82,6 +82,7 @@ public final class TextParseJob {
     private final Analyzer analyzer;
     private final Query query;
     private final Path directory;
+    private String truncatedNotice;
 
     /**
      * @param item     the item to parse
@@ -98,6 +99,15 @@ public final class TextParseJob {
         this.analyzer = Objects.requireNonNull(analyzer);
         this.query = query;
         this.directory = directory;
+    }
+
+    /**
+     * Sets the line shown after a text cut because it does not fit in a
+     * document ({@link TextDocument#isTruncated()}), or {@code null} for none.
+     */
+    public TextParseJob setTruncatedNotice(String notice) {
+        this.truncatedNotice = notice;
+        return this;
     }
 
     /**
@@ -156,6 +166,9 @@ public final class TextParseJob {
             reader = new ParsingReader(parser, stream, metadata, context);
             reader.startBackgroundParsing();
             boolean canceled = parse(reader, builder, counting, total, monitor);
+            if (builder.isTruncated()) {
+                builder.appendNotice(truncatedNotice);
+            }
             TextDocument document = builder.build(canceled);
             built = true;
             return document;

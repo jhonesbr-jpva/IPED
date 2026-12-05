@@ -90,6 +90,7 @@ final class TextDocumentLoader {
         TextDocument document;
         try {
             document = new TextParseJob(input.item(), source, analyzer, input.highlightQuery(), null)
+                    .setTruncatedNotice(AbstractViewerPart.label("ContentViewer.TextTruncated")) //$NON-NLS-1$
                     .run(new TextParseJob.Monitor() {
                         @Override
                         public boolean isCanceled() {
