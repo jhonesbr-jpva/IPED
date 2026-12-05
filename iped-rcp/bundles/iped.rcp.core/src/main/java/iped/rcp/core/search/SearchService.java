@@ -427,6 +427,8 @@ public class SearchService implements ISearchService {
             IPEDMultiSource source = basis.source();
             MultiSearchResult expanded = new TimelineResults(source).expandTimestamps(result);
             expanded.setIPEDSource(source);
+            // the query still marks the hits (T110: results table, viewers)
+            expanded.setIpedSearcher(result.getIpedSearcher());
             return expanded;
         } catch (Exception e) {
             RuntimeException failure = failureOf(basis,
@@ -819,6 +821,8 @@ public class SearchService implements ISearchService {
                 boolean ascending) throws IOException {
             MultiSearchResult sorted = ResultSorter.sort(source, result, field, ascending);
             sorted.setIPEDSource(source);
+            // a sort keeps the query that marks the hits (T110: results table, viewers)
+            sorted.setIpedSearcher(result.getIpedSearcher());
             return sorted;
         }
     }

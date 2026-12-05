@@ -80,7 +80,9 @@ import iped.rcp.core.session.ICaseSessionManager;
  * <li>the first values of a regex field;</li>
  * <li>the first values of a {@code yara:match:} field;</li>
  * <li>a search with a content term while the regex facet filter stays: the
- * query terms and the facet values together;</li>
+ * query terms and the facet values together; sorted by name, and in the
+ * timeline view of the table, its result set keeps that highlight (the legacy
+ * sort and timeline toggle left {@code App.getQuery()} as it was);</li>
  * <li>the first values of the categories and of the YARA tags, whose facets
  * add no terms;</li>
  * <li>all the values of the literal field with the most values (the cap of
@@ -251,6 +253,7 @@ class FacetHighlightParityTest {
                     regex.step().aggregator(), regex.step().selected());
             assertTrue(joined.highlight().terms().containsAll(regex.step().facetTerms()), "facet values of " + joined);
             assertTrue(joined.highlight().terms().contains("linux"), "query term of " + joined);
+            sortAndTimelineKeepTheHighlight(joined);
 
             // 5. facets of other fields add nothing
             Step category = step("category values", "", LocalizedProperties.getLocalizedField(BasicProps.CATEGORY),
@@ -351,6 +354,36 @@ class FacetHighlightParityTest {
                     field == null ? "no facet" : field, queryText, selected.size(), resultSet.size(),
                     legacyTerms.size()));
             return new Step(name, queryText, field, aggregator, selected, resultSet, highlight, facetTerms);
+        }
+
+        /**
+         * The result set of {@code step} sorted by name, then in the timeline
+         * view of the table, keeps the highlight of the step: the legacy table
+         * sorted its rows without touching {@code App.getQuery()} or the
+         * highlight terms, and the timeline toggle ran the same search again
+         * ({@code saveHighlightTerms} saved the same terms and query at its
+         * end). Leaves the timeline view off.
+         */
+        private void sortAndTimelineKeepTheHighlight(Step step) {
+            ResultSet sorted = search.sortBy(BasicProps.NAME, true);
+            assertEquals(step.resultSet().size(), sorted.size(), "rows of the sorted " + step.name());
+            assertHighlightKept("sorted by name", step);
+            ResultSet timeline;
+            try {
+                timeline = search.setTimelineView(true);
+                assertHighlightKept("timeline view", step);
+            } finally {
+                search.setTimelineView(false);
+            }
+            report.add(String.format(Locale.ROOT,
+                    "%s sorted (%d rows) and in the timeline view (%d rows): same highlight", step.name(),
+                    sorted.size(), timeline.size()));
+        }
+
+        private void assertHighlightKept(String view, Step step) {
+            ResultHighlight highlight = search.getHighlight();
+            assertEquals(step.highlight().terms(), highlight.terms(), view + ": highlight terms of " + step.name());
+            assertEquals(step.highlight().query(), highlight.query(), view + ": highlight query of " + step.name());
         }
 
         /** A step and the comparison of the text of its items. */
