@@ -25,6 +25,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -52,15 +54,16 @@ import iped.engine.util.UIPropertyListenerProvider;
  *
  * <p>
  * The test with the real SWT of {@code ui/progress} takes the jar of this
- * platform (win32 on Windows, GTK on Linux) from the local Maven repository
- * or its p2 cache, or from {@code -Diped.progress.test.swt.jar}, and is
- * skipped when none is there. The other tests need no SWT jar but the one of
- * the class path.
+ * platform (win32 on Windows, GTK on Linux), in the {@code swt.version} of
+ * {@code iped-rcp/pom.xml}, from the local Maven repository or its p2 cache,
+ * and is skipped when none is there (a build of the root reactor alone); a
+ * jar named by {@code -Diped.progress.test.swt.jar} must exist. The other
+ * tests need no SWT jar but the one of the class path.
  */
 public class SwtProgressBridgeLoaderTest {
 
-    /** Version of the SWT jar that the release ships in {@code ui/progress} (swt.version of iped-rcp). */
-    private static final String PROGRESS_SWT_VERSION = "3.126.0";
+    /** The pom of the RCP reactor, whose {@code swt.version} is the SWT the release ships in {@code ui/progress}. */
+    private static final String RCP_POM = "../iped-rcp/pom.xml";
 
     /** Optional override: an SWT jar of a {@code ui/progress} folder, e.g. of a release. */
     private static final String SWT_JAR_PROP = "iped.progress.test.swt.jar";
@@ -84,9 +87,10 @@ public class SwtProgressBridgeLoaderTest {
 
     @Test
     public void windowSwtComesFromTheProgressFolderAndSharedTypesFromTheParent() throws Exception {
-        File swtJar = progressSwtJar();
-        assumeTrue("no SWT " + PROGRESS_SWT_VERSION + " jar of ui/progress for this platform in the local Maven"
-                + " repository (or -D" + SWT_JAR_PROP + ")", swtJar != null);
+        String version = progressSwtVersion();
+        File swtJar = progressSwtJar(version);
+        assumeTrue("no SWT " + version + " jar of ui/progress for this platform in the local Maven repository"
+                + " (or -D" + SWT_JAR_PROP + ")", swtJar != null);
         Class<?> oldColor = oldSwtColorOfTheParent();
         File folder = progressFolder();
         File jar = new File(folder, swtJar.getName());
@@ -99,7 +103,7 @@ public class SwtProgressBridgeLoaderTest {
             assertEquals(jarUrl, codeSource(color));
             assertSame(loader, color.getClassLoader());
             assertNotSame(oldColor, color);
-            assertTrue("Color(int, int, int) of SWT " + PROGRESS_SWT_VERSION, hasRgbConstructor(color));
+            assertTrue("Color(int, int, int) of SWT " + version, hasRgbConstructor(color));
             assertSame("a repeated lookup answers the class already defined", color, loader.loadClass(COLOR));
 
             // SWT reads its own class file through its class loader (Library.isLoadable) and
@@ -194,10 +198,12 @@ public class SwtProgressBridgeLoaderTest {
         assumeNoConfiguredFolder();
         // one install root per case: a root without a window is not looked up again
         File missing = tmp.newFolder("missing");
-        assertNull("no ui/progress", SwtProgressBridge.tryOpen(null, missing.getPath()));
+        assertEquals("no ui/progress", ProgressUi.LEGACY_FRAME,
+                withDisplay(SwtProgressBridge.tryOpen(null, missing.getPath())));
         File empty = tmp.newFolder("empty");
         assertTrue(progressFolderOf(empty).mkdirs());
-        assertNull("empty ui/progress", SwtProgressBridge.tryOpen(null, empty.getPath()));
+        assertEquals("empty ui/progress", ProgressUi.LEGACY_FRAME,
+                withDisplay(SwtProgressBridge.tryOpen(null, empty.getPath())));
 
         // a jar that is no jar, and SWT without the window classes
         File broken = tmp.newFolder("broken");
@@ -206,11 +212,18 @@ public class SwtProgressBridgeLoaderTest {
         Files.write(new File(folder, "broken.jar").toPath(), "not a jar".getBytes(StandardCharsets.UTF_8));
         String swtClassFile = SWT.replace('.', '/') + ".class";
         writeJar(new File(folder, "swt-only.jar"), Map.of(swtClassFile, parentBytes(swtClassFile)));
-        assertNull("broken ui/progress", SwtProgressBridge.tryOpen(null, broken.getPath()));
+        assertEquals("broken ui/progress", ProgressUi.LEGACY_FRAME,
+                withDisplay(SwtProgressBridge.tryOpen(null, broken.getPath())));
         assertFalse(SwtProgressBridge.showStartupError("title", "message", broken.getPath()));
+    }
 
-        // without the window and with a display, the processing shows the legacy frame (T039; until T059)
-        assertEquals(ProgressUi.LEGACY_FRAME, ProgressUiChooser.choose(false, false, false));
+    /**
+     * The progress UI the processing chooses with a display for what the
+     * bridge returned, as {@code Main.execute} passes it: without the window,
+     * the legacy frame (T039; until T059).
+     */
+    private static ProgressUi withDisplay(AutoCloseable window) {
+        return ProgressUiChooser.choose(false, window != null, false);
     }
 
     /**
@@ -314,14 +327,29 @@ public class SwtProgressBridgeLoaderTest {
     }
 
     /**
+     * The {@code swt.version} of the RCP reactor beside iped-app, read from
+     * its pom so that a bump of the SWT of {@code ui/progress} reaches this
+     * test.
+     */
+    private static String progressSwtVersion() throws IOException {
+        File pom = new File(System.getProperty("basedir", "."), RCP_POM);
+        assertTrue("the pom of the RCP reactor: " + pom.getAbsolutePath(), pom.isFile());
+        Matcher version = Pattern.compile("<swt\\.version>\\s*([^<\\s]+)\\s*</swt\\.version>")
+                .matcher(Files.readString(pom.toPath(), StandardCharsets.UTF_8));
+        assertTrue("swt.version in " + pom.getAbsolutePath(), version.find());
+        return version.group(1);
+    }
+
+    /**
      * @return the SWT jar of {@code ui/progress} for this platform, or
      *         {@code null}
      */
-    private static File progressSwtJar() {
+    private static File progressSwtJar(String version) {
         String override = System.getProperty(SWT_JAR_PROP);
         if (override != null && !override.isBlank()) {
             File jar = new File(override);
-            return jar.isFile() ? jar : null;
+            assertTrue("-D" + SWT_JAR_PROP + " names no file: " + jar.getAbsolutePath(), jar.isFile());
+            return jar;
         }
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String bundle;
@@ -334,16 +362,16 @@ public class SwtProgressBridgeLoaderTest {
             return null;
         }
         for (File repository : localRepositories()) {
-            File maven = new File(repository, "org/eclipse/platform/" + bundle + "/" + PROGRESS_SWT_VERSION + "/"
-                    + bundle + "-" + PROGRESS_SWT_VERSION + ".jar");
+            File maven = new File(repository, "org/eclipse/platform/" + bundle + "/" + version + "/" + bundle + "-"
+                    + version + ".jar");
             if (maven.isFile()) {
                 return maven;
             }
             File[] p2Versions = new File(repository, "p2/osgi/bundle/" + bundle)
-                    .listFiles(dir -> dir.isDirectory() && dir.getName().startsWith(PROGRESS_SWT_VERSION + "."));
+                    .listFiles(dir -> dir.isDirectory() && dir.getName().startsWith(version + "."));
             if (p2Versions != null) {
-                for (File version : p2Versions) {
-                    File p2 = new File(version, bundle + "-" + version.getName() + ".jar");
+                for (File p2Version : p2Versions) {
+                    File p2 = new File(p2Version, bundle + "-" + p2Version.getName() + ".jar");
                     if (p2.isFile()) {
                         return p2;
                     }
