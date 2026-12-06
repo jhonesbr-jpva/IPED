@@ -17,6 +17,7 @@ import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Canvas;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.ScrollBar;
 
@@ -138,8 +139,14 @@ public final class HexCanvas extends Canvas {
      */
     public void setDataSource(HexDataSource source) {
         data = source == null ? new HexDataSource() : source;
-        data.setReadErrorListener(() -> getDisplay().asyncExec(this::readError));
-        modeOverride = null;
+        Display display = getDisplay();
+        data.setReadErrorListener(() -> {
+            if (!display.isDisposed()) {
+                display.asyncExec(this::readError);
+            }
+        });
+        // a read that failed while the content was prepared: legacy fireReadError
+        modeOverride = data.hasReadError() ? ViewMode.TEXT_PREVIEW : null;
         caret = 0;
         selStart = selEnd = -1;
         matches = List.of();
@@ -542,26 +549,20 @@ public final class HexCanvas extends Canvas {
             gc.fillRectangle(0, linesBottom, lineNumberWidth, client.height - linesBottom);
         }
         if (settings.showHeader) {
-            paintHeader(gc, client, code, preview, digits, cell);
+            paintHeader(gc, client, code, digits, cell);
         }
     }
 
-    private void paintHeader(GC gc, Rectangle client, boolean code, boolean preview, int digits, int cell) {
+    private void paintHeader(GC gc, Rectangle client, boolean code, int digits, int cell) {
         gc.setBackground(colors.get(ColorKey.HEADER_BACKGROUND));
         gc.fillRectangle(0, 0, client.width, headerHeight);
         gc.setForeground(colors.get(ColorKey.HEADER_TEXT));
         int radix = settings.positionCodeType.radix();
-        for (int j = 0; j < bytesPerLine; j++) {
-            if (code) {
-                int x = codeX + j * cell - leftPx;
-                if (x + cell >= lineNumberWidth && x < client.width) {
-                    gc.drawString(HexSettings.position(j, radix, digits, settings.hexLowerCase), x, 1, true);
-                }
-            } else if (preview && j % 8 == 0) {
-                int x = previewX + j * charWidth - leftPx;
-                if (x >= lineNumberWidth && x < client.width) {
-                    gc.drawString(HexSettings.position(j, radix, 1, settings.hexLowerCase), x, 1, true);
-                }
+        // DeltaHex paintHeader: the column numbers over the code area only
+        for (int j = 0; code && j < bytesPerLine; j++) {
+            int x = codeX + j * cell - leftPx;
+            if (x + cell >= lineNumberWidth && x < client.width) {
+                gc.drawString(HexSettings.position(j, radix, digits, settings.hexLowerCase), x, 1, true);
             }
         }
         if (settings.showLineNumbers) {

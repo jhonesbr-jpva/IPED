@@ -352,25 +352,31 @@ public final class HexSettings {
     }
 
     /**
-     * A position written in {@code radix}, zero-padded to {@code width}
-     * characters, upper case unless {@code lowerCase} (line numbers and header).
+     * The {@code width} lowest digits of a non-negative position in
+     * {@code radix}, zero-filled, upper case unless {@code lowerCase}: the
+     * DeltaHex {@code CodeAreaUtils.longToBaseCode(..., fillZeros = true, ...)}
+     * of the line numbers and of the header (whose columns have as many digits
+     * as a code, so column 256 of a hexadecimal header reads {@code 00}, as in
+     * the legacy viewer).
      */
     public static String position(long value, int radix, int width, boolean lowerCase) {
-        String digits = Long.toString(value, radix);
-        if (!lowerCase) {
-            digits = digits.toUpperCase(Locale.ROOT);
+        char[] digits = new char[Math.max(0, width)];
+        long rest = value;
+        for (int i = digits.length - 1; i >= 0; i--) {
+            char c = Character.forDigit((int) (rest % radix), radix);
+            digits[i] = lowerCase ? c : Character.toUpperCase(c);
+            rest /= radix;
         }
-        if (digits.length() >= width) {
-            return digits;
-        }
-        StringBuilder padded = new StringBuilder(width);
-        for (int i = digits.length(); i < width; i++) {
-            padded.append('0');
-        }
-        return padded.append(digits).toString();
+        return new String(digits);
     }
 
-    /** Digits of the largest position of {@code size} bytes in {@code radix} (legacy automatic line number length). */
+    /**
+     * Digits of the line numbers of {@code size} bytes in {@code radix}: the
+     * digits of {@code size}, the largest position the caret reaches. The
+     * legacy automatic length ({@code ceil(log(size) / log(radix))}) is one
+     * digit short when the size is a power of the base, cutting the number of
+     * the last, empty line; here it is complete.
+     */
     public static int positionDigits(long size, int radix) {
         return Long.toString(Math.max(0, size), radix).length();
     }

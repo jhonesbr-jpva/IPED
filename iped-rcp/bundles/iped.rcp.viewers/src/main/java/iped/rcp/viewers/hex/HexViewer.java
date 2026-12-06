@@ -436,11 +436,17 @@ public final class HexViewer implements ContentViewer {
     // ------------------------------------------------------------------
     // commands
 
+    /**
+     * Ctrl+C, Ctrl+F and Ctrl+G of the legacy viewer ({@code HexViewerPlus.java:276-292})
+     * and Ctrl+A, which the DeltaHex code area handled itself
+     * ({@code setHandleClipboard(true)}: select all).
+     */
     private void shortcut(Event event) {
         if ((event.stateMask & SWT.MOD1) == 0 || (event.stateMask & (SWT.SHIFT | SWT.ALT)) != 0) {
             return;
         }
         switch (Character.toLowerCase((char) event.keyCode)) {
+            case 'a' -> canvas.selectAll();
             case 'c' -> copy();
             case 'f' -> openSearch();
             case 'g' -> openGoToPosition();
@@ -538,11 +544,9 @@ public final class HexViewer implements ContentViewer {
     }
 
     private void openSearch() {
-        if (shown == null || shown.item() == null) {
-            return;
-        }
         HexSearchDialog dialog = new HexSearchDialog(shell(), searchState, charsets);
-        if (dialog.open() != HexSearchDialog.OK) {
+        if (dialog.open() != HexSearchDialog.OK || shown == null || shown.item() == null) {
+            // legacy: the dialog opens without an item too, and its OK then searches nothing
             return;
         }
         HexSearchDialog.Request request = dialog.request();
@@ -622,7 +626,9 @@ public final class HexViewer implements ContentViewer {
         }
         long target = dialog.value();
         if (!goToState.fromStart) {
-            target += canvas.getCaret();
+            // both are non-negative: saturate instead of overflowing
+            long caret = canvas.getCaret();
+            target = target > Long.MAX_VALUE - caret ? Long.MAX_VALUE : target + caret;
         }
         long size = canvas.getDataSource().size();
         target = Math.min(target, size);
@@ -651,7 +657,8 @@ public final class HexViewer implements ContentViewer {
         long first = dialog.start();
         long second = dialog.end();
         if (selectState.bySize) {
-            second += first;
+            // both are non-negative: saturate instead of overflowing
+            second = second > Long.MAX_VALUE - first ? Long.MAX_VALUE : second + first;
         }
         long size = canvas.getDataSource().size();
         first = Math.min(first, size);

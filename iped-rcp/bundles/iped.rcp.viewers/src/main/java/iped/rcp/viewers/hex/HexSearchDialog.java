@@ -265,7 +265,9 @@ public final class HexSearchDialog extends Dialog {
     /** Whether {@code value} has only digits of {@code radix} (legacy {@code isDigitBase}). */
     static boolean isDigits(String value, int radix) {
         for (int i = 0; i < value.length(); i++) {
-            if (Character.digit(value.charAt(i), radix) < 0) {
+            char c = value.charAt(i);
+            // ASCII digits and letters only, as the legacy isDigitBase
+            if (c > 'z' || Character.digit(c, radix) < 0) {
                 return false;
             }
         }

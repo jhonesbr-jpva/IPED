@@ -1,63 +1,25 @@
 package iped.rcp.viewers.part;
 
-import java.awt.Frame;
-import java.util.Set;
-
-import javax.swing.JComponent;
-
-import iped.data.IItem;
-import iped.engine.data.IPEDSource;
-import iped.rcp.viewers.bridge.SwtAwtBridgeHost;
-import iped.viewers.HexViewerPlus;
+import iped.rcp.viewers.SwtMultiViewer;
+import iped.rcp.viewers.hex.HexViewer;
 
 /**
- * Hex part (legacy "Hex"): hosts the {@link HexViewerPlus} (DeltaHex code area)
- * with the App-free {@link RcpHexSearcher}. Its own top-level tab; the embedded
- * AWT frame of the bridge is the heavyweight owner the viewer needs for its
- * popup dialogs (settings, go-to, charset).
+ * Hex part (legacy "Hex" dock, {@code HexViewerPlus}): a top-level tab whose
+ * {@link SwtMultiViewer} holds the SWT {@link HexViewer} (task T130, inventory
+ * VW-02), which shows every item (legacy {@code isSupportedType} always
+ * {@code true}). The content is the item itself, as the legacy dock loaded the
+ * item and not its view file.
+ *
+ * <p>
+ * Chrome (inventory VW-25): previous/next hit, always enabled while an item
+ * is shown (legacy {@code getHitsSupported() == 1}: they move between the
+ * matches of the last search), and "fix viewer"; the legacy hex viewer had no
+ * toolbar of its own, so the toolbar button stays disabled.
  */
-public class HexViewerPart extends AbstractBridgedViewerPart {
-
-    private volatile HexViewerPlus hexViewer;
+public class HexViewerPart extends AbstractViewerPart {
 
     @Override
-    protected JComponent buildViewer(SwtAwtBridgeHost bridge) {
-        Frame owner = bridge.getFrame();
-        HexViewerPlus viewer = new HexViewerPlus(owner, new RcpHexSearcher());
-        hexViewer = viewer;
-        return viewer.getPanel();
-    }
-
-    @Override
-    protected void initViewer() {
-        HexViewerPlus viewer = hexViewer;
-        if (viewer != null) {
-            viewer.init();
-        }
-    }
-
-    @Override
-    protected void loadIntoViewer(IItem item, IPEDSource source, String contentType, Set<String> highlightTerms) {
-        HexViewerPlus viewer = hexViewer;
-        if (viewer != null) {
-            viewer.loadFile(item, contentType, highlightTerms);
-        }
-    }
-
-    @Override
-    protected void clearViewer() {
-        HexViewerPlus viewer = hexViewer;
-        if (viewer != null) {
-            viewer.loadFile(null);
-        }
-    }
-
-    @Override
-    protected void disposeViewer() {
-        HexViewerPlus viewer = hexViewer;
-        hexViewer = null;
-        if (viewer != null) {
-            viewer.dispose();
-        }
+    protected void registerViewers(SwtMultiViewer multiViewer) {
+        multiViewer.addViewer(new HexViewer());
     }
 }

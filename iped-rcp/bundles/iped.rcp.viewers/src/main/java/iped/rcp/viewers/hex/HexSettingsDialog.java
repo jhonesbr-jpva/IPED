@@ -27,6 +27,7 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
+import org.eclipse.swt.widgets.Listener;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Spinner;
 
@@ -285,12 +286,15 @@ public final class HexSettingsDialog extends Dialog {
         data.widthHint = 80;
         spinner.setLayoutData(data);
         HexSearchDialog.id(spinner, "settings." + idSuffix); //$NON-NLS-1$
-        spinner.addListener(SWT.Modify, event -> {
+        // typing sends Modify; the arrows and a programmatic change may send only Selection
+        Listener listener = event -> {
             if (!updating) {
                 setter.accept(spinner.getSelection());
                 changed();
             }
-        });
+        };
+        spinner.addListener(SWT.Modify, listener);
+        spinner.addListener(SWT.Selection, listener);
         return spinner;
     }
 
