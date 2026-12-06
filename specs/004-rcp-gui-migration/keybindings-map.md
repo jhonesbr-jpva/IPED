@@ -25,7 +25,7 @@
 | `Ctrl+F` / `Alt+F` | Marca/desmarca destacados + itens referenciados | Idêntico (`REFERENCING`) | preservado |
 | `Ctrl+D` / `Alt+D` | Marca/desmarca destacados + itens que referenciam | Idêntico (`REFERENCED_BY`) | preservado |
 | `Ctrl+C` | Copia a CÉLULA selecionada | Copia as LINHAS destacadas (campos visíveis separados por tab) — `FULL_SELECTION` do SWT não tem foco de célula | remapeado (divergência DV-13 no §18 do inventário) |
-| digitar texto | Busca incremental na tabela (código próprio do `ResultTableListener.keyTyped`, `:392-430`; desligada quando algum bookmark tem tecla única sem modificador, `hasSingleKeyShortcut`, `:410`) | — (o `Table` VIRTUAL do SWT não tem type-to-find: no Windows responde -1 ao `LVN_ODFINDITEM`; correção de 2026-12-05, T108 — a linha dizia "type-to-find nativo") | pendente (KB-05, T151; um porte deve seguir a regra da tecla única) |
+| digitar texto | Busca incremental na tabela (código próprio do `ResultTableListener.keyTyped`, `:392-430`; desligada quando algum bookmark tem tecla única sem modificador, `hasSingleKeyShortcut`, `:410`) | — (o `Table` VIRTUAL do SWT não tem type-to-find: no Windows responde -1 ao `LVN_ODFINDITEM`; correção de 2026-12-05, T108 — a linha dizia "type-to-find nativo") | pendente (lacuna T169, linha KB-08, desde a integração da onda 2, 2026-12-06; o porte segue a regra da tecla única) |
 
 ## Galeria
 
