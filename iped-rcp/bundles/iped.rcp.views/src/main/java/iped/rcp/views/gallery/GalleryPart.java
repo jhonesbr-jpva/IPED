@@ -41,12 +41,14 @@ import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.ResultKeyActions;
+import iped.rcp.views.ResultMenu;
 import iped.rcp.views.ResultSelectionLink;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SelectionCarry;
@@ -85,6 +87,13 @@ import jakarta.inject.Inject;
  * gallery has not listed yet. When a new result set is listed, the results
  * table decides what stays highlighted and the gallery follows it; without
  * the table, the gallery decides by the same rules.
+ *
+ * <p>
+ * Task T170 (GA-06): the right click opens the context menu of the results
+ * table ({@link ResultMenu}), with the same items and enablement, over the
+ * selected cells (legacy {@code GalleryListener.java:87-92}: the gallery
+ * passes its mouse releases to the table, which shows its menu at the point of
+ * the click).
  */
 public class GalleryPart {
 
@@ -126,6 +135,9 @@ public class GalleryPart {
 
     @Inject
     private BookmarkService bookmarkService;
+
+    @Inject
+    private FilterStateService filterState;
 
     /** Data key of a cell whose thumbnail was asked for (decoded when the cell is first drawn). */
     private static final String DECODE_KEY = "iped.rcp.views.gallery.decode"; //$NON-NLS-1$
@@ -248,6 +260,26 @@ public class GalleryPart {
             event.display.removeFilter(SWT.KeyDown, navigationFilter);
             event.display.removeFilter(SWT.MouseUp, mouseUpFilter);
         });
+        // T170: the right click opens the menu of the results table, at the
+        // point of the click, over the selected cells; the widget selects the
+        // cell under the pointer on the right mouse down when it is not
+        // selected, and keeps the selection when it is
+        ResultMenu.create(gallery, new ResultMenu.Source() {
+            @Override
+            public ResultSet shown() {
+                return rendered;
+            }
+
+            @Override
+            public int[] highlightedRows() {
+                return selectedRows();
+            }
+
+            @Override
+            public void repaint() {
+                redrawGallery();
+            }
+        }, new ResultMenu.Services(searchService, bookmarkService, filterState, sessionManager, application, uiSync));
 
         gallery.setItemCount(1);
         updateZoomButtons();

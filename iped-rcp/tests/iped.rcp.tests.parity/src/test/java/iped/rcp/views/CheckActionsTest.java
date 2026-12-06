@@ -33,7 +33,8 @@ import iped.rcp.core.search.ResultSet;
  * Space with only such rows checks nothing, and with rows in range the first
  * row in range decides the new state (legacy first-row semantics). Before
  * T168, {@code toggleChecked} read {@code getItem(rows[0])} without a range
- * check.
+ * check. Task T170: the check items of the context menu set the rows in range
+ * to one value.
  */
 class CheckActionsTest {
 
@@ -161,6 +162,40 @@ class CheckActionsTest {
         assertEquals(List.of("[10, 12] true", "[10, 12] false"), bookmarks.writes);
         assertTrue(bookmarks.checked.isEmpty());
         assertEquals(2, repaints);
+    }
+
+    /**
+     * "Check highlighted items" and "Uncheck highlighted items" of the context
+     * menu of the results views (task T170, legacy
+     * {@code ResultTableListener.itemSelection(value)}): every highlighted row
+     * takes the value, whatever the state of the first row, in one bulk write,
+     * and rows out of the listed result set are left out.
+     */
+    @Test
+    void theMenuItemsSetEveryHighlightedRowWhateverItsState() {
+        bookmarks.checked.add(new ItemId(0, 10));
+
+        // row 0 (item 10) is already checked: "check" still checks every row in range
+        CheckActions.setChecked(new int[] { -1, 0, 2, 5 }, THREE_ROWS, true, bookmarks, () -> repaints++, ui);
+        assertEquals(List.of("[10, 12] true"), bookmarks.writes);
+        assertEquals(Set.of(new ItemId(0, 10), new ItemId(0, 12)), bookmarks.checked);
+
+        // row 1 (item 11) is unchecked: "uncheck" still unchecks every row
+        CheckActions.setChecked(new int[] { 1, 0 }, THREE_ROWS, false, bookmarks, () -> repaints++, ui);
+        assertEquals(List.of("[10, 12] true", "[11, 10] false"), bookmarks.writes);
+        assertEquals(Set.of(new ItemId(0, 12)), bookmarks.checked);
+        assertEquals(2, repaints);
+    }
+
+    @Test
+    void theMenuItemsWithoutARowInRangeSetNothing() {
+        CheckActions.setChecked(new int[] { 3, 7 }, THREE_ROWS, true, bookmarks, () -> repaints++, ui);
+        CheckActions.setChecked(new int[0], THREE_ROWS, false, bookmarks, () -> repaints++, ui);
+        CheckActions.setChecked(new int[] { 0 }, null, true, bookmarks, () -> repaints++, ui);
+
+        assertTrue(bookmarks.writes.isEmpty(), "no item may be set: " + bookmarks.writes);
+        assertTrue(bookmarks.checked.isEmpty());
+        assertEquals(0, repaints, "nothing changed, nothing to repaint");
     }
 
     /**

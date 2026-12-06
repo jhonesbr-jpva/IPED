@@ -1,10 +1,13 @@
 package iped.rcp.tests.swtbot;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -13,6 +16,7 @@ import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.swt.SWT;
@@ -20,13 +24,23 @@ import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Menu;
+import org.eclipse.swt.widgets.MenuItem;
+import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
 import org.eclipse.swtbot.swt.finder.results.IntResult;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
+import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotCanvas;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotCheckBox;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotRootMenu;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTree;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTreeItem;
@@ -40,10 +54,12 @@ import iped.data.IItemId;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.bookmarks.BookmarkManagerDialog;
 
 /**
  * SWTBot flow for US2 (task T024, FR-008/FR-009/FR-016, SC-004): filter
@@ -69,9 +85,10 @@ import iped.rcp.core.session.ICaseSessionManager;
  * select the cells from the anchor cell, a click on one of several selected
  * cells selects it alone, and the table follows the gallery; the check box of
  * a cell and the check column of the table are the same state, both ways; and
- * Space and Ctrl/Alt+P act on the selected cells as in the table. The checked
- * states the tests change are put back, and so are the bookmark files of the
- * case ({@link CaseBookmarkFiles}).
+ * Space and Ctrl/Alt+P act on the selected cells as in the table. Task T170
+ * (GA-06): the right click opens the context menu of the table over the
+ * selected cells. The checked states the tests change are put back, and so
+ * are the bookmark files of the case ({@link CaseBookmarkFiles}).
  */
 public class FiltersGalleryTest {
 
@@ -514,6 +531,195 @@ public class FiltersGalleryTest {
                     () -> !bookmarks.isChecked(a) && !bookmarks.isChecked(b) && !bookmarks.isChecked(parent));
         } finally {
             putBack(bookmarks, initial, files);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // T170: the context menu of the results table, opened on the gallery
+
+    /** Bookmark of the context menu test (T170); the test is skipped when the case has it. */
+    private static final String MENU_BOOKMARK = "T170 menu àç";
+
+    /** How long the bookmark manager may take to open or close. */
+    private static final long DIALOG_TIMEOUT_MS = 30_000;
+
+    /**
+     * Task T170 (GA-06, legacy {@code GalleryListener.java:87-92} and
+     * {@code ResultTableListener.java:155-171,186-205}): the right click on a
+     * selected cell keeps the selection and opens the menu of the results
+     * table, with the same items and the same enablement as the menu of the
+     * table over the same rows; "check highlighted items" and "uncheck
+     * highlighted items" set the selected cells, and the bookmark manager it
+     * opens adds the selected cells to a bookmark. A right click on a cell that
+     * is not selected selects that cell alone, and the menu acts on it.
+     */
+    @Test
+    public void theRightClickOpensTheMenuOfTheTableOverTheSelectedCells() throws Exception {
+        assumeCase();
+        CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
+        BookmarkService bookmarks = service(BookmarkService.class);
+        assumeTrue("the case already has the bookmark " + MENU_BOOKMARK,
+                !bookmarks.getBookmarkNames().contains(MENU_BOOKMARK));
+        Map<ItemId, Boolean> initial = new HashMap<>();
+        boolean created = false;
+        try {
+            SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
+            assumeTrue("the case needs four items", table.rowCount() >= 4);
+            Gallery gallery = showGallery(table.rowCount());
+            click(gallery, 1, 0);
+            click(gallery, 2, SWT.SHIFT);
+            waitUntil("the gallery must select rows 1 and 2",
+                    () -> Arrays.equals(new int[] { 1, 2 }, selectedRows(gallery)));
+            waitUntil("the table must follow the gallery", () -> Arrays.equals(new int[] { 1, 2 }, tableRows(table)));
+            ItemId a = itemOfRow(1);
+            ItemId b = itemOfRow(2);
+            ItemId other = itemOfRow(3);
+            for (ItemId id : List.of(a, b, other)) {
+                initial.put(id, bookmarks.isChecked(id));
+            }
+
+            // the right mouse down on a selected cell keeps the selection, and
+            // the menu is the one of the table over the same rows
+            rightPress(gallery, 2);
+            assertArrayEquals("the right click on a selected cell must keep the selection", new int[] { 1, 2 },
+                    selectedRows(gallery));
+            List<String> galleryMenu = describe(new SWTBotCanvas(gallery).contextMenu());
+            bot.cTabItem(RESULTS_TAB).activate();
+            List<String> tableMenu = describe(table.contextMenu());
+            bot.cTabItem(GALLERY_TAB).activate();
+            assertEquals("the gallery must open the menu of the table, with the same enablement", tableMenu,
+                    galleryMenu);
+            String check = Messages.getString("MenuClass.CheckHighlighted");
+            String uncheck = Messages.getString("MenuClass.UnCheckHighlighted");
+            String space = "\t" + Messages.getString("RcpKey.Space");
+            assertEquals("the legacy top items, with the key that does the same: " + galleryMenu,
+                    List.of(check + space, uncheck + space), galleryMenu.subList(0, 2));
+
+            // "check" and "uncheck" set the selected cells, and the table shows it
+            new SWTBotCanvas(gallery).contextMenu().menu(check).click();
+            waitUntil("'check highlighted items' must check the two selected cells",
+                    () -> bookmarks.isChecked(a) && bookmarks.isChecked(b));
+            assertEquals("a cell not selected keeps its state", initial.get(other), bookmarks.isChecked(other));
+            waitUntil("the check column of the table must show the two checked items",
+                    () -> tableChecked(table, 1) && tableChecked(table, 2));
+            new SWTBotCanvas(gallery).contextMenu().menu(uncheck).click();
+            waitUntil("'uncheck highlighted items' must uncheck the two selected cells",
+                    () -> !bookmarks.isChecked(a) && !bookmarks.isChecked(b));
+            assertEquals("a cell not selected keeps its state", initial.get(other), bookmarks.isChecked(other));
+
+            // the bookmark manager of the menu adds the selected cells
+            bookmarks.createBookmark(MENU_BOOKMARK);
+            created = true;
+            new SWTBotCanvas(gallery).contextMenu().menu(Messages.getString("MenuClass.ManageBookmarks")).click();
+            SWTBotShell manager = waitForManager();
+            SWTBotTable list = manager.bot().tableWithId(BookmarkManagerDialog.TABLE_WIDGET_ID);
+            int bookmarkRow = rowOf(list, MENU_BOOKMARK);
+            assertTrue("the manager must list the test bookmark", bookmarkRow >= 0);
+            list.select(bookmarkRow);
+            manager.bot().button(Messages.getString("BookmarksManager.Add")).click();
+            waitUntil("the bookmark must get the two selected cells",
+                    () -> bookmarks.getBookmarkCount(MENU_BOOKMARK) == 2);
+            manager.bot().button(IDialogConstants.CLOSE_LABEL).click();
+            bot.waitUntil(Conditions.shellCloses(manager), DIALOG_TIMEOUT_MS);
+            assertTrue("the first selected cell is in the bookmark",
+                    bookmarks.getBookmarksOf(a).contains(MENU_BOOKMARK));
+            assertTrue("the second selected cell is in the bookmark",
+                    bookmarks.getBookmarksOf(b).contains(MENU_BOOKMARK));
+            assertFalse("a cell not selected stays out", bookmarks.getBookmarksOf(other).contains(MENU_BOOKMARK));
+
+            // a right click on a cell not selected selects it alone, and the menu acts on it
+            rightPress(gallery, 3);
+            waitUntil("the right click must select the cell under the pointer alone",
+                    () -> Arrays.equals(new int[] { 3 }, selectedRows(gallery)));
+            boolean before = bookmarks.isChecked(other);
+            new SWTBotCanvas(gallery).contextMenu().menu(before ? uncheck : check).click();
+            waitUntil("the menu must act on the cell clicked", () -> bookmarks.isChecked(other) == !before);
+            assertFalse("the cells selected before are left as they were",
+                    bookmarks.isChecked(a) || bookmarks.isChecked(b));
+        } finally {
+            closeManagers();
+            try {
+                if (created && bookmarks.getBookmarkNames().contains(MENU_BOOKMARK)) {
+                    bookmarks.deleteBookmark(MENU_BOOKMARK);
+                }
+            } finally {
+                putBack(bookmarks, initial, files);
+            }
+        }
+    }
+
+    /** A right click (mouse down and up of the third button) in the middle of the cell of {@code row}. */
+    private static void rightPress(Gallery gallery, int row) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            GalleryItem item = gallery.getItem(0).getItem(row);
+            gallery.showItem(item);
+            gallery.redraw();
+            gallery.update();
+            Rectangle bounds = item.getBounds();
+            for (int type : new int[] { SWT.MouseDown, SWT.MouseUp }) {
+                Event event = new Event();
+                event.button = 3;
+                event.x = bounds.x + bounds.width / 2;
+                event.y = bounds.y + bounds.height / 2;
+                gallery.notifyListeners(type, event);
+            }
+        });
+    }
+
+    /** The items of a menu as shown: the text (with the key) and the enablement, submenus indented. */
+    private static List<String> describe(SWTBotRootMenu menu) {
+        return UIThreadRunnable.syncExec((Result<List<String>>) () -> {
+            List<String> lines = new ArrayList<>();
+            describe(menu.widget, "", lines);
+            return lines;
+        });
+    }
+
+    private static void describe(Menu menu, String indent, List<String> lines) {
+        for (MenuItem item : menu.getItems()) {
+            String text = (item.getStyle() & SWT.SEPARATOR) != 0 ? "----" : item.getText();
+            lines.add(indent + text + (item.isEnabled() ? "" : " (disabled)"));
+            if (item.getMenu() != null) {
+                describe(item.getMenu(), indent + "  ", lines);
+            }
+        }
+    }
+
+    /** Whether the check column of the table shows the row checked (fills a row the table cleared). */
+    private static boolean tableChecked(SWTBotTable table, int row) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> table.widget.getItem(row).getChecked());
+    }
+
+    /** The row of the bookmark manager list that shows the bookmark, or -1. */
+    private static int rowOf(SWTBotTable list, String name) {
+        return UIThreadRunnable.syncExec((IntResult) () -> {
+            TableItem[] items = list.widget.getItems();
+            for (int i = 0; i < items.length; i++) {
+                if (name.equals(items[i].getData())) {
+                    return i;
+                }
+            }
+            return -1;
+        });
+    }
+
+    private SWTBotShell waitForManager() {
+        WaitForObjectCondition<Shell> opened = Conditions
+                .waitForShell(WidgetMatcherFactory.withText(Messages.getString("BookmarksManager.Title")));
+        bot.waitUntil(opened, DIALOG_TIMEOUT_MS);
+        return new SWTBotShell(opened.get(0));
+    }
+
+    /** Closes a bookmark manager left open by a failed step. */
+    private void closeManagers() {
+        try {
+            for (SWTBotShell shell : bot.shells()) {
+                if (Messages.getString("BookmarksManager.Title").equals(shell.getText()) && shell.isOpen()) {
+                    shell.close();
+                }
+            }
+        } catch (RuntimeException e) {
+            // nothing open, or the workbench is gone
         }
     }
 

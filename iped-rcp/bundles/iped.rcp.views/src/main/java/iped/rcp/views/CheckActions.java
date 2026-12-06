@@ -30,6 +30,8 @@ import iped.rcp.core.session.ICaseSessionManager;
  * <ul>
  * <li>space: toggle the checked state of the highlighted rows (target value =
  * inverse of the FIRST highlighted row, legacy semantics);</li>
+ * <li>"check/uncheck highlighted items" of the context menu (task T170,
+ * {@link ResultMenu}): set the checked state of the highlighted rows;</li>
  * <li>Ctrl/Alt+R/P/F/D: check/uncheck the highlighted rows AND their
  * subitems / parent / referenced items / referencing items — the related set
  * comes from the exact aux-table queries ({@link RelatedItemsQueries}), like
@@ -64,8 +66,37 @@ public final class CheckActions {
      */
     public static void toggleChecked(int[] rows, ResultSet current, BookmarkService bookmarks, Runnable repaint,
             UISynchronize uiSync) {
-        if (rows.length == 0 || current == null) {
+        List<IItemId> ids = itemsInRange(rows, current);
+        if (ids.isEmpty()) {
             return;
+        }
+        boolean target = !bookmarks.isChecked(toApiId(ids.get(0)));
+        bookmarks.setCheckedEngine(ids, target);
+        uiSync.asyncExec(repaint);
+    }
+
+    /**
+     * "Check highlighted items" and "Uncheck highlighted items" of the context
+     * menu of the results views (task T170, legacy {@code MenuClass.java:69-77}
+     * → {@code ResultTableListener.itemSelection(value)}): every highlighted row
+     * takes {@code value}, whatever its state. Rows out of the range of
+     * {@code current}, the result set the view lists, are left out, and nothing
+     * happens without a row in range.
+     */
+    public static void setChecked(int[] rows, ResultSet current, boolean value, BookmarkService bookmarks,
+            Runnable repaint, UISynchronize uiSync) {
+        List<IItemId> ids = itemsInRange(rows, current);
+        if (ids.isEmpty()) {
+            return;
+        }
+        bookmarks.setCheckedEngine(ids, value);
+        uiSync.asyncExec(repaint);
+    }
+
+    /** The items of the rows in the range of {@code current}, in row order; empty without one. */
+    private static List<IItemId> itemsInRange(int[] rows, ResultSet current) {
+        if (rows.length == 0 || current == null) {
+            return List.of();
         }
         List<IItemId> ids = new ArrayList<>(rows.length);
         for (int row : rows) {
@@ -73,12 +104,7 @@ public final class CheckActions {
                 ids.add(current.result().getItem(row));
             }
         }
-        if (ids.isEmpty()) {
-            return;
-        }
-        boolean target = !bookmarks.isChecked(toApiId(ids.get(0)));
-        bookmarks.setCheckedEngine(ids, target);
-        uiSync.asyncExec(repaint);
+        return ids;
     }
 
     /**

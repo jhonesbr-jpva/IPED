@@ -43,8 +43,7 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
-import org.eclipse.swt.widgets.Menu;
-import org.eclipse.swt.widgets.MenuItem;
+import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
@@ -69,7 +68,6 @@ import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.metadata.AutoManagedColumns;
-import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.QueryHighlights;
 import iped.rcp.core.search.QueryHighlights.Span;
 import iped.rcp.core.search.ResultSet;
@@ -78,19 +76,12 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
-import org.eclipse.jface.wizard.WizardDialog;
 
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.views.bookmarks.BookmarkChips;
-import iped.rcp.core.filters.SimilarityFilters;
-import iped.rcp.views.bookmarks.BookmarkManagerDialog;
-import iped.rcp.views.bookmarks.BoundKeys;
 import iped.rcp.views.common.ExternalOpenUi;
 import iped.rcp.views.common.ItemIconImages;
 import iped.rcp.views.common.SwtImageData;
-import iped.rcp.views.export.ExportActions;
-import iped.rcp.views.report.ReportWizard;
-import iped.rcp.views.similarity.SimilarityActions;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
@@ -119,7 +110,8 @@ import jakarta.inject.Inject;
  * search or filter (the viewers empty), the lead item after a sort, every
  * highlighted item after a near-live refresh. Since task T169 the characters
  * typed in the table search the column the rows are sorted by, as the legacy
- * type-to-find ({@link TypeToFind}).
+ * type-to-find ({@link TypeToFind}). Since task T170 the context menu is
+ * built by {@link ResultMenu}, which the gallery opens too.
  */
 public class ResultsTablePart {
 
@@ -134,8 +126,11 @@ public class ResultsTablePart {
      */
     public static final String COLUMNS_GENERATION_KEY = "iped.rcp.views.results.columnsGeneration";
 
-    /** SWTBot id of the "open view file" item of the context menu (task T127). */
-    public static final String OPEN_VIEW_FILE_WIDGET_ID = "iped.rcp.views.results.openViewFile";
+    /**
+     * SWTBot id of the "open view file" item of the context menu (task T127),
+     * which the gallery opens too since task T170 ({@link ResultMenu}).
+     */
+    public static final String OPEN_VIEW_FILE_WIDGET_ID = ResultMenu.OPEN_VIEW_FILE_WIDGET_ID;
 
     /**
      * Row data key holding the hits marked in the name cell, a
@@ -219,6 +214,24 @@ public class ResultsTablePart {
     /** This table in the selection link with the gallery (task T106). */
     private final ResultSelectionLink.Listener selectionLink = this::onLinkedSelection;
 
+    /**
+     * The columns of this table, which the context menu of every results view
+     * exports and edits (task T170, {@link ResultMenu}). UI thread.
+     */
+    private final ResultMenu.Columns menuColumns = new ResultMenu.Columns() {
+        @Override
+        public List<String> visibleFields() {
+            return visibleFields;
+        }
+
+        @Override
+        public void manage(Shell shell) {
+            if (ResultMenu.openColumnsDialog(shell, columns, sessionManager) && !table.isDisposed()) {
+                rebuildColumns();
+            }
+        }
+    };
+
     private ToolItem timelineToggle;
     private Image timelineIconOff;
     private Image timelineIconOn;
@@ -296,6 +309,9 @@ public class ResultsTablePart {
         table.addListener(SWT.KeyDown, this::onKeyDown);
         table.addListener(SWT.MouseDoubleClick, this::onDoubleClick);
         createContextMenu();
+        // the menu of the gallery exports and edits these columns too (T170)
+        ResultMenu.registerTableColumns(menuColumns);
+        table.addListener(SWT.Dispose, event -> ResultMenu.unregisterTableColumns(menuColumns));
         // the table decides what stays highlighted in a new result set, and
         // the gallery follows it (T168)
         ResultSelectionLink.registerLeader(selectionLink);
@@ -1396,128 +1412,28 @@ public class ResultsTablePart {
         setPartSelection(null);
     }
 
-    private void createContextMenu() {
-        Menu menu = new Menu(table);
-
-        MenuItem export = new MenuItem(menu, SWT.PUSH);
-        export.setText(Messages.getString("MenuClass.ExportItens"));
-        export.addListener(SWT.Selection,
-                event -> ExportActions.exportSelectedItems(table.getShell(), selectedApiIds(), sessionManager));
-
-        MenuItem exportProps = new MenuItem(menu, SWT.PUSH);
-        exportProps.setText(Messages.getString("MenuClass.ExportProps.Highlighed"));
-        exportProps.addListener(SWT.Selection, event -> ExportActions.exportSelectedProperties(table.getShell(),
-                selectedApiIds(), visibleFields, sessionManager));
-
-        new MenuItem(menu, SWT.SEPARATOR);
-
-        MenuItem bookmarks = new MenuItem(menu, SWT.PUSH);
-        bookmarks.setText(Messages.getString("MenuClass.ManageBookmarks"));
-        bookmarks.addListener(SWT.Selection, event -> {
-            new BookmarkManagerDialog(table.getShell(), bookmarkService, this::selectedApiIds,
-                    BoundKeys.of(application)).open();
-        });
-
-        MenuItem manageColumns = new MenuItem(menu, SWT.PUSH);
-        manageColumns.setText(Messages.getString("MenuClass.ManageColumns"));
-        manageColumns.addListener(SWT.Selection, event -> {
-            // field groups of the open case, as the legacy dialog computes them
-            // when it opens (index metadata already in memory)
-            CaseSession session = sessionManager.getSession();
-            ColumnsConfigDialog dialog = new ColumnsConfigDialog(table.getShell(), columns,
-                    FieldGroups.of(session == null ? null : session.getSource()));
-            if (dialog.open() == ColumnsConfigDialog.OK) {
-                rebuildColumns();
-            }
-        });
-
-        new MenuItem(menu, SWT.SEPARATOR);
-
-        // similarity searches (T032, FR-013) over the highlighted item or an
-        // image file outside the case (T107), in the submenus of the legacy
-        // MenuClass, enabled when the case was processed with the task
-        MenuItem similarImages = new MenuItem(menu, SWT.CASCADE);
-        similarImages.setText(Messages.getString("MenuClass.FindSimilarImages"));
-        Menu similarImagesMenu = new Menu(similarImages);
-        similarImages.setMenu(similarImagesMenu);
-        MenuItem similarImagesCurrent = new MenuItem(similarImagesMenu, SWT.PUSH);
-        similarImagesCurrent.setText(Messages.getString("MenuClass.FindSimilarImages.Current"));
-        similarImagesCurrent.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarImages(
-                table.getShell(), firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
-        MenuItem similarImagesExternal = new MenuItem(similarImagesMenu, SWT.PUSH);
-        similarImagesExternal.setText(Messages.getString("MenuClass.FindSimilarImages.External"));
-        similarImagesExternal.addListener(SWT.Selection, event -> SimilarityActions
-                .searchSimilarImagesExternal(table.getShell(), sessionManager, filterState, searchService, uiSync));
-
-        MenuItem similarFaces = new MenuItem(menu, SWT.CASCADE);
-        similarFaces.setText(Messages.getString("MenuClass.FindSimilarFaces"));
-        Menu similarFacesMenu = new Menu(similarFaces);
-        similarFaces.setMenu(similarFacesMenu);
-        MenuItem similarFacesCurrent = new MenuItem(similarFacesMenu, SWT.PUSH);
-        similarFacesCurrent.setText(Messages.getString("MenuClass.FindSimilarFaces.Current"));
-        similarFacesCurrent.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarFaces(
-                table.getShell(), firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
-        MenuItem similarFacesExternal = new MenuItem(similarFacesMenu, SWT.PUSH);
-        similarFacesExternal.setText(Messages.getString("MenuClass.FindSimilarFaces.External"));
-        similarFacesExternal.addListener(SWT.Selection, event -> SimilarityActions
-                .searchSimilarFacesExternal(table.getShell(), sessionManager, filterState, searchService, uiSync));
-
-        menu.addListener(SWT.Show, event -> {
-            // legacy MenuClass: a submenu per task enabled by the configuration of
-            // the case, its "Highlighted item" only with a highlighted item (the
-            // legacy also asks the item for the features; the search does nothing
-            // without them)
-            boolean open = sessionManager.getSession() != null;
-            boolean highlighted = table.getSelectionCount() > 0;
-            similarImages.setEnabled(open && SimilarityFilters.isImageSimilarityEnabled());
-            similarImagesCurrent.setEnabled(highlighted);
-            similarFaces.setEnabled(open && SimilarityFilters.isFaceRecognitionEnabled());
-            similarFacesCurrent.setEnabled(highlighted);
-        });
-
-        MenuItem similarDocs = new MenuItem(menu, SWT.PUSH);
-        similarDocs.setText(Messages.getString("MenuClass.FindSimilarDocs"));
-        similarDocs.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarDocuments(table.getShell(),
-                firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
-
-        new MenuItem(menu, SWT.SEPARATOR);
-
-        // the view file or preview of the processing (T127, legacy
-        // MenuClass.java:324-327), enabled for the first highlighted item
-        MenuItem openViewFile = new MenuItem(menu, SWT.PUSH);
-        openViewFile.setText(Messages.getString("MenuClass.OpenViewFile"));
-        openViewFile.setData(SearchBarPart.SWTBOT_KEY, OPEN_VIEW_FILE_WIDGET_ID);
-        openViewFile.addListener(SWT.Selection,
-                event -> ExternalOpenUi.openViewFile(table.getShell(), firstSelectedApiId(), sessionManager));
-        menu.addListener(SWT.Show,
-                event -> openViewFile.setEnabled(ExternalOpenUi.hasViewFile(firstSelectedApiId(), sessionManager)));
-
-        new MenuItem(menu, SWT.SEPARATOR);
-
-        MenuItem report = new MenuItem(menu, SWT.PUSH);
-        report.setText(Messages.getString("MenuClass.GenerateReport"));
-        report.addListener(SWT.Selection, event -> {
-            ReportWizard wizard = new ReportWizard(sessionManager, bookmarkService);
-            new WizardDialog(table.getShell(), wizard).open();
-        });
-
-        table.setMenu(menu);
-    }
-
-    /** The item of the first highlighted row, or {@code null}. */
-    private ItemId firstSelectedApiId() {
-        int[] rows = highlightedRows();
-        List<ItemId> first = SelectionCarry.itemsOf(rendered, rows.length == 0 ? rows : new int[] { rows[0] });
-        return first.isEmpty() ? null : first.get(0);
-    }
-
     /**
-     * The items of every highlighted row, painted or not (task T168: after
-     * Ctrl+A over a big result, the bookmark manager and the exports act on
-     * all of them), resolved against the result set the table lists.
+     * The context menu of the results views, the same one the gallery opens
+     * (task T170, {@link ResultMenu}), over the highlighted rows of the result
+     * set the table lists (task T168).
      */
-    private List<ItemId> selectedApiIds() {
-        return SelectionCarry.itemsOf(rendered, highlightedRows());
+    private void createContextMenu() {
+        ResultMenu.create(table, new ResultMenu.Source() {
+            @Override
+            public ResultSet shown() {
+                return rendered;
+            }
+
+            @Override
+            public int[] highlightedRows() {
+                return ResultsTablePart.this.highlightedRows();
+            }
+
+            @Override
+            public void repaint() {
+                repaintRows();
+            }
+        }, new ResultMenu.Services(searchService, bookmarkService, filterState, sessionManager, application, uiSync));
     }
 
     private static ItemId toApiId(IItemId itemId) {
