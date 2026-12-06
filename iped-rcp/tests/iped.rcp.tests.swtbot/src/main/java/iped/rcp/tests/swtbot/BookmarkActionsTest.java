@@ -28,11 +28,13 @@ import org.apache.lucene.document.Document;
 import org.apache.lucene.index.SortedDocValues;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.util.BytesRef;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Menu;
@@ -81,6 +83,7 @@ import iped.rcp.views.bookmarks.BookmarkEditDialog;
 import iped.rcp.views.bookmarks.BookmarkFileActions;
 import iped.rcp.views.bookmarks.BookmarkIconRaster;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
+import iped.utils.LocalizedFormat;
 
 /**
  * SWTBot test of the bookmark actions of task T153 (1/2) in the results
@@ -333,6 +336,10 @@ public class BookmarkActionsTest {
         if (!duplicated.contains(highlighted)) {
             assertFalse("not the highlighted item", members(DATASET_BOOKMARK).contains(highlighted));
         }
+        // as in the legacy list, the bookmark stays selected for the next action
+        waitUntil("the list must show the new count", () -> LocalizedFormat.format(duplicated.size())
+                .equals(list.cell(rowOf(list, DATASET_BOOKMARK), 1)));
+        assertEquals("the list keeps the selected bookmark", List.of(DATASET_BOOKMARK), selectedNames(list));
 
         duplicates.click();
         assertTrue("the option sets the duplicates", BookmarkDataset.isDuplicates());
@@ -508,27 +515,58 @@ public class BookmarkActionsTest {
         return null;
     }
 
-    /** Closes the dialogs a failed step left open: messages, edit dialogs, prompts, managers. */
+    /**
+     * Closes the dialogs a failed step left open (messages, warnings, edit
+     * dialogs, prompts, managers, the progress of the duplicates), the
+     * innermost first, then activates the workbench window again: a window
+     * closed under a modal dialog cannot give the activation back, and the
+     * later tests find no widget of a workbench window that is not active.
+     */
     private void closeOpenDialogs() {
+        long deadline = System.currentTimeMillis() + 30_000;
         try {
-            SWTBotShell warning = warning();
-            if (warning != null) {
-                warning.close();
-            }
-            Set<String> titles = Set.of(Messages.getString("BookmarksController.LoadSuccess.Title"),
-                    Messages.getString("BookmarksController.LoadError.Title"),
-                    Messages.getString("BookmarksController.SaveSuccess.Title"),
-                    Messages.getString("BookmarksController.SaveError.Title"),
-                    Messages.getString("BookmarksManager.Edit.Title"), Messages.getString("BookmarksManager.New"),
-                    Messages.getString("BookmarksManager.Title"));
-            for (SWTBotShell shell : bot.shells()) {
-                if (titles.contains(shell.getText()) && shell.isOpen()) {
-                    shell.close();
+            while (System.currentTimeMillis() < deadline) {
+                Shell dialog = UIThreadRunnable.syncExec((Result<Shell>) BookmarkActionsTest::innermostDialog);
+                if (dialog == null) {
+                    break;
+                }
+                try {
+                    new SWTBotShell(dialog).close();
+                } catch (RuntimeException e) {
+                    // already gone, or not closed yet: tried again
                 }
             }
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                for (Shell shell : Display.getDefault().getShells()) {
+                    if (!shell.isDisposed() && shell.getData("modelElement") instanceof MWindow) {
+                        shell.forceActive();
+                        return;
+                    }
+                }
+            });
         } catch (RuntimeException e) {
-            // nothing open, or the workbench is gone
+            // the workbench is gone
         }
+    }
+
+    /** UI thread: the visible shell, not a workbench window, with the most parent shells, or {@code null}. */
+    private static Shell innermostDialog() {
+        Shell innermost = null;
+        int innermostDepth = -1;
+        for (Shell shell : Display.getDefault().getShells()) {
+            if (shell.isDisposed() || !shell.isVisible() || shell.getData("modelElement") instanceof MWindow) {
+                continue;
+            }
+            int depth = 0;
+            for (Composite parent = shell.getParent(); parent != null; parent = parent.getParent()) {
+                depth++;
+            }
+            if (depth > innermostDepth) {
+                innermost = shell;
+                innermostDepth = depth;
+            }
+        }
+        return innermost;
     }
 
     /** Whether a bookmark action job ("App.Wait") is waiting or running. */
@@ -598,6 +636,17 @@ public class BookmarkActionsTest {
             }
         }
         return false;
+    }
+
+    /** The bookmarks selected in the list of the manager, in list order. */
+    private static List<String> selectedNames(SWTBotTable list) {
+        return UIThreadRunnable.syncExec((Result<List<String>>) () -> {
+            List<String> names = new ArrayList<>();
+            for (TableItem item : list.widget.getSelection()) {
+                names.add((String) item.getData());
+            }
+            return names;
+        });
     }
 
     /** Row of a bookmark in the list of the manager (the row keeps the name as data). */

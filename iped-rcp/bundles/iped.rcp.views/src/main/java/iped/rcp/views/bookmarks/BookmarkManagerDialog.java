@@ -1,6 +1,7 @@
 package iped.rcp.views.bookmarks;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -219,13 +220,22 @@ public class BookmarkManagerDialog extends Dialog {
     /**
      * Lists the bookmarks: the icon of the color and the name with its key,
      * the item count and the comment. The icons of the rows listed before are
-     * disposed.
+     * disposed. The selected bookmarks that are still listed stay selected and
+     * the list keeps its scroll position: the legacy list stays as it is after
+     * "Add" and "Remove" ({@code BookmarksManager.java:556-583}), so the next
+     * action acts on the same bookmarks (T153).
      */
     private void refresh() {
         updateCounters();
+        Set<String> selected = new HashSet<>();
+        for (TableItem item : bookmarksTable.getSelection()) {
+            selected.add(nameOf(item));
+        }
+        int top = bookmarksTable.getTopIndex();
         BookmarkIcons previous = bookmarkIcons;
         bookmarkIcons = new BookmarkIcons(bookmarksTable.getDisplay());
         bookmarksTable.removeAll();
+        List<Integer> rows = new ArrayList<>();
         for (String name : bookmarks.getBookmarkNames()) {
             TableItem item = new TableItem(bookmarksTable, SWT.NONE);
             item.setData(name);
@@ -234,7 +244,12 @@ public class BookmarkManagerDialog extends Dialog {
                     bookmarksTable.getForeground().getRGB()));
             item.setText(1, LocalizedFormat.format(bookmarks.getBookmarkCount(name)));
             item.setText(2, bookmarks.getComment(name).orElse(""));
+            if (selected.contains(name)) {
+                rows.add(bookmarksTable.getItemCount() - 1);
+            }
         }
+        bookmarksTable.select(rows.stream().mapToInt(Integer::intValue).toArray());
+        bookmarksTable.setTopIndex(Math.min(top, Math.max(0, bookmarksTable.getItemCount() - 1)));
         previous.dispose();
     }
 
