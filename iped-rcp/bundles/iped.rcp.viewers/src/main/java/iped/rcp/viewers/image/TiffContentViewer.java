@@ -45,7 +45,10 @@ import iped.rcp.viewers.spi.ViewerInput;
  * </ul>
  * Unlike the legacy viewer, the blur and gray filters of the preview apply to
  * the pages as they load, the rotation is applied once after a page change,
- * and the faces are scaled from the size of the page in the file.
+ * the faces are scaled from the size of the page in the file, and the
+ * rectangles of similar faces are always expanded by their stroke, as in the
+ * image viewer (the legacy TIFF viewer passed its toolbar visibility as the
+ * {@code expanded} flag of {@code drawRectangles}).
  */
 public class TiffContentViewer extends ImageContentViewer {
 

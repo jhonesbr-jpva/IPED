@@ -20,7 +20,9 @@ import org.eclipse.swt.widgets.ScrollBar;
  * TIFF viewer), at most at twice its size;</li>
  * <li>zoom from 0.1 to 10: left click zooms in by 1.25 at the pointer, right
  * click zooms out, the wheel zooms by {@code 1 - rotation / 5}, and the zoom
- * buttons of the toolbar by 1.2 around the center of the visible area;</li>
+ * buttons of the toolbar by 1.2 around the center of the visible area; a press
+ * of either button that moves more than 2 points before its release is no
+ * click, as AWT reports no {@code mouseClicked} after a drag;</li>
  * <li>dragging with the left button moves the image;</li>
  * <li>"fit to window" and "fit to width" without the limit (fit to width also
  * scrolls back to the top-left corner).</li>
@@ -66,9 +68,12 @@ public final class ImageCanvas extends Canvas {
     private double zoom = 1;
     private Overlay overlay;
 
+    /** Where the tracked press (left or right button) started; null when none. */
     private Point dragStart;
     private Point dragLast;
     private boolean dragged;
+    /** Button of the tracked press: 1 or 3, 0 when none. */
+    private int pressedButton;
     private boolean updatingBars;
     /** A new image arrived before the panel had a size: fit it on the first real size. */
     private boolean pendingFit;
@@ -399,23 +404,29 @@ public final class ImageCanvas extends Canvas {
         if (image == null) {
             return;
         }
-        if (event.button == 1) {
+        // both buttons are tracked: AWT reports the legacy mouseClicked only for a
+        // press and release without a drag in between, whatever the button
+        if (event.button == 1 || event.button == 3) {
             dragStart = new Point(event.x, event.y);
             dragLast = dragStart;
             dragged = false;
+            pressedButton = event.button;
         } else {
             dragStart = null;
+            pressedButton = 0;
         }
     }
 
     private void mouseMove(Event event) {
-        if (dragStart == null || (event.stateMask & SWT.BUTTON1) == 0) {
+        int held = pressedButton == 1 ? SWT.BUTTON1 : SWT.BUTTON3;
+        if (dragStart == null || (event.stateMask & held) == 0) {
             return;
         }
         if (!dragged && (Math.abs(event.x - dragStart.x) > CLICK_SLOP || Math.abs(event.y - dragStart.y) > CLICK_SLOP)) {
             dragged = true;
         }
-        if (dragged) {
+        // only the left button moves the image (legacy mousePressed keeps no reference for the others)
+        if (dragged && pressedButton == 1) {
             int x = origin(getHorizontalBar()) + dragLast.x - event.x;
             int y = origin(getVerticalBar()) + dragLast.y - event.y;
             dragLast = new Point(event.x, event.y);
@@ -425,16 +436,14 @@ public final class ImageCanvas extends Canvas {
     }
 
     private void mouseUp(Event event) {
-        if (image == null) {
-            dragStart = null;
+        boolean click = image != null && dragStart != null && !dragged && event.button == pressedButton;
+        dragStart = null;
+        pressedButton = 0;
+        if (!click) {
             return;
         }
         if (event.button == 1) {
-            boolean click = dragStart != null && !dragged;
-            dragStart = null;
-            if (click) {
-                changeZoom(CLICK_ZOOM, new Point(event.x, event.y));
-            }
+            changeZoom(CLICK_ZOOM, new Point(event.x, event.y));
         } else if (event.button == 3) {
             changeZoom(1 / CLICK_ZOOM, new Point(event.x, event.y));
         }

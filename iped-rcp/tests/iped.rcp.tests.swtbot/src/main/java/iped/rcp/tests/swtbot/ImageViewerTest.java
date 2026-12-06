@@ -105,9 +105,10 @@ import iped.utils.ImageUtil;
  * <li>the tools and their limits: the rotations (the shown pixels are the
  * legacy rotation of the decoded image), zoom by 1.2 within 0.1 and 10, fit to
  * window and to width, the fit of a new image at most 2x, the mouse (click
- * 1.25, right click, wheel, drag), gray and blur (the shared filters of the
- * preview; the blur shrinks into 512 pixels), the brightness (zoom kept), and a
- * new image back without rotation nor brightness but with the filters;</li>
+ * 1.25, right click, wheel, drag; a drag with the right button is no click),
+ * gray and blur (the shared filters of the preview; the blur shrinks into 512
+ * pixels), the brightness (zoom kept), and a new image back without rotation
+ * nor brightness but with the filters;</li>
  * <li>an image nothing decodes clears the panel and hides the toolbar row
  * (VW-19);</li>
  * <li>a video frame mosaic is rearranged when the panel is resized, debounced,
@@ -275,6 +276,11 @@ public class ImageViewerTest {
         int[] scrolled = drag(canvas, -40, -30);
         assertEquals("a drag does not zoom", zoomed, zoom(canvas), EPSILON);
         assertTrue("a drag scrolls the zoomed image", scrolled[0] > 0 || scrolled[1] > 0);
+        // a drag with the right button neither zooms out nor moves the image:
+        // AWT reports no mouseClicked after a drag
+        int[] rightDragged = drag(canvas, 3, 40, 30);
+        assertEquals("a right drag does not zoom", zoomed, zoom(canvas), EPSILON);
+        assertTrue("a right drag does not scroll", rightDragged[0] == 0 && rightDragged[1] == 0);
 
         // rotations: the legacy rotation of the decoded image
         click(viewer, ImageContentViewer.ROTATE_RIGHT);
@@ -692,17 +698,26 @@ public class ImageViewerTest {
 
     /** Drags by ({@code dx}, {@code dy}); returns how far the scroll bars moved. */
     private static int[] drag(ImageCanvas canvas, int dx, int dy) {
+        return drag(canvas, 1, dx, dy);
+    }
+
+    /**
+     * Drags by ({@code dx}, {@code dy}) with {@code button} (1 or 3); returns
+     * how far the scroll bars moved.
+     */
+    private static int[] drag(ImageCanvas canvas, int button, int dx, int dy) {
+        int held = button == 1 ? SWT.BUTTON1 : SWT.BUTTON3;
         return UIThreadRunnable.syncExec((Result<int[]>) () -> {
             int h0 = canvas.getHorizontalBar().getSelection();
             int v0 = canvas.getVerticalBar().getSelection();
             Point size = canvas.getSize();
             int x = size.x / 2;
             int y = size.y / 2;
-            canvas.notifyListeners(SWT.MouseDown, mouse(1, x, y, 0));
+            canvas.notifyListeners(SWT.MouseDown, mouse(button, x, y, 0));
             for (int step = 1; step <= 4; step++) {
-                canvas.notifyListeners(SWT.MouseMove, mouse(0, x + dx * step / 4, y + dy * step / 4, SWT.BUTTON1));
+                canvas.notifyListeners(SWT.MouseMove, mouse(0, x + dx * step / 4, y + dy * step / 4, held));
             }
-            canvas.notifyListeners(SWT.MouseUp, mouse(1, x + dx, y + dy, SWT.BUTTON1));
+            canvas.notifyListeners(SWT.MouseUp, mouse(button, x + dx, y + dy, held));
             return new int[] { canvas.getHorizontalBar().getSelection() - h0,
                     canvas.getVerticalBar().getSelection() - v0 };
         });

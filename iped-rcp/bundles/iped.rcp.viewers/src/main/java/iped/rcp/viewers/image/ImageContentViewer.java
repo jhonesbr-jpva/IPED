@@ -69,7 +69,9 @@ import iped.rcp.viewers.spi.ViewerInput;
  * panel like a new image, except the brightness, which keeps zoom and
  * position;</li>
  * <li>face rectangles drawn by the {@code GC} over the image
- * ({@link FaceOverlay});</li>
+ * ({@link FaceOverlay}); unlike the legacy {@code update()}, which fitted the
+ * image again, turning the highlight of the faces or an age on or off only
+ * redraws them, keeping zoom and position;</li>
  * <li>a video frame mosaic ({@code Frames=} JPEG comment) rearranged to the
  * size of the panel, again after every resize, debounced (VW-26);</li>
  * <li>"copy viewer image": the shown image over white, with its rectangles.</li>
@@ -692,6 +694,12 @@ public class ImageContentViewer implements ContentViewer {
         }
     }
 
+    /**
+     * Turns the highlight of the detected faces on or off. Only the overlay is
+     * redrawn, keeping zoom and position: the legacy {@code update()} fitted
+     * the image again ({@code ImageViewPanel.setImage}), because it burned the
+     * rectangles into a new bitmap. UI thread.
+     */
     private void toggleHighlightFaces() {
         if (!hasImage()) {
             facesItem.setSelection(highlightFaces);
