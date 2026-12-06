@@ -29,9 +29,12 @@ import java.util.Objects;
  * {@value #WINDOW_PACKAGE_PREFIX} are looked up in the jars of the folder
  * first and in the parent only when the folder lacks them. So are the
  * resources under {@value #SWT_RESOURCE_PREFIX} (SWT reads its own class
- * files and message bundles through its class loader) and the native
- * libraries at the root of a jar, where SWT keeps and looks for its own
- * ({@code swt-*.dll}, {@code libswt-*.so}, {@code WebView2Loader.dll}).
+ * files and message bundles through its class loader) and under
+ * {@value #WINDOW_RESOURCE_PREFIX} (a resource beside a window class comes
+ * from the jar of that class, even with another copy of the window on the
+ * parent class path), and the native libraries at the root of a jar, where
+ * SWT keeps and looks for its own ({@code swt-*.dll}, {@code libswt-*.so},
+ * {@code WebView2Loader.dll}).
  * Everything else comes from the parent, the SLF4J API and the engine types
  * the window shares with the processing ({@code UIPropertyListenerProvider},
  * {@code Statistics}, {@code Worker}, ...) included, so the window and the
@@ -47,6 +50,9 @@ final class ProgressWindowClassLoader extends URLClassLoader {
 
     /** Resource prefix of the SWT class files and resources. */
     static final String SWT_RESOURCE_PREFIX = "org/eclipse/swt/";
+
+    /** Resource prefix of the progress window class files and resources. */
+    static final String WINDOW_RESOURCE_PREFIX = "iped/rcp/progress/";
 
     /** File name suffixes of the native libraries SWT loads, on every OS. */
     private static final List<String> NATIVE_LIBRARY_SUFFIXES = List.of(".dll", ".so", ".jnilib", ".dylib");
@@ -79,10 +85,11 @@ final class ProgressWindowClassLoader extends URLClassLoader {
      * @param name resource name, as {@link ClassLoader#getResource(String)}
      *             takes it
      * @return whether the resource is looked up in the folder before the
-     *         parent: SWT resources and native libraries at the jar root
+     *         parent: SWT and window resources, as their classes, and native
+     *         libraries at the jar root
      */
     static boolean isChildFirstResource(String name) {
-        if (name.startsWith(SWT_RESOURCE_PREFIX)) {
+        if (name.startsWith(SWT_RESOURCE_PREFIX) || name.startsWith(WINDOW_RESOURCE_PREFIX)) {
             return true;
         }
         if (name.indexOf('/') >= 0) {

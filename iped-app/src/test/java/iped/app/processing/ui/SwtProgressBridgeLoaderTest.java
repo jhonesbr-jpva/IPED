@@ -165,14 +165,17 @@ public class SwtProgressBridgeLoaderTest {
                 "iped.engine.util.UIPropertyListenerProvider", "org.slf4j.LoggerFactory", "java.lang.String")) {
             assertFalse(name, ProgressWindowClassLoader.isChildFirstClass(name));
         }
+        // the resources of the window come from the jar of its classes, as SWT's do
         for (String name : List.of("org/eclipse/swt/internal/Library.class",
-                "org/eclipse/swt/internal/SWTMessages.properties", "swt-win32-4965r11.dll",
-                "swt-gdip-win32-4965r11.dll", "WebView2Loader.dll", "libswt-pi3-gtk-4965r11.so",
-                "libswt-pi-cocoa-4965r11.jnilib", "libswt-cocoa.dylib")) {
+                "org/eclipse/swt/internal/SWTMessages.properties", "iped/rcp/progress/ProgressWindow.class",
+                "iped/rcp/progress/messages.properties", "swt-win32-4965r11.dll", "swt-gdip-win32-4965r11.dll",
+                "WebView2Loader.dll", "libswt-pi3-gtk-4965r11.so", "libswt-pi-cocoa-4965r11.jnilib",
+                "libswt-cocoa.dylib")) {
             assertTrue(name, ProgressWindowClassLoader.isChildFirstResource(name));
         }
         for (String name : List.of("version.txt", "about.html", "META-INF/MANIFEST.MF", "lib/swt-win32-4965r11.dll",
-                "iped/rcp/progress/ProgressWindow.class", "iped/app/icon/stop.png", "org/eclipse/swtbot/x.dll")) {
+                "iped/rcp/progressive/Probe.class", "iped/rcp/core/plugin.properties", "iped/app/icon/stop.png",
+                "org/eclipse/swtbot/x.dll")) {
             assertFalse(name, ProgressWindowClassLoader.isChildFirstResource(name));
         }
     }
