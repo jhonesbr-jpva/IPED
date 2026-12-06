@@ -1,7 +1,13 @@
 package iped.rcp.core.bookmarks;
 
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.ObjectStreamConstants;
+import java.io.StreamCorruptedException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.Collator;
 import java.util.ArrayList;
@@ -373,10 +379,32 @@ public class BookmarkService implements IBookmarkService {
      * @throws IllegalArgumentException
      *             when the file belongs to another case ("Incompatible state
      *             file!" of the engine)
+     * @throws StreamCorruptedException
+     *             when the file is not a file of serialized objects, checked
+     *             before the engine reads it: the engine leaves such a file
+     *             open until the next garbage collection
+     *             ({@code Util.readObject} opens the object stream outside of
+     *             its {@code try}), which on Windows keeps it from being
+     *             deleted or replaced
      */
     public void loadBookmarks(File file) throws IOException, ClassNotFoundException {
+        checkSerializedObjects(file);
         bookmarks().loadState(file);
         publish(null);
+    }
+
+    /** Fails unless the file starts with the header of the Java serialization. */
+    private static void checkSerializedObjects(File file) throws IOException {
+        try (InputStream in = Files.newInputStream(file.toPath());
+                DataInputStream data = new DataInputStream(in)) {
+            if (data.readShort() == ObjectStreamConstants.STREAM_MAGIC
+                    && data.readShort() == ObjectStreamConstants.STREAM_VERSION) {
+                return;
+            }
+        } catch (EOFException e) {
+            // shorter than the header
+        }
+        throw new StreamCorruptedException("Not a bookmark file: " + file);
     }
 
     /**

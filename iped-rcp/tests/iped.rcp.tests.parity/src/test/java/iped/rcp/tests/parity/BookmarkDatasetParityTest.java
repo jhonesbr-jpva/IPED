@@ -441,6 +441,8 @@ class BookmarkDatasetParityTest {
         }
         assertTrue(failed, "loading a file that is not a bookmark file fails");
         assertTrue(bookmarks.getBookmarkNames().contains(LOADED_NAME), "a failed load keeps the bookmarks");
+        // the failed load leaves no handle open (the engine would: Util.readObject)
+        Files.delete(garbage);
         bookmarks.deleteBookmark(LOADED_NAME);
     }
 

@@ -292,6 +292,7 @@ public class BookmarkActionsTest {
         table.contextMenu().menu(legacy("MenuClass.LoadBookmarks")).click();
         expectMessage("BookmarksController.LoadError");
         assertTrue("a failed load keeps the bookmarks", bookmarks.getBookmarkNames().contains(FILE_BOOKMARK));
+        Files.delete(garbage); // a failed load leaves no handle open
     }
 
     /**
