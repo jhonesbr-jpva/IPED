@@ -56,20 +56,27 @@ public final class CheckActions {
     private CheckActions() {
     }
 
-    /** Space: toggle the highlighted rows (legacy first-row semantics). */
+    /**
+     * Space: toggle the highlighted rows (legacy first-row semantics). The
+     * rows are positions in {@code current}, the result set the view lists;
+     * rows out of its range are left out (task T168), so the first row in
+     * range decides the new state, and nothing happens without one.
+     */
     public static void toggleChecked(int[] rows, ResultSet current, BookmarkService bookmarks, Runnable repaint,
             UISynchronize uiSync) {
         if (rows.length == 0 || current == null) {
             return;
         }
-        IItemId first = current.result().getItem(rows[0]);
-        boolean target = !bookmarks.isChecked(toApiId(first));
         List<IItemId> ids = new ArrayList<>(rows.length);
         for (int row : rows) {
-            if (row < current.size()) {
+            if (row >= 0 && row < current.size()) {
                 ids.add(current.result().getItem(row));
             }
         }
+        if (ids.isEmpty()) {
+            return;
+        }
+        boolean target = !bookmarks.isChecked(toApiId(ids.get(0)));
         bookmarks.setCheckedEngine(ids, target);
         uiSync.asyncExec(repaint);
     }
@@ -85,9 +92,12 @@ public final class CheckActions {
         }
         List<IItemId> selected = new ArrayList<>(rows.length);
         for (int row : rows) {
-            if (row < current.size()) {
+            if (row >= 0 && row < current.size()) {
                 selected.add(current.result().getItem(row));
             }
+        }
+        if (selected.isEmpty()) {
+            return;
         }
         Job job = Job.create(Messages.getString("App.Wait"), (IProgressMonitor monitor) -> {
             try {

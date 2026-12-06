@@ -505,8 +505,9 @@ public class SearchService implements ISearchService {
             LOGGER.error("Could not sort the new result by {}; listing it in the engine order", keys.field(), e);
             return queried;
         }
+        // the same rows, so the same listing (task T168)
         return new ResultSet(queried.queryText(), sorted, generation.incrementAndGet(), keys.field(),
-                keys.ascending(), false, queried.result());
+                keys.ascending(), false, queried.result(), queried.listing(), queried.lastSort());
     }
 
     /** The engine result of {@code text} on the source of {@code basis}, timeline view applied, if on. */
@@ -619,8 +620,10 @@ public class SearchService implements ISearchService {
                 engineOrder = rows;
             }
             MultiSearchResult sorted = engine.sort(basis.source(), rows, field, ascending);
-            return new ResultSet(listed.queryText(), sorted, generation.incrementAndGet(), field, ascending, true,
-                    engineOrder);
+            // the rows of the listing in the order of this sort (task T168)
+            long sortGeneration = generation.incrementAndGet();
+            return new ResultSet(listed.queryText(), sorted, sortGeneration, field, ascending, true, engineOrder,
+                    listed.listing(), sortGeneration);
         } catch (IOException e) {
             throw failureOf(basis, new IllegalStateException("Error sorting results by " + field, e), "sort");
         } catch (RuntimeException e) {
@@ -655,7 +658,8 @@ public class SearchService implements ISearchService {
         SourceSnapshot basis = new SourceSnapshot(base.session(), base.session().getSource());
         ResultSet next;
         try {
-            next = arranged(basis, searchOn(basis, base.resultSet().queryText()), keys);
+            // the rows of the same listing, which the results views keep highlighted (task T168)
+            next = arranged(basis, searchOn(basis, base.resultSet().queryText()), keys).refreshing(base.resultSet());
         } catch (SourceReplacedException e) {
             LOGGER.debug("Near-live result refresh overtaken by another reload");
             return;

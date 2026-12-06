@@ -27,6 +27,15 @@ import iped.rcp.api.SelectionContext;
  * changes nothing in the application context, so switching between the table
  * and the gallery never reloads the viewers nor brings back an older
  * selection. UI thread only.
+ *
+ * <p>
+ * Task T168: when a new result set is listed, the leading view (the results
+ * table, {@link #registerLeader}) decides what stays highlighted
+ * ({@link SelectionCarry}) and the other views follow it, as the legacy
+ * gallery followed the table. A view lists a new result set in its own turn
+ * on the UI thread, so a view can get the rows of a result set it has not
+ * listed yet: it holds them ({@link LinkedRows}) and selects them once it lists
+ * that result set.
  */
 public final class ResultSelectionLink {
 
@@ -45,7 +54,17 @@ public final class ResultSelectionLink {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ResultSelectionLink.class);
 
+    /**
+     * Rows of another view for the result set of {@code generation}, held by
+     * a view that has not listed that result set yet (task T168).
+     */
+    public record LinkedRows(long generation, int[] rows, int lead, SelectionContext selection) {
+    }
+
     private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();
+
+    /** The views that decide what stays highlighted in a new result set (task T168). */
+    private static final List<Listener> LEADERS = new CopyOnWriteArrayList<>();
 
     private ResultSelectionLink() {
     }
@@ -55,9 +74,33 @@ public final class ResultSelectionLink {
         LISTENERS.add(listener);
     }
 
+    /**
+     * Starts following the selections of the other views as the view that
+     * decides what stays highlighted when a new result set is listed (task
+     * T168): the other views wait for its rows instead of deciding.
+     */
+    public static void registerLeader(Listener listener) {
+        LISTENERS.add(listener);
+        LEADERS.add(listener);
+    }
+
     /** Stops following (the view was disposed). */
     public static void unregister(Listener listener) {
         LISTENERS.remove(listener);
+        LEADERS.remove(listener);
+    }
+
+    /**
+     * Whether a view other than {@code listener} decides what stays
+     * highlighted when a new result set is listed (task T168).
+     */
+    public static boolean followsLeader(Listener listener) {
+        for (Listener leader : LEADERS) {
+            if (leader != listener) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

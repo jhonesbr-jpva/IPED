@@ -58,7 +58,12 @@ public final class ResultKeyActions {
         }
     };
 
-    /** What the keys act on: the highlighted rows of a view and how it repaints. */
+    /**
+     * What the keys act on: the highlighted rows of a view, positions in
+     * {@code result}, the result set the view lists (task T168: never the
+     * active result set of the service, which may be a newer one the view has
+     * not listed yet), and how the view repaints.
+     */
     public record Target(int[] rows, ResultSet result, Runnable repaint) {
     }
 
@@ -120,7 +125,7 @@ public final class ResultKeyActions {
         event.doit = false;
         List<ItemId> items = new ArrayList<>(target.rows().length);
         for (int row : target.rows()) {
-            if (row < result.size()) {
+            if (row >= 0 && row < result.size()) {
                 IItemId itemId = result.result().getItem(row);
                 items.add(new ItemId(itemId.getSourceId(), itemId.getId()));
             }

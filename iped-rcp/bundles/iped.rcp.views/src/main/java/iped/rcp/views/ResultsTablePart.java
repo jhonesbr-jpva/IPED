@@ -106,7 +106,12 @@ import jakarta.inject.Inject;
  * colors ({@link BookmarkChips}). Since task T164 the sort chosen on a column
  * header follows every new result set ({@link SearchService} puts the sort
  * keys of the session back on it), and the sort indicator always shows the
- * order of the listed result set.
+ * order of the listed result set. Since task T168 the rows, their checks and
+ * every action on the highlighted rows resolve by position against the result
+ * set the table lists ({@link SelectionCarry}), painted or not, and a new
+ * result set keeps highlighted what the legacy table kept: nothing after a new
+ * search or filter (the viewers empty), the lead item after a sort, every
+ * highlighted item after a near-live refresh.
  */
 public class ResultsTablePart {
 
@@ -181,7 +186,21 @@ public class ResultsTablePart {
      */
     private String sortField;
     private boolean sortAscending = true;
-    private volatile long renderedGeneration = -1;
+
+    /**
+     * The result set the rows show (task T168), or null before the first one
+     * and after a case close: the rows, their checks and the actions on the
+     * highlighted rows resolve against it, by position, never against the
+     * active result set of the service, which may be a newer one the table has
+     * not listed yet. Set on the UI thread.
+     */
+    private volatile ResultSet rendered;
+
+    /** The item selection this part holds in the e4 selection service (task T168). UI thread. */
+    private SelectionContext partSelection;
+
+    /** Rows the gallery selected in a result set the table has not listed yet (task T168). UI thread. */
+    private ResultSelectionLink.LinkedRows pendingLink;
 
     /** This table in the selection link with the gallery (task T106). */
     private final ResultSelectionLink.Listener selectionLink = this::onLinkedSelection;
@@ -221,7 +240,9 @@ public class ResultsTablePart {
         table.addListener(SWT.KeyDown, this::onKeyDown);
         table.addListener(SWT.MouseDoubleClick, this::onDoubleClick);
         createContextMenu();
-        ResultSelectionLink.register(selectionLink);
+        // the table decides what stays highlighted in a new result set, and
+        // the gallery follows it (T168)
+        ResultSelectionLink.registerLeader(selectionLink);
         table.addListener(SWT.Dispose, event -> ResultSelectionLink.unregister(selectionLink));
 
         ResultSet current = searchService.getCurrent();
@@ -455,11 +476,14 @@ public class ResultsTablePart {
         // item the row showed before
         item.setData(NAME_HITS_KEY, null);
         item.setData(BOOKMARK_CHIPS_KEY, null);
-        // the session first: the active result set is only valid in the
-        // session it was computed on (SearchService drops it on close)
+        // the session first: a result set is only valid in the session it was
+        // computed on (the table is emptied on close); the rows show the
+        // result set the table lists, never a newer one it has not listed yet
+        // (T168)
         CaseSession session = sessionManager.getSession();
-        ResultSet current = searchService.getCurrent();
+        ResultSet current = rendered;
         if (session == null || current == null || row >= current.size()) {
+            item.setData(null);
             return;
         }
         IItemId itemId = current.result().getItem(row);
@@ -735,14 +759,15 @@ public class ResultsTablePart {
      * copies the highlighted rows. Ctrl+B is a window-level e4 binding.
      */
     private void onKeyDown(Event event) {
-        ResultSet current = searchService.getCurrent();
         // the shared keys of the results views (T106): Space (the native
         // single-row space-check is suppressed: legacy semantics toggle ALL
         // highlighted rows from the first row's state), Ctrl/Alt+R/P/F/D and
-        // the bookmark keys (T108; Ctrl+C is never one of them)
-        int[] rows = table.getSelectionIndices();
-        Arrays.sort(rows);
-        if (ResultKeyActions.handle(event, new ResultKeyActions.Target(rows, current, this::repaintRows),
+        // the bookmark keys (T108; Ctrl+C is never one of them), on the
+        // highlighted rows of the result set the table lists (T168): a key
+        // pressed while a newer result set waits to be listed acts on the
+        // items the user sees highlighted
+        ResultSet shown = rendered;
+        if (ResultKeyActions.handle(event, new ResultKeyActions.Target(highlightedRows(), shown, this::repaintRows),
                 bookmarkService, sessionManager, uiSync)) {
             return;
         }
@@ -780,9 +805,28 @@ public class ResultsTablePart {
      * the item selection the gallery published as the selection of this part.
      */
     private void onLinkedSelection(long generation, int[] rows, int lead, SelectionContext selection) {
-        if (table == null || table.isDisposed() || generation != renderedGeneration) {
+        if (table == null || table.isDisposed()) {
             return;
         }
+        if (generation != renderedGeneration()) {
+            // rows of the result set the table lists next: selected once it
+            // is listed (T168)
+            ResultSet current = searchService.getCurrent();
+            if (current != null && current.generation() == generation) {
+                pendingLink = new ResultSelectionLink.LinkedRows(generation, rows, lead, selection);
+            }
+            return;
+        }
+        follow(rows, lead, selection);
+    }
+
+    /**
+     * Selects the rows another view selected in the result set the table
+     * lists, without a selection event, scrolled to the lead row, which gets
+     * the focus when it is selected, and keeps the item selection that view
+     * published as the selection of this part (task T106).
+     */
+    private void follow(int[] rows, int lead, SelectionContext selection) {
         int count = table.getItemCount();
         if (lead >= 0 && lead < count && Arrays.binarySearch(rows, lead) >= 0) {
             // focus (the anchor of Shift+click and Shift+arrows) and scroll on the lead
@@ -794,7 +838,7 @@ public class ResultsTablePart {
                 table.showItem(table.getItem(lead));
             }
         }
-        selectionService.setSelection(selection);
+        setPartSelection(selection);
     }
 
     /**
@@ -803,9 +847,28 @@ public class ResultsTablePart {
      * followed.
      */
     private void linkSelection(int lead, SelectionContext selection) {
-        int[] rows = table.getSelectionIndices();
-        Arrays.sort(rows);
-        ResultSelectionLink.selected(selectionLink, renderedGeneration, rows, lead, selection);
+        ResultSelectionLink.selected(selectionLink, renderedGeneration(), highlightedRows(), lead, selection);
+    }
+
+    /**
+     * The highlighted rows, ascending, as positions in the result set the
+     * table lists (task T168): read from the widget by index, so the rows
+     * the table never painted count too.
+     */
+    private int[] highlightedRows() {
+        return SelectionCarry.inRange(table.getSelectionIndices(), rendered);
+    }
+
+    /** Generation of the result set the table lists, or -1. */
+    private long renderedGeneration() {
+        ResultSet shown = rendered;
+        return shown == null ? -1 : shown.generation();
+    }
+
+    /** Makes {@code selection} the selection of this part (e4 replays it when the part is activated). */
+    private void setPartSelection(SelectionContext selection) {
+        partSelection = selection;
+        selectionService.setSelection(selection);
     }
 
     /**
@@ -818,10 +881,12 @@ public class ResultsTablePart {
             return;
         }
         TableItem row = table.getItem(new Point(event.x, event.y));
-        if (row == null || !(row.getData() instanceof IItemId itemId)) {
+        ResultSet shown = rendered;
+        int index = row == null ? -1 : table.indexOf(row);
+        if (shown == null || index < 0 || index >= shown.size()) {
             return;
         }
-        ExternalOpenUi.openItem(table.getShell(), toApiId(itemId), sessionManager);
+        ExternalOpenUi.openItem(table.getShell(), toApiId(shown.result().getItem(index)), sessionManager);
     }
 
     /**
@@ -856,15 +921,17 @@ public class ResultsTablePart {
     }
 
     private void onSelection(Event event) {
-        if (searchService.getCurrent() == null) {
-            // rows left from a session that is closing: onCaseClosed clears them
+        ResultSet shown = rendered;
+        if (shown == null || searchService.getCurrent() == null) {
+            // no rows yet, or rows left from a session that is closing:
+            // onCaseClosed clears them
             return;
         }
         if (event.detail == SWT.CHECK) {
             TableItem item = (TableItem) event.item;
-            IItemId itemId = (IItemId) item.getData();
-            if (itemId != null) {
-                bookmarkService.setChecked(toApiId(itemId), item.getChecked());
+            int row = table.indexOf(item);
+            if (row >= 0 && row < shown.size()) {
+                bookmarkService.setChecked(toApiId(shown.result().getItem(row)), item.getChecked());
             }
             return;
         }
@@ -873,18 +940,16 @@ public class ResultsTablePart {
                 published);
     }
 
+    /**
+     * Publishes the items of the highlighted rows (task T168: every row,
+     * painted or not, resolved against the result set the table lists), the
+     * first one as the active item.
+     */
     private SelectionContext publishSelection() {
-        TableItem[] selection = table.getSelection();
-        List<ItemId> selected = new ArrayList<>(selection.length);
-        for (TableItem item : selection) {
-            IItemId itemId = (IItemId) item.getData();
-            if (itemId != null) {
-                selected.add(toApiId(itemId));
-            }
-        }
+        List<ItemId> selected = SelectionCarry.itemsOf(rendered, highlightedRows());
         ItemId active = selected.isEmpty() ? null : selected.get(0);
         SelectionContext context = new SelectionContext(active, selected, part.getElementId());
-        selectionService.setSelection(context);
+        setPartSelection(context);
         // deterministic mirror into the application context: the
         // UiEventsAddon path goes through the active-part selection
         // aggregator, which depends on real window focus (absent under the
@@ -939,11 +1004,11 @@ public class ResultsTablePart {
                 || !selection.originPartId().startsWith("iped.rcp.specialized.")) {
             return;
         }
-        ResultSet current = searchService.getCurrent();
+        // the rows of the result set the table lists (T168)
+        ResultSet current = rendered;
         if (current == null) {
             return;
         }
-        long generation = current.generation();
         List<ItemId> items = selection.selectedItems();
         Job job = Job.create("sync-specialized-selection", monitor -> {
             Set<Long> wanted = new HashSet<>(items.size() * 2);
@@ -960,8 +1025,7 @@ public class ResultsTablePart {
             }
             int[] resolved = found == rows.length ? rows : Arrays.copyOf(rows, found);
             uiSync.asyncExec(() -> {
-                ResultSet active = searchService.getCurrent();
-                if (table.isDisposed() || active == null || active.generation() != generation) {
+                if (table.isDisposed() || rendered != current) {
                     return; // result swapped while resolving
                 }
                 // programmatic selection: no SWT.Selection event, no republish
@@ -973,7 +1037,7 @@ public class ResultsTablePart {
                 // the part keeps the followed selection (e4 replays it when the
                 // part is activated), and the gallery follows the table, as in
                 // the legacy UI (T106)
-                selectionService.setSelection(selection);
+                setPartSelection(selection);
                 linkSelection(resolved.length > 0 ? resolved[0] : -1, selection);
             });
             return Status.OK_STATUS;
@@ -983,9 +1047,8 @@ public class ResultsTablePart {
     }
 
     /**
-     * New active result (search, sort or near-live refresh - FR-029). The sort
-     * indicator follows the order of the new result set (task T164): the
-     * column and direction of its sort keys, or none in the engine order.
+     * New active result (search, sort or near-live refresh - FR-029): the
+     * table lists the active result set on the UI thread ({@link #list}).
      */
     @Inject
     @Optional
@@ -993,24 +1056,83 @@ public class ResultsTablePart {
         if (table == null || table.isDisposed() || generation == null) {
             return;
         }
-        ResultSet current = searchService.getCurrent();
-        if (current == null || current.generation() == renderedGeneration) {
-            return;
-        }
-        renderedGeneration = current.generation();
         uiSync.asyncExec(() -> {
-            // superseded meanwhile: a newer result set has its own event, and
-            // a case close clears the table (onCaseClosed)
-            if (table.isDisposed() || searchService.getCurrent() != current) {
-                return;
+            // the active result set when the table gets to it: a newer one
+            // makes the older events no-ops, and a case close clears the
+            // table (onCaseClosed)
+            ResultSet current = searchService.getCurrent();
+            if (!table.isDisposed() && current != null && current != rendered) {
+                list(current);
             }
-            table.setItemCount(current.size());
-            table.clearAll();
-            sortField = current.sortField();
-            sortAscending = current.sortField() == null || current.sortAscending();
-            showSortIndicator();
-            autoManageColumns(current);
         });
+    }
+
+    /**
+     * Lists {@code next} in place of the result set the table listed. The sort
+     * indicator follows the order of the new result set (task T164): the
+     * column and direction of its sort keys, or none in the engine order. What
+     * stays highlighted follows the legacy table (task T168,
+     * {@link SelectionCarry#carry}): the rows of another query highlight
+     * nothing, and the viewers empty; a sort highlights the lead item again at
+     * its new row; a near-live refresh keeps every highlighted item, and the
+     * scroll position. The gallery follows. Rows the gallery already selected
+     * in {@code next} win. UI thread.
+     */
+    private void list(ResultSet next) {
+        ResultSet previous = rendered;
+        int[] highlighted = highlightedRows();
+        ResultSelectionLink.LinkedRows linked = pendingLink;
+        pendingLink = null;
+        if (linked != null && linked.generation() != next.generation()) {
+            linked = null;
+        }
+        SelectionCarry.Carried carried = linked != null || highlighted.length == 0 ? null
+                : SelectionCarry.carry(previous, highlighted,
+                        SelectionCarry.leadRow(previous, highlighted,
+                                partSelection == null ? null : partSelection.activeItem()),
+                        next);
+
+        table.deselectAll();
+        rendered = next;
+        table.setItemCount(next.size());
+        table.clearAll();
+        sortField = next.sortField();
+        sortAscending = next.sortField() == null || next.sortAscending();
+        showSortIndicator();
+
+        if (linked != null) {
+            follow(linked.rows(), linked.lead(), linked.selection());
+        } else if (carried != null) {
+            keepHighlighted(next, carried);
+        }
+        autoManageColumns(next);
+    }
+
+    /**
+     * Highlights the rows {@link #list} carried to {@code next}, publishes
+     * their items (a new item selection only when it changed, so the viewers
+     * reload only then; with no row, the empty selection that empties them)
+     * and has the gallery follow (task T168). UI thread.
+     */
+    private void keepHighlighted(ResultSet next, SelectionCarry.Carried carried) {
+        if (!carried.isEmpty()) {
+            int top = table.getTopIndex();
+            // focus (the anchor of Shift+click and Shift+arrows) on the lead row
+            table.setSelection(carried.lead());
+            table.select(carried.rows());
+            if (carried.relation() == ResultSet.Relation.REFRESHED) {
+                // a near-live refresh does not scroll; a sort shows the lead
+                // row, as the legacy table did
+                table.setTopIndex(top);
+            }
+        }
+        SelectionContext context = SelectionCarry.contextOf(next, carried.rows(), carried.lead(),
+                part.getElementId(), partSelection);
+        if (context != partSelection) {
+            setPartSelection(context);
+            application.getContext().set(UiEventTopics.SELECTION_KEY, context);
+        }
+        ResultSelectionLink.selected(selectionLink, next.generation(), carried.rows(), carried.lead(), context);
     }
 
     /**
@@ -1027,7 +1149,8 @@ public class ResultsTablePart {
         if (table == null || table.isDisposed()) {
             return;
         }
-        renderedGeneration = -1;
+        rendered = null;
+        pendingLink = null;
         table.setItemCount(0);
         // the service dropped the sort keys with the session (T164)
         sortField = null;
@@ -1043,7 +1166,7 @@ public class ResultsTablePart {
         }
         // drop the part's own selection too: e4 replays a part's last
         // selection when the part is tracked again
-        selectionService.setSelection(null);
+        setPartSelection(null);
     }
 
     private void createContextMenu() {
@@ -1154,20 +1277,20 @@ public class ResultsTablePart {
         table.setMenu(menu);
     }
 
+    /** The item of the first highlighted row, or {@code null}. */
     private ItemId firstSelectedApiId() {
-        List<ItemId> selected = selectedApiIds();
-        return selected.isEmpty() ? null : selected.get(0);
+        int[] rows = highlightedRows();
+        List<ItemId> first = SelectionCarry.itemsOf(rendered, rows.length == 0 ? rows : new int[] { rows[0] });
+        return first.isEmpty() ? null : first.get(0);
     }
 
+    /**
+     * The items of every highlighted row, painted or not (task T168: after
+     * Ctrl+A over a big result, the bookmark manager and the exports act on
+     * all of them), resolved against the result set the table lists.
+     */
     private List<ItemId> selectedApiIds() {
-        List<ItemId> selected = new ArrayList<>();
-        for (TableItem item : table.getSelection()) {
-            IItemId itemId = (IItemId) item.getData();
-            if (itemId != null) {
-                selected.add(toApiId(itemId));
-            }
-        }
-        return selected;
+        return SelectionCarry.itemsOf(rendered, highlightedRows());
     }
 
     private static ItemId toApiId(IItemId itemId) {

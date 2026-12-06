@@ -3,7 +3,6 @@ package iped.rcp.views.gallery;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,6 +49,7 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.ResultKeyActions;
 import iped.rcp.views.ResultSelectionLink;
 import iped.rcp.views.SearchBarPart;
+import iped.rcp.views.SelectionCarry;
 import iped.rcp.views.common.ExternalOpenUi;
 import iped.rcp.views.common.SwtImageData;
 import jakarta.annotation.PostConstruct;
@@ -77,6 +77,14 @@ import jakarta.inject.Inject;
  * gallery holds at most {@link #MAX_SELECTED_CELLS} selected cells. A
  * thumbnail is decoded when its cell is first drawn, so cells created only to
  * be selected decode nothing.
+ *
+ * <p>
+ * Task T168: the cells and the keys resolve the selected rows by position
+ * against the result set the gallery lists ({@link SelectionCarry}), never
+ * against the active result set of the service, which may be a newer one the
+ * gallery has not listed yet. When a new result set is listed, the results
+ * table decides what stays highlighted and the gallery follows it; without
+ * the table, the gallery decides by the same rules.
  */
 public class GalleryPart {
 
@@ -157,7 +165,19 @@ public class GalleryPart {
     private Image zoomInIcon;
     private Image zoomOutIcon;
 
-    private volatile long renderedGeneration = -1;
+    /**
+     * The result set the cells show (task T168), or null before the first one
+     * and after a case close: the cells, their check boxes and the keys
+     * resolve against it, by position. Set on the UI thread.
+     */
+    private volatile ResultSet rendered;
+
+    /** The item selection this part holds in the e4 selection service (task T168). UI thread. */
+    private SelectionContext partSelection;
+
+    /** Rows the table selected in a result set the gallery has not listed yet (task T168). UI thread. */
+    private ResultSelectionLink.LinkedRows pendingLink;
+
     /** Bumps on every reset so stale decode completions are dropped. */
     private volatile long galleryEpoch;
     private final Set<IItemId> pendingDecodes = ConcurrentHashMap.newKeySet();
@@ -329,7 +349,8 @@ public class GalleryPart {
 
     private void fillItem(Event event) {
         GalleryItem item = (GalleryItem) event.item;
-        ResultSet current = searchService.getCurrent();
+        // the result set the gallery lists, never a newer one it has not listed yet (T168)
+        ResultSet current = rendered;
         int size = current != null ? current.size() : 0;
         if (item.getParentItem() == null) {
             // the single virtual group backing the flat gallery
@@ -437,27 +458,29 @@ public class GalleryPart {
      * table follow them (task T106, legacy {@code GalleryListener}).
      */
     private void publishSelection(int lead) {
-        List<SelectedCell> cells = selectedCells();
-        List<ItemId> selected = new ArrayList<>(cells.size());
-        ItemId active = null;
-        for (SelectedCell cell : cells) {
-            selected.add(cell.item());
-            if (cell.row() == lead) {
-                active = cell.item();
-            }
-        }
-        if (active == null && !selected.isEmpty()) {
-            active = selected.get(0);
-        }
-        int[] rows = cells.stream().mapToInt(SelectedCell::row).filter(row -> row >= 0).toArray();
-        SelectionContext context = new SelectionContext(active, selected, part.getElementId());
-        selectionService.setSelection(context);
+        int[] rows = selectedRows();
+        // the items of the selected rows of the result set the gallery lists (T168)
+        SelectionContext context = SelectionCarry.contextOf(rendered, rows,
+                Arrays.binarySearch(rows, lead) >= 0 ? lead : -1, part.getElementId(), null);
+        setPartSelection(context);
         // Mirror into the application context, like ResultsTablePart: the
         // UiEventsAddon active-part aggregator is focus-dependent, so the
         // content viewers (which consume the SELECTION_KEY context value) miss
         // gallery selections unless the shared key is set directly.
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
-        ResultSelectionLink.selected(selectionLink, renderedGeneration, rows, lead, context);
+        ResultSelectionLink.selected(selectionLink, renderedGeneration(), rows, lead, context);
+    }
+
+    /** Generation of the result set the gallery lists, or -1. */
+    private long renderedGeneration() {
+        ResultSet shown = rendered;
+        return shown == null ? -1 : shown.generation();
+    }
+
+    /** Makes {@code selection} the selection of this part (e4 replays it when the part is activated). */
+    private void setPartSelection(SelectionContext selection) {
+        partSelection = selection;
+        selectionService.setSelection(selection);
     }
 
     /** Row of a cell of an item, or -1. */
@@ -471,28 +494,27 @@ public class GalleryPart {
         return gallery.getItemCount() == 0 ? null : gallery.getItem(0);
     }
 
-    /** A selected cell: its row and its item. */
-    private record SelectedCell(int row, ItemId item) {
-    }
-
-    /** The selected cells that show an item, by row. */
-    private List<SelectedCell> selectedCells() {
-        List<SelectedCell> cells = new ArrayList<>();
-        if (gallery == null || gallery.isDisposed()) {
-            return cells;
-        }
-        for (GalleryItem item : gallery.getSelection()) {
-            if (item.getData() instanceof IItemId itemId) {
-                cells.add(new SelectedCell(rowOf(item), new ItemId(itemId.getSourceId(), itemId.getId())));
-            }
-        }
-        cells.sort(Comparator.comparingInt(SelectedCell::row));
-        return cells;
-    }
-
-    /** Rows of the selected cells, ascending. */
+    /**
+     * Rows of the selected cells, ascending, as positions in the result set
+     * the gallery lists (task T168).
+     */
     private int[] selectedRows() {
-        return selectedCells().stream().mapToInt(SelectedCell::row).filter(row -> row >= 0).toArray();
+        if (gallery == null || gallery.isDisposed()) {
+            return new int[0];
+        }
+        int[] rows = Arrays.stream(gallery.getSelection()).mapToInt(GalleryPart::rowOf).distinct().toArray();
+        return SelectionCarry.inRange(rows, rendered);
+    }
+
+    /** The item a cell shows (its row in the result set the gallery lists), or {@code null}. */
+    private ItemId itemOf(GalleryItem cell) {
+        int row = rowOf(cell);
+        ResultSet shown = rendered;
+        if (shown == null || row < 0 || row >= shown.size()) {
+            return null;
+        }
+        IItemId itemId = shown.result().getItem(row);
+        return new ItemId(itemId.getSourceId(), itemId.getId());
     }
 
     private boolean isChecked(GalleryItem item) {
@@ -506,11 +528,10 @@ public class GalleryPart {
             return;
         }
         GalleryItem item = gallery.getItem(new Point(event.x, event.y));
-        if (item == null || item.getParentItem() == null || !(item.getData() instanceof IItemId itemId)
-                || !CheckBoxItemRenderer.checkBoxBounds(item.getBounds()).contains(event.x, event.y)) {
+        ItemId apiId = item == null || item.getParentItem() == null ? null : itemOf(item);
+        if (apiId == null || !CheckBoxItemRenderer.checkBoxBounds(item.getBounds()).contains(event.x, event.y)) {
             return;
         }
-        ItemId apiId = new ItemId(itemId.getSourceId(), itemId.getId());
         bookmarkService.setChecked(apiId, !bookmarkService.isChecked(apiId));
         redrawGallery();
     }
@@ -533,8 +554,8 @@ public class GalleryPart {
         if (sessionManager.getSession() == null) {
             return;
         }
-        ResultKeyActions.handle(event,
-                new ResultKeyActions.Target(selectedRows(), searchService.getCurrent(), this::redrawGallery),
+        // the selected rows of the result set the gallery lists (T168)
+        ResultKeyActions.handle(event, new ResultKeyActions.Target(selectedRows(), rendered, this::redrawGallery),
                 bookmarkService, sessionManager, uiSync);
     }
 
@@ -630,9 +651,9 @@ public class GalleryPart {
     /** Double click: opens the item of the cell externally (task T127). */
     private void onDoubleClick(Event event) {
         GalleryItem item = event.button == 1 ? gallery.getItem(new Point(event.x, event.y)) : null;
-        if (item != null && item.getParentItem() != null && item.getData() instanceof IItemId itemId) {
-            ExternalOpenUi.openItem(gallery.getShell(), new ItemId(itemId.getSourceId(), itemId.getId()),
-                    sessionManager);
+        ItemId itemId = item == null || item.getParentItem() == null ? null : itemOf(item);
+        if (itemId != null) {
+            ExternalOpenUi.openItem(gallery.getShell(), itemId, sessionManager);
         }
     }
 
@@ -645,9 +666,29 @@ public class GalleryPart {
      * more than {@link #MAX_SELECTED_CELLS} rows selects only the lead row.
      */
     private void onLinkedSelection(long generation, int[] rows, int lead, SelectionContext selection) {
-        if (gallery == null || gallery.isDisposed() || generation != renderedGeneration) {
+        if (gallery == null || gallery.isDisposed()) {
             return;
         }
+        if (generation != renderedGeneration()) {
+            // rows of the result set the gallery lists next: selected once it
+            // is listed (T168)
+            ResultSet current = searchService.getCurrent();
+            if (current != null && current.generation() == generation) {
+                pendingLink = new ResultSelectionLink.LinkedRows(generation, rows, lead, selection);
+            }
+            return;
+        }
+        follow(rows, lead, selection);
+    }
+
+    /**
+     * Selects the rows the table selected in the result set the gallery lists
+     * (at most {@link #MAX_SELECTED_CELLS}, otherwise the lead row alone),
+     * scrolled to the lead row, which becomes the anchor, and keeps the item
+     * selection the table published as the selection of this part (task
+     * T106).
+     */
+    private void follow(int[] rows, int lead, SelectionContext selection) {
         GalleryItem group = group();
         if (group == null) {
             return;
@@ -657,7 +698,7 @@ public class GalleryPart {
         int newLead = lead >= 0 && lead < count ? lead : shown.length > 0 ? shown[0] : -1;
         selectRows(group, shown, newLead, newLead);
         anchorRow = leadRow = newLead;
-        selectionService.setSelection(selection);
+        setPartSelection(selection);
     }
 
     /**
@@ -694,34 +735,83 @@ public class GalleryPart {
         uiSync.asyncExec(this::redrawGallery);
     }
 
-    /** New active result (search/filter/sort): rebuild the virtual gallery. */
+    /** New active result (search/filter/sort): the gallery lists it on the UI thread ({@link #list}). */
     @Inject
     @Optional
     public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation) {
         if (gallery == null || gallery.isDisposed() || generation == null) {
             return;
         }
-        ResultSet current = searchService.getCurrent();
-        if (current == null || current.generation() == renderedGeneration) {
-            return;
-        }
-        renderedGeneration = current.generation();
         uiSync.asyncExec(() -> {
-            // superseded meanwhile: a newer result set has its own event, and
-            // a case close empties the gallery (onCaseClosed)
-            if (gallery.isDisposed() || searchService.getCurrent() != current) {
-                return;
+            // the active result set when the gallery gets to it: a newer one
+            // makes the older events no-ops, and a case close empties the
+            // gallery (onCaseClosed)
+            ResultSet current = searchService.getCurrent();
+            if (!gallery.isDisposed() && current != null && current != rendered) {
+                list(current);
             }
-            galleryEpoch++;
-            disposeAllImages();
-            anchorRow = leadRow = -1;
-            // reset the virtual group: clearAll invalidates cached tiles and
-            // the next paint re-asks the group item count
-            gallery.setItemCount(0);
-            gallery.setItemCount(1);
-            gallery.clearAll();
-            gallery.redraw();
         });
+    }
+
+    /**
+     * Rebuilds the virtual gallery over {@code next}, which clears its
+     * selection (task T168): the results table decides what stays highlighted
+     * and the gallery selects the rows it gets from it, already here when the
+     * table listed {@code next} first. Without the table, the gallery keeps
+     * highlighted what the table would ({@link SelectionCarry#carry}). UI
+     * thread.
+     */
+    private void list(ResultSet next) {
+        ResultSet previous = rendered;
+        ResultSelectionLink.LinkedRows linked = pendingLink;
+        pendingLink = null;
+        if (linked != null && linked.generation() != next.generation()) {
+            linked = null;
+        }
+        int[] highlighted = linked != null || ResultSelectionLink.followsLeader(selectionLink) ? new int[0]
+                : selectedRows();
+        int lead = Arrays.binarySearch(highlighted, leadRow) >= 0 ? leadRow : -1;
+        SelectionCarry.Carried carried = highlighted.length == 0 ? null
+                : SelectionCarry.carry(previous, highlighted, lead, next);
+
+        galleryEpoch++;
+        disposeAllImages();
+        anchorRow = leadRow = -1;
+        rendered = next;
+        // reset the virtual group: clearAll invalidates cached tiles, clears
+        // the selection, and the next paint re-asks the group item count
+        gallery.setItemCount(0);
+        gallery.setItemCount(1);
+        gallery.clearAll();
+        gallery.redraw();
+
+        if (linked != null) {
+            follow(linked.rows(), linked.lead(), linked.selection());
+        } else if (carried != null) {
+            keepHighlighted(next, carried);
+        }
+    }
+
+    /**
+     * The gallery without the results table: highlights the rows
+     * {@link #list} carried to {@code next} (at most
+     * {@link #MAX_SELECTED_CELLS}, otherwise the lead row alone) and publishes
+     * their items when they changed (task T168). UI thread.
+     */
+    private void keepHighlighted(ResultSet next, SelectionCarry.Carried carried) {
+        int[] rows = carried.rows().length <= MAX_SELECTED_CELLS ? carried.rows()
+                : new int[] { carried.lead() };
+        GalleryItem group = group();
+        if (group != null && rows.length > 0) {
+            selectRows(group, rows, carried.lead(), carried.lead());
+            anchorRow = leadRow = carried.lead();
+        }
+        SelectionContext context = SelectionCarry.contextOf(next, rows, carried.lead(), part.getElementId(),
+                partSelection);
+        if (context != partSelection) {
+            setPartSelection(context);
+            application.getContext().set(UiEventTopics.SELECTION_KEY, context);
+        }
     }
 
     @Inject
@@ -732,11 +822,12 @@ public class GalleryPart {
                 galleryEpoch++;
                 disposeAllImages();
                 gallery.setItemCount(0);
-                renderedGeneration = -1;
+                rendered = null;
+                pendingLink = null;
                 anchorRow = leadRow = -1;
                 // drop the part's own selection too: e4 replays a part's last
                 // selection when the part is tracked again
-                selectionService.setSelection(null);
+                setPartSelection(null);
             }
             shutdownDecoder();
         });

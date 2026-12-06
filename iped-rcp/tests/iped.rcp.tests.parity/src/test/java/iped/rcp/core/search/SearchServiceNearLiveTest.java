@@ -2,7 +2,9 @@ package iped.rcp.core.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -667,5 +669,74 @@ class SearchServiceNearLiveTest {
         ResultSet current = search.getCurrent();
         assertTrue(current.fromSort(), "the last sort stays listed");
         assertEquals("Q1", current.queryText());
+    }
+
+    /**
+     * T168: the lineage of the result sets, which tells the results views what
+     * stays highlighted when they list a new one ({@link ResultSet#relationTo}):
+     * a sort keeps the listing of the rows it orders (the lead item stays), the
+     * refresh of a near-live reload keeps the listing and its sort (every
+     * highlighted item stays), and a filter refresh or a new search starts a
+     * listing of its own (nothing stays), also when it arrives sorted by the
+     * sort keys of the session (T164).
+     */
+    @Test
+    void sortsAndNearLiveRefreshesKeepTheListingAndNewQueriesStartOne() {
+        engine.rowsOf = text -> 3;
+        ResultSet q = search.runSearch("Q");
+        assertEquals(q.generation(), q.listing(), "a search starts a listing of its own");
+        assertEquals(ResultSet.NO_SORT, q.lastSort());
+        assertEquals(ResultSet.Relation.UNRELATED, q.relationTo(null));
+
+        ResultSet byName = search.sortBy("name", true);
+        assertEquals(q.listing(), byName.listing(), "a sort orders the rows of the listing");
+        assertEquals(byName.generation(), byName.lastSort());
+        assertEquals(ResultSet.Relation.REORDERED, byName.relationTo(q));
+
+        sessions.reload(s2);
+        ResultSet refreshed = search.getCurrent();
+        assertNotSame(byName, refreshed);
+        assertFalse(refreshed.fromSort());
+        assertEquals("name", refreshed.sortField(), "the refresh arrives sorted by the keys (T164)");
+        assertEquals(q.listing(), refreshed.listing(), "a near-live refresh keeps the listing");
+        assertEquals(byName.lastSort(), refreshed.lastSort(), "and the sort of its rows");
+        assertEquals(ResultSet.Relation.REFRESHED, refreshed.relationTo(byName));
+        assertEquals(ResultSet.Relation.REORDERED, refreshed.relationTo(q), "sorted since q was listed");
+
+        ResultSet bySize = search.sortBy("size", false);
+        assertEquals(q.listing(), bySize.listing());
+        assertEquals(ResultSet.Relation.REORDERED, bySize.relationTo(refreshed));
+        ResultSet bySizeAgain = search.sortBy("size", false);
+        assertEquals(ResultSet.Relation.REORDERED, bySizeAgain.relationTo(bySize), "every sort is a new order");
+
+        ResultSet filtered = search.refresh();
+        assertEquals("size", filtered.sortField(), "the filter refresh arrives sorted by the keys (T164)");
+        assertNotEquals(q.listing(), filtered.listing(), "a filter refresh starts a listing of its own");
+        assertEquals(ResultSet.NO_SORT, filtered.lastSort());
+        assertEquals(ResultSet.Relation.UNRELATED, filtered.relationTo(bySizeAgain));
+
+        ResultSet q2 = search.runSearch("Q2");
+        assertNotEquals(filtered.listing(), q2.listing());
+        assertEquals(ResultSet.Relation.UNRELATED, q2.relationTo(filtered));
+    }
+
+    /** T168: the refresh of a listing no sort was chosen for refreshes it, reload after reload. */
+    @Test
+    void nearLiveRefreshesOfAListingWithoutASortRefreshIt() {
+        engine.rowsOf = text -> 3;
+        ResultSet q = search.runSearch("Q");
+        sessions.reload(s2);
+        ResultSet first = search.getCurrent();
+        IPEDMultiSource s3 = FakeSessionManager.emptySource();
+        sessions.reload(s3);
+        ResultSet second = search.getCurrent();
+
+        assertNotSame(q, first);
+        assertNotSame(first, second);
+        assertEquals(ResultSet.Relation.REFRESHED, first.relationTo(q));
+        assertEquals(ResultSet.Relation.REFRESHED, second.relationTo(first));
+        assertEquals(ResultSet.Relation.REFRESHED, second.relationTo(q));
+        assertEquals(ResultSet.NO_SORT, second.lastSort());
+        assertEquals(List.of("search s1 Q", "search s2 Q", "search s3 Q"), runs(s3));
     }
 }
