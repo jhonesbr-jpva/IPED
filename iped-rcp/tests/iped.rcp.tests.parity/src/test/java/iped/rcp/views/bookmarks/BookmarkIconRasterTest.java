@@ -33,7 +33,10 @@ import iped.rcp.core.image.ArgbImage;
  * legacy {@code BookmarkIcon} painted by Java2D (one color and slices of
  * several), and the chip layout of {@link BookmarkChips} against the legacy
  * {@code BookmarkCellRenderer.getClippedNames} (read by reflection) for widths
- * from roomy to empty chips. Pure data: no {@code Display}.
+ * from roomy to empty chips. Task T171 (inventory BM-08): the icons of the
+ * color grid of the bookmark edit dialog against the legacy checkable
+ * {@code BookmarkIcon.getIcon(color, checked)}, with and without the check
+ * mark. Pure data: no {@code Display}.
  */
 class BookmarkIconRasterTest {
 
@@ -78,7 +81,24 @@ class BookmarkIconRasterTest {
         return (Icon) getIcon.invoke(null, bookmarksWithColors(colors), cell);
     }
 
+    /** Pixels where the antialiased edges of Java2D may differ more than elsewhere. */
+    private interface Pixels {
+        boolean contain(int x, int y);
+    }
+
     private static void assertSameIcon(BufferedImage legacy, ArgbImage raster, String what) {
+        // the rounded corners: squares of the arc radius plus the outline
+        assertSameIcon(legacy, raster, what, (x, y) -> (x <= 6 || x >= 12) && (y <= 6 || y >= 12));
+    }
+
+    /**
+     * The pictures are the same: on every pixel out of {@code tolerant} no
+     * channel differs by more than 1; on the tolerant pixels (the Bézier arcs
+     * of Java2D versus true arcs, the slanted edges of a stroke) by at most
+     * {@link #CORNER_TOLERANCE}, and the mean difference stays under
+     * {@link #MEAN_TOLERANCE}.
+     */
+    private static void assertSameIcon(BufferedImage legacy, ArgbImage raster, String what, Pixels tolerant) {
         assertEquals(legacy.getWidth(), raster.width(), what);
         int max = 0;
         long sum = 0;
@@ -89,8 +109,7 @@ class BookmarkIconRasterTest {
                 int actual = raster.pixel(x, y);
                 int expectedAlpha = expected >>> 24;
                 int actualAlpha = actual >>> 24;
-                // the rounded corners: squares of the arc radius plus the outline
-                boolean corner = (x <= 6 || x >= 12) && (y <= 6 || y >= 12);
+                boolean corner = tolerant.contain(x, y);
                 for (int shift = 0; shift < 32; shift += 8) {
                     if (shift < 24 && (expectedAlpha == 0 || actualAlpha == 0)) {
                         continue; // the color of a transparent pixel is not seen
@@ -140,6 +159,81 @@ class BookmarkIconRasterTest {
             assertEquals(0xFFCF000F, icon.pixel(size / 2, size / 2), "center at " + zoom + "%");
             assertEquals(0, icon.pixel(0, 0) >>> 24, "transparent corner at " + zoom + "%");
         }
+    }
+
+    /**
+     * The icons of the color grid of the edit dialog (task T171): the legacy
+     * {@code BookmarkIcon.getIcon(color, checked)}, 2 px larger than the table
+     * icon size, painted at the origin of its own canvas as the legacy grid
+     * buttons center it, with the check mark of the chosen color.
+     */
+    @Test
+    void gridIconIsTheLegacyCheckableIcon() throws ReflectiveOperationException {
+        Method getIcon = Class.forName("iped.app.ui.bookmarks.BookmarkIcon").getMethod("getIcon", Color.class,
+                boolean.class);
+        int size = BookmarkIconRaster.CHOICE;
+        for (int rgb : new int[] { 0xCF000F, 0x446CB3, 0xFAE696, 0xDCDCDC, 0x123456, 0xB4B4F0 }) {
+            for (boolean checked : new boolean[] { false, true }) {
+                Icon icon = (Icon) getIcon.invoke(null, new Color(rgb), checked);
+                assertEquals(size, icon.getIconWidth(), "legacy size of a grid icon");
+                BufferedImage canvas = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+                Graphics2D g = canvas.createGraphics();
+                JLabel label = new JLabel();
+                label.setForeground(Color.BLACK);
+                icon.paintIcon(label, g, 0, 0);
+                g.dispose();
+                // the corners of the arc radius 4 and, when checked, the slanted
+                // edges and the round caps of the check mark
+                Pixels tolerant = (x, y) -> ((x <= 6 || x >= size - 6) && (y <= 6 || y >= size - 6))
+                        || (checked && checkDistance(x + 0.5, y + 0.5) <= 2.5);
+                assertSameIcon(canvas, BookmarkIconRaster.renderChoice(rgb, checked, 0x000000, 100),
+                        "grid icon " + Integer.toHexString(rgb) + (checked ? " checked" : ""), tolerant);
+            }
+        }
+    }
+
+    /**
+     * Distance of a point to the check mark of the legacy grid icon of 20 px,
+     * its path normalized to the pixel centers: (5.5, 9.5), (10.5, 15.5),
+     * (15.5, 5.5).
+     */
+    private static double checkDistance(double x, double y) {
+        return Math.min(segmentDistance(x, y, 5.5, 9.5, 10.5, 15.5), segmentDistance(x, y, 10.5, 15.5, 15.5, 5.5));
+    }
+
+    private static double segmentDistance(double x, double y, double x1, double y1, double x2, double y2) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double t = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)));
+        return Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
+    }
+
+    @Test
+    void gridIconScalesWithTheMonitorZoom() {
+        for (int zoom : new int[] { 100, 125, 150, 200 }) {
+            int size = (int) Math.round(BookmarkIconRaster.CHOICE * zoom / 100.0);
+            ArgbImage plain = BookmarkIconRaster.renderChoice(0xCF000F, false, 0x000000, zoom);
+            ArgbImage checked = BookmarkIconRaster.renderChoice(0xCF000F, true, 0x000000, zoom);
+            assertEquals(size, plain.width());
+            assertEquals(size, checked.width());
+            assertEquals(0xFFCF000F, plain.pixel(size / 2, size / 4), "fill at " + zoom + "%");
+            assertEquals(0, plain.pixel(0, 0) >>> 24, "transparent corner at " + zoom + "%");
+            // the check mark in white, the text color over this color, only when checked
+            assertEquals(0, pixelsOf(plain, 0xFFFFFFFF), "no check mark at " + zoom + "%");
+            assertTrue(pixelsOf(checked, 0xFFFFFFFF) >= size / 2, "check mark at " + zoom + "%");
+        }
+    }
+
+    private static int pixelsOf(ArgbImage image, int argb) {
+        int count = 0;
+        for (int y = 0; y < image.height(); y++) {
+            for (int x = 0; x < image.width(); x++) {
+                if (image.pixel(x, y) == argb) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     @Test

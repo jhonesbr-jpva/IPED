@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -17,7 +18,6 @@ import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
-import org.eclipse.nebula.widgets.gallery.DefaultGalleryItemRenderer;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.nebula.widgets.gallery.NoGroupRenderer;
 import org.eclipse.swt.SWT;
@@ -25,6 +25,7 @@ import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageDataProvider;
 import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
@@ -40,6 +41,7 @@ import iped.data.IItemId;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
@@ -52,6 +54,7 @@ import iped.rcp.views.ResultMenu;
 import iped.rcp.views.ResultSelectionLink;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SelectionCarry;
+import iped.rcp.views.bookmarks.BookmarkIcons;
 import iped.rcp.views.common.ExternalOpenUi;
 import iped.rcp.views.common.SwtImageData;
 import jakarta.annotation.PostConstruct;
@@ -94,18 +97,42 @@ import jakarta.inject.Inject;
  * selected cells (legacy {@code GalleryListener.java:87-92}: the gallery
  * passes its mouse releases to the table, which shows its menu at the point of
  * the click).
+ *
+ * <p>
+ * Task T171 (GA-07, legacy {@code GalleryCellRenderer.java:104-109} and
+ * {@code GalleryCellEditor.java:101-106}): the name of a cell has the bookmark
+ * icon of its item before it, the colors of its bookmarks ({@link BookmarkIcons}
+ * of task T110, renewed and redrawn on every {@code bookmarks/CHANGED}, so a
+ * new color shows at once), and the label row lists the bookmarks as its
+ * tooltip, the names joined by " | " with "|" doubled.
  */
 public class GalleryPart {
 
     /** SWTBot widget id (contract of FiltersGalleryTest - T024). */
     public static final String GALLERY_WIDGET_ID = "iped.rcp.views.gallery";
 
+    /**
+     * Data key of a cell with the bookmark names of its item as its tooltip
+     * lists them (task T171), set when the cell is drawn; none without
+     * bookmarks.
+     */
+    public static final String BOOKMARK_NAMES_KEY = "iped.rcp.views.gallery.bookmarks";
+
+    /**
+     * Data key of a cell with the bookmark icon drawn before its name (task
+     * T171), set when the cell is drawn; none without bookmarks.
+     */
+    public static final String BOOKMARK_ICON_KEY = "iped.rcp.views.gallery.bookmarkIcon";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(GalleryPart.class);
 
     /** Same bound as the legacy GalleryModel image cache. */
     private static final int IMAGE_CACHE_SIZE = 1000;
 
-    /** Extra cell height for the item label drawn under the thumbnail. */
+    /**
+     * Extra cell height for the label row under the thumbnail: the name with
+     * the bookmark icon before it (T171), 18 points high plus a 2 point gap.
+     */
     private static final int LABEL_EXTRA = 20;
     /** Smallest gallery cell (more columns); largest is derived from the thumb size. */
     private static final int MIN_CELL = 64;
@@ -177,6 +204,9 @@ public class GalleryPart {
     private Image zoomInIcon;
     private Image zoomOutIcon;
 
+    /** Icons of the bookmark colors the cells show (task T171), renewed on every bookmark change. UI thread. */
+    private BookmarkIcons bookmarkIcons;
+
     /**
      * The result set the cells show (task T168), or null before the first one
      * and after a case close: the cells, their check boxes and the keys
@@ -234,9 +264,8 @@ public class GalleryPart {
         groupRenderer.setAutoMargin(true);
         gallery.setGroupRenderer(groupRenderer);
 
-        DefaultGalleryItemRenderer itemRenderer = new CheckBoxItemRenderer(this::isChecked, this::onCellDrawn);
-        itemRenderer.setShowLabels(true);
-        gallery.setItemRenderer(itemRenderer);
+        bookmarkIcons = new BookmarkIcons(gallery.getDisplay());
+        gallery.setItemRenderer(new CheckBoxItemRenderer(this::isChecked, this::onCellDrawn, this::bookmarkIconOf));
 
         gallery.addListener(SWT.SetData, this::fillItem);
         gallery.addListener(SWT.Selection, this::onSelection);
@@ -246,6 +275,9 @@ public class GalleryPart {
         gallery.addListener(SWT.MouseDown, this::onMouseDown);
         gallery.addListener(SWT.KeyDown, this::onKeyDown);
         gallery.addListener(SWT.MouseDoubleClick, this::onDoubleClick);
+        // T171: the bookmarks of the item as the tooltip of the label row
+        gallery.addListener(SWT.MouseMove, this::onMouseMove);
+        gallery.addListener(SWT.MouseExit, event -> gallery.setToolTipText(null));
         // display filters run before the listeners the widget added in its
         // constructor: the navigation keys and the selections made on mouse
         // up are handled here instead of by the widget
@@ -549,6 +581,67 @@ public class GalleryPart {
         return new ItemId(itemId.getSourceId(), itemId.getId());
     }
 
+    /**
+     * The bookmark icon a cell draws before the name (task T171, legacy
+     * {@code GalleryCellRenderer.java:104-109}): the color of the bookmark of
+     * its item, or a slice per bookmark, the default color for a bookmark
+     * without one; {@code null} without bookmarks. Keeps on the cell the names
+     * its tooltip lists ({@link #BOOKMARK_NAMES_KEY}, legacy
+     * {@code Util.concatStrings(names, true)}) and the icon
+     * ({@link #BOOKMARK_ICON_KEY}). Renderer callback, UI thread.
+     */
+    private Image bookmarkIconOf(GalleryItem cell) {
+        Image icon = null;
+        String names = null;
+        if (cell.getData() instanceof IItemId itemId && sessionManager.getSession() != null) {
+            List<String> bookmarks = bookmarkService
+                    .getBookmarksOf(new ItemId(itemId.getSourceId(), itemId.getId()));
+            if (!bookmarks.isEmpty()) {
+                List<Integer> colors = new ArrayList<>(bookmarks.size());
+                List<String> escaped = new ArrayList<>(bookmarks.size());
+                for (String name : bookmarks) {
+                    colors.add(BookmarkColors.orDefault(bookmarkService.getColor(name)));
+                    escaped.add(name.replace("|", "||"));
+                }
+                icon = bookmarkIcons.get(colors, gallery.getForeground().getRGB());
+                names = String.join(" | ", escaped);
+            }
+        }
+        cell.setData(BOOKMARK_NAMES_KEY, names);
+        cell.setData(BOOKMARK_ICON_KEY, icon);
+        return icon;
+    }
+
+    /**
+     * Label row of a cell, in the coordinates of the gallery: the name with
+     * the bookmark icon before it, where the tooltip lists the bookmarks
+     * (task T171). Empty for a cell of another gallery. UI thread.
+     */
+    public static Rectangle labelBounds(GalleryItem cell) {
+        if (cell.getParent().getItemRenderer() instanceof CheckBoxItemRenderer renderer) {
+            return renderer.labelBounds(cell.getBounds());
+        }
+        return new Rectangle(0, 0, 0, 0);
+    }
+
+    /**
+     * The tooltip of the gallery (task T171, legacy
+     * {@code GalleryCellRenderer.java:105-106}, where the name label has it):
+     * the bookmarks of the item of the cell whose label row is under the
+     * pointer, none elsewhere or without bookmarks.
+     */
+    private void onMouseMove(Event event) {
+        GalleryItem cell = gallery.getItem(new Point(event.x, event.y));
+        String tip = null;
+        if (cell != null && cell.getParentItem() != null && labelBounds(cell).contains(event.x, event.y)
+                && cell.getData(BOOKMARK_NAMES_KEY) instanceof String names) {
+            tip = names;
+        }
+        if (!Objects.equals(tip, gallery.getToolTipText())) {
+            gallery.setToolTipText(tip);
+        }
+    }
+
     private boolean isChecked(GalleryItem item) {
         return item.getData() instanceof IItemId itemId && sessionManager.getSession() != null
                 && bookmarkService.isChecked(new ItemId(itemId.getSourceId(), itemId.getId()));
@@ -759,12 +852,31 @@ public class GalleryPart {
 
     /**
      * Bookmarks or checked states changed (here, in the table or in the
-     * bookmark manager): the cells redraw their check boxes (task T106).
+     * bookmark manager): the cells redraw their check boxes (task T106) and
+     * their bookmark icons, with new images for the colors (task T171).
      */
     @Inject
     @Optional
     public void onBookmarksChanged(@UIEventTopic(UiEventTopics.BOOKMARKS_CHANGED) Object payload) {
-        uiSync.asyncExec(this::redrawGallery);
+        uiSync.asyncExec(() -> {
+            renewBookmarkIcons();
+            redrawGallery();
+        });
+    }
+
+    /**
+     * Replaces the bookmark icons of the cells, disposing the ones drawn so
+     * far: the cells take new ones when they are drawn next. UI thread.
+     */
+    private void renewBookmarkIcons() {
+        if (gallery == null || gallery.isDisposed()) {
+            return;
+        }
+        BookmarkIcons previous = bookmarkIcons;
+        bookmarkIcons = new BookmarkIcons(gallery.getDisplay());
+        if (previous != null) {
+            previous.dispose();
+        }
     }
 
     /** New active result (search/filter/sort): the gallery lists it on the UI thread ({@link #list}). */
@@ -860,6 +972,7 @@ public class GalleryPart {
                 // drop the part's own selection too: e4 replays a part's last
                 // selection when the part is tracked again
                 setPartSelection(null);
+                renewBookmarkIcons();
             }
             shutdownDecoder();
         });
@@ -926,6 +1039,9 @@ public class GalleryPart {
         disposeAllImages();
         disposeIcon(zoomInIcon);
         disposeIcon(zoomOutIcon);
+        if (bookmarkIcons != null) {
+            bookmarkIcons.dispose();
+        }
     }
 
     private static void disposeIcon(Image icon) {

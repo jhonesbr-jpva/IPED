@@ -1,5 +1,6 @@
 package iped.rcp.tests.swtbot;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -20,6 +21,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -33,6 +35,9 @@ import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
+import org.eclipse.jface.dialogs.IDialogConstants;
+import org.eclipse.nebula.widgets.gallery.Gallery;
+import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabFolder;
 import org.eclipse.swt.graphics.GC;
@@ -44,6 +49,7 @@ import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Scrollable;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
@@ -53,9 +59,14 @@ import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
+import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotCanvas;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
 import org.junit.Before;
@@ -84,7 +95,12 @@ import iped.rcp.views.AuxTablesPart;
 import iped.rcp.views.ResultColumns;
 import iped.rcp.views.ResultsTablePart;
 import iped.rcp.views.bookmarks.BookmarkChips;
+import iped.rcp.views.bookmarks.BookmarkColorGrid;
+import iped.rcp.views.bookmarks.BookmarkEditDialog;
+import iped.rcp.views.bookmarks.BookmarkIconRaster;
+import iped.rcp.views.bookmarks.BookmarkManagerDialog;
 import iped.rcp.views.common.ItemIconImages;
+import iped.rcp.views.gallery.GalleryPart;
 import iped.rcp.views.common.SwtImageData;
 import iped.utils.LocalizedFormat;
 
@@ -104,7 +120,14 @@ import iped.utils.LocalizedFormat;
  * <li>a bookmark shows its color in the bookmark column of the results table
  * (a chip with its name), in the bookmark tree (the legacy icon, the item
  * count after the name) and in the bookmark icon column of the related items,
- * and a new color repaints the three.</li>
+ * and a new color repaints the three;</li>
+ * <li>task T171 (inventory GA-07 and BM-08): the gallery cell of a bookmarked
+ * item has the bookmark icon before its name and the bookmarks as the tooltip
+ * of its label row; the bookmark manager lists every bookmark with the icon of
+ * its color; its "Edit" opens the legacy grid of the standard colors with the
+ * color of the bookmark checked, in an extra cell when the palette does not
+ * have it, and a cell chosen there colors the bookmark in the list and in the
+ * gallery.</li>
  * </ul>
  * The painted cells are read back from the screen ({@link GC#copyArea}), which
  * also saves screenshots under {@code target/t110-screenshots} of this module.
@@ -129,7 +152,12 @@ public class TableIconsTest {
     /** {@code SWT.COLOR_YELLOW}, the background of a hit. */
     private static final int YELLOW = 0xFFFF00;
 
+    /** A color out of the legacy palette: the edit dialog shows it in an extra cell (T171). */
+    private static final int OTHER_COLOR = 0x123456;
+
     private static final String RESULTS_TAB = Messages.getString("App.Table");
+    private static final String GALLERY_TAB = Messages.getString("App.Gallery");
+    private static final String GALLERY_PART_ID = "iped.rcp.views.part.gallery";
     private static final String BOOKMARK_TREE_PART_ID = "iped.rcp.views.part.bookmarktree";
     private static final String AUX_PART_ID = ViewerPipelineTest.RELATED_PART_ID;
 
@@ -149,6 +177,7 @@ public class TableIconsTest {
 
     private static final long TIMEOUT_MS = 120_000;
     private static final long PAINT_TIMEOUT_MS = 30_000;
+    private static final long DIALOG_TIMEOUT_MS = 30_000;
 
     private final SWTBot bot = new SWTBot();
     private CaseBookmarkFiles files;
@@ -366,6 +395,115 @@ public class TableIconsTest {
                         && parents.getItem(0).getImage(AuxTablesPart.NAME_COLUMN) != null));
     }
 
+    /**
+     * Task T171 (inventory GA-07 and BM-08; legacy
+     * {@code GalleryCellRenderer.java:104-109}, {@code BookmarkListRenderer.java:39-44},
+     * {@code BookmarkEditDialog.java:100-135} and {@code BookmarksManager.java:494-525}):
+     * the icon of the bookmark color before the name of a gallery cell, the
+     * bookmarks as the tooltip of its label row; the icon of each bookmark in
+     * the list of the manager; "Edit" with the grid of the standard colors and
+     * the color of the bookmark checked, a cell clicked there and OK coloring
+     * the bookmark in the list and in the gallery; a color out of the palette
+     * checked in an extra cell, Cancel leaving it.
+     */
+    @Test
+    public void theGalleryAndTheBookmarkManagerShowTheBookmarkIcons() throws Exception {
+        SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
+        ResultSet current = service(SearchService.class).getCurrent();
+        // an item without bookmarks: its icon is the one of the test bookmark alone
+        int found = -1;
+        for (int r = 0; r < Math.min(current.size(), ROWS_CHECKED) && found < 0; r++) {
+            if (bookmarks.getBookmarksOf(itemId(current.result().getItem(r))).isEmpty()) {
+                found = r;
+            }
+        }
+        assumeTrue("the case needs an item without bookmarks", found >= 0);
+        int row = found;
+        bookmarks.createBookmark(BOOKMARK);
+        created = true;
+        bookmarks.setColor(BOOKMARK, FIRST_COLOR);
+        bookmarks.addToBookmark(BOOKMARK, List.of(itemId(current.result().getItem(row))));
+
+        Gallery gallery = showGallery(current.size());
+        assertGalleryIcon(gallery, row, FIRST_COLOR);
+        assertEquals("the label row must list the bookmarks of the item as its tooltip", BOOKMARK,
+                tooltipAt(gallery, row, true));
+        assertNull("the thumbnail has no tooltip", tooltipAt(gallery, row, false));
+        saveScreenshot(gallery, "t171-gallery-" + hex(FIRST_COLOR) + ".png");
+
+        try {
+            // the list of the manager, every bookmark with the icon of its color
+            SWTBotShell manager = openManager(gallery);
+            SWTBotTable list = manager.bot().tableWithId(BookmarkManagerDialog.TABLE_WIDGET_ID);
+            assertTrue("every bookmark of the manager must show the icon of its color", everyRowHasAnIcon(list));
+            assertListIcon(list, FIRST_COLOR);
+            saveScreenshot(list.widget, "t171-manager-" + hex(FIRST_COLOR) + ".png");
+
+            // "Edit": the standard colors, the color of the bookmark checked
+            SWTBotShell edit = openEdit(manager, list);
+            SWTBotCanvas grid = edit.bot().canvasWithId(BookmarkEditDialog.GRID_WIDGET_ID);
+            BookmarkColorGrid cells = BookmarkColorGrid.of(FIRST_COLOR);
+            assertEquals("a palette color needs no extra cell", BookmarkColors.palette().length,
+                    gridColors(grid).length);
+            assertArrayEquals("the cells of the legacy grid", cells.colors(), gridColors(grid));
+            assertEquals("the cell of the color of the bookmark must be checked", cells.currentIndex(),
+                    chosenCell(grid));
+            int second = indexOf(cells, SECOND_COLOR);
+            waitUntil("the cell of " + hex(FIRST_COLOR) + " must show the check mark",
+                    () -> checkPixels(grid, cells, cells.currentIndex()) >= MIN_PIXELS);
+            assertEquals("a cell not chosen has no check mark", 0, checkPixels(grid, cells, second));
+            saveScreenshot(grid.widget, "t171-edit-" + hex(FIRST_COLOR) + ".png");
+
+            // a click on another cell checks it, the preview takes its color, OK sets it
+            clickCell(grid, cells.cells().get(second));
+            assertEquals("the click must check the cell of " + hex(SECOND_COLOR), second, chosenCell(grid));
+            waitUntil("the check mark must move to the cell clicked",
+                    () -> checkPixels(grid, cells, second) >= MIN_PIXELS
+                            && checkPixels(grid, cells, cells.currentIndex()) == 0);
+            SWTBotCanvas preview = edit.bot().canvasWithId(BookmarkEditDialog.PREVIEW_WIDGET_ID);
+            waitUntil("the preview must show the bookmark in " + hex(SECOND_COLOR), () -> countColor(
+                    capture(preview.widget, preview.widget::getClientArea), SECOND_COLOR) >= MIN_PIXELS);
+            edit.bot().button(Messages.getString("Ok")).click();
+            bot.waitUntil(Conditions.shellCloses(edit), DIALOG_TIMEOUT_MS);
+            waitUntil("OK must color the bookmark in " + hex(SECOND_COLOR),
+                    () -> Optional.of(SECOND_COLOR).equals(bookmarks.getColor(BOOKMARK)));
+            assertListIcon(list, SECOND_COLOR);
+            assertEquals("the edited bookmark must stay selected", BOOKMARK, selectedName(list));
+            saveScreenshot(list.widget, "t171-manager-" + hex(SECOND_COLOR) + ".png");
+            manager.bot().button(IDialogConstants.CLOSE_LABEL).click();
+            bot.waitUntil(Conditions.shellCloses(manager), DIALOG_TIMEOUT_MS);
+
+            // the new color repaints the gallery
+            assertGalleryIcon(gallery, row, SECOND_COLOR);
+            saveScreenshot(gallery, "t171-gallery-" + hex(SECOND_COLOR) + ".png");
+
+            // a color out of the palette: checked in the extra cell; Cancel keeps it
+            bookmarks.setColor(BOOKMARK, OTHER_COLOR);
+            assertGalleryIcon(gallery, row, OTHER_COLOR);
+            SWTBotShell otherManager = openManager(gallery);
+            SWTBotTable otherList = otherManager.bot().tableWithId(BookmarkManagerDialog.TABLE_WIDGET_ID);
+            assertListIcon(otherList, OTHER_COLOR);
+            SWTBotShell otherEdit = openEdit(otherManager, otherList);
+            SWTBotCanvas otherGrid = otherEdit.bot().canvasWithId(BookmarkEditDialog.GRID_WIDGET_ID);
+            BookmarkColorGrid otherCells = BookmarkColorGrid.of(OTHER_COLOR);
+            int[] colors = gridColors(otherGrid);
+            assertEquals("a color out of the palette gets an extra cell", BookmarkColors.palette().length + 1,
+                    colors.length);
+            assertEquals("the extra cell has the color of the bookmark", OTHER_COLOR, colors[colors.length - 1]);
+            assertEquals("the extra cell must be checked", colors.length - 1, chosenCell(otherGrid));
+            waitUntil("the extra cell must show the check mark",
+                    () -> checkPixels(otherGrid, otherCells, colors.length - 1) >= MIN_PIXELS);
+            saveScreenshot(otherGrid.widget, "t171-edit-" + hex(OTHER_COLOR) + ".png");
+            otherEdit.bot().button(Messages.getString("Cancel")).click();
+            bot.waitUntil(Conditions.shellCloses(otherEdit), DIALOG_TIMEOUT_MS);
+            assertEquals("Cancel must keep the color", Optional.of(OTHER_COLOR), bookmarks.getColor(BOOKMARK));
+            otherManager.bot().button(IDialogConstants.CLOSE_LABEL).click();
+            bot.waitUntil(Conditions.shellCloses(otherManager), DIALOG_TIMEOUT_MS);
+        } finally {
+            closeDialogs();
+        }
+    }
+
     // ------------------------------------------------------------------
     // Results table
 
@@ -535,6 +673,223 @@ public class TableIconsTest {
         TableItem item = table.getItem(0);
         table.showItem(item);
         return item.getBounds(AuxTablesPart.BOOKMARK_ICON_COLUMN).intersection(table.getClientArea());
+    }
+
+    // ------------------------------------------------------------------
+    // Gallery and bookmark manager (T171)
+
+    /** Shows the gallery tab and waits until it lists {@code rows} cells. */
+    private Gallery showGallery(int rows) {
+        bot.cTabItem(GALLERY_TAB).activate();
+        Gallery gallery = UIThreadRunnable.syncExec((Result<Gallery>) () -> {
+            MPart part = partService().findPart(GALLERY_PART_ID);
+            return part != null && part.getWidget() instanceof Control control ? descendant(control, Gallery.class)
+                    : null;
+        });
+        assertNotNull("the gallery part must show its gallery", gallery);
+        waitUntil("the gallery must list " + rows + " cells", () -> UIThreadRunnable
+                .syncExec((Result<Boolean>) () -> !gallery.isDisposed() && gallery.getItemCount() > 0
+                        && gallery.getItem(0).getItemCount() == rows));
+        return gallery;
+    }
+
+    /** The gallery cell of a row shows the bookmark icon in a color, before its name and on the screen. */
+    private void assertGalleryIcon(Gallery gallery, int row, int color) {
+        String hex = hex(color);
+        waitUntil("the gallery cell of row " + row + " must show the bookmark icon in " + hex,
+                () -> countColor(cellIcon(gallery, row), color) >= MIN_PIXELS);
+        waitUntil("the bookmark icon of the cell of row " + row + " must be painted in " + hex,
+                () -> countColor(capture(gallery, () -> labelRowBounds(gallery, row)), color) >= MIN_PIXELS);
+    }
+
+    /** UI thread: the cell of a row, scrolled into view and painted. */
+    private static GalleryItem paintedCell(Gallery gallery, int row) {
+        GalleryItem cell = gallery.getItem(0).getItem(row);
+        gallery.showItem(cell);
+        gallery.redraw();
+        gallery.update();
+        return cell;
+    }
+
+    /** The pixels of the bookmark icon the cell of a row drew last, or {@code null}. */
+    private static ImageData cellIcon(Gallery gallery, int row) {
+        return UIThreadRunnable.syncExec((Result<ImageData>) () -> {
+            GalleryItem cell = paintedCell(gallery, row);
+            return cell.getData(GalleryPart.BOOKMARK_ICON_KEY) instanceof Image image && !image.isDisposed()
+                    ? image.getImageData(100)
+                    : null;
+        });
+    }
+
+    /** UI thread: the label row of the cell of a row (the name and the bookmark icon), scrolled into view. */
+    private static Rectangle labelRowBounds(Gallery gallery, int row) {
+        GalleryItem cell = gallery.getItem(0).getItem(row);
+        gallery.showItem(cell);
+        return GalleryPart.labelBounds(cell).intersection(gallery.getClientArea());
+    }
+
+    /**
+     * The tooltip of the gallery with the pointer over the cell of a row: on
+     * its label row, or on its thumbnail.
+     */
+    private static String tooltipAt(Gallery gallery, int row, boolean onLabel) {
+        return UIThreadRunnable.syncExec((Result<String>) () -> {
+            GalleryItem cell = paintedCell(gallery, row);
+            Rectangle label = GalleryPart.labelBounds(cell);
+            Rectangle bounds = cell.getBounds();
+            Event move = new Event();
+            move.x = label.x + label.width / 2;
+            move.y = onLabel ? label.y + label.height / 2 : bounds.y + (label.y - bounds.y) / 2;
+            gallery.notifyListeners(SWT.MouseMove, move);
+            String tip = gallery.getToolTipText();
+            gallery.notifyListeners(SWT.MouseExit, new Event());
+            return tip;
+        });
+    }
+
+    /** Opens the bookmark manager from the context menu of the gallery (task T170). */
+    private SWTBotShell openManager(Gallery gallery) {
+        new SWTBotCanvas(gallery).contextMenu().menu(Messages.getString("MenuClass.ManageBookmarks")).click();
+        return waitForShell(Messages.getString("BookmarksManager.Title"));
+    }
+
+    /** Selects the test bookmark in the list of the manager and clicks "Edit". */
+    private SWTBotShell openEdit(SWTBotShell manager, SWTBotTable list) {
+        int listRow = UIThreadRunnable.syncExec((Result<Integer>) () -> {
+            TableItem[] items = list.widget.getItems();
+            for (int i = 0; i < items.length; i++) {
+                if (BOOKMARK.equals(items[i].getData())) {
+                    return i;
+                }
+            }
+            return -1;
+        });
+        assertTrue("the manager must list " + BOOKMARK, listRow >= 0);
+        list.select(listRow);
+        manager.bot().button(Messages.getString("BookmarksManager.Edit")).click();
+        return waitForShell(Messages.getString("BookmarksManager.Edit.Title"));
+    }
+
+    private SWTBotShell waitForShell(String title) {
+        WaitForObjectCondition<Shell> opened = Conditions.waitForShell(WidgetMatcherFactory.withText(title));
+        bot.waitUntil(opened, DIALOG_TIMEOUT_MS);
+        return new SWTBotShell(opened.get(0));
+    }
+
+    /** Closes an edit dialog or a manager left open by a failed step, the edit dialog first. */
+    private void closeDialogs() {
+        for (String title : List.of(Messages.getString("BookmarksManager.Edit.Title"),
+                Messages.getString("BookmarksManager.Title"))) {
+            try {
+                for (SWTBotShell shell : bot.shells()) {
+                    if (title.equals(shell.getText()) && shell.isOpen()) {
+                        shell.close();
+                    }
+                }
+            } catch (RuntimeException e) {
+                // nothing open, or the workbench is gone
+            }
+        }
+    }
+
+    /** UI thread: the row of the list of the manager that shows a bookmark, or {@code null}. */
+    private static TableItem listItem(Table list, String name) {
+        for (TableItem item : list.getItems()) {
+            if (name.equals(item.getData())) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private static boolean everyRowHasAnIcon(SWTBotTable list) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            TableItem[] items = list.widget.getItems();
+            for (TableItem item : items) {
+                if (item.getImage(0) == null) {
+                    return false;
+                }
+            }
+            return items.length > 0;
+        });
+    }
+
+    /** The test bookmark is listed with the icon of a color, also on the screen. */
+    private void assertListIcon(SWTBotTable list, int color) {
+        String hex = hex(color);
+        waitUntil("the manager must list " + BOOKMARK + " with the icon in " + hex,
+                () -> countColor(UIThreadRunnable.syncExec((Result<ImageData>) () -> {
+                    TableItem item = listItem(list.widget, BOOKMARK);
+                    Image image = item == null ? null : item.getImage(0);
+                    return image == null || image.isDisposed() ? null : image.getImageData(100);
+                }), color) >= MIN_PIXELS);
+        waitUntil("the icon of " + BOOKMARK + " in the manager must be painted in " + hex,
+                () -> countColor(capture(list.widget, () -> {
+                    TableItem item = listItem(list.widget, BOOKMARK);
+                    if (item == null) {
+                        return new Rectangle(0, 0, 0, 0);
+                    }
+                    list.widget.showItem(item);
+                    return item.getImageBounds(0).intersection(list.widget.getClientArea());
+                }), color) >= MIN_PIXELS);
+    }
+
+    /** The bookmark of the single row selected in the list of the manager, or {@code null}. */
+    private static String selectedName(SWTBotTable list) {
+        return UIThreadRunnable.syncExec((Result<String>) () -> {
+            TableItem[] selection = list.widget.getSelection();
+            return selection.length == 1 && selection[0].getData() instanceof String name ? name : null;
+        });
+    }
+
+    /** The colors of the cells of the grid of the edit dialog. */
+    private static int[] gridColors(SWTBotCanvas grid) {
+        return UIThreadRunnable.syncExec((Result<int[]>) () -> (int[]) grid.widget
+                .getData(BookmarkEditDialog.COLORS_KEY));
+    }
+
+    /** The position of the chosen cell of the grid of the edit dialog. */
+    private static int chosenCell(SWTBotCanvas grid) {
+        return UIThreadRunnable
+                .syncExec((Result<Integer>) () -> (Integer) grid.widget.getData(BookmarkEditDialog.CHOSEN_KEY));
+    }
+
+    private static int indexOf(BookmarkColorGrid cells, int color) {
+        List<BookmarkColorGrid.Cell> list = cells.cells();
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).color() == color) {
+                return i;
+            }
+        }
+        throw new AssertionError(hex(color) + " is not in the grid");
+    }
+
+    /** Where the grid of the edit dialog draws a cell, in the coordinates of the grid. */
+    private static Rectangle cellBounds(BookmarkColorGrid.Cell cell) {
+        return new Rectangle(BookmarkEditDialog.INSET + cell.column() * BookmarkEditDialog.PITCH,
+                BookmarkEditDialog.INSET + cell.row() * BookmarkEditDialog.PITCH, BookmarkIconRaster.CHOICE,
+                BookmarkIconRaster.CHOICE);
+    }
+
+    /**
+     * Pixels of the check mark (the text color over the cell color) painted
+     * inside a cell of the grid, away from its rounded corners and outline.
+     */
+    private static int checkPixels(SWTBotCanvas grid, BookmarkColorGrid cells, int index) {
+        BookmarkColorGrid.Cell cell = cells.cells().get(index);
+        Rectangle bounds = cellBounds(cell);
+        Rectangle inner = new Rectangle(bounds.x + 4, bounds.y + 4, bounds.width - 8, bounds.height - 8);
+        return countColor(capture(grid.widget, () -> inner), BookmarkColors.foreground(cell.color()));
+    }
+
+    /** A click in the middle of a cell of the grid of the edit dialog. */
+    private static void clickCell(SWTBotCanvas grid, BookmarkColorGrid.Cell cell) {
+        Rectangle bounds = cellBounds(cell);
+        grid.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    }
+
+    private static String hex(int color) {
+        return String.format("%06X", color);
     }
 
     // ------------------------------------------------------------------

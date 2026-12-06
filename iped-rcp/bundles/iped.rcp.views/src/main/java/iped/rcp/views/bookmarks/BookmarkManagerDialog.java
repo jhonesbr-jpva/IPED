@@ -1,6 +1,7 @@
 package iped.rcp.views.bookmarks;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -9,11 +10,9 @@ import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.dialogs.InputDialog;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.swt.SWT;
-import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
-import org.eclipse.swt.widgets.ColorDialog;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
@@ -24,6 +23,7 @@ import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
 
 import iped.rcp.api.ItemId;
+import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.views.SearchBarPart;
@@ -49,6 +49,16 @@ import iped.utils.LocalizedFormat;
  * button, close) and never reach the list: unlike the legacy list, they cannot
  * be given to a bookmark here (DV-28); a bookmark that has one of them from the
  * Swing UI keeps it.
+ *
+ * <p>
+ * Task T171 (inventory BM-08): each bookmark of the list shows the icon of its
+ * color before its name (legacy {@code BookmarkListRenderer.java:39-44}, the
+ * default color for a bookmark without one), and "Edit" opens the legacy edit
+ * dialog ({@link BookmarkEditDialog}: the name and the grid of the standard
+ * colors) instead of a name prompt plus a "Color" button with the color dialog
+ * of the system; the legacy manager has no "Color" button. A new color shows
+ * in the list at once, and in the results views through
+ * {@code bookmarks/CHANGED}.
  */
 public class BookmarkManagerDialog extends Dialog {
 
@@ -63,6 +73,9 @@ public class BookmarkManagerDialog extends Dialog {
     private final Set<Integer> boundAccelerators;
 
     private Table bookmarksTable;
+
+    /** Icons of the bookmark colors the list shows, renewed with the rows (task T171). */
+    private BookmarkIcons bookmarkIcons;
 
     /**
      * @param boundAccelerators keys of the key bindings of the application
@@ -108,6 +121,8 @@ public class BookmarkManagerDialog extends Dialog {
         tableData.widthHint = 420;
         bookmarksTable.setLayoutData(tableData);
         bookmarksTable.addListener(SWT.KeyDown, this::onListKey);
+        bookmarkIcons = new BookmarkIcons(bookmarksTable.getDisplay());
+        bookmarksTable.addListener(SWT.Dispose, event -> bookmarkIcons.dispose());
 
         TableColumn nameColumn = new TableColumn(bookmarksTable, SWT.LEFT);
         nameColumn.setText(Messages.getString("BookmarksManager.Edit.Name"));
@@ -124,8 +139,8 @@ public class BookmarkManagerDialog extends Dialog {
         buttons.setLayoutData(new GridData(SWT.FILL, SWT.TOP, false, false));
 
         addButton(buttons, "BookmarksManager.New", event -> newBookmark());
-        addButton(buttons, "BookmarksManager.Edit", event -> renameBookmark());
-        addButton(buttons, "BookmarksManager.Edit.Color", event -> changeColor());
+        addButton(buttons, "BookmarksManager.Edit", event -> editBookmark())
+                .setToolTipText(Messages.getString("BookmarksManager.Edit.Tip"));
         addButton(buttons, "BookmarksManager.Update", event -> editComment());
         addButton(buttons, "BookmarksManager.Delete", event -> deleteBookmarks());
         addButton(buttons, "BookmarksManager.Add", event -> addSelection());
@@ -140,21 +155,43 @@ public class BookmarkManagerDialog extends Dialog {
         createButton(parent, IDialogConstants.OK_ID, IDialogConstants.CLOSE_LABEL, true);
     }
 
-    private void addButton(Composite parent, String key, org.eclipse.swt.widgets.Listener listener) {
+    private Button addButton(Composite parent, String key, org.eclipse.swt.widgets.Listener listener) {
         Button button = new Button(parent, SWT.PUSH);
         button.setText(Messages.getString(key));
         button.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         button.addListener(SWT.Selection, listener);
+        return button;
     }
 
+    /**
+     * Lists the bookmarks: the icon of the color and the name with its key,
+     * the item count and the comment. The icons of the rows listed before are
+     * disposed.
+     */
     private void refresh() {
+        BookmarkIcons previous = bookmarkIcons;
+        bookmarkIcons = new BookmarkIcons(bookmarksTable.getDisplay());
         bookmarksTable.removeAll();
         for (String name : bookmarks.getBookmarkNames()) {
             TableItem item = new TableItem(bookmarksTable, SWT.NONE);
             item.setData(name);
             item.setText(0, nameWithKey(name));
+            item.setImage(0, bookmarkIcons.get(List.of(BookmarkColors.orDefault(bookmarks.getColor(name))),
+                    bookmarksTable.getForeground().getRGB()));
             item.setText(1, LocalizedFormat.format(bookmarks.getBookmarkCount(name)));
             item.setText(2, bookmarks.getComment(name).orElse(""));
+        }
+        previous.dispose();
+    }
+
+    /** Selects the row of a bookmark, scrolled into view; nothing when the list does not have it. */
+    private void select(String name) {
+        for (TableItem item : bookmarksTable.getItems()) {
+            if (name.equals(nameOf(item))) {
+                bookmarksTable.setSelection(item);
+                bookmarksTable.showSelection();
+                return;
+            }
         }
     }
 
@@ -249,32 +286,47 @@ public class BookmarkManagerDialog extends Dialog {
         return null;
     }
 
-    private void renameBookmark() {
+    /**
+     * "Edit" (task T171, legacy {@code BookmarksManager.java:494-525}): the edit
+     * dialog with the name and the color of the selected bookmark. A new name
+     * renames it unless another bookmark has that name, case ignored (the
+     * legacy list compares names so), which only warns; a change of case alone
+     * renames. A color other than the bookmark's own is set, also on a
+     * bookmark without a color that keeps the default one (as the legacy
+     * compares the chosen color with none). The list keeps the bookmark
+     * selected.
+     */
+    private void editBookmark() {
         String selected = singleSelection();
         if (selected == null) {
             return;
         }
-        InputDialog input = new InputDialog(getShell(), Messages.getString("BookmarksManager.Edit.Title"),
-                Messages.getString("BookmarksManager.Edit.Name"), selected, name -> validateNewName(name));
-        if (input.open() == OK) {
-            bookmarks.renameBookmark(selected, input.getValue().trim());
-            refresh();
+        Optional<Integer> color = bookmarks.getColor(selected);
+        BookmarkEditDialog dialog = new BookmarkEditDialog(getShell(), selected, BookmarkColors.orDefault(color));
+        if (dialog.open() != OK || dialog.getNewName() == null) {
+            return;
         }
+        String name = selected;
+        String newName = dialog.getNewName();
+        if (!newName.isEmpty() && !newName.equals(selected)) {
+            if (!selected.equalsIgnoreCase(newName) && hasBookmarkIgnoringCase(newName)) {
+                MessageDialog.openInformation(getShell(), Messages.getString("BookmarksManager.Title"),
+                        Messages.getString("BookmarksManager.AlreadyExists"));
+            } else {
+                bookmarks.renameBookmark(selected, newName);
+                name = newName;
+            }
+        }
+        if (!color.equals(Optional.of(dialog.getNewColor()))) {
+            bookmarks.setColor(name, dialog.getNewColor());
+        }
+        refresh();
+        select(name);
     }
 
-    private void changeColor() {
-        String selected = singleSelection();
-        if (selected == null) {
-            return;
-        }
-        ColorDialog colorDialog = new ColorDialog(getShell());
-        colorDialog.setText(Messages.getString("BookmarksManager.Edit.Color"));
-        bookmarks.getColor(selected)
-                .ifPresent(rgb -> colorDialog.setRGB(new RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF)));
-        RGB chosen = colorDialog.open();
-        if (chosen != null) {
-            bookmarks.setColor(selected, (chosen.red << 16) | (chosen.green << 8) | chosen.blue);
-        }
+    /** Whether a bookmark has the name, case ignored (legacy {@code BookmarkAndKey.equals}). */
+    private boolean hasBookmarkIgnoringCase(String name) {
+        return bookmarks.getBookmarkNames().stream().anyMatch(existing -> existing.equalsIgnoreCase(name));
     }
 
     private void editComment() {
