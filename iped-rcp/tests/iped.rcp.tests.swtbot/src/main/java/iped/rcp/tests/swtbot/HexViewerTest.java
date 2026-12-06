@@ -10,12 +10,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.apache.lucene.index.Term;
@@ -81,24 +81,25 @@ import iped.rcp.viewers.spi.ViewerInput;
  * SWTBot flow of the SWT hex viewer (task T130, inventory VW-02), in the
  * application with the case of {@code -Dcase.dir}:
  * <ul>
- * <li>Ctrl+F on the canvas opens the search dialog; a text search (from the
- * start, all hits) and a hexadecimal one find the matches the search
+ * <li>Ctrl+F on the code area opens the search dialog; a text search (from
+ * the start, all hits) and a hexadecimal one find the matches the search
  * algorithm finds on the bytes of the item read on their own, put the caret
  * after the first one and write the legacy "Hit 1 of N"; the next hit button
  * of the part moves to the second match ("Hit 2 of N");</li>
- * <li>Ctrl+G goes to a position (clamped to the size); "select block" selects
- * an interval and a size the legacy way; Ctrl+A selects everything;</li>
+ * <li>Ctrl+G goes to a position (from the start or the cursor, clamped to the
+ * size); "select block" selects an interval and a size as the legacy dialog
+ * did; Ctrl+A selects everything;</li>
  * <li>Ctrl+C copies the codes in the code area and the bytes as text in the
  * text area;</li>
  * <li>the settings dialog applies a change at once and "load default"
  * restores the default;</li>
  * <li>a virtual 5 GiB content (no case needed) is browsed with Ctrl+End,
- * Page Up, Ctrl+Home, the scroll bar and thousands of jumps, at 1 byte per
+ * Page Up, Ctrl+Home, the scroll bar and thousands of jumps, at one byte per
  * line too (more lines than an {@code int} scroll bar holds), keeping at most
  * 2000 pages of 4 KiB in memory.</li>
  * </ul>
- * The positions themselves are compared with the legacy search by the
- * parity harness ({@code HexViewerParityTest}).
+ * The positions themselves are compared with the legacy search by the parity
+ * harness ({@code HexViewerParityTest}).
  */
 public class HexViewerTest {
 
@@ -113,6 +114,7 @@ public class HexViewerTest {
     private static final long MIN_ITEM = 2_048;
     private static final long MAX_ITEM = 2_000_000;
     private static final long HUGE = 5L << 30;
+    private static final String SENTINEL = "T130 clipboard sentinel"; //$NON-NLS-1$
 
     private final SWTBot bot = new SWTBot();
     private MWindow window;
@@ -122,22 +124,47 @@ public class HexViewerTest {
     @After
     public void restoreTheWorkbench() {
         UIThreadRunnable.syncExec((VoidResult) () -> {
-            // a failed step may leave a dialog of the viewer open
-            String suffix = " - " + Messages.getString(VIEWER_BUNDLE, "HexViewerPlus.appName"); //$NON-NLS-1$ //$NON-NLS-2$
-            for (Shell shell : Display.getDefault().getShells()) {
-                for (Shell child : shell.getShells()) {
-                    if (!child.isDisposed() && child.getText().endsWith(suffix)) {
-                        child.close();
-                    }
-                }
-            }
+            closeViewerDialogs();
             if (hugeShell != null && !hugeShell.isDisposed()) {
                 hugeShell.dispose();
+                for (Shell shell : Display.getDefault().getShells()) {
+                    if (shell.getData("modelElement") instanceof MWindow) { //$NON-NLS-1$
+                        shell.setActive();
+                    }
+                }
             }
         });
         if (window != null) {
             showPart(RELATED_PART_ID);
             showPart(RESULTS_PART_ID);
+        }
+    }
+
+    /** A failed step may leave a dialog of the viewer open: closes them, innermost first. UI thread. */
+    private static void closeViewerDialogs() {
+        String name = viewerText("HexViewerPlus.appName"); //$NON-NLS-1$
+        for (int round = 0; round < 10; round++) {
+            Shell innermost = null;
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (shell.isDisposed()) {
+                    continue;
+                }
+                String title = shell.getText();
+                boolean ours = title.equals(name) || title.endsWith(" - " + name); //$NON-NLS-1$
+                boolean hasChildren = false;
+                for (Shell child : shell.getShells()) {
+                    hasChildren |= !child.isDisposed();
+                }
+                if (ours && !hasChildren) {
+                    innermost = shell;
+                    break;
+                }
+            }
+            if (innermost == null) {
+                return;
+            }
+            LOGGER.warn("Closing the dialog left open: {}", innermost.getText());
+            innermost.close();
         }
     }
 
@@ -150,12 +177,12 @@ public class HexViewerTest {
         byte[] content = shown.content();
         HexCanvas canvas = shown.canvas();
 
-        // a text term: five letters of the item, searched from the start, all hits, ignoring case
+        // a text term: five letters of the item, from the start, all hits, the default case option
         String word = letters(content, 5);
         if (word != null) {
             pressOnCanvas(canvas, 'f');
-            bot.comboBoxWithId(HexViewer.ID_PREFIX + "search.term").setText(word); //$NON-NLS-1$
             bot.radioWithId(HexViewer.ID_PREFIX + "search.type.text").click(); //$NON-NLS-1$
+            bot.comboBoxWithId(HexViewer.ID_PREFIX + "search.term").setText(word); //$NON-NLS-1$
             bot.radioWithId(HexViewer.ID_PREFIX + "search.relative.start").click(); //$NON-NLS-1$
             bot.radioWithId(HexViewer.ID_PREFIX + "search.hits.all").click(); //$NON-NLS-1$
             String charsetName = bot.comboBoxWithId(HexViewer.ID_PREFIX + "search.charset").getText(); //$NON-NLS-1$
@@ -213,14 +240,15 @@ public class HexViewerTest {
         HexCanvas canvas = shown.canvas();
         long size = shown.content().length;
 
+        // decimal, from the start (the legacy defaults)
         pressOnCanvas(canvas, 'g');
-        bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("100"); //$NON-NLS-1$ //$NON-NLS-2$
         bot.radioWithId(HexViewer.ID_PREFIX + "goto.type.dec").click(); //$NON-NLS-1$
+        bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("100"); //$NON-NLS-1$ //$NON-NLS-2$
         bot.radioWithId(HexViewer.ID_PREFIX + "goto.relative.start").click(); //$NON-NLS-1$
         bot.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
         assertEquals(100L, (long) ui(canvas::getCaret));
 
-        // relative to the cursor, in hexadecimal: 100 + 0x10
+        // hexadecimal, from the cursor: 100 + 0x10
         pressOnCanvas(canvas, 'g');
         bot.radioWithId(HexViewer.ID_PREFIX + "goto.type.hex").click(); //$NON-NLS-1$
         bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("10"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -234,10 +262,6 @@ public class HexViewerTest {
         bot.radioWithId(HexViewer.ID_PREFIX + "goto.relative.start").click(); //$NON-NLS-1$
         bot.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
         assertEquals(size, (long) ui(canvas::getCaret));
-        // the dialog keeps its choices: back to decimal for the next test runs
-        pressOnCanvas(canvas, 'g');
-        bot.radioWithId(HexViewer.ID_PREFIX + "goto.type.dec").click(); //$NON-NLS-1$
-        bot.buttonWithId(HexViewer.ID_PREFIX + "goto.cancel").click(); //$NON-NLS-1$
 
         // select block: an interval includes its end (SelectionRange(16, 31))
         selectMenu(canvas, "HexViewerPlus.selectBlock"); //$NON-NLS-1$
@@ -257,9 +281,6 @@ public class HexViewerTest {
         bot.buttonWithId(HexViewer.ID_PREFIX + "select.ok").click(); //$NON-NLS-1$
         assertEquals(16L, (long) ui(canvas::selectionFirst));
         assertEquals(32L, (long) ui(canvas::selectionLast));
-        selectMenu(canvas, "HexViewerPlus.selectBlock"); //$NON-NLS-1$
-        bot.radioWithId(HexViewer.ID_PREFIX + "select.type.interval").click(); //$NON-NLS-1$
-        bot.buttonWithId(HexViewer.ID_PREFIX + "select.cancel").click(); //$NON-NLS-1$
 
         // Ctrl+A: DeltaHex selectAll, SelectionRange(0, size - 1)
         pressOnCanvas(canvas, 'a');
@@ -275,26 +296,29 @@ public class HexViewerTest {
         Shown shown = showAnItem();
         HexCanvas canvas = shown.canvas();
         byte[] content = shown.content();
+        // 16 bytes without NUL: the text of the system clipboard ends at the first NUL
+        int from = withoutNul(content, 16);
+        assumeTrue("the item has no 16 bytes in a row without NUL", from >= 0);
         byte[] selected = new byte[16];
-        System.arraycopy(content, 16, selected, 0, 16);
+        System.arraycopy(content, from, selected, 0, 16);
         String saved = ui(() -> clipboard(c -> (String) c.getContents(TextTransfer.getInstance())));
-        assumeTrue("the system clipboard is not writable in this session", trySetClipboardText("T130")); //$NON-NLS-1$
+        assumeTrue("the system clipboard is not writable in this session", trySetClipboardText(SENTINEL));
         try {
             UIThreadRunnable.syncExec((VoidResult) () -> {
-                canvas.setSelection(16, 31);
+                canvas.setSelection(from, from + 15);
                 canvas.setTextSectionActive(false);
             });
             HexSettings settings = ui(shown.viewer()::settings);
             pressOnCanvas(canvas, 'c');
             assertEquals("Ctrl+C in the code area copies the codes",
                     HexSettings.codeText(selected, selected.length, settings.codeType, settings.hexLowerCase),
-                    waitClipboardChange("T130")); //$NON-NLS-1$
+                    waitClipboardChange());
 
-            assumeTrue(trySetClipboardText("T130")); //$NON-NLS-1$
+            assumeTrue(trySetClipboardText(SENTINEL));
             UIThreadRunnable.syncExec((VoidResult) () -> canvas.setTextSectionActive(true));
             pressOnCanvas(canvas, 'c');
             assertEquals("Ctrl+C in the text area copies the bytes as text (DeltaHex copy: UTF-8)",
-                    new String(selected, StandardCharsets.UTF_8), waitClipboardChange("T130")); //$NON-NLS-1$
+                    new String(selected, StandardCharsets.UTF_8), waitClipboardChange());
         } finally {
             UIThreadRunnable.syncExec((VoidResult) () -> canvas.setTextSectionActive(false));
             if (saved != null) {
@@ -303,12 +327,24 @@ public class HexViewerTest {
         }
     }
 
-    private String waitClipboardChange(String sentinel) {
+    /** Start of the first {@code length} bytes of {@code content} without a zero byte, or -1. */
+    private static int withoutNul(byte[] content, int length) {
+        int run = 0;
+        for (int i = 0; i < content.length; i++) {
+            run = content[i] == 0 ? 0 : run + 1;
+            if (run == length) {
+                return i - length + 1;
+            }
+        }
+        return -1;
+    }
+
+    private String waitClipboardChange() {
         AtomicReference<String> text = new AtomicReference<>();
         waitFor("nothing was copied", () -> {
             String now = ui(() -> clipboard(c -> (String) c.getContents(TextTransfer.getInstance())));
             text.set(now);
-            return now != null && !now.equals(sentinel);
+            return now != null && !now.equals(SENTINEL);
         });
         return text.get();
     }
@@ -322,25 +358,23 @@ public class HexViewerTest {
         HexCanvas canvas = shown.canvas();
         HexViewer viewer = shown.viewer();
         selectMenu(canvas, "HexViewerPlus.settings"); //$NON-NLS-1$
-        try {
-            if (bot.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").isChecked()) { //$NON-NLS-1$
-                bot.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").click(); //$NON-NLS-1$
-            }
-            bot.spinnerWithId(HexViewer.ID_PREFIX + "settings.bytes.per.line").setSelection(8); //$NON-NLS-1$
-            waitFor("8 bytes per line were not applied", () -> ui(canvas::bytesPerLine) == 8);
-            assertFalse(ui(viewer::settings).lineBreak);
-            bot.comboBoxWithId(HexViewer.ID_PREFIX + "settings.code.type").setSelection("DECIMAL"); //$NON-NLS-1$ //$NON-NLS-2$
-            waitFor("the decimal code type was not applied",
-                    () -> ui(viewer::settings).codeType == HexSettings.CodeType.DECIMAL);
-
-            bot.buttonWithId(HexViewer.ID_PREFIX + "settings.load.default").click(); //$NON-NLS-1$
-            HexSettings restored = ui(viewer::settings);
-            assertTrue("load default restores the line break", restored.lineBreak);
-            assertEquals(HexSettings.CodeType.HEXADECIMAL, restored.codeType);
-            assertEquals(16, restored.bytesPerLine);
-        } finally {
-            bot.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+        if (bot.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").isChecked()) { //$NON-NLS-1$
+            bot.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").click(); //$NON-NLS-1$
         }
+        bot.spinnerWithId(HexViewer.ID_PREFIX + "settings.bytes.per.line").setSelection(8); //$NON-NLS-1$
+        waitFor("8 bytes per line were not applied", () -> ui(canvas::bytesPerLine) == 8);
+        assertFalse(ui(viewer::settings).lineBreak);
+        bot.comboBoxWithId(HexViewer.ID_PREFIX + "settings.code.type").setSelection("DECIMAL"); //$NON-NLS-1$ //$NON-NLS-2$
+        waitFor("the decimal code type was not applied",
+                () -> ui(viewer::settings).codeType == HexSettings.CodeType.DECIMAL);
+
+        bot.buttonWithId(HexViewer.ID_PREFIX + "settings.load.default").click(); //$NON-NLS-1$
+        HexSettings restored = ui(viewer::settings);
+        HexSettings defaults = HexSettings.defaults();
+        assertEquals("load default restores the line break", defaults.lineBreak, restored.lineBreak);
+        assertEquals(defaults.codeType, restored.codeType);
+        assertEquals(defaults.bytesPerLine, restored.bytesPerLine);
+        bot.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
     }
 
     // ------------------------------------------------------------------
@@ -349,27 +383,25 @@ public class HexViewerTest {
     @Test
     public void fiveGigabytesAreBrowsedWithBoundedMemory() throws Exception {
         VirtualStream stream = new VirtualStream(HUGE);
-        AtomicReference<HexCanvas> created = new AtomicReference<>();
-        UIThreadRunnable.syncExec((VoidResult) () -> {
+        HexCanvas canvas = ui(() -> {
             hugeShell = new Shell(Display.getDefault());
             hugeShell.setText("T130 5 GiB"); //$NON-NLS-1$
             hugeShell.setLayout(new FillLayout());
-            HexCanvas canvas = new HexCanvas(hugeShell);
+            HexCanvas created = new HexCanvas(hugeShell);
             hugeShell.setSize(900, 600);
             hugeShell.open();
+            hugeShell.layout(true, true);
             try {
-                canvas.setDataSource(new HexDataSource(stream));
+                created.setDataSource(new HexDataSource(stream));
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
-            created.set(canvas);
+            return created;
         });
-        HexCanvas canvas = created.get();
         HexDataSource data = ui(canvas::getDataSource);
-        assertEquals(HUGE, data.size());
+        assertEquals(HUGE, (long) ui(data::size));
 
-        browse(canvas, data, "default settings");
-        long pagesBefore = stream.pagesRead();
+        browse(canvas, data, "default settings"); //$NON-NLS-1$
         UIThreadRunnable.syncExec((VoidResult) () -> {
             // one byte per line: more lines than an int scroll bar holds
             HexSettings settings = HexSettings.defaults();
@@ -378,9 +410,9 @@ public class HexViewerTest {
             canvas.setSettings(settings);
         });
         assertEquals(1, (int) ui(canvas::bytesPerLine));
-        browse(canvas, data, "1 byte per line");
+        browse(canvas, data, "1 byte per line"); //$NON-NLS-1$
 
-        // the scroll bar at its end shows the last page
+        // the end of the scroll bar shows the last page of lines
         long top = ui(() -> {
             ScrollBar bar = canvas.getVerticalBar();
             bar.setSelection(bar.getMaximum() - bar.getThumb());
@@ -390,9 +422,10 @@ public class HexViewerTest {
         long lines = HUGE + 1;
         int visible = ui(canvas::visibleLines);
         assertEquals("the end of the scroll bar shows the last line", ScrollMap.maxTop(lines, visible), top);
-        LOGGER.info("T130 5 GiB: {} pages read, {} kept, {} lines of 1 byte", stream.pagesRead(), data.cachedPages(),
-                lines);
-        assertTrue(stream.pagesRead() >= pagesBefore);
+        assertTrue("more pages were read than kept: " + stream.pagesRead(),
+                stream.pagesRead() > HexDataSource.MAX_PAGES);
+        LOGGER.info("T130 5 GiB: {} pages read, {} kept, {} lines of 1 byte", stream.pagesRead(),
+                ui(data::cachedPages), lines);
     }
 
     private void browse(HexCanvas canvas, HexDataSource data, String context) {
@@ -413,22 +446,21 @@ public class HexViewerTest {
         for (int i = 0; i < 100; i++) {
             key(canvas, SWT.PAGE_UP, 0);
         }
-        long afterPageUp = ui(canvas::getCaret);
-        assertTrue(context + ": Page Up moves back", afterPageUp < HUGE);
+        assertTrue(context + ": Page Up moves back", ui(canvas::getCaret) < HUGE);
 
         // jumps all over the content: each paint reads the visible lines only
         Random random = new Random(130);
         for (int batch = 0; batch < 25; batch++) {
-            UIThreadRunnable.syncExec((VoidResult) () -> {
+            int kept = ui(() -> {
                 for (int i = 0; i < 100; i++) {
                     long position = (random.nextLong() >>> 1) % HUGE;
                     canvas.revealPosition(position);
                     canvas.setCaret(position);
                     canvas.update();
                 }
+                return data.cachedPages();
             });
-            assertTrue(context + ": " + data.cachedPages() + " pages kept",
-                    ui(data::cachedPages) <= HexDataSource.MAX_PAGES);
+            assertTrue(context + ": " + kept + " pages kept", kept <= HexDataSource.MAX_PAGES);
         }
         assertEquals(context + ": the content was read through the full cache", HexDataSource.MAX_PAGES,
                 (int) ui(data::cachedPages));
@@ -442,7 +474,7 @@ public class HexViewerTest {
     // ------------------------------------------------------------------
     // helpers: the shown item
 
-    /** The hex part showing a case item, its viewer and the item bytes read on their own. */
+    /** The hex part showing a case item: its viewer, its code area and the item bytes read on their own. */
     private record Shown(HexViewer viewer, HexCanvas canvas, byte[] content) {
     }
 
@@ -452,7 +484,7 @@ public class HexViewerTest {
         window = findMainWindow();
         assertNotNull("main window model not found", window);
         ItemId item = smallItem();
-        assumeTrue("the case has no item of " + MIN_ITEM + " to " + MAX_ITEM + " bytes", item != null);
+        assumeTrue("the case has no file of " + MIN_ITEM + " to " + MAX_ITEM + " bytes", item != null);
         showPart(HEX_PART_ID);
         part = part(HEX_PART_ID, HexViewerPart.class);
         select(item);
@@ -473,7 +505,8 @@ public class HexViewerTest {
             content = in.readAllBytes();
         }
         HexCanvas canvas = ui(viewer.get()::canvas);
-        assertEquals("the viewer shows the whole item", content.length, (long) ui(() -> canvas.getDataSource().size()));
+        assertEquals("the viewer shows the whole item", content.length,
+                (long) ui(() -> canvas.getDataSource().size()));
         UIThreadRunnable.syncExec((VoidResult) () -> {
             canvas.clearSelection();
             canvas.setCaret(0);
@@ -482,12 +515,12 @@ public class HexViewerTest {
         return new Shown(viewer.get(), canvas, content);
     }
 
-    /** A file item of the case between {@link #MIN_ITEM} and {@link #MAX_ITEM} bytes, plain text first. */
+    /** A file of the case between {@link #MIN_ITEM} and {@link #MAX_ITEM} bytes, plain text first. */
     private static ItemId smallItem() {
+        CaseSession session = service(ICaseSessionManager.class).getSession();
+        ItemAccessService access = service(ItemAccessService.class);
         for (Query query : List.of(new TermQuery(new Term(IndexItem.CONTENTTYPE, "plain")), //$NON-NLS-1$
                 new MatchAllDocsQuery())) {
-            CaseSession session = service(ICaseSessionManager.class).getSession();
-            ItemAccessService access = service(ItemAccessService.class);
             try {
                 MultiSearchResult result = new IPEDSearcher(session.getSource(), query).multiSearch();
                 for (int i = 0; i < result.getLength() && i < 5000; i++) {
@@ -524,8 +557,8 @@ public class HexViewerTest {
     // ------------------------------------------------------------------
     // helpers: input
 
-    /** Ctrl+{@code letter} on the canvas; sent asynchronously, as it may open a modal dialog. */
-    private void pressOnCanvas(HexCanvas canvas, char letter) {
+    /** Ctrl+{@code letter} on the code area; sent asynchronously, as it may open a modal dialog. */
+    private static void pressOnCanvas(HexCanvas canvas, char letter) {
         Display.getDefault().asyncExec(() -> {
             Event event = new Event();
             event.keyCode = letter;
@@ -534,11 +567,11 @@ public class HexViewerTest {
             canvas.notifyListeners(SWT.KeyDown, event);
         });
         UIThreadRunnable.syncExec((VoidResult) () -> {
-            // barrier: the key was handled (or its dialog is open)
+            // barrier: the key was handled, or its dialog is open
         });
     }
 
-    /** A navigation key on the canvas (no dialog). */
+    /** A navigation key on the code area (no dialog). */
     private static void key(HexCanvas canvas, int keyCode, int stateMask) {
         UIThreadRunnable.syncExec((VoidResult) () -> {
             Event event = new Event();
@@ -548,8 +581,8 @@ public class HexViewerTest {
         });
     }
 
-    /** Chooses the popup menu item of the canvas labeled by {@code key}; asynchronously (dialogs are modal). */
-    private void selectMenu(HexCanvas canvas, String key) {
+    /** Chooses the popup menu item labeled by {@code key}; asynchronously, as the dialogs are modal. */
+    private static void selectMenu(HexCanvas canvas, String key) {
         String label = viewerText(key);
         MenuItem item = ui(() -> {
             Menu menu = canvas.getMenu();
@@ -573,8 +606,7 @@ public class HexViewerTest {
 
     private void select(ItemId item) {
         UIThreadRunnable.syncExec((VoidResult) () -> {
-            SelectionContext selection = item == null ? new SelectionContext(null, List.of(), RESULTS_PART_ID)
-                    : new SelectionContext(item, List.of(item), RESULTS_PART_ID);
+            SelectionContext selection = new SelectionContext(item, List.of(item), RESULTS_PART_ID);
             window.getContext().get(MApplication.class).getContext().set(UiEventTopics.SELECTION_KEY, selection);
         });
     }
@@ -636,7 +668,7 @@ public class HexViewerTest {
         return Messages.getString(key);
     }
 
-    private static <T> T clipboard(java.util.function.Function<Clipboard, T> action) {
+    private static <T> T clipboard(Function<Clipboard, T> action) {
         Clipboard clipboard = new Clipboard(Display.getDefault());
         try {
             return action.apply(clipboard);
@@ -717,7 +749,7 @@ public class HexViewerTest {
         }
     }
 
-    /** A content of any size computed from the position, counting the pages read. */
+    /** A content of any size computed from the position, counting the reads (one per page). */
     private static final class VirtualStream extends SeekableInputStream {
 
         private final long size;
@@ -773,14 +805,5 @@ public class HexViewerTest {
             reads++;
             return n;
         }
-    }
-
-    /** Unused helper kept small: the list of matches as positions, for messages. */
-    static List<Long> positions(List<Match> matches) {
-        List<Long> positions = new ArrayList<>();
-        for (Match match : matches) {
-            positions.add(match.position());
-        }
-        return positions;
     }
 }
