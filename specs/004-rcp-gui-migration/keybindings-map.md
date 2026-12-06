@@ -25,6 +25,7 @@
 | `Ctrl+F` / `Alt+F` | Marca/desmarca destacados + itens referenciados | Idêntico (`REFERENCING`) | preservado |
 | `Ctrl+D` / `Alt+D` | Marca/desmarca destacados + itens que referenciam | Idêntico (`REFERENCED_BY`) | preservado |
 | `Ctrl+C` | Copia a CÉLULA selecionada | Copia as LINHAS destacadas (campos visíveis separados por tab) — `FULL_SELECTION` do SWT não tem foco de célula | remapeado (divergência DV-13 no §18 do inventário) |
+| `Ctrl+A` | Seleciona todas as linhas (ação `selectAll` do `JTable`) | `ResultsTablePart.onKeyDown` → `selectAll` e a publicação de todas as linhas, também as nunca pintadas da tabela virtual (T168; só `M1`, sem Shift nem Alt, como a tecla do `JTable`): a list view do `Table` do SWT no Windows não tem Ctrl+A nativo (sonda de 2026-12-06) | preservado (SWTBot `ResultsSelectionTest`: Ctrl+A num resultado de ≥ 100 mil linhas + Adicionar no gerenciador de bookmarks) |
 | digitar texto | Busca incremental na tabela (código próprio do `ResultTableListener.keyTyped`, `:392-430`; desligada quando algum bookmark tem tecla única sem modificador, `hasSingleKeyShortcut`, `:410`) | — (o `Table` VIRTUAL do SWT não tem type-to-find: no Windows responde -1 ao `LVN_ODFINDITEM`; correção de 2026-12-05, T108 — a linha dizia "type-to-find nativo") | pendente (lacuna T169, linha KB-08, desde a integração da onda 2, 2026-12-06; o porte segue a regra da tecla única) |
 
 ## Galeria

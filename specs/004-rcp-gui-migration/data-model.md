@@ -82,6 +82,7 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 | `sortKey` | coluna + direção | Ordenação executada fora da UI thread (engine/parallelsorter). Pertence à sessão (T164): a da última ordenação instalada é reaplicada, antes da instalação, a todo resultado novo de consulta (busca, listagem, filtro, timeline, recarregamento near-live), abaixo de `1 << 24` linhas, como o legado; o indicador do cabeçalho segue o resultado instalado, e o fechamento do caso descarta as chaves. |
 | `visibleColumns` | lista ordenada | Persistida em preferências do usuário (paridade `ColumnsManager`). |
 | `checkedItems` | conjunto de `ItemId` | Estado de marcação (checkbox) — semântica atual. |
+| `highlighted` | linhas destacadas + linha líder | Lidas pelo índice contra o result set que a view lista, nunca pelos dados das linhas da tabela virtual nem pelo resultado ativo (T168); as ações sobre os destacados (teclas, menu, gerenciador de bookmarks, exportações, similares) agem sobre todas elas, pintadas ou não. Num resultado novo, pela linhagem do `ResultSet` (`listing`/`lastSort`): outra consulta (busca, filtro, `refresh`) limpa o destaque e esvazia os viewers, como o legado; a ordenação destaca de novo só o item líder, na linha nova; o refresh near-live mantém os itens destacados pelo id, sem recarregar os viewers. |
 
 > **Ciclo de vida (feature 005, revisão de 2026-11-29, `52ac0faea`)**: o
 > resultado ativo pertence à `CaseSession` em que foi calculado, porque os ids
