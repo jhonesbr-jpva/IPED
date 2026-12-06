@@ -240,6 +240,26 @@ public class ResultsTablePart {
                 rebuildColumns();
             }
         }
+
+        @Override
+        public void saveLayout() {
+            List<Integer> widths = new ArrayList<>();
+            List<String> fields = new ArrayList<>();
+            for (TableColumn column : table.getColumns()) {
+                if (column.getData() instanceof String field) {
+                    fields.add(field);
+                    widths.add(column.getWidth());
+                }
+            }
+            ResultColumns.saveLayout(new ResultColumns.Layout(fields, widths));
+        }
+
+        @Override
+        public void showLayout(ResultColumns.Layout layout) {
+            if (!table.isDisposed()) {
+                applyLayout(layout);
+            }
+        }
     };
 
     private ToolItem timelineToggle;
@@ -531,9 +551,37 @@ public class ResultsTablePart {
         job.schedule();
     }
 
+    /**
+     * Shows a column layout (task T153, TB-11; legacy
+     * {@code ColumnsManagerUI.resetColumns}): the fields of {@code layout} in
+     * its order, with its widths, saved as the visible columns (DV-07). As in
+     * the legacy, the score and bookmark columns never go: shown and not in the
+     * layout, they stay after its fields.
+     */
+    private void applyLayout(ResultColumns.Layout layout) {
+        List<String> next = new ArrayList<>(layout.fields());
+        for (String kept : List.of(ResultColumns.SCORE, ResultColumns.BOOKMARK)) {
+            if (visibleFields.contains(kept) && !next.contains(kept)) {
+                next.add(kept);
+            }
+        }
+        columns.setVisibleFields(next);
+        rebuildColumns();
+        Map<String, Integer> widths = new HashMap<>();
+        for (int i = 0; i < layout.fields().size() && i < layout.widths().size(); i++) {
+            widths.put(layout.fields().get(i), layout.widths().get(i));
+        }
+        for (TableColumn column : table.getColumns()) {
+            if (column.getData() instanceof String field && widths.containsKey(field)) {
+                column.setWidth(widths.get(field));
+                lastWidths.put(field, widths.get(field));
+            }
+        }
+    }
+
     private void applyAutoManagedColumns(Set<String> used) {
         List<String> shown = columns.getVisibleFields();
-        List<String> arranged = AutoManagedColumns.arrange(shown, used, AutoManagedColumns.DEFAULT_PINNED_COLUMNS);
+        List<String> arranged = AutoManagedColumns.arrange(shown, used, ResultColumns.getPinnedColumns());
         if (!arranged.equals(shown)) {
             columns.showWithoutSaving(arranged);
             rebuildColumns();

@@ -42,6 +42,7 @@ import iped.rcp.api.UiEventTopics;
 import iped.rcp.app.startup.EarlyStartup;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.layout.LayoutReset;
 import iped.rcp.core.processing.RecentCasesStore;
 import iped.rcp.core.session.CaseOpenException;
 import iped.rcp.core.session.CaseOpenMessages;
@@ -218,6 +219,8 @@ public class LifeCycle {
         ThemeManager.syncMenuSelection(application, modelService);
         applyWindowIcons(application);
         createHitsPartAtStartup(application, eventBroker);
+        // T153: the default arrangement "Restore layout" puts the parts back in
+        LayoutReset.keepDefault(application, modelService);
 
         ICaseSessionManager sessionManager = application.getContext().get(ICaseSessionManager.class);
         if (sessionManager == null) {

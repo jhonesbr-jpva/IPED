@@ -39,6 +39,7 @@ import iped.rcp.api.ItemId;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.awt.AwtBookmarkValues;
 import iped.rcp.core.events.IUiEventPublisher;
+import iped.rcp.core.search.KeywordImport;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionReloadListener;
@@ -288,6 +289,23 @@ public class BookmarkService implements IBookmarkService {
      */
     public int addDuplicates(List<IItemId> items, BookmarkDuplicates.Progress progress) throws IOException {
         return BookmarkDuplicates.addDuplicates(source(), items, progress);
+    }
+
+    /**
+     * "Import keywords" of the results context menu (task T153, inventory
+     * BU-06): searches each keyword in the open case and bookmarks the hits as
+     * asked ({@link KeywordImport#run}), then saves the bookmarks and publishes
+     * one change when they were asked for (legacy
+     * {@code KeywordListImporter.done}).
+     */
+    public KeywordImport.Outcome importKeywords(List<String> keywords, String prefix, String fileName,
+            boolean listBookmark, boolean keywordBookmarks, KeywordImport.Progress progress) {
+        KeywordImport.Outcome outcome = KeywordImport.run(source(), keywords, prefix, fileName, listBookmark,
+                keywordBookmarks, progress);
+        if (listBookmark || keywordBookmarks) {
+            save(null);
+        }
+        return outcome;
     }
 
     /**

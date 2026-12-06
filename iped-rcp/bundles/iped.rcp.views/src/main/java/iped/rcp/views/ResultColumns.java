@@ -1,8 +1,11 @@
 package iped.rcp.views;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.osgi.service.prefs.BackingStoreException;
@@ -23,6 +26,15 @@ import iped.rcp.core.search.ResultSorter;
  * columns dialog offers the fields grouped as the legacy dialog does
  * ({@link FieldGroups}, task T097), and the columns can follow each search
  * ({@link AutoManagedColumns}, task T162). Used on the UI thread only.
+ *
+ * <p>
+ * Task T153 (inventory TB-10 and TB-11) adds the items of the legacy
+ * "Manage columns" submenu ({@code MenuClass.java:147-168}): the number of
+ * first columns the automatic management keeps in place
+ * ({@link #getPinnedColumns()}) and the saved layout of "Save layout", which
+ * "Load last layout" shows again ({@link #savedLayout()}) and whose widths
+ * the table starts with, as the legacy table starts with the widths of the
+ * saved state ({@code ResultTableModel.java:93-95}).
  */
 public final class ResultColumns {
 
@@ -41,11 +53,53 @@ public final class ResultColumns {
 
     private static final String PREFS_NODE = "iped.rcp.views";
     private static final String PREF_VISIBLE = "results.visibleColumns";
+    private static final String PREF_LAYOUT = "results.columnLayout";
+
+    /** Separates a field from its width in a line of the saved layout. */
+    private static final char WIDTH_SEPARATOR = '\t';
+
+    /**
+     * The columns of the legacy table before the field columns (row number and
+     * check box, {@code ResultTableModel.fixedCols}), which the legacy pinned
+     * count includes ({@code ColumnsManagerUI.java:210}).
+     */
+    public static final int FIXED_COLUMNS = 2;
+
+    /** The range of the legacy dialog of "Pin first columns" ({@code MenuListener.java:378-384}). */
+    public static final int MIN_PINNED_SETTING = 2;
+    public static final int MAX_PINNED_SETTING = 12;
+
+    /**
+     * Field columns the automatic management keeps in place (task T153,
+     * TB-10): the legacy {@code firstColsToPin} (10 by default) minus the
+     * {@link #FIXED_COLUMNS}. Kept for the process, not persisted, as in the
+     * legacy UI. UI thread.
+     */
+    private static int pinnedColumns = AutoManagedColumns.DEFAULT_PINNED_COLUMNS;
 
     // newline-separated: metadata field names may contain spaces
     private static final String SEPARATOR = "\n";
 
     private final List<String> visibleFields = new ArrayList<>();
+
+    /** Widths of the saved layout by field ({@link #savedLayout()}). */
+    private final Map<String, Integer> savedWidths = new HashMap<>();
+
+    /**
+     * A column layout: the fields in order and the width of each.
+     *
+     * @param fields
+     *            the fields, in display order
+     * @param widths
+     *            the width of each field, in the same order
+     */
+    public record Layout(List<String> fields, List<Integer> widths) {
+
+        public Layout {
+            fields = List.copyOf(fields);
+            widths = List.copyOf(widths);
+        }
+    }
 
     /**
      * Whether the columns follow each search (task T162); {@code null} until
@@ -114,10 +168,101 @@ public final class ResultColumns {
         autoManage = enabled;
     }
 
-    /** Default width of a field (legacy widths for defaults, 155 otherwise). */
+    /**
+     * The width a field's column starts with: the one of the saved layout
+     * ({@link #saveLayout}), else the legacy default (legacy widths for
+     * defaults, 155 otherwise).
+     */
     public int widthOf(String field) {
+        Integer saved = savedWidths.get(field);
+        return saved != null ? saved : defaultWidthOf(field);
+    }
+
+    /** The legacy default width of a field's column. */
+    public static int defaultWidthOf(String field) {
         int index = DEFAULT_FIELDS.indexOf(field);
         return index >= 0 ? DEFAULT_WIDTHS.get(index) : 155;
+    }
+
+    /** The default layout (legacy "Reset layout", {@code ColumnsManagerUI.resetToDefaultLayout}). */
+    public static Layout defaultLayout() {
+        return new Layout(DEFAULT_FIELDS, DEFAULT_WIDTHS);
+    }
+
+    /**
+     * The layout "Save layout" kept (legacy {@code visiblecols.dat}, read by
+     * "Load last layout", {@code ColumnsManagerUI.resetToLastLayout}), or
+     * empty when none was saved in this workspace area.
+     */
+    public static Optional<Layout> savedLayout() {
+        String stored = prefs().get(PREF_LAYOUT, null);
+        if (stored == null || stored.isEmpty()) {
+            return Optional.empty();
+        }
+        List<String> fields = new ArrayList<>();
+        List<Integer> widths = new ArrayList<>();
+        for (String line : stored.split(SEPARATOR)) {
+            int tab = line.lastIndexOf(WIDTH_SEPARATOR);
+            if (tab <= 0) {
+                continue;
+            }
+            try {
+                int width = Integer.parseInt(line.substring(tab + 1).trim());
+                fields.add(line.substring(0, tab));
+                widths.add(width);
+            } catch (NumberFormatException e) {
+                LOGGER.debug("Skipping a malformed line of the saved column layout: {}", line);
+            }
+        }
+        return fields.isEmpty() ? Optional.empty() : Optional.of(new Layout(fields, widths));
+    }
+
+    /**
+     * "Save layout" (legacy {@code ColumnsManager.saveColumnsState}): keeps the
+     * fields of the visible columns, in order, with their widths.
+     */
+    public static void saveLayout(Layout layout) {
+        StringBuilder stored = new StringBuilder();
+        for (int i = 0; i < layout.fields().size() && i < layout.widths().size(); i++) {
+            if (stored.length() > 0) {
+                stored.append(SEPARATOR);
+            }
+            stored.append(layout.fields().get(i)).append(WIDTH_SEPARATOR).append(layout.widths().get(i));
+        }
+        Preferences prefs = prefs();
+        prefs.put(PREF_LAYOUT, stored.toString());
+        try {
+            prefs.flush();
+        } catch (BackingStoreException e) {
+            LOGGER.warn("Could not persist the column layout", e);
+        }
+    }
+
+    /**
+     * The field columns the automatic management keeps in place (task T153,
+     * TB-10): the value of "Pin first columns" minus the
+     * {@link #FIXED_COLUMNS}. UI thread.
+     */
+    public static int getPinnedColumns() {
+        return pinnedColumns;
+    }
+
+    /**
+     * The value "Pin first columns" shows: the pinned field columns plus the
+     * {@link #FIXED_COLUMNS}, as the legacy counts them (10 by default).
+     */
+    public static int getPinnedSetting() {
+        return pinnedColumns + FIXED_COLUMNS;
+    }
+
+    /**
+     * Sets the value of "Pin first columns" (legacy
+     * {@code ColumnsManagerUI.setPinnedColumns}), clamped to the range of its
+     * dialog. UI thread.
+     */
+    public static void setPinnedSetting(int setting) {
+        int clamped = Math.max(MIN_PINNED_SETTING, Math.min(MAX_PINNED_SETTING, setting));
+        pinnedColumns = clamped - FIXED_COLUMNS;
     }
 
     /** Localized column header of a field (legacy header parity). */
@@ -138,6 +283,12 @@ public final class ResultColumns {
         if (visibleFields.isEmpty()) {
             visibleFields.addAll(DEFAULT_FIELDS);
         }
+        savedWidths.clear();
+        savedLayout().ifPresent(layout -> {
+            for (int i = 0; i < layout.fields().size(); i++) {
+                savedWidths.put(layout.fields().get(i), layout.widths().get(i));
+            }
+        });
     }
 
     private void save() {

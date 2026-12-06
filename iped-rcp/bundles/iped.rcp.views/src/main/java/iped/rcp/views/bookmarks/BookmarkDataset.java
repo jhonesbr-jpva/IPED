@@ -24,6 +24,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.SearchBarPart;
+import iped.rcp.views.common.ProgressPopup;
 
 /**
  * The items a bookmark action of the bookmark manager acts on (task T153,
@@ -39,7 +40,7 @@ import iped.rcp.views.SearchBarPart;
  * {@link #apply} is the legacy {@code getUniqueSelectedIds} followed by
  * {@code bookmark}: without items it warns as the legacy does (not for "New"),
  * otherwise a job finds the checked items, adds the duplicates with the legacy
- * progress ({@link DuplicatesProgress}) and adds the items to the bookmarks,
+ * progress ({@link ProgressPopup}) and adds the items to the bookmarks,
  * or removes them, with a single save. The jobs run one at a time, in the
  * order of the actions.
  */
@@ -176,7 +177,8 @@ public final class BookmarkDataset {
      */
     private static void addDuplicates(List<IItemId> items, BookmarkService bookmarks, Display display,
             Supplier<Shell> owner) {
-        DuplicatesProgress progress = new DuplicatesProgress(display, owner);
+        ProgressPopup progress = new ProgressPopup(display, owner,
+                Messages.getString("BookmarksManager.SearchingDuplicates")); //$NON-NLS-1$
         progress.schedule();
         try {
             bookmarks.addDuplicates(items, progress);

@@ -67,8 +67,11 @@ public final class WorkspaceLocationResolver {
      * its separator.
      * Version 8: bottom trim bar with the status line (item count of the
      * active result set, T150).
+     * Version 9: the default arrangement of the main perspective kept as a
+     * model snippet, which "Restore layout" of the results context menu puts
+     * the parts back in (T153); the persisted models without it are reset.
      */
-    public static final String LAYOUT_VERSION = "8";
+    public static final String LAYOUT_VERSION = "9";
 
     /** Outcome of {@link #validateOrResetState(Path)}. */
     public enum StateCheck {

@@ -1,4 +1,4 @@
-package iped.rcp.views.bookmarks;
+package iped.rcp.views.common;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
@@ -16,21 +16,27 @@ import org.eclipse.swt.widgets.Shell;
 
 import iped.rcp.core.bookmarks.BookmarkDuplicates;
 import iped.rcp.core.i18n.Messages;
-import iped.rcp.views.SearchBarPart;
+import iped.rcp.core.search.KeywordImport;
 
 /**
- * The progress of "Add duplicates (hash)" (task T153, inventory BM-07): the
- * legacy non-modal {@code ProgressDialog} the bookmark manager opens with the
- * note "Searching Duplicates..." ({@code BookmarksManager.java:296-298}): a
- * small window that does not take the focus, opened only when the search lasts
- * longer than {@value #MILLIS_TO_POPUP} ms, with a bar (moving without an end
- * in the search of the hashes) and a cancel button, which stops the pass over
- * the documents and keeps the duplicates found until then.
+ * The legacy {@code ProgressDialog} of the long actions of the menus (task
+ * T153): a small non-modal window that does not take the focus, opened only
+ * when the action lasts longer than {@value #MILLIS_TO_POPUP} ms, with a note,
+ * a bar (moving without an end while the action has no known number of
+ * steps) and a cancel button. "Add duplicates (hash)" of the bookmark manager
+ * (inventory BM-07) shows it with the note "Searching Duplicates..."
+ * ({@code BookmarksManager.java:296-298}): the cancel stops the pass over the
+ * documents and keeps the duplicates found until then. "Import keywords"
+ * (inventory BU-06) shows it with the default note of the legacy dialog
+ * ({@code ProgressDialog.Searching}): the cancel stops before the next keyword.
  */
-final class DuplicatesProgress implements BookmarkDuplicates.Progress {
+public final class ProgressPopup implements BookmarkDuplicates.Progress, KeywordImport.Progress {
 
     /** SWTBot id of the cancel button. */
-    static final String CANCEL_WIDGET_ID = "iped.rcp.views.bookmarks.duplicates.cancel";
+    public static final String CANCEL_WIDGET_ID = "iped.rcp.views.progress.cancel";
+
+    /** SWT data key SWTBot uses to look widgets up (same as the parts). */
+    private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
 
     /** Delay before the window pops up (legacy {@code ProgressDialog.DEFAULT_MILLIS_TO_POPUP}). */
     static final int MILLIS_TO_POPUP = 500;
@@ -39,6 +45,7 @@ final class DuplicatesProgress implements BookmarkDuplicates.Progress {
 
     private final Display display;
     private final Supplier<Shell> owner;
+    private final String note;
     private final AtomicBoolean canceled = new AtomicBoolean();
     private final AtomicBoolean updatePosted = new AtomicBoolean();
     private final Runnable opener = this::open;
@@ -51,18 +58,30 @@ final class DuplicatesProgress implements BookmarkDuplicates.Progress {
     private Shell shell;
     private ProgressBar bar;
 
-    DuplicatesProgress(Display display, Supplier<Shell> owner) {
+    /**
+     * @param owner
+     *            the shell the window opens over, asked when it opens
+     * @param note
+     *            the text over the bar
+     */
+    public ProgressPopup(Display display, Supplier<Shell> owner, String note) {
         this.display = display;
         this.owner = owner;
+        this.note = note;
+    }
+
+    /** The default note of the legacy dialog ({@code ProgressDialog.Searching}). */
+    public static String searchingNote() {
+        return Messages.getString(VIEWER_BUNDLE, "ProgressDialog.Searching"); //$NON-NLS-1$
     }
 
     /** Opens the window after {@value #MILLIS_TO_POPUP} ms, unless closed before. */
-    void schedule() {
+    public void schedule() {
         asyncExec(() -> display.timerExec(MILLIS_TO_POPUP, opener));
     }
 
     /** Closes the window, or cancels its opening. */
-    void close() {
+    public void close() {
         closed = true;
         asyncExec(() -> {
             display.timerExec(-1, opener);
@@ -111,9 +130,9 @@ final class DuplicatesProgress implements BookmarkDuplicates.Progress {
         layout.marginWidth = 16;
         layout.marginHeight = 10;
         shell.setLayout(layout);
-        Label note = new Label(shell, SWT.NONE);
-        note.setText(Messages.getString("BookmarksManager.SearchingDuplicates"));
-        note.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        Label noteLabel = new Label(shell, SWT.NONE);
+        noteLabel.setText(note);
+        noteLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         bar = new ProgressBar(shell, SWT.HORIZONTAL | (indeterminate ? SWT.INDETERMINATE : SWT.NONE));
         GridData barData = new GridData(SWT.FILL, SWT.CENTER, true, false);
         barData.widthHint = 220;
@@ -121,7 +140,7 @@ final class DuplicatesProgress implements BookmarkDuplicates.Progress {
         bar.setMaximum(100);
         Button cancel = new Button(shell, SWT.PUSH);
         cancel.setText(Messages.getString(VIEWER_BUNDLE, "ProgressDialog.Cancel"));
-        cancel.setData(SearchBarPart.SWTBOT_KEY, CANCEL_WIDGET_ID);
+        cancel.setData(SWTBOT_KEY, CANCEL_WIDGET_ID);
         cancel.setLayoutData(new GridData(SWT.END, SWT.CENTER, false, false));
         cancel.addListener(SWT.Selection, event -> {
             canceled.set(true);

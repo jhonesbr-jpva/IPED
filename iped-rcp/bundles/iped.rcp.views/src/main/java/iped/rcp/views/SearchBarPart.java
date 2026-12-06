@@ -1,14 +1,11 @@
 package iped.rcp.views;
 
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
-import java.util.List;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
-import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.e4.core.di.annotations.Optional;
 import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
@@ -19,8 +16,6 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
-import org.osgi.service.prefs.BackingStoreException;
-import org.osgi.service.prefs.Preferences;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -47,6 +42,11 @@ import jakarta.inject.Inject;
  * session opened before the workbench rendered (a case passed on the command
  * line). The run button stays disabled while any search of the bar runs, the
  * listing included.
+ *
+ * <p>
+ * The history of the combo is the {@link SearchHistory}, which the context
+ * menu of the results views also writes (task T153: "Import keywords" and
+ * "Clear search history"); the combo shows it anew after each change.
  */
 public class SearchBarPart {
 
@@ -58,11 +58,6 @@ public class SearchBarPart {
     public static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SearchBarPart.class);
-
-    private static final String PREFS_NODE = "iped.rcp.views";
-    private static final String PREF_HISTORY = "search.history";
-    private static final String HISTORY_SEPARATOR = "\n";
-    private static final int HISTORY_LIMIT = 50;
 
     @Inject
     private SearchService searchService;
@@ -101,9 +96,9 @@ public class SearchBarPart {
         queryCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         queryCombo.setData(SWTBOT_KEY, QUERY_WIDGET_ID);
         queryCombo.setToolTipText(Messages.getString("SearchBar.Hint"));
-        for (String entry : loadHistory()) {
-            queryCombo.add(entry);
-        }
+        showHistory();
+        Runnable stopListening = SearchHistory.addListener(this::showHistory);
+        queryCombo.addListener(SWT.Dispose, event -> stopListening.run());
         queryCombo.addListener(SWT.DefaultSelection, event -> runSearch());
 
         runButton = new Button(bar, SWT.PUSH);
@@ -169,7 +164,7 @@ public class SearchBarPart {
                 searchService.runSearch(queryText);
                 uiSync.asyncExec(() -> {
                     if (!queryCombo.isDisposed()) {
-                        addToHistory(queryText);
+                        SearchHistory.add(queryText);
                     }
                     searchEnded();
                 });
@@ -215,48 +210,19 @@ public class SearchBarPart {
         }
     }
 
-    /** Most recent first, no duplicates, capped (QueryComboBox parity). */
-    private void addToHistory(String queryText) {
-        if (queryText == null || queryText.isBlank()) {
+    /**
+     * Lists the {@link SearchHistory} in the combo, keeping the text of the
+     * field (QueryComboBox parity: most recent first, no duplicates, capped).
+     */
+    private void showHistory() {
+        if (queryCombo == null || queryCombo.isDisposed()) {
             return;
-        }
-        List<String> history = new ArrayList<>(List.of(queryCombo.getItems()));
-        history.remove(queryText);
-        history.add(0, queryText);
-        while (history.size() > HISTORY_LIMIT) {
-            history.remove(history.size() - 1);
         }
         String text = queryCombo.getText();
         queryCombo.removeAll();
-        for (String entry : history) {
+        for (String entry : SearchHistory.load()) {
             queryCombo.add(entry);
         }
         queryCombo.setText(text);
-        saveHistory(history);
-    }
-
-    private List<String> loadHistory() {
-        String stored = prefs().get(PREF_HISTORY, "");
-        List<String> history = new ArrayList<>();
-        for (String entry : stored.split(HISTORY_SEPARATOR)) {
-            if (!entry.isBlank()) {
-                history.add(entry);
-            }
-        }
-        return history;
-    }
-
-    private void saveHistory(List<String> history) {
-        Preferences prefs = prefs();
-        prefs.put(PREF_HISTORY, String.join(HISTORY_SEPARATOR, history));
-        try {
-            prefs.flush();
-        } catch (BackingStoreException e) {
-            LOGGER.warn("Could not persist search history", e);
-        }
-    }
-
-    private static Preferences prefs() {
-        return InstanceScope.INSTANCE.getNode(PREFS_NODE);
     }
 }
