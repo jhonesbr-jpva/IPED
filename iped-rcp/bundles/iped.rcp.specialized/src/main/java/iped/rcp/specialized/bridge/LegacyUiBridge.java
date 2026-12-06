@@ -51,11 +51,14 @@ import iped.search.IMultiSearchResult;
  * </ul>
  * A data change of the mirror model (a new or refreshed result, a part that
  * replays the result after creating its legacy content) clears the selection
- * of the {@link JTable} without an event the bridge publishes, so the bridge
- * then applies the selection the mirror showed again, resolved over the rows
- * of the active result: a near-live refresh keeps the highlighted rows of the
- * results table and publishes nothing new (task T168), and a part may replay
- * the result after the user selected a row.
+ * of the {@link JTable} without an event the bridge publishes. When the active
+ * result lists the rows of the same listing as before (a replay, a near-live
+ * refresh or a sort, {@link ResultSet.Relation}), the bridge then applies the
+ * selection the mirror showed again, resolved over the rows of the active
+ * result: a near-live refresh keeps the highlighted rows of the results table
+ * and publishes nothing new (task T168), and a part may replay the result
+ * after the user selected a row. On another listing the results table clears
+ * the selection and publishes that.
  *
  * <p>
  * Threading: SWT thread for e4 services, EDT for everything Swing, plus a
@@ -95,14 +98,17 @@ public final class LegacyUiBridge {
     /**
      * The selection the mirror shows: the last workbench selection applied to
      * it, or the last one the bridged views published from it. Applied again
-     * after a data change of the mirror model, which clears the selection of
-     * the JTable ({@link #fireModelChangedOnEdt}); none after a case close.
+     * after a data change of the mirror model that keeps the listing, which
+     * clears the selection of the JTable ({@link #fireModelChangedOnEdt});
+     * none after a case close.
      */
     private final AtomicReference<SelectionContext> shownSelection = new AtomicReference<>();
 
     private volatile long lastGeneration = Long.MIN_VALUE;
     /** EDT-confined echo guard while applying a workbench selection. */
     private boolean syncingFromWorkbench;
+    /** EDT-confined: the active result at the last data change of the mirror model, or null. */
+    private ResultSet mirroredResult;
 
     // diagnostic counters surfaced by probeDiagnostics() (T033 test support)
     private volatile int receivedSelections;
@@ -205,9 +211,11 @@ public final class LegacyUiBridge {
     /**
      * EDT. JTable clears its selection synchronously inside a full data
      * change; the echo guard keeps that implicit clear from being published
-     * as a (wrong) empty workbench selection. The selection the mirror showed
-     * is then applied again over the rows of the active result, unless a
-     * newer selection already waits to be applied.
+     * as a (wrong) empty workbench selection. When the active result lists
+     * the rows of the same listing as at the previous data change (or of the
+     * first one the mirror shows), the selection the mirror showed is then
+     * applied again over its rows, unless a newer selection already waits to
+     * be applied.
      */
     private void fireModelChangedOnEdt() {
         syncingFromWorkbench = true;
@@ -217,8 +225,14 @@ public final class LegacyUiBridge {
             syncingFromWorkbench = false;
         }
         modelChanges++;
+        ResultSet current = searchService.getCurrent();
+        ResultSet previous = mirroredResult;
+        mirroredResult = current;
+        boolean sameListing = current != null
+                && (previous == null || current.relationTo(previous) != ResultSet.Relation.UNRELATED);
         SelectionContext shown = shownSelection.get();
-        if (shown != null && !shown.selectedItems().isEmpty() && pendingSelection.compareAndSet(null, shown)) {
+        if (sameListing && shown != null && !shown.selectedItems().isEmpty()
+                && pendingSelection.compareAndSet(null, shown)) {
             selectionResolver.execute(this::drainPendingSelection);
         }
     }
