@@ -370,7 +370,7 @@ public class TableIconsTest {
     // Results table
 
     /** The column of a visible field of the results table, or -1. */
-    private static int columnOf(SWTBotTable table, String field) {
+    static int columnOf(SWTBotTable table, String field) {
         return UIThreadRunnable.syncExec((Result<Integer>) () -> {
             TableColumn[] columns = table.widget.getColumns();
             for (int i = 0; i < columns.length; i++) {
@@ -384,7 +384,7 @@ public class TableIconsTest {
 
     /** The hits marked in a name cell, or {@code null} when it has none. */
     @SuppressWarnings("unchecked")
-    private static List<Span> nameHits(SWTBotTable table, int row, int column) {
+    static List<Span> nameHits(SWTBotTable table, int row, int column) {
         return UIThreadRunnable.syncExec((Result<List<Span>>) () -> {
             TableItem item = table.widget.getItem(row);
             item.getText(column); // fills a row the table cleared
