@@ -9,6 +9,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -27,6 +28,9 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
+
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -66,6 +70,11 @@ public class SwtProgressBridgeLoaderTest {
     private static final String COLOR = "org.eclipse.swt.graphics.Color";
 
     private static final String DISPLAY = "org.eclipse.swt.widgets.Display";
+
+    private static final String WINDOW = "iped.rcp.progress.ProgressWindow";
+
+    /** Counts the runs of the class initializer of the failing test window, across class loaders. */
+    private static final String WINDOW_INIT_COUNT_PROP = "iped.progress.test.window.inits";
 
     /** The parent the bridge gives its loader, as in the processing JVM. */
     private static final ClassLoader PARENT = SwtProgressBridge.class.getClassLoader();
@@ -182,24 +191,55 @@ public class SwtProgressBridgeLoaderTest {
 
     @Test
     public void missingOrBrokenProgressFolderKeepsTheLegacyFallback() throws Exception {
-        assumeTrue("a progress UI folder is configured for this JVM",
-                System.getProperty(SwtProgressBridge.PROGRESS_UI_DIR_PROP) == null
-                        && System.getenv(SwtProgressBridge.PROGRESS_UI_DIR_ENV) == null);
-        File root = tmp.newFolder("release");
-        assertNull("no ui/progress", SwtProgressBridge.tryOpen(null, root.getPath()));
-        File folder = new File(root, "ui" + File.separator + "progress");
-        assertTrue(folder.mkdirs());
-        assertNull("empty ui/progress", SwtProgressBridge.tryOpen(null, root.getPath()));
+        assumeNoConfiguredFolder();
+        // one install root per case: a root without a window is not looked up again
+        File missing = tmp.newFolder("missing");
+        assertNull("no ui/progress", SwtProgressBridge.tryOpen(null, missing.getPath()));
+        File empty = tmp.newFolder("empty");
+        assertTrue(progressFolderOf(empty).mkdirs());
+        assertNull("empty ui/progress", SwtProgressBridge.tryOpen(null, empty.getPath()));
 
         // a jar that is no jar, and SWT without the window classes
+        File broken = tmp.newFolder("broken");
+        File folder = progressFolderOf(broken);
+        assertTrue(folder.mkdirs());
         Files.write(new File(folder, "broken.jar").toPath(), "not a jar".getBytes(StandardCharsets.UTF_8));
         String swtClassFile = SWT.replace('.', '/') + ".class";
         writeJar(new File(folder, "swt-only.jar"), Map.of(swtClassFile, parentBytes(swtClassFile)));
-        assertNull("broken ui/progress", SwtProgressBridge.tryOpen(null, root.getPath()));
-        assertFalse(SwtProgressBridge.showStartupError("title", "message", root.getPath()));
+        assertNull("broken ui/progress", SwtProgressBridge.tryOpen(null, broken.getPath()));
+        assertFalse(SwtProgressBridge.showStartupError("title", "message", broken.getPath()));
 
         // without the window and with a display, the processing shows the legacy frame (T039; until T059)
         assertEquals(ProgressUi.LEGACY_FRAME, ProgressUiChooser.choose(false, false, false));
+    }
+
+    /**
+     * A window whose class fails to initialize (a class initializer that
+     * touches a display that is not there) is loaded once per install root:
+     * the initializer error dialog after the failed open builds no second
+     * class loader over the same jars, which could only fail again, with the
+     * SWT natives already loaded by the first one, and logs no second warning.
+     */
+    @Test
+    public void aWindowThatFailedToLoadIsNotLoadedAgainForTheSameRoot() throws Exception {
+        assumeNoConfiguredFolder();
+        File root = tmp.newFolder("failing");
+        File folder = progressFolderOf(root);
+        assertTrue(folder.mkdirs());
+        writeJar(new File(folder, "iped.rcp.progress-test.jar"),
+                Map.of(WINDOW.replace('.', '/') + ".class", failingWindowClass()));
+        System.clearProperty(WINDOW_INIT_COUNT_PROP);
+        try {
+            assertNull("a window that fails to initialize", SwtProgressBridge.tryOpen(null, root.getPath()));
+            assertEquals("runs of the class initializer of the window", "1",
+                    System.getProperty(WINDOW_INIT_COUNT_PROP));
+            assertFalse(SwtProgressBridge.showStartupError("title", "message", root.getPath()));
+            assertNull(SwtProgressBridge.tryOpen(null, root.getPath()));
+            assertEquals("the window was loaded again by a new class loader", "1",
+                    System.getProperty(WINDOW_INIT_COUNT_PROP));
+        } finally {
+            System.clearProperty(WINDOW_INIT_COUNT_PROP);
+        }
     }
 
     /**
@@ -228,9 +268,49 @@ public class SwtProgressBridgeLoaderTest {
     }
 
     private File progressFolder() throws IOException {
-        File folder = new File(tmp.newFolder("install"), "ui" + File.separator + "progress");
+        File folder = progressFolderOf(tmp.newFolder("install"));
         assertTrue(folder.mkdirs());
         return folder;
+    }
+
+    /** The {@code ui/progress} folder of an install root, where the bridge looks for the window. */
+    private static File progressFolderOf(File root) {
+        return new File(root, "ui" + File.separator + "progress");
+    }
+
+    private static void assumeNoConfiguredFolder() {
+        assumeTrue("a progress UI folder is configured for this JVM",
+                System.getProperty(SwtProgressBridge.PROGRESS_UI_DIR_PROP) == null
+                        && System.getenv(SwtProgressBridge.PROGRESS_UI_DIR_ENV) == null);
+    }
+
+    /**
+     * Class file of a stand-in {@value #WINDOW} whose class initializer counts
+     * its runs in {@value #WINDOW_INIT_COUNT_PROP} and fails, as one that
+     * touches a display that is not there.
+     */
+    private byte[] failingWindowClass() throws IOException {
+        JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+        assertNotNull("the tests run on a JDK", javac);
+        String simpleName = WINDOW.substring(WINDOW.lastIndexOf('.') + 1);
+        File source = new File(tmp.newFolder("window-src"), simpleName + ".java");
+        String code = "package " + WINDOW.substring(0, WINDOW.lastIndexOf('.')) + ";\n" //
+                + "public class " + simpleName + " {\n" //
+                + "    static {\n" //
+                + "        String count = \"" + WINDOW_INIT_COUNT_PROP + "\";\n" //
+                + "        System.setProperty(count, String.valueOf(Integer.getInteger(count, 0) + 1));\n" //
+                + "        if (!Boolean.getBoolean(\"iped.progress.test.window.works\")) {\n" //
+                + "            throw new IllegalStateException(\"no display\");\n" //
+                + "        }\n" //
+                + "    }\n" //
+                + "}\n";
+        Files.writeString(source.toPath(), code, StandardCharsets.UTF_8);
+        File classes = tmp.newFolder("window-classes");
+        ByteArrayOutputStream errors = new ByteArrayOutputStream();
+        int exit = javac.run(null, errors, errors, "-d", classes.getPath(), "--release", "21", "-encoding", "UTF-8",
+                source.getPath());
+        assertEquals(errors.toString(StandardCharsets.UTF_8), 0, exit);
+        return Files.readAllBytes(new File(classes, WINDOW.replace('.', '/') + ".class").toPath());
     }
 
     /**

@@ -6,7 +6,9 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.security.CodeSource;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,6 +42,13 @@ import iped.engine.util.UIPropertyListenerProvider;
  * path of {@code iped.jar} carries the SWT of 2015 of
  * {@code iped-viewers-impl}, and the engine types come from the processing
  * class path.
+ *
+ * <p>
+ * An install root whose window could not be loaded (no folder, no jar, or a
+ * load that failed) is not tried again in the JVM: the initializer error
+ * dialog after a failed open (task T041) builds no second class loader over
+ * the same jars, which could only fail again, with the SWT natives already
+ * loaded by the first one, and log the same warning twice.
  */
 public class SwtProgressBridge {
 
@@ -57,6 +66,9 @@ public class SwtProgressBridge {
     private static final Logger LOGGER = LoggerFactory.getLogger(SwtProgressBridge.class);
 
     private static Class<?> windowClass;
+
+    /** Install roots ({@code String.valueOf(rootPath)}) whose window could not be loaded. */
+    private static final Set<String> unavailableRoots = new HashSet<>();
 
     private SwtProgressBridge() {
     }
@@ -109,6 +121,19 @@ public class SwtProgressBridge {
         } catch (ClassNotFoundException e) {
             // not on the flat classpath, try the deployed folder below
         }
+        String root = String.valueOf(rootPath);
+        if (unavailableRoots.contains(root)) {
+            return null;
+        }
+        Class<?> loaded = loadFromFolder(rootPath);
+        if (loaded == null) {
+            unavailableRoots.add(root);
+        }
+        return loaded;
+    }
+
+    /** The window class from the progress folder of {@code rootPath}, or {@code null}. */
+    private static Class<?> loadFromFolder(String rootPath) {
         File dir = resolveJarsDir(rootPath);
         if (dir == null) {
             return null;
