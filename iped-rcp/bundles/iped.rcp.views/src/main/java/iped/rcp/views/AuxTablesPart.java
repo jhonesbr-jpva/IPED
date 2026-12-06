@@ -70,6 +70,12 @@ import jakarta.inject.Named;
  * colors of the item's bookmarks and their names as the tooltip
  * ({@code BaseTableModel} column {@code $BookmarkIcon}), and the icon of each
  * item beside its name ({@link ItemIcons}).
+ *
+ * <p>
+ * Each row has the check box of the legacy {@code BaseTableModel} column 1
+ * (task T172): the checked state of its item, the same state as the check
+ * column of the results table and the check boxes of the gallery
+ * ({@link BookmarkService}). A click sets it, and every view shows it.
  */
 public class AuxTablesPart {
 
@@ -88,6 +94,9 @@ public class AuxTablesPart {
 
     private static final int SEQ_COLUMN = 0;
     private static final int PATH_COLUMN = 3;
+
+    /** Width of the sequence column, which also holds the check box (task T172). */
+    private static final int SEQ_COLUMN_WIDTH = 70;
 
     @Inject
     private ICaseSessionManager sessionManager;
@@ -290,13 +299,15 @@ public class AuxTablesPart {
         void create(CTabFolder parent) {
             tabItem = new CTabItem(parent, SWT.NONE);
             tabItem.setText(title(""));
-            table = new Table(parent, SWT.BORDER | SWT.FULL_SELECTION);
+            // the platform check box of each row renders in the first column,
+            // beside the sequence (T172)
+            table = new Table(parent, SWT.BORDER | SWT.FULL_SELECTION | SWT.CHECK);
             table.setHeaderVisible(true);
             bookmarkIcons = new BookmarkIcons(table.getDisplay());
             // on Windows the first column of a table with images keeps the
             // room of an image (T110)
             TableColumn seq = new TableColumn(table, SWT.RIGHT);
-            seq.setWidth(60 + ("win32".equals(SWT.getPlatform()) ? ItemIconImages.ICON_SIZE : 0));
+            seq.setWidth(SEQ_COLUMN_WIDTH + ("win32".equals(SWT.getPlatform()) ? ItemIconImages.ICON_SIZE : 0));
             // legacy BaseTableModel column $BookmarkIcon (T110)
             TableColumn bookmarkIcon = new TableColumn(table, SWT.LEFT);
             bookmarkIcon.setWidth(ItemIconImages.ICON_SIZE + 8);
@@ -321,8 +332,15 @@ public class AuxTablesPart {
             });
             table.addListener(SWT.MouseExit, e -> table.setToolTipText(null));
             // Selecting a related item drives the content viewers, like the
-            // results table (legacy: the aux tables share the viewer).
-            table.addListener(SWT.Selection, e -> publishSelection(table));
+            // results table (legacy: the aux tables share the viewer); its
+            // check box sets the checked state of the item only (T172)
+            table.addListener(SWT.Selection, e -> {
+                if (e.detail == SWT.CHECK) {
+                    onCheck((TableItem) e.item);
+                } else {
+                    publishSelection(table);
+                }
+            });
             // double click opens the item externally, as in the results
             // table (T127, legacy BaseTableModel.java:121-125)
             table.addListener(SWT.MouseDoubleClick, e -> {
@@ -351,6 +369,7 @@ public class AuxTablesPart {
                     item.setText(PATH_COLUMN, row.path() == null ? "" : row.path());
                     item.setData(row.id()); // ItemId for selection publishing
                     showBookmarks(item);
+                    showChecked(item);
                 }
                 table.setRedraw(true);
                 previous.dispose();
@@ -358,7 +377,7 @@ public class AuxTablesPart {
             });
         }
 
-        /** Shows the current bookmarks of every row. UI thread. */
+        /** Shows the current bookmarks and checked state of every row. UI thread. */
         void refreshBookmarks() {
             if (table == null || table.isDisposed()) {
                 return;
@@ -367,8 +386,54 @@ public class AuxTablesPart {
             bookmarkIcons = new BookmarkIcons(table.getDisplay());
             for (TableItem item : table.getItems()) {
                 showBookmarks(item);
+                showChecked(item);
             }
             previous.dispose();
+        }
+
+        /**
+         * The check box of a row (task T172): the checked state of its item,
+         * as the legacy {@code BaseTableModel.getValueAt} reads it for column
+         * 1 ({@code BaseTableModel.java:85-87}).
+         */
+        private void showChecked(TableItem item) {
+            boolean checked = false;
+            if (item.getData() instanceof ItemId id) {
+                try {
+                    checked = bookmarkService.isChecked(id);
+                } catch (RuntimeException e) {
+                    // the case is closing: the rows go away with the next selection
+                    LOGGER.debug("Checked state of an auxiliary table row unavailable", e);
+                }
+            }
+            item.setChecked(checked);
+        }
+
+        /**
+         * A click on the check box of a row (task T172, legacy
+         * {@code BaseTableModel.setValueAt}, {@code BaseTableModel.java:71-76}):
+         * sets the checked state of its item. {@link BookmarkService} saves it
+         * and posts {@code bookmarks/CHANGED}, so the results table, the
+         * gallery and the auxiliary tables show it, as the legacy
+         * {@code BookmarksController.updateUISelection} repaints every table
+         * view. As in the check column of the results table, the check event
+         * itself publishes no selection.
+         */
+        private void onCheck(TableItem item) {
+            if (item == null || item.isDisposed()) {
+                return;
+            }
+            if (!(item.getData() instanceof ItemId id)) {
+                item.setChecked(false);
+                return;
+            }
+            try {
+                bookmarkService.setChecked(id, item.getChecked());
+            } catch (RuntimeException e) {
+                // the case is closing: the box shows the state the item keeps
+                LOGGER.debug("Checked state of an auxiliary table row not set", e);
+                showChecked(item);
+            }
         }
 
         /**

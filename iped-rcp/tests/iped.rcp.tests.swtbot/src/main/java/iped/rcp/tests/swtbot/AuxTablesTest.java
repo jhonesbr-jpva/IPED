@@ -1,0 +1,631 @@
+package iped.rcp.tests.swtbot;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+
+import org.eclipse.e4.ui.model.application.ui.basic.MPart;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
+import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
+import org.eclipse.nebula.widgets.gallery.Gallery;
+import org.eclipse.nebula.widgets.gallery.GalleryItem;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.CTabFolder;
+import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
+import org.eclipse.swt.widgets.TableItem;
+import org.eclipse.swtbot.swt.finder.SWTBot;
+import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.results.IntResult;
+import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.results.VoidResult;
+import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.ServiceReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.data.IItemId;
+import iped.engine.data.IPEDMultiSource;
+import iped.properties.BasicProps;
+import iped.rcp.api.ItemId;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionState;
+
+/**
+ * The check column of the related items (task T172, inventory TA-07; legacy
+ * {@code BaseTableModel} column 1, {@code BaseTableModel.java:62-76,85-87}):
+ * every row of the auxiliary tables has the check box of its item, the same
+ * checked state as the check column of the results table and the check boxes
+ * of the gallery cells ({@code BookmarkService}).
+ * <ul>
+ * <li>a click on the check box of a row of the subitems tab checks the item:
+ * the results table and the gallery show it checked, the count of checked
+ * items goes up by one, and a second click puts everything back;</li>
+ * <li>the other way round, the check column of the results table and the
+ * check keys of the gallery (Ctrl+P and Alt+P: the highlighted cells and their
+ * parent) show in the rows of the related items.</li>
+ * </ul>
+ * A click on a check box is sent as the platform sends it: the box flips, then
+ * a selection event with the detail {@code SWT.CHECK}. The check boxes of the
+ * gallery cells are read back from the screen ({@link GC#copyArea}), as
+ * {@code TableIconsTest} reads the cells it paints. The workbench is shared by
+ * every UI test class: each test starts from its own search, the checked
+ * states the test changed are put back, then the bookmark files byte for byte
+ * ({@link CaseBookmarkFiles}), and the related items show again the tab and
+ * the part they showed before.
+ */
+public class AuxTablesTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(AuxTablesTest.class);
+
+    private static final long OPEN_TIMEOUT_MS = 300_000;
+    private static final long SEARCH_TIMEOUT_MS = 120_000;
+    private static final long WAIT_MS = 60_000;
+    /** How long the subitems tab of a parent may take to list a child before another parent is tried. */
+    private static final long LIST_TIMEOUT_MS = 20_000;
+
+    private static final String RESULTS_TAB = Messages.getString("App.Table");
+    private static final String GALLERY_TAB = Messages.getString("App.Gallery");
+    private static final String AUX_PART_ID = ViewerPipelineTest.RELATED_PART_ID;
+    private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
+    /** Data key of a gallery cell with its row ({@code ResultGallery.ROW_KEY}). */
+    private static final String ROW_KEY = "iped.rcp.views.gallery.row";
+
+    /** Tabs of the related items ({@code AuxTablesPart}): the subitems, then the parent. */
+    private static final int SUBITEMS_TAB = 0;
+    private static final int PARENT_TAB = 1;
+
+    /** Rows of the results table searched for an item with a parent, and the parents tried at most. */
+    private static final int ROWS_SEARCHED = 5_000;
+    private static final int PARENTS_TRIED = 3;
+
+    /** The check box of a gallery cell ({@code CheckBoxItemRenderer.BOX_INSET} and {@code BOX_SIZE}). */
+    private static final int BOX_INSET = 3;
+    private static final int BOX_SIZE = 13;
+    /** Fewest pixels of the check mark inside the box that show it was painted (the mark has about 20). */
+    private static final int MIN_MARK_PIXELS = 6;
+    /** Least difference of a channel from the background of the box for a pixel of the check mark. */
+    private static final int MARK_CONTRAST = 96;
+
+    /** An item of the results table and its parent, both rows of it. */
+    private record Relation(ItemId child, int childRow, ItemId parent, int parentRow) {
+    }
+
+    private final SWTBot bot = new SWTBot();
+
+    private ICaseSessionManager sessions;
+    private SearchService searchService;
+    private BookmarkService bookmarks;
+
+    private CaseBookmarkFiles files;
+    /** The checked state, before the test, of every item the test may change. */
+    private final Map<ItemId, Boolean> checkedBefore = new LinkedHashMap<>();
+
+    /** The part the stack of the related items showed before the test, and the tab of the related items. */
+    private MPart shownBefore;
+    private CTabFolder auxFolder;
+    private int auxTabBefore = -1;
+
+    @Before
+    public void caseOpenWithoutASort() throws Exception {
+        String caseDir = System.getProperty(OpenRecentCasesTest.CASE_DIR_PROP);
+        assumeTrue("set -Dcase.dir=<reference case> to run the related items test",
+                caseDir != null && !caseDir.isBlank());
+        sessions = service(ICaseSessionManager.class);
+        waitUntil("the case session must be ready", () -> sessions.getState() == SessionState.READY,
+                OPEN_TIMEOUT_MS);
+        searchService = service(SearchService.class);
+        bookmarks = service(BookmarkService.class);
+        ResultSet current = searchService.getCurrent();
+        if (current != null && current.sortField() != null) {
+            // a sort left by an earlier test: the tests below look for the rows in the engine order
+            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+        }
+        files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            MPart part = partService().findPart(AUX_PART_ID);
+            if (part != null && part.getParent() != null
+                    && part.getParent().getSelectedElement() instanceof MPart shown) {
+                shownBefore = shown;
+            }
+        });
+        bot.cTabItem(RESULTS_TAB).activate();
+    }
+
+    @After
+    public void leaveTheCaseAsFound() throws Exception {
+        try {
+            for (Map.Entry<ItemId, Boolean> entry : checkedBefore.entrySet()) {
+                if (bookmarks.isChecked(entry.getKey()) != entry.getValue()) {
+                    bookmarks.setChecked(entry.getKey(), entry.getValue());
+                }
+            }
+        } finally {
+            try {
+                if (files != null) {
+                    files.restore();
+                }
+            } finally {
+                try {
+                    UIThreadRunnable.syncExec((VoidResult) () -> {
+                        if (auxFolder != null && !auxFolder.isDisposed() && auxTabBefore >= 0) {
+                            auxFolder.setSelection(auxTabBefore);
+                        }
+                        if (shownBefore != null) {
+                            partService().showPart(shownBefore, PartState.VISIBLE);
+                        }
+                    });
+                    bot.cTabItem(RESULTS_TAB).activate();
+                } catch (RuntimeException e) {
+                    // workbench in a bad state: the test already failed elsewhere
+                    LOGGER.warn("Could not restore the workbench after the test", e);
+                }
+            }
+        }
+    }
+
+    /**
+     * The Aceite of T172: a click on the check box of an item in the subitems
+     * tab checks it in the results table and in the gallery, and the count of
+     * checked items follows; a second click, with the gallery shown, puts the
+     * state and the count back.
+     */
+    @Test
+    public void aCheckInTheSubitemsTabChecksTheItemInTheTableAndTheGallery() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Gallery gallery = showGallery(table.rowCount());
+        bot.cTabItem(RESULTS_TAB).activate();
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        ItemId child = relation.child();
+        boolean before = remember(child);
+        int totalBefore = bookmarks.getTotalChecked();
+        int totalAfter = totalBefore + (before ? -1 : 1);
+        waitUntil("the subitems tab must show the checked state of " + child,
+                () -> Boolean.valueOf(before).equals(auxChecked(subitems, child)), WAIT_MS);
+
+        clickCheckBox(subitems, child);
+        waitUntil("the check box of the subitems tab must set " + child, () -> bookmarks.isChecked(child) == !before,
+                WAIT_MS);
+        assertEquals("the count of checked items must follow", totalAfter, bookmarks.getTotalChecked());
+        waitUntil("the results table must show the state set in the subitems tab",
+                () -> tableChecked(table, relation.childRow()) == !before, WAIT_MS);
+        waitUntil("the subitems tab must keep showing the state it set",
+                () -> Boolean.valueOf(!before).equals(auxChecked(subitems, child)), WAIT_MS);
+        bot.cTabItem(GALLERY_TAB).activate();
+        waitUntil("the gallery must show the state set in the subitems tab",
+                () -> Boolean.valueOf(!before).equals(galleryChecked(gallery, relation.childRow())), WAIT_MS);
+        LOGGER.info("T172 related items: the check box of {} in the subitems tab of {} set it {} in the results"
+                + " table (row {}) and in the gallery; checked items {} -> {}", child, relation.parent(),
+                !before ? "checked" : "unchecked", relation.childRow(), totalBefore, totalAfter);
+
+        // the second click, with the gallery shown, puts the state back
+        clickCheckBox(subitems, child);
+        waitUntil("a second click must put the state back", () -> bookmarks.isChecked(child) == before, WAIT_MS);
+        assertEquals("the count of checked items must go back", totalBefore, bookmarks.getTotalChecked());
+        waitUntil("the gallery must show the state put back",
+                () -> Boolean.valueOf(before).equals(galleryChecked(gallery, relation.childRow())), WAIT_MS);
+        bot.cTabItem(RESULTS_TAB).activate();
+        waitUntil("the results table must show the state put back",
+                () -> tableChecked(table, relation.childRow()) == before, WAIT_MS);
+    }
+
+    /**
+     * The other way round: the check column of the results table, with the
+     * parent highlighted, shows in the subitems tab; the check keys of the
+     * gallery, with the child highlighted, show in the parent tab.
+     */
+    @Test
+    public void aCheckInTheTableOrTheGalleryShowsInTheRelatedItems() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Gallery gallery = showGallery(table.rowCount());
+        bot.cTabItem(RESULTS_TAB).activate();
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        ItemId child = relation.child();
+        ItemId parent = relation.parent();
+        boolean before = remember(child);
+        remember(parent);
+
+        // the check column of the results table
+        clickCheckBox(table, relation.childRow());
+        waitUntil("the check column must set " + child, () -> bookmarks.isChecked(child) == !before, WAIT_MS);
+        waitUntil("the subitems tab must show the state set in the results table",
+                () -> Boolean.valueOf(!before).equals(auxChecked(subitems, child)), WAIT_MS);
+        clickCheckBox(table, relation.childRow());
+        waitUntil("the check column must put the state back", () -> bookmarks.isChecked(child) == before, WAIT_MS);
+        waitUntil("the subitems tab must show the state put back",
+                () -> Boolean.valueOf(before).equals(auxChecked(subitems, child)), WAIT_MS);
+
+        // the check keys of the gallery, the child highlighted: its parent is the row of the parent tab
+        Table parents = auxTable(PARENT_TAB);
+        assertNotNull("the related items part must show its parent tab", parents);
+        highlight(table, relation.childRow());
+        waitUntil("the parent tab must list the parent of " + child, () -> auxRow(parents, parent) >= 0, WAIT_MS);
+        bot.cTabItem(GALLERY_TAB).activate();
+        waitUntil("the gallery must follow the highlighted row",
+                () -> Arrays.equals(new int[] { relation.childRow() }, selectedCells(gallery)), WAIT_MS);
+        pressKey(gallery, (char) 0x10, 'p', SWT.MOD1);
+        waitUntil("Ctrl+P in the gallery must check the cell and its parent",
+                () -> bookmarks.isChecked(child) && bookmarks.isChecked(parent), WAIT_MS);
+        waitUntil("the parent tab must show the parent checked",
+                () -> Boolean.TRUE.equals(auxChecked(parents, parent)), WAIT_MS);
+        pressKey(gallery, (char) 0, 'p', SWT.ALT);
+        waitUntil("Alt+P in the gallery must uncheck the cell and its parent",
+                () -> !bookmarks.isChecked(child) && !bookmarks.isChecked(parent), WAIT_MS);
+        waitUntil("the parent tab must show the parent unchecked",
+                () -> Boolean.FALSE.equals(auxChecked(parents, parent)), WAIT_MS);
+        LOGGER.info("T172 related items: the check column of the results table set {} in the subitems tab of {},"
+                + " and Ctrl+P/Alt+P in the gallery set {} in the parent tab of {}", child, parent, parent, child);
+        bot.cTabItem(RESULTS_TAB).activate();
+    }
+
+    /**
+     * An item of the results table whose parent is a row of it too, with the
+     * parent highlighted and the item listed in the subitems tab. The rows are
+     * in the engine order, so the item is the first child of its parent there.
+     */
+    private Relation aChildListedUnderItsParent(SWTBotTable table, Table subitems)
+            throws IOException, InterruptedException {
+        ResultSet current = searchService.getCurrent();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        Set<ItemId> tried = new HashSet<>();
+        int rows = Math.min(current.size(), ROWS_SEARCHED);
+        for (int row = 0; row < rows && tried.size() < PARENTS_TRIED; row++) {
+            IItemId itemId = current.result().getItem(row);
+            String parentId = source.getReader()
+                    .document(source.getLuceneId(itemId), Set.of(BasicProps.PARENTID)).get(BasicProps.PARENTID);
+            if (parentId == null) {
+                continue;
+            }
+            ItemId child = new ItemId(itemId.getSourceId(), itemId.getId());
+            ItemId parent = new ItemId(itemId.getSourceId(), Integer.parseInt(parentId));
+            int parentRow = rowOf(current, parent);
+            if (parentRow < 0 || !tried.add(parent)) {
+                continue;
+            }
+            highlight(table, parentRow);
+            if (waitFor(() -> auxRow(subitems, child) >= 0, LIST_TIMEOUT_MS)) {
+                return new Relation(child, row, parent, parentRow);
+            }
+            LOGGER.info("The subitems tab of {} did not list {}; trying another parent", parent, child);
+        }
+        assumeTrue("the case needs an item listed in the subitems tab of its parent", false);
+        return null;
+    }
+
+    /** Records the checked state of an item the test may change, to put it back after the test. */
+    private boolean remember(ItemId item) {
+        boolean checked = bookmarks.isChecked(item);
+        checkedBefore.putIfAbsent(item, checked);
+        return checked;
+    }
+
+    private static int rowOf(ResultSet resultSet, ItemId item) {
+        for (int row = 0; row < resultSet.size(); row++) {
+            IItemId itemId = resultSet.result().getItem(row);
+            if (itemId.getSourceId() == item.sourceId() && itemId.getId() == item.id()) {
+                return row;
+            }
+        }
+        return -1;
+    }
+
+    // ------------------------------------------------------------------
+    // the related items
+
+    /** The table of a tab of the related items, the part shown and the tab brought to the front. */
+    private Table auxTable(int tab) {
+        return UIThreadRunnable.syncExec((Result<Table>) () -> {
+            EPartService parts = partService();
+            parts.showPart(AUX_PART_ID, PartState.VISIBLE);
+            MPart part = parts.findPart(AUX_PART_ID);
+            CTabFolder folder = part != null && part.getWidget() instanceof Control control
+                    ? descendant(control, CTabFolder.class)
+                    : null;
+            if (folder == null || folder.getItemCount() <= tab) {
+                return null;
+            }
+            if (auxFolder == null) {
+                auxFolder = folder;
+                auxTabBefore = folder.getSelectionIndex();
+            }
+            folder.setSelection(tab);
+            return folder.getItem(tab).getControl() instanceof Table table ? table : null;
+        });
+    }
+
+    /** The row of {@code item} in a table of the related items, or -1. */
+    private static int auxRow(Table table, ItemId item) {
+        return UIThreadRunnable.syncExec((IntResult) () -> {
+            TableItem row = auxItem(table, item);
+            return row == null ? -1 : table.indexOf(row);
+        });
+    }
+
+    /** The check box of the row of {@code item} in a table of the related items; {@code null} without the row. */
+    private static Boolean auxChecked(Table table, ItemId item) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            TableItem row = auxItem(table, item);
+            return row == null ? null : row.getChecked();
+        });
+    }
+
+    /** UI thread: the row of {@code item} in a table of the related items, or {@code null}. */
+    private static TableItem auxItem(Table table, ItemId item) {
+        if (table.isDisposed()) {
+            return null;
+        }
+        for (TableItem row : table.getItems()) {
+            if (item.equals(row.getData())) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    /** A click on the check box of the row of {@code item} in a table of the related items. */
+    private static void clickCheckBox(Table table, ItemId item) {
+        boolean clicked = UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            TableItem row = auxItem(table, item);
+            if (row == null) {
+                return false;
+            }
+            flip(table, row);
+            return true;
+        });
+        assertTrue("the related items must list " + item, clicked);
+    }
+
+    // ------------------------------------------------------------------
+    // the results table
+
+    /** A click on the check box of a row of the results table. */
+    private static void clickCheckBox(SWTBotTable table, int row) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            TableItem item = table.widget.getItem(row);
+            item.getText(0); // fills a row the table cleared (virtual table)
+            flip(table.widget, item);
+        });
+    }
+
+    /** UI thread: the box of {@code item} flipped, then the selection event of a click on it. */
+    private static void flip(Table table, TableItem item) {
+        item.setChecked(!item.getChecked());
+        Event event = new Event();
+        event.item = item;
+        event.detail = SWT.CHECK;
+        table.notifyListeners(SWT.Selection, event);
+    }
+
+    /** The check box of a row of the results table, the row filled when read (virtual table). */
+    private static boolean tableChecked(SWTBotTable table, int row) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            TableItem item = table.widget.getItem(row);
+            item.getText(0); // fills a row the table cleared
+            return item.getChecked();
+        });
+    }
+
+    /** Highlights one row as a click does: the row selected, then one selection event. */
+    private static void highlight(SWTBotTable table, int row) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            table.widget.setSelection(row);
+            Event event = new Event();
+            event.item = table.widget.getItem(row);
+            table.widget.notifyListeners(SWT.Selection, event);
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // the gallery
+
+    /** Shows the gallery tab and waits until it lists {@code rows} cells. */
+    private Gallery showGallery(int rows) {
+        bot.cTabItem(GALLERY_TAB).activate();
+        Gallery gallery = UIThreadRunnable.syncExec((Result<Gallery>) () -> findGallery(mainShell()));
+        assertNotNull("the gallery part must publish its widget id", gallery);
+        waitUntil("the gallery must list the " + rows + " rows of the table", () -> galleryRows(gallery) == rows,
+                SEARCH_TIMEOUT_MS);
+        return gallery;
+    }
+
+    private static int galleryRows(Gallery gallery) {
+        return UIThreadRunnable.syncExec((IntResult) () -> gallery.isDisposed() || gallery.getItemCount() == 0 ? -1
+                : gallery.getItem(0).getItemCount());
+    }
+
+    private static int[] selectedCells(Gallery gallery) {
+        return UIThreadRunnable.syncExec((Result<int[]>) () -> {
+            GalleryItem[] selection = gallery.getSelection();
+            return Arrays.stream(selection).map(item -> item.getData(ROW_KEY)).filter(Integer.class::isInstance)
+                    .mapToInt(Integer.class::cast).sorted().toArray();
+        });
+    }
+
+    /**
+     * Whether the check box of the gallery cell of {@code row} shows the check
+     * mark, read from the screen with the cell scrolled into view and painted
+     * anew: the inside of the box, off its frame, has the pixels of the mark
+     * or only the background of the box. {@code null} while the gallery is
+     * hidden or the box is not wholly shown.
+     */
+    private static Boolean galleryChecked(Gallery gallery, int row) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            if (gallery.isDisposed() || !gallery.isVisible() || gallery.getItemCount() == 0
+                    || gallery.getItem(0).getItemCount() <= row) {
+                return null;
+            }
+            GalleryItem cell = gallery.getItem(0).getItem(row);
+            gallery.showItem(cell);
+            gallery.redraw();
+            gallery.update();
+            Rectangle bounds = cell.getBounds();
+            Rectangle inside = new Rectangle(bounds.x + BOX_INSET + 2, bounds.y + BOX_INSET + 2, BOX_SIZE - 4,
+                    BOX_SIZE - 4);
+            if (!gallery.getClientArea().intersection(inside).equals(inside)) {
+                return null;
+            }
+            RGB background = gallery.getDisplay().getSystemColor(SWT.COLOR_LIST_BACKGROUND).getRGB();
+            GC gc = new GC(gallery);
+            Image shot = new Image(gallery.getDisplay(), inside.width, inside.height);
+            try {
+                gc.copyArea(shot, inside.x, inside.y);
+                ImageData data = shot.getImageData();
+                int marks = 0;
+                for (int y = 0; y < data.height; y++) {
+                    for (int x = 0; x < data.width; x++) {
+                        RGB color = data.palette.getRGB(data.getPixel(x, y));
+                        if (Math.abs(color.red - background.red) >= MARK_CONTRAST
+                                || Math.abs(color.green - background.green) >= MARK_CONTRAST
+                                || Math.abs(color.blue - background.blue) >= MARK_CONTRAST) {
+                            marks++;
+                        }
+                    }
+                }
+                return marks >= MIN_MARK_PIXELS;
+            } finally {
+                shot.dispose();
+                gc.dispose();
+            }
+        });
+    }
+
+    private static void pressKey(Gallery gallery, char character, int keyCode, int stateMask) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            Event event = new Event();
+            event.character = character;
+            event.keyCode = keyCode;
+            event.stateMask = stateMask;
+            event.doit = true;
+            gallery.notifyListeners(SWT.KeyDown, event);
+        });
+    }
+
+    private static Gallery findGallery(Composite parent) {
+        if (parent == null) {
+            return null;
+        }
+        for (Control child : parent.getChildren()) {
+            if (child instanceof Gallery gallery && FiltersGalleryTest.GALLERY_ID.equals(child.getData(SWTBOT_KEY))) {
+                return gallery;
+            }
+            if (child instanceof Composite composite) {
+                Gallery nested = findGallery(composite);
+                if (nested != null) {
+                    return nested;
+                }
+            }
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // workbench
+
+    private static Shell mainShell() {
+        for (Shell candidate : Display.getDefault().getShells()) {
+            if (candidate.getData("modelElement") instanceof MWindow) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static SWTBot mainBot() {
+        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) AuxTablesTest::mainShell);
+        assertNotNull("main workbench window not found", shell);
+        return new SWTBotShell(shell).bot();
+    }
+
+    /** UI thread: the part service of the main window. */
+    private static EPartService partService() {
+        Shell shell = mainShell();
+        if (shell == null) {
+            throw new IllegalStateException("the main window must be open");
+        }
+        return ((MWindow) shell.getData("modelElement")).getContext().get(EPartService.class);
+    }
+
+    private static <T extends Control> T descendant(Control control, Class<T> type) {
+        if (type.isInstance(control)) {
+            return type.cast(control);
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                T found = descendant(child, type);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean waitFor(BooleanSupplier condition, long timeoutMs) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (!condition.getAsBoolean()) {
+            if (System.currentTimeMillis() > deadline) {
+                return false;
+            }
+            Thread.sleep(100);
+        }
+        return true;
+    }
+
+    private void waitUntil(String failureMessage, BooleanSupplier check, long timeoutMs) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return check.getAsBoolean();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return failureMessage;
+            }
+        }, timeoutMs);
+    }
+
+    private static <T> T service(Class<T> type) {
+        BundleContext context = FrameworkUtil.getBundle(AuxTablesTest.class).getBundleContext();
+        ServiceReference<T> ref = context.getServiceReference(type);
+        T service = ref != null ? context.getService(ref) : null;
+        assertNotNull(type.getSimpleName() + " must be registered", service);
+        return service;
+    }
+}
