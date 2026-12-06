@@ -19,7 +19,6 @@ import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.IPresentationEngine;
 import org.eclipse.e4.ui.workbench.modeling.EModelService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
-import org.eclipse.swt.widgets.Shell;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -126,17 +125,8 @@ public final class LayoutReset {
             LOGGER.warn("'Restore layout' not done: no default arrangement of perspective {}", PERSPECTIVE_ID);
             return false;
         }
-        Shell shell = window.getWidget() instanceof Shell windowShell ? windowShell : null;
-        if (shell != null) {
-            shell.setRedraw(false);
-        }
-        try {
-            rearrange(models, window, live, fresh);
-        } finally {
-            if (shell != null && !shell.isDisposed()) {
-                shell.setRedraw(true);
-            }
-        }
+        // only the model: this bundle has no toolkit (the renderers follow it)
+        rearrange(models, window, live, fresh);
         EPartService parts = window.getContext().get(EPartService.class);
         MPart results = parts == null ? null : parts.findPart(RESULTS_PART_ID);
         if (results != null) {
@@ -199,6 +189,10 @@ public final class LayoutReset {
         List<MPartSashContainerElement> oldRoots = new ArrayList<>(live.getChildren());
         List<MPartSashContainerElement> newRoots = new ArrayList<>(fresh.getChildren());
         live.getChildren().addAll(newRoots);
+        if (oldRoots.contains(live.getSelectedElement())) {
+            // never a container that goes away in step 6
+            live.setSelectedElement(newRoots.get(0));
+        }
 
         // 4. the parts move into them; in each old stack the shown part moves
         // last, so the stack shows no other part on the way

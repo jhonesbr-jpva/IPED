@@ -20,11 +20,13 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 import org.apache.lucene.document.Document;
+import org.apache.lucene.index.MultiTerms;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.search.BooleanClause.Occur;
-import org.apache.lucene.search.BooleanQuery;
-import org.apache.lucene.search.PrefixQuery;
+import org.apache.lucene.index.Terms;
+import org.apache.lucene.index.TermsEnum;
 import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.util.BytesRef;
+import org.apache.tika.mime.MediaType;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -1030,23 +1032,36 @@ public class ContextMenuViewsTest {
         return null;
     }
 
-    /** The first item for which "Go to chat" is enabled and finds a chat, or {@code null}. */
+    /**
+     * The first item for which "Go to chat" is enabled and finds a chat, or
+     * {@code null}: the content types of the index that the legacy rule takes
+     * (chat messages and their subtypes, UFED messages and vCards), then up
+     * to 200 items of each.
+     */
     private IItemId firstMessageWithChat() throws Exception {
         IPEDMultiSource source = source();
-        BooleanQuery query = new BooleanQuery.Builder()
-                .add(new PrefixQuery(new Term(BasicProps.CONTENTTYPE, "message/")), Occur.SHOULD)
-                .add(new TermQuery(new Term(BasicProps.CONTENTTYPE, MediaTypes.UFED_MESSAGE_MIME.toString())),
-                        Occur.SHOULD)
-                .add(new TermQuery(new Term(BasicProps.CONTENTTYPE, VCardParser.VCARD_MIME.toString())), Occur.SHOULD)
-                .build();
-        IPEDSearcher searcher = new IPEDSearcher(source, query);
-        searcher.setRewritequery(false);
-        MultiSearchResult candidates = searcher.multiSearch();
-        for (int i = 0; i < Math.min(500, candidates.getLength()); i++) {
-            IItemId candidate = candidates.getItem(i);
-            if (ParentChat.isEnabledFor(source.getItemByItemId(candidate))
-                    && ParentChat.chatOf(source, candidate) != null) {
-                return candidate;
+        List<String> types = new ArrayList<>();
+        Terms terms = MultiTerms.getTerms(source.getReader(), BasicProps.CONTENTTYPE);
+        if (terms != null) {
+            TermsEnum each = terms.iterator();
+            for (BytesRef term = each.next(); term != null; term = each.next()) {
+                MediaType type = MediaType.parse(term.utf8ToString());
+                if (type != null && (MediaTypes.isInstanceOf(type, MediaTypes.CHAT_MESSAGE_MIME)
+                        || MediaTypes.UFED_MESSAGE_MIME.equals(type) || VCardParser.VCARD_MIME.equals(type))) {
+                    types.add(term.utf8ToString());
+                }
+            }
+        }
+        for (String type : types) {
+            IPEDSearcher searcher = new IPEDSearcher(source, new TermQuery(new Term(BasicProps.CONTENTTYPE, type)));
+            searcher.setRewritequery(false);
+            MultiSearchResult candidates = searcher.multiSearch();
+            for (int i = 0; i < Math.min(200, candidates.getLength()); i++) {
+                IItemId candidate = candidates.getItem(i);
+                if (ParentChat.isEnabledFor(source.getItemByItemId(candidate))
+                        && ParentChat.chatOf(source, candidate) != null) {
+                    return candidate;
+                }
             }
         }
         return null;

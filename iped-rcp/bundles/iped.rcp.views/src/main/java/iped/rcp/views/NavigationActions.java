@@ -42,8 +42,10 @@ final class NavigationActions {
 
     /**
      * Origin of the selection "Go to chat" publishes: the content viewers show
-     * the chat, and the results views keep their rows, as the legacy loads the
-     * chat in the viewers only ({@code FileProcessor}).
+     * the chat, and the results views keep their rows and the related items
+     * tables ({@link AuxTablesPart}) those of the message, as the legacy loads
+     * the chat in the viewers only ({@code FileProcessor} without
+     * {@code listRelated}).
      */
     static final String GO_TO_CHAT_ORIGIN = "iped.rcp.views.results.goToChat";
 
@@ -95,7 +97,8 @@ final class NavigationActions {
     /**
      * "Go to chat" (legacy {@code MenuListener.java:476-491}): shows the chat
      * of {@code item} in the content viewers, without changing the rows of the
-     * results views, or the legacy "Parent chat not found" message. The legacy
+     * results views nor the related items, or the legacy "Parent chat not
+     * found" message. The legacy
      * also has the chat viewer scroll to the message
      * ({@link ParentChat#positionIn}): that part waits for the chat viewer of
      * the RCP (task T134).

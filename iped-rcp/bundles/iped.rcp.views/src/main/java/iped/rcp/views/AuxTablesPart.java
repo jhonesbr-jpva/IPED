@@ -183,6 +183,12 @@ public class AuxTablesPart {
         if (selection != null && part.getElementId().equals(selection.originPartId())) {
             return; // no echo
         }
+        if (selection != null && NavigationActions.GO_TO_CHAT_ORIGIN.equals(selection.originPartId())) {
+            // "Go to chat" shows the chat in the viewers only, as the legacy
+            // FileProcessor without listRelated (MenuListener.java:476-491):
+            // the related items stay those of the message (task T153)
+            return;
+        }
         ItemId active = selection == null ? null : selection.activeItem();
         long stamp = refreshStamp.incrementAndGet();
         if (active == null) {
