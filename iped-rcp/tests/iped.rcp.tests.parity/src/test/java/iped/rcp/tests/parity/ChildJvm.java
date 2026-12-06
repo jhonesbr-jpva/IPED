@@ -60,6 +60,10 @@ final class ChildJvm {
                 "--add-opens=java.base/java.nio=ALL-UNNAMED",
                 "--add-opens=java.base/java.text=ALL-UNNAMED",
                 "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+                // the patched PNG reader of the engine reaches into java.desktop
+                // internals: without these ImageIO reads no PNG (T107 reads PNGs)
+                "--add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED",
+                "--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED",
                 mainClass.getName()));
         command.addAll(List.of(args));
 

@@ -13,6 +13,8 @@ import org.slf4j.LoggerFactory;
 
 import iped.data.IItem;
 import iped.data.IItemId;
+import iped.engine.config.ConfigurationManager;
+import iped.engine.config.FaceRecognitionConfig;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.lucene.DocValuesUtil;
 import iped.engine.search.ImageSimilarityLowScoreFilter;
@@ -22,6 +24,8 @@ import iped.engine.search.SimilarDocumentSearch;
 import iped.engine.search.SimilarFacesSearch;
 import iped.engine.search.SimilarImagesSearch;
 import iped.engine.task.index.IndexItem;
+import iped.engine.task.similarity.ImageSimilarityTask;
+import iped.rcp.core.i18n.Messages;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IQueryFilter;
 import iped.viewers.api.IResultSetFilter;
@@ -33,13 +37,70 @@ import iped.viewers.api.IResultSetFilter;
  * the exact engine search classes the current UI uses, shaped as
  * {@code IQueryFilter}/{@code IResultSetFilter} for the
  * {@link FilterStateService} slots. The similar faces filter also gives the
- * viewers the faces to highlight (task T094).
+ * viewers the faces to highlight (task T094). A reference may be an item of
+ * the case or an image file outside it ({@link ExternalReferences}, task T107).
  */
 public final class SimilarityFilters {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SimilarityFilters.class);
 
     private SimilarityFilters() {
+    }
+
+    /**
+     * Whether the case was configured with the image similarity task, which
+     * enables the similar images searches of the menu (legacy
+     * {@code SimilarImagesFilterActions.isFeatureEnabled}). The configuration
+     * is the engine one of the JVM; false before any case was opened.
+     */
+    public static boolean isImageSimilarityEnabled() {
+        return isTaskEnabled(ImageSimilarityTask.enableParam);
+    }
+
+    /**
+     * Whether the case was configured with the face recognition, which enables
+     * the similar faces searches of the menu (legacy
+     * {@code SimilarFacesFilterActions.isFeatureEnabled}).
+     */
+    public static boolean isFaceRecognitionEnabled() {
+        return isTaskEnabled(FaceRecognitionConfig.enableParam);
+    }
+
+    private static boolean isTaskEnabled(String enableProperty) {
+        ConfigurationManager configuration = ConfigurationManager.get();
+        return configuration != null && configuration.getEnableTaskProperty(enableProperty);
+    }
+
+    /**
+     * Sets the similar images search of {@code reference} — an item of the
+     * case or an external image — in the {@link FilterStateService#SIMILAR_IMAGES}
+     * slot: the candidate query and the score-and-cut leg, labeled as in the
+     * legacy UI. The caller refreshes the results and sorts them by score.
+     *
+     * @return false, setting nothing, when the reference has no similarity
+     *         features (the legacy search does nothing then)
+     */
+    public static boolean setSimilarImages(FilterStateService filterState, IPEDMultiSource source, IItem reference) {
+        Query query = similarImagesQuery(reference).getQuery();
+        if (query == null) {
+            return false;
+        }
+        String label = Messages.getString("FilterValue.SimilarImage") + " " + reference.getName();
+        filterState.setQueryFilter(FilterStateService.SIMILAR_IMAGES, query, label);
+        filterState.setResultSetFilter(FilterStateService.SIMILAR_IMAGES, similarImagesRescore(source, reference),
+                label);
+        return true;
+    }
+
+    /**
+     * Sets the similar faces search of {@code reference} — an item of the case
+     * or an external image — in the {@link FilterStateService#SIMILAR_FACES}
+     * slot, labeled as in the legacy UI. The caller refreshes the results and
+     * sorts them by score.
+     */
+    public static void setSimilarFaces(FilterStateService filterState, IPEDMultiSource source, IItem reference) {
+        filterState.setResultSetFilter(FilterStateService.SIMILAR_FACES, similarFaces(source, reference),
+                Messages.getString("FilterValue.SimilarFace") + " " + reference.getName());
     }
 
     /**

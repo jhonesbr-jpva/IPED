@@ -4,16 +4,23 @@ import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.awt.image.RescaleOp;
 import java.awt.image.WritableRaster;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import javax.imageio.ImageIO;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import iped.data.IItemReader;
+import iped.engine.task.similarity.ImageSimilarity;
 import iped.rcp.core.image.ArgbImage;
 import iped.rcp.core.image.ImageSize;
 import iped.utils.ExternalImageConverter;
@@ -51,6 +58,15 @@ import iped.viewers.util.ImageMetadataUtil;
  */
 public final class AwtImages {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(AwtImages.class);
+
+    /**
+     * The external reference image of a similar images search is read
+     * subsampled to this many times the similarity size
+     * ({@code SimilarImagesFilterActions.sampleFactor}).
+     */
+    private static final int SIMILARITY_SAMPLE_FACTOR = 3;
+
     /** Converter of the images ImageIO cannot decode, created on first use. */
     private static ExternalImageConverter externalConverter;
 
@@ -75,6 +91,22 @@ public final class AwtImages {
      *            {@link #brightness(ArgbImage, float, boolean)}
      */
     public record DecodedImage(ArgbImage image, boolean alphaChannel, boolean brightnessRedraw) {
+    }
+
+    /**
+     * The reference of a similar images search computed from an image file
+     * outside the case (task T107, inventory SI-01).
+     *
+     * @param thumbnail
+     *            the JPEG of the reference as the legacy UI keeps it in the
+     *            reference item ({@code Item.setThumb}), or null when the JPEG
+     *            writer failed
+     * @param features
+     *            the image similarity features of the reference
+     *            ({@code ImageSimilarity.extractFeatures}), searched by the
+     *            engine as those of an item of the case
+     */
+    public record SimilarImageReference(byte[] thumbnail, byte[] features) {
     }
 
     private AwtImages() {
@@ -392,6 +424,56 @@ public final class AwtImages {
         RescaleOp op = new RescaleOp(new float[] { scale, scale, scale, 1 }, new float[] { offset, offset, offset, 0 },
                 null);
         return toArgb(op.filter(source, null));
+    }
+
+    // ------------------------------------------------------------------
+    // Similarity
+    // ------------------------------------------------------------------
+
+    /**
+     * The similar images reference of an image file outside the case, as the
+     * "External image..." search of the legacy UI computes it
+     * ({@code SimilarImagesFilterActions.searchSimilarImages(true)}, task
+     * T107): the file decoded by ImageIO subsampled to three times the
+     * similarity size ({@code ImageSimilarity.maxDim}), or else converted by
+     * ImageMagick into that size, drawn into a {@code TYPE_INT_RGB} image of at
+     * most {@code maxDim} pixels per side, then encoded as JPEG for the
+     * thumbnail and reduced to its similarity features. Every step runs on the
+     * decoded {@code BufferedImage}, as in the legacy UI, so the features are
+     * the legacy ones bit for bit.
+     *
+     * @return the reference, or null when neither ImageIO nor the external
+     *         converter decodes the file (the legacy "Unable to open the
+     *         selected image")
+     */
+    public static SimilarImageReference similarImageReference(Path file) {
+        BufferedImage image = null;
+        try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
+            image = ImageUtil.getSubSampledImage(in, ImageSimilarity.maxDim * SIMILARITY_SAMPLE_FACTOR);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("ImageIO could not read the external similar image {}: {}", file, e.toString());
+        }
+        if (image == null) {
+            try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
+                image = externalConverter().getImage(in, ImageSimilarity.maxDim, false, Files.size(file));
+            } catch (IOException | RuntimeException e) {
+                LOGGER.debug("The external converter could not read the external similar image {}: {}", file,
+                        e.toString());
+            }
+        }
+        if (image == null) {
+            return null;
+        }
+        BufferedImage reference = ImageUtil.resizeImage(image, ImageSimilarity.maxDim, ImageSimilarity.maxDim,
+                BufferedImage.TYPE_INT_RGB);
+        byte[] thumbnail = null;
+        try {
+            // an opaque TYPE_INT_RGB image: the same pixels and JPEG as ImageIO.write of the legacy
+            thumbnail = toJpeg(toArgb(reference));
+        } catch (IOException e) {
+            LOGGER.warn("Could not encode the thumbnail of the external similar image {}: {}", file, e.toString());
+        }
+        return new SimilarImageReference(thumbnail, new ImageSimilarity().extractFeatures(reference));
     }
 
     // ------------------------------------------------------------------

@@ -1,12 +1,21 @@
 package iped.rcp.views.similarity;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.concurrent.CancellationException;
+
 import org.apache.lucene.search.Query;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.jface.dialogs.InputDialog;
+import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.window.Window;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.widgets.FileDialog;
 import org.eclipse.swt.widgets.Shell;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,9 +24,14 @@ import iped.data.IItem;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.SimilarFacesSearch;
 import iped.rcp.api.ItemId;
+import iped.rcp.core.filters.ExternalReferences;
+import iped.rcp.core.filters.ExternalReferences.FaceRecognitionUnavailableException;
+import iped.rcp.core.filters.ExternalReferences.NoFaceFoundException;
 import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.filters.PythonFaceEncoder;
 import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.ResultSorter;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -27,11 +41,21 @@ import iped.rcp.core.session.ICaseSessionManager;
  * FR-013/SI-01..03): wire the engine similarity searches into the
  * {@link FilterStateService} slots, mirroring the legacy
  * {@code SimilarImagesFilterActions}/{@code SimilarFacesFilterActions}/
- * {@code MenuListener.similarDocs} flows for the highlighted item.
+ * {@code MenuListener.similarDocs} flows, for the highlighted item and (task
+ * T107) for an image file outside the case: "External image..." and
+ * "External face...".
+ *
+ * <p>
+ * Test hook: {@code -Diped.rcp.similarity.external.file} bypasses the native
+ * file dialog of the external searches (native dialogs cannot be driven by
+ * SWTBot - T014).
  */
 public final class SimilarityActions {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SimilarityActions.class);
+
+    /** Test hook honored instead of the native file dialog of the external searches. */
+    public static final String EXTERNAL_FILE_PROP = "iped.rcp.similarity.external.file";
 
     private static final int DEFAULT_DOC_SIMILARITY_PERCENT = 70; // legacy MenuListener default
 
@@ -46,22 +70,60 @@ public final class SimilarityActions {
     public static void searchSimilarImages(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
         runWithItem(shell, reference, sessionManager, uiSync, (source, item) -> {
-            Query query = SimilarityFilters.similarImagesQuery(item).getQuery();
-            if (query == null) {
+            if (!SimilarityFilters.setSimilarImages(filterState, source, item)) {
                 LOGGER.info("Item {} has no image similarity features, filter not applied", item.getName());
                 return;
             }
-            filterState.setQueryFilter(FilterStateService.SIMILAR_IMAGES, query,
-                    Messages.getString("FilterValue.SimilarImage") + " " + item.getName());
-            filterState.setResultSetFilter(FilterStateService.SIMILAR_IMAGES,
-                    SimilarityFilters.similarImagesRescore(source, item),
-                    Messages.getString("FilterValue.SimilarImage") + " " + item.getName());
-            searchService.refresh();
-            searchService.sortBy(iped.rcp.core.search.ResultSorter.FIELD_SCORE, false);
+            refreshByScore(searchService);
         });
     }
 
-    /** Similar faces from the highlighted item (legacy "Current item"). */
+    /**
+     * Similar images from an image file outside the case (legacy "External
+     * image...", {@code SimilarImagesFilterActions.searchSimilarImages(true)}):
+     * asks for the file, then {@link #searchSimilarImagesExternal(Shell, Path,
+     * ICaseSessionManager, FilterStateService, SearchService, UISynchronize)}.
+     * UI thread.
+     */
+    public static void searchSimilarImagesExternal(Shell shell, ICaseSessionManager sessionManager,
+            FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
+        Path file = chooseImage(shell, "ImageSimilarity.ExternalTitle", "ImageSimilarity.Image");
+        if (file != null) {
+            searchSimilarImagesExternal(shell, file, sessionManager, filterState, searchService, uiSync);
+        }
+    }
+
+    /**
+     * Similar images from the image {@code file}, in a Job: the reference
+     * features of the legacy external search
+     * ({@link ExternalReferences#similarImage}), the same filters as for an
+     * item of the case and the score-descending sort; the legacy error dialog
+     * when the file is not an image that can be read.
+     */
+    public static void searchSimilarImagesExternal(Shell shell, Path file, ICaseSessionManager sessionManager,
+            FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
+        runWithSource(Messages.getString("SearchBar.Searching"), sessionManager, (source, monitor) -> {
+            IItem reference = ExternalReferences.similarImage(file);
+            if (monitor.isCanceled()) {
+                return Status.CANCEL_STATUS;
+            }
+            if (reference == null) {
+                LOGGER.info("External similar image {} could not be read", file);
+                showMessage(shell, uiSync, MessageDialog.ERROR, legacy("ImageSimilarity.ExternalTitle"),
+                        legacy("ImageSimilarity.ExternalError"));
+                return Status.OK_STATUS;
+            }
+            SimilarityFilters.setSimilarImages(filterState, source, reference);
+            refreshByScore(searchService);
+            return Status.OK_STATUS;
+        });
+    }
+
+    /**
+     * Similar faces from the highlighted item (legacy "Current item"): no-op
+     * when the item has no face encodings, then score-descending sort, as the
+     * legacy {@code SimilarFacesFilterActions} does for both of its sources.
+     */
     public static void searchSimilarFaces(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
         runWithItem(shell, reference, sessionManager, uiSync, (source, item) -> {
@@ -69,10 +131,72 @@ public final class SimilarityActions {
                 LOGGER.info("Item {} has no face features, filter not applied", item.getName());
                 return;
             }
-            filterState.setResultSetFilter(FilterStateService.SIMILAR_FACES,
-                    SimilarityFilters.similarFaces(source, item),
-                    Messages.getString("FilterValue.SimilarFace") + " " + item.getName());
-            searchService.refresh();
+            SimilarityFilters.setSimilarFaces(filterState, source, item);
+            refreshByScore(searchService);
+        });
+    }
+
+    /**
+     * Similar faces from an image file outside the case (legacy "External
+     * face...", {@code SimilarFacesFilterActions.searchSimilarFaces(true)}):
+     * asks for the file, then {@link #searchSimilarFacesExternal(Shell, Path,
+     * ICaseSessionManager, FilterStateService, SearchService, UISynchronize)}.
+     * UI thread.
+     */
+    public static void searchSimilarFacesExternal(Shell shell, ICaseSessionManager sessionManager,
+            FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
+        Path file = chooseImage(shell, "FaceSimilarity.ExternalTitle", "FaceSimilarity.Image");
+        if (file != null) {
+            searchSimilarFacesExternal(shell, file, sessionManager, filterState, searchService, uiSync);
+        }
+    }
+
+    /**
+     * Similar faces from the image {@code file}, in a Job named as the legacy
+     * wait dialog ("Loading Face..."): the face recognition of IPED over the
+     * file ({@link ExternalReferences#similarFaces} with the
+     * {@link PythonFaceEncoder} of the case), the same filter as for an item
+     * of the case — whose faces the image viewer then highlights in the shown
+     * item (VW-12) — and the score-descending sort. When the face recognition
+     * cannot run in this installation (no Python, no JEP, missing modules) a
+     * warning says so instead of searching (task T107); no face found and an
+     * unreadable file are the legacy errors.
+     */
+    public static void searchSimilarFacesExternal(Shell shell, Path file, ICaseSessionManager sessionManager,
+            FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
+        String title = legacy("FaceSimilarity.ExternalTitle");
+        runWithSource(legacy("FaceSimilarity.LoadingFace"), sessionManager, (source, monitor) -> {
+            IItem reference;
+            try {
+                reference = ExternalReferences.similarFaces(file, new PythonFaceEncoder(moduleDir(source)),
+                        monitor::isCanceled);
+            } catch (CancellationException e) {
+                return Status.CANCEL_STATUS;
+            } catch (FaceRecognitionUnavailableException e) {
+                LOGGER.warn("External face search unavailable ({}): {}", e.reason(), e.getMessage(), e);
+                showMessage(shell, uiSync, MessageDialog.WARNING, title, e.userMessage());
+                return Status.OK_STATUS;
+            } catch (NoFaceFoundException e) {
+                LOGGER.info("External face search: {}", e.getMessage());
+                showMessage(shell, uiSync, MessageDialog.ERROR, title, e.userMessage());
+                return Status.OK_STATUS;
+            } catch (IOException e) {
+                LOGGER.warn("External face image {} could not be read", file, e);
+                showMessage(shell, uiSync, MessageDialog.ERROR, title, legacy("ImageSimilarity.ExternalError"));
+                return Status.OK_STATUS;
+            } catch (Exception e) {
+                // legacy: the message of the failure in an error dialog
+                LOGGER.error("External face search failed for {}", file, e);
+                showMessage(shell, uiSync, MessageDialog.ERROR, title,
+                        e.getMessage() != null ? e.getMessage() : e.toString());
+                return Status.OK_STATUS;
+            }
+            if (monitor.isCanceled()) {
+                return Status.CANCEL_STATUS;
+            }
+            SimilarityFilters.setSimilarFaces(filterState, source, reference);
+            refreshByScore(searchService);
+            return Status.OK_STATUS;
         });
     }
 
@@ -111,8 +235,65 @@ public final class SimilarityActions {
         });
     }
 
+    /**
+     * The results of the new similarity filter, sorted by score, best first —
+     * the legacy searches sort the table by the score column, descending.
+     */
+    private static void refreshByScore(SearchService searchService) {
+        searchService.refresh();
+        searchService.sortBy(ResultSorter.FIELD_SCORE, false);
+    }
+
+    /**
+     * The image file of an external search: the file dialog of the legacy
+     * search (its title and a single filter named "Image" or "Face" that
+     * accepts every file), or the test hook. UI thread.
+     *
+     * @return the chosen file, or null when the dialog was canceled
+     */
+    private static Path chooseImage(Shell shell, String titleKey, String filterKey) {
+        String preset = System.getProperty(EXTERNAL_FILE_PROP);
+        if (preset != null && !preset.isBlank()) {
+            return Path.of(preset.trim());
+        }
+        FileDialog dialog = new FileDialog(shell, SWT.OPEN);
+        dialog.setText(legacy(titleKey));
+        dialog.setFilterNames(new String[] { legacy(filterKey) });
+        dialog.setFilterExtensions(new String[] { "*" });
+        String chosen = dialog.open();
+        return chosen == null ? null : Path.of(chosen);
+    }
+
+    /** Module folder ({@code <case>/iped}) of the first case of the session, which holds the scripts. */
+    private static File moduleDir(IPEDMultiSource source) {
+        return source.getAtomicSources().get(0).getModuleDir();
+    }
+
+    /**
+     * A legacy text of the desktop catalog: the catalogs keep the legacy texts
+     * escaped for {@code MessageFormat} (e.g. {@code d''ouvrir} in French),
+     * because the legacy {@code Messages.getString(key, args...)} formats every
+     * lookup.
+     */
+    private static String legacy(String key) {
+        return Messages.getString(key, new Object[0]);
+    }
+
+    /** Opens a message dialog over {@code shell} on the UI thread, unless the window is gone. */
+    private static void showMessage(Shell shell, UISynchronize uiSync, int kind, String title, String message) {
+        uiSync.asyncExec(() -> {
+            if (!shell.isDisposed()) {
+                MessageDialog.open(kind, shell, title, message, SWT.NONE);
+            }
+        });
+    }
+
     private interface ItemAction {
         void run(IPEDMultiSource source, IItem item) throws Exception;
+    }
+
+    private interface SourceAction {
+        IStatus run(IPEDMultiSource source, IProgressMonitor monitor) throws Exception;
     }
 
     /** Item resolution + engine search run in a Job (Principle V). */
@@ -135,6 +316,24 @@ public final class SimilarityActions {
                 }
                 action.run(source, item);
                 return Status.OK_STATUS;
+            } catch (Exception e) {
+                LOGGER.error("Similarity search failed", e);
+                return Status.error(e.getMessage(), e);
+            }
+        });
+        job.setUser(true);
+        job.schedule();
+    }
+
+    /** An external search over the source of the open session, in a Job (Principle V). */
+    private static void runWithSource(String name, ICaseSessionManager sessionManager, SourceAction action) {
+        Job job = Job.create(name, (IProgressMonitor monitor) -> {
+            try {
+                CaseSession session = sessionManager.getSession();
+                if (session == null) {
+                    return Status.OK_STATUS;
+                }
+                return action.run(session.getSource(), monitor);
             } catch (Exception e) {
                 LOGGER.error("Similarity search failed", e);
                 return Status.error(e.getMessage(), e);

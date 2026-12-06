@@ -41,7 +41,7 @@ iped/rcp/viewers/part/RcpAttachmentSearcher -> iped/viewers/api/AttachmentSearch
 
 # --- boundary: the headless AWT image and value API, from iped/rcp/core/awt/ only (T122) ---
 
-iped/rcp/core/awt/AwtImages -> java/awt/image/BufferedImage ; images of ImageIO and of the engine image APIs (ImageUtil, ExternalImageConverter, ImageMetadataUtil) converted to ArgbImage pixels ; boundary
+iped/rcp/core/awt/AwtImages -> java/awt/image/BufferedImage ; images of ImageIO and of the engine image APIs (ImageUtil, ExternalImageConverter, ImageMetadataUtil) converted to ArgbImage pixels, and the external reference of the similar images search reduced to its features (ImageSimilarity) ; boundary
 iped/rcp/core/awt/AwtImages -> java/awt/image/WritableRaster ; raster samples of the gray and 16-bit RGB images, read as the Java2D loops read them ; boundary
 iped/rcp/core/awt/AwtImages -> java/awt/image/RescaleOp ; brightness filter of the legacy image viewer ; boundary
 iped/rcp/core/awt/AwtImages -> java/awt/RenderingHints ; hints parameter of the RescaleOp constructor, passed as null ; boundary
