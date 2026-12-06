@@ -101,6 +101,34 @@ class ErrorSummaryTest {
         assertEquals(Messages.getString("ErrorSummary.fileSystemError"), ErrorSummary.of(new FileSystemException(null)));
     }
 
+    /**
+     * A path too long for the summary is cut before the reason, never the
+     * reason: long-path and UNC case folders reach 300 characters, and the
+     * reason is the only part the dialog does not show elsewhere.
+     */
+    @Test
+    void aLongPathIsCutAndTheReasonStaysWhole() {
+        assumeCatalogs();
+        String path = "\\\\server\\share\\cases\\" + "a long folder name\\".repeat(16) + "index";
+        assertTrue(path.length() >= 320, path.length() + " characters");
+        String denied = Messages.getString("ErrorSummary.accessDenied");
+        String summary = ErrorSummary.of(new AccessDeniedException(path));
+        assertTrue(summary.endsWith("…: " + denied), summary);
+        assertTrue(summary.startsWith("\\\\server\\share\\cases\\a long folder name"), summary);
+        assertTrue(summary.length() <= ErrorSummary.MAX_LENGTH, summary.length() + " characters: " + summary);
+
+        // two paths: the cut keeps the reason too
+        String exists = Messages.getString("ErrorSummary.alreadyExists");
+        String move = ErrorSummary.of(new FileAlreadyExistsException(path, path + ".old", null));
+        assertTrue(move.endsWith("…: " + exists), move);
+        assertTrue(move.length() <= ErrorSummary.MAX_LENGTH, move.length() + " characters: " + move);
+
+        // a path that fits with its reason is not cut
+        String fits = "C:\\" + "x".repeat(ErrorSummary.MAX_LENGTH - 5 - denied.length());
+        assertEquals(fits + ": " + denied, ErrorSummary.of(new AccessDeniedException(fits)));
+        assertEquals(ErrorSummary.MAX_LENGTH, ErrorSummary.of(new AccessDeniedException(fits)).length());
+    }
+
     /** A text that already names the path gets the reason alone, other texts the path too. */
     @Test
     void aTextThatNamesThePathGetsTheReasonAlone() {

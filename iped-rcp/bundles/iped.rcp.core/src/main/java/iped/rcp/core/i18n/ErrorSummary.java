@@ -81,7 +81,7 @@ public final class ErrorSummary {
             String reason = fileSystemReason(t);
             if (reason != null) {
                 boolean named = !message.isEmpty() && shown != null && shown.contains(message);
-                message = message.isEmpty() || named ? reason : clean(message + ": " + reason);
+                message = message.isEmpty() || named ? reason : withReason(message, reason);
             }
             if (!message.isEmpty()) {
                 summary = message;
@@ -115,6 +115,27 @@ public final class ErrorSummary {
             key = "ErrorSummary.fileSystemError";
         }
         return Messages.getString(key);
+    }
+
+    /**
+     * {@code path: reason} in at most {@value #MAX_LENGTH} characters: a path
+     * too long for both is cut, with an ellipsis, before the reason, so the
+     * reason, the part the dialog needs, is always whole.
+     *
+     * @param path   the path (or the two paths) of the failure, already cleaned
+     * @param reason the localized reason
+     */
+    static String withReason(String path, String reason) {
+        String tail = ": " + reason;
+        int room = MAX_LENGTH - tail.length();
+        if (room < 2) {
+            return clean(reason);
+        }
+        String shownPath = path;
+        if (shownPath.length() > room) {
+            shownPath = shownPath.substring(0, room - 1).strip() + "…";
+        }
+        return shownPath + tail;
     }
 
     /** {@code message} without class names, on one line and capped at {@value #MAX_LENGTH} characters. */
