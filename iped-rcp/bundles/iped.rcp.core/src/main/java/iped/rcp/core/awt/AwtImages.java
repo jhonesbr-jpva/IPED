@@ -1,18 +1,28 @@
 package iped.rcp.core.awt;
 
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.awt.image.RescaleOp;
 import java.awt.image.WritableRaster;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import javax.imageio.ImageIO;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.data.IItemReader;
+import iped.engine.task.similarity.ImageSimilarity;
 import iped.rcp.core.image.ArgbImage;
+import iped.rcp.core.image.ImageSize;
 import iped.utils.ExternalImageConverter;
 import iped.utils.ImageUtil;
 import iped.viewers.util.ImageMetadataUtil;
@@ -48,8 +58,56 @@ import iped.viewers.util.ImageMetadataUtil;
  */
 public final class AwtImages {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(AwtImages.class);
+
+    /**
+     * The external reference image of a similar images search is read
+     * subsampled to this many times the similarity size
+     * ({@code SimilarImagesFilterActions.sampleFactor}).
+     */
+    private static final int SIMILARITY_SAMPLE_FACTOR = 3;
+
     /** Converter of the images ImageIO cannot decode, created on first use. */
     private static ExternalImageConverter externalConverter;
+
+    /**
+     * A decoded image and the traits of the type of the decoded
+     * {@code BufferedImage} that its pixels do not keep, by which the filters
+     * of the legacy image viewer pick their conversions.
+     *
+     * @param image
+     *            the pixels
+     * @param alphaChannel
+     *            whether the color model of the decoded image has alpha, also
+     *            when every pixel is opaque (an RGBA PNG, a GIF with a
+     *            transparent color): the gray filter picks its conversion by it
+     *            ({@code ImageUtil.grayscale}; see
+     *            {@link #grayscale(ArgbImage, boolean)})
+     * @param brightnessRedraw
+     *            whether the type is one the brightness filter first draws into
+     *            a {@code TYPE_4BYTE_ABGR} image (custom, indexed and
+     *            premultiplied types, {@code ImageViewPanel.adjustBrightness}),
+     *            which rounds the colors of the translucent pixels; see
+     *            {@link #brightness(ArgbImage, float, boolean)}
+     */
+    public record DecodedImage(ArgbImage image, boolean alphaChannel, boolean brightnessRedraw) {
+    }
+
+    /**
+     * The reference of a similar images search computed from an image file
+     * outside the case (task T107, inventory SI-01).
+     *
+     * @param thumbnail
+     *            the JPEG of the reference as the legacy UI keeps it in the
+     *            reference item ({@code Item.setThumb}), or null when the JPEG
+     *            writer failed
+     * @param features
+     *            the image similarity features of the reference
+     *            ({@code ImageSimilarity.extractFeatures}), searched by the
+     *            engine as those of an item of the case
+     */
+    public record SimilarImageReference(byte[] thumbnail, byte[] features) {
+    }
 
     private AwtImages() {
     }
@@ -83,8 +141,55 @@ public final class AwtImages {
      *         errors also yield null, as in the engine)
      */
     public static ArgbImage subsampled(InputStream in, int targetSize, String mimeType) {
-        BufferedImage image = ImageUtil.getSubSampledImage(in, targetSize, mimeType);
-        return image == null ? null : toArgb(image);
+        return pixels(subsampledImage(in, targetSize, mimeType));
+    }
+
+    /**
+     * {@link #subsampled(InputStream, int, String)} with the alpha channel trait
+     * of the decoded image, for the image viewer.
+     *
+     * @return the image, or null when no reader decodes the stream
+     */
+    public static DecodedImage subsampledImage(InputStream in, int targetSize, String mimeType) {
+        return decoded(ImageUtil.getSubSampledImage(in, targetSize, mimeType));
+    }
+
+    /**
+     * Decodes the image of a case item subsampled while reading, through the
+     * item's own {@code ImageInputStream}, as the legacy image viewer reads
+     * items ({@code ImageUtil.getSubSampledImage(item, size, mimeType)}; the
+     * media type selects the JBIG2 reader of embedded images).
+     *
+     * @param mimeType
+     *            media type of the item, or null
+     * @return the image and its alpha channel trait, or null when no reader
+     *         decodes the item (decoding errors also yield null, as in the
+     *         engine)
+     */
+    public static DecodedImage subsampledImage(IItemReader item, int targetSize, String mimeType) {
+        return decoded(ImageUtil.getSubSampledImage(item, targetSize, mimeType));
+    }
+
+    /**
+     * The dimensions of an encoded image as its ImageIO reader reports them,
+     * without decoding the pixels ({@code ImageUtil.getImageFileDimension}).
+     *
+     * @return the dimensions, or null when no reader recognizes the data
+     */
+    public static ImageSize dimension(InputStream in) {
+        Dimension dimension = ImageUtil.getImageFileDimension(in);
+        return dimension == null ? null : new ImageSize(dimension.width, dimension.height);
+    }
+
+    /**
+     * The dimensions of an image ImageIO cannot read, as ImageMagick (or
+     * GraphicsMagick) reports them ({@code ExternalImageConverter.getDimension}).
+     *
+     * @return the dimensions, or null when the converter is disabled or fails
+     */
+    public static ImageSize externalDimension(InputStream in) {
+        Dimension dimension = externalConverter().getDimension(in);
+        return dimension == null ? null : new ImageSize(dimension.width, dimension.height);
     }
 
     /**
@@ -114,8 +219,19 @@ public final class AwtImages {
      *         times out
      */
     public static ArgbImage external(InputStream in, int maxDimension, boolean highRes, Long imageSize) {
-        BufferedImage image = externalConverter().getImage(in, maxDimension, highRes, imageSize);
-        return image == null ? null : toArgb(image);
+        return pixels(externalImage(in, maxDimension, highRes, imageSize));
+    }
+
+    /**
+     * {@link #external(InputStream, int, boolean, Long)} with the alpha channel
+     * trait of the converted image (the PNG the converter writes), for the
+     * image viewer.
+     *
+     * @return the image, or null when the converter is disabled, fails or
+     *         times out
+     */
+    public static DecodedImage externalImage(InputStream in, int maxDimension, boolean highRes, Long imageSize) {
+        return decoded(externalConverter().getImage(in, maxDimension, highRes, imageSize));
     }
 
     /**
@@ -127,8 +243,17 @@ public final class AwtImages {
      *         disagrees with the image or when the data is unreadable
      */
     public static ArgbImage exifThumb(InputStream in) {
-        BufferedImage image = ImageMetadataUtil.getThumb(in);
-        return image == null ? null : toArgb(image);
+        return pixels(exifThumbImage(in));
+    }
+
+    /**
+     * {@link #exifThumb(InputStream)} with the alpha channel trait of the
+     * thumbnail, for the image viewer.
+     *
+     * @return the thumbnail, or null as {@link #exifThumb(InputStream)}
+     */
+    public static DecodedImage exifThumbImage(InputStream in) {
+        return decoded(ImageMetadataUtil.getThumb(in));
     }
 
     /**
@@ -171,13 +296,31 @@ public final class AwtImages {
 
     /**
      * Gray filter of the legacy gallery and image viewer
-     * ({@code ImageUtil.grayscale}). An opaque image goes through the 8-bit gray
-     * conversion the legacy applies to the decoded images, which have no alpha;
-     * a translucent one through the color conversion that keeps its alpha.
+     * ({@code ImageUtil.grayscale}) for an image without the alpha channel
+     * trait: an opaque image goes through the 8-bit gray conversion the legacy
+     * applies to the decoded images that have no alpha; a translucent one
+     * through the color conversion that keeps its alpha.
+     *
+     * @see #grayscale(ArgbImage, boolean)
      */
     public static ArgbImage grayscale(ArgbImage image) {
-        BufferedImage source = toBufferedImage(image,
-                image.isOpaque() ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB);
+        return grayscale(image, false);
+    }
+
+    /**
+     * Gray filter of the legacy image viewer ({@code ImageUtil.grayscale}) for
+     * an image whose legacy type had an alpha channel or not: with one, the
+     * conversion into the gray color space that keeps the alpha, also when
+     * every pixel is opaque; without, the 8-bit gray conversion of the Java2D
+     * loops. A translucent image always takes the first.
+     *
+     * @param alphaChannel
+     *            whether the image the legacy viewer would gray has an alpha
+     *            channel (see {@link DecodedImage})
+     */
+    public static ArgbImage grayscale(ArgbImage image, boolean alphaChannel) {
+        boolean alpha = alphaChannel || !image.isOpaque();
+        BufferedImage source = toBufferedImage(image, alpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
         return toArgb(ImageUtil.grayscale(source));
     }
 
@@ -249,16 +392,88 @@ public final class AwtImages {
      * the color channels are scaled by {@code 1 + factor * factor / 2000} and
      * offset by {@code factor / 1.5} with a {@code RescaleOp}, alpha unchanged;
      * any other factor returns the image unchanged.
+     *
+     * @see #brightness(ArgbImage, float, boolean)
      */
     public static ArgbImage brightness(ArgbImage image, float factor) {
+        return brightness(image, factor, false);
+    }
+
+    /**
+     * {@link #brightness(ArgbImage, float)} of an image whose legacy type the
+     * filter first draws into a {@code TYPE_4BYTE_ABGR} image, or not: that
+     * blend rounds the colors of the translucent pixels (a pixel of alpha 1
+     * keeps no color), and the filter then scales the rounded colors.
+     *
+     * @param redraw
+     *            whether the image the legacy viewer would brighten has a
+     *            custom, indexed or premultiplied type (see
+     *            {@link DecodedImage})
+     */
+    public static ArgbImage brightness(ArgbImage image, float factor, boolean redraw) {
         if (!(factor > 0 && factor <= 100)) {
             return image;
         }
         float scale = 1 + factor * factor / 2000f;
         float offset = factor / 1.5f;
+        BufferedImage source = toBufferedImage(image);
+        if (redraw && !image.isOpaque()) {
+            // the blend changes only translucent pixels: an opaque image is drawn as it is
+            source = ImageUtil.getImageFromType(source, BufferedImage.TYPE_4BYTE_ABGR);
+        }
         RescaleOp op = new RescaleOp(new float[] { scale, scale, scale, 1 }, new float[] { offset, offset, offset, 0 },
                 null);
-        return toArgb(op.filter(toBufferedImage(image), null));
+        return toArgb(op.filter(source, null));
+    }
+
+    // ------------------------------------------------------------------
+    // Similarity
+    // ------------------------------------------------------------------
+
+    /**
+     * The similar images reference of an image file outside the case, as the
+     * "External image..." search of the legacy UI computes it
+     * ({@code SimilarImagesFilterActions.searchSimilarImages(true)}, task
+     * T107): the file decoded by ImageIO subsampled to three times the
+     * similarity size ({@code ImageSimilarity.maxDim}), or else converted by
+     * ImageMagick into that size, drawn into a {@code TYPE_INT_RGB} image of at
+     * most {@code maxDim} pixels per side, then encoded as JPEG for the
+     * thumbnail and reduced to its similarity features. Every step runs on the
+     * decoded {@code BufferedImage}, as in the legacy UI, so the features are
+     * the legacy ones bit for bit.
+     *
+     * @return the reference, or null when neither ImageIO nor the external
+     *         converter decodes the file (the legacy "Unable to open the
+     *         selected image")
+     */
+    public static SimilarImageReference similarImageReference(Path file) {
+        BufferedImage image = null;
+        try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
+            image = ImageUtil.getSubSampledImage(in, ImageSimilarity.maxDim * SIMILARITY_SAMPLE_FACTOR);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("ImageIO could not read the external similar image {}: {}", file, e.toString());
+        }
+        if (image == null) {
+            try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
+                image = externalConverter().getImage(in, ImageSimilarity.maxDim, false, Files.size(file));
+            } catch (IOException | RuntimeException e) {
+                LOGGER.debug("The external converter could not read the external similar image {}: {}", file,
+                        e.toString());
+            }
+        }
+        if (image == null) {
+            return null;
+        }
+        BufferedImage reference = ImageUtil.resizeImage(image, ImageSimilarity.maxDim, ImageSimilarity.maxDim,
+                BufferedImage.TYPE_INT_RGB);
+        byte[] thumbnail = null;
+        try {
+            // an opaque TYPE_INT_RGB image: the same pixels and JPEG as ImageIO.write of the legacy
+            thumbnail = toJpeg(toArgb(reference));
+        } catch (IOException e) {
+            LOGGER.warn("Could not encode the thumbnail of the external similar image {}: {}", file, e.toString());
+        }
+        return new SimilarImageReference(thumbnail, new ImageSimilarity().extractFeatures(reference));
     }
 
     // ------------------------------------------------------------------
@@ -305,6 +520,27 @@ public final class AwtImages {
     // ------------------------------------------------------------------
     // Conversions
     // ------------------------------------------------------------------
+
+    /** The pixels and the type traits of a decoded image, or null. */
+    private static DecodedImage decoded(BufferedImage image) {
+        return image == null ? null
+                : new DecodedImage(toArgb(image), image.getColorModel().hasAlpha(),
+                        isRedrawnByBrightness(image.getType()));
+    }
+
+    /**
+     * The image types the legacy brightness filter draws into a
+     * {@code TYPE_4BYTE_ABGR} image before scaling them
+     * ({@code ImageViewPanel.adjustBrightness}).
+     */
+    private static boolean isRedrawnByBrightness(int type) {
+        return type == BufferedImage.TYPE_BYTE_INDEXED || type == BufferedImage.TYPE_CUSTOM
+                || type == BufferedImage.TYPE_INT_ARGB_PRE || type == BufferedImage.TYPE_4BYTE_ABGR_PRE;
+    }
+
+    private static ArgbImage pixels(DecodedImage decoded) {
+        return decoded == null ? null : decoded.image();
+    }
 
     /**
      * The pixels of a {@code BufferedImage}: {@code getRGB}, except the gray and

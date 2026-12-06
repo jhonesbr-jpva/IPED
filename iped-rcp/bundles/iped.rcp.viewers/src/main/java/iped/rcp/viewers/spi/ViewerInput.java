@@ -31,8 +31,12 @@ import iped.rcp.api.ItemId;
  *                       the content shown without a case item
  * @param mediaType      media type of {@code item} (Text, Hex, Metadata)
  * @param viewType       media type of {@code stream} (preview; legacy
- *                       {@code ViewerController.updateViewType})
- * @param highlightTerms terms to highlight, never {@code null}
+ *                       {@code ViewerController.updateViewType}: detected by
+ *                       Tika when {@code stream} is a view or preview file)
+ * @param highlightTerms terms to highlight, never {@code null}: the query
+ *                       terms and, while a similar faces filter is active, the
+ *                       matching faces of the item (locations prefixed with
+ *                       {@code FaceOverlay.HIGHLIGHT_LOCATION}, task T094)
  * @param highlightQuery query whose hits are highlighted (legacy
  *                       {@code App.getQuery()}), or {@code null}
  * @param scrollTarget   position the viewer scrolls to once shown (an anchor

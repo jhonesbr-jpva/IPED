@@ -14,6 +14,8 @@
         <!-- T122: the gallery parity tally and the icon scaling sheet path -->
         <Logger name="iped.rcp.views.gallery.GalleryThumbParityTest" level="info"/>
         <Logger name="iped.rcp.views.common.SwtImageDataTest" level="info"/>
+        <!-- T132: the image viewer parity tally -->
+        <Logger name="iped.rcp.viewers.image.ImageViewerParityTest" level="info"/>
         <Root level="error">
             <AppenderRef ref="Console"/>
         </Root>

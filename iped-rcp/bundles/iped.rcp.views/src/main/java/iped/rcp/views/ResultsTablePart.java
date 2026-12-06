@@ -76,6 +76,7 @@ import org.eclipse.jface.wizard.WizardDialog;
 
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.views.bookmarks.BookmarkChips;
+import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
 import iped.rcp.views.bookmarks.BoundKeys;
 import iped.rcp.views.common.ExternalOpenUi;
@@ -1080,16 +1081,47 @@ public class ResultsTablePart {
 
         new MenuItem(menu, SWT.SEPARATOR);
 
-        // similarity searches over the highlighted item (T032, FR-013)
-        MenuItem similarImages = new MenuItem(menu, SWT.PUSH);
+        // similarity searches (T032, FR-013) over the highlighted item or an
+        // image file outside the case (T107), in the submenus of the legacy
+        // MenuClass, enabled when the case was processed with the task
+        MenuItem similarImages = new MenuItem(menu, SWT.CASCADE);
         similarImages.setText(Messages.getString("MenuClass.FindSimilarImages"));
-        similarImages.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarImages(table.getShell(),
-                firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
+        Menu similarImagesMenu = new Menu(similarImages);
+        similarImages.setMenu(similarImagesMenu);
+        MenuItem similarImagesCurrent = new MenuItem(similarImagesMenu, SWT.PUSH);
+        similarImagesCurrent.setText(Messages.getString("MenuClass.FindSimilarImages.Current"));
+        similarImagesCurrent.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarImages(
+                table.getShell(), firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
+        MenuItem similarImagesExternal = new MenuItem(similarImagesMenu, SWT.PUSH);
+        similarImagesExternal.setText(Messages.getString("MenuClass.FindSimilarImages.External"));
+        similarImagesExternal.addListener(SWT.Selection, event -> SimilarityActions
+                .searchSimilarImagesExternal(table.getShell(), sessionManager, filterState, searchService, uiSync));
 
-        MenuItem similarFaces = new MenuItem(menu, SWT.PUSH);
+        MenuItem similarFaces = new MenuItem(menu, SWT.CASCADE);
         similarFaces.setText(Messages.getString("MenuClass.FindSimilarFaces"));
-        similarFaces.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarFaces(table.getShell(),
-                firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
+        Menu similarFacesMenu = new Menu(similarFaces);
+        similarFaces.setMenu(similarFacesMenu);
+        MenuItem similarFacesCurrent = new MenuItem(similarFacesMenu, SWT.PUSH);
+        similarFacesCurrent.setText(Messages.getString("MenuClass.FindSimilarFaces.Current"));
+        similarFacesCurrent.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarFaces(
+                table.getShell(), firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
+        MenuItem similarFacesExternal = new MenuItem(similarFacesMenu, SWT.PUSH);
+        similarFacesExternal.setText(Messages.getString("MenuClass.FindSimilarFaces.External"));
+        similarFacesExternal.addListener(SWT.Selection, event -> SimilarityActions
+                .searchSimilarFacesExternal(table.getShell(), sessionManager, filterState, searchService, uiSync));
+
+        menu.addListener(SWT.Show, event -> {
+            // legacy MenuClass: a submenu per task enabled by the configuration of
+            // the case, its "Highlighted item" only with a highlighted item (the
+            // legacy also asks the item for the features; the search does nothing
+            // without them)
+            boolean open = sessionManager.getSession() != null;
+            boolean highlighted = table.getSelectionCount() > 0;
+            similarImages.setEnabled(open && SimilarityFilters.isImageSimilarityEnabled());
+            similarImagesCurrent.setEnabled(highlighted);
+            similarFaces.setEnabled(open && SimilarityFilters.isFaceRecognitionEnabled());
+            similarFacesCurrent.setEnabled(highlighted);
+        });
 
         MenuItem similarDocs = new MenuItem(menu, SWT.PUSH);
         similarDocs.setText(Messages.getString("MenuClass.FindSimilarDocs"));

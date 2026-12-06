@@ -24,8 +24,16 @@ import iped.rcp.views.common.SwtImageData;
  * kept), the scaler of the other legacy icons of the RCP. Task T144 copies
  * these files into the RCP when the {@code iped-app} classes jar leaves the
  * wrapper.
+ *
+ * <p>
+ * The SWT image viewers (task T132, inventory WS-07) read the legacy toolbar
+ * art of {@code iped-viewers} ({@code /iped/viewers/res/<name>.png}) the same
+ * way, through {@link #ViewerIcons(String, int)}, at the 24 px of the legacy
+ * viewer toolbar. The anchor of the resource lookup is
+ * {@code iped.engine.Version}, a class without toolkit in the same wrapper
+ * class loader: naming a legacy viewer class would load Swing (FR-031).
  */
-final class ViewerIcons {
+public final class ViewerIcons {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ViewerIcons.class);
 
@@ -33,28 +41,58 @@ final class ViewerIcons {
     /** Size at 100 % zoom, as the other RCP toolbar icons (e.g. the timeline toggle of the results table). */
     private static final int ICON_SIZE = 16;
 
+    /** Folder of the toolbar art of the legacy viewers ({@code AbstractViewer.resPath}). */
+    public static final String VIEWER_RES_PATH = "/iped/viewers/res/"; //$NON-NLS-1$
+
     private final Map<String, ImageDescriptor> descriptors = new HashMap<>();
+    private final String resPath;
+    private final int iconSize;
+
+    /** The chrome icons of the viewer parts: {@code /iped/app/ui/} at 16 px. */
+    ViewerIcons() {
+        this(RES_PATH, ICON_SIZE);
+    }
+
+    /**
+     * Legacy icons of {@code resPath} (a resource folder of the wrapper, with
+     * the trailing slash) at {@code iconSize} points.
+     */
+    public ViewerIcons(String resPath, int iconSize) {
+        this.resPath = resPath;
+        this.iconSize = iconSize;
+    }
 
     /** The descriptor of a legacy toolbar icon, or {@code null} when the art is missing. UI thread. */
-    ImageDescriptor descriptor(String name) {
-        if (descriptors.containsKey(name)) {
-            return descriptors.get(name);
+    public ImageDescriptor descriptor(String name) {
+        return descriptor(name, iconSize, iconSize);
+    }
+
+    /**
+     * The descriptor of a legacy icon scaled to {@code width} x {@code height}
+     * points (e.g. the 5 x 24 separator of the legacy viewer toolbar), or
+     * {@code null} when the art is missing. UI thread.
+     */
+    public ImageDescriptor descriptor(String name, int width, int height) {
+        String key = name + '@' + width + 'x' + height;
+        if (descriptors.containsKey(key)) {
+            return descriptors.get(key);
         }
         ImageData source = load(name);
         ImageDescriptor descriptor = null;
         if (source != null) {
             ImageDataProvider provider = zoom -> {
-                int size = Math.max(1, Math.round(ICON_SIZE * zoom / 100f));
-                return SwtImageData.scaledTo(source, size, size);
+                int w = Math.max(1, Math.round(width * zoom / 100f));
+                int h = Math.max(1, Math.round(height * zoom / 100f));
+                return SwtImageData.scaledTo(source, w, h);
             };
             descriptor = ImageDescriptor.createFromImageDataProvider(provider);
         }
-        descriptors.put(name, descriptor);
+        descriptors.put(key, descriptor);
         return descriptor;
     }
 
-    private static ImageData load(String name) {
-        try (InputStream is = Version.class.getResourceAsStream(RES_PATH + name + ".png")) { //$NON-NLS-1$
+    private ImageData load(String name) {
+        try (InputStream is = Version.class.getResourceAsStream(resPath + name + ".png")) { //$NON-NLS-1$
             if (is == null) {
                 LOGGER.debug("Legacy toolbar icon '{}' not found", name);
                 return null;

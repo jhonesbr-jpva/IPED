@@ -11,6 +11,7 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.awt.image.IndexColorModel;
+import java.awt.image.RescaleOp;
 import java.awt.image.WritableRaster;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -463,6 +464,32 @@ class AwtImagesTest {
         int translucent = bright.pixel(1, 0);
         assertEquals(0x80, translucent >>> 24, "alpha unchanged");
         assertEquals((int) (0x10 * 1.45f + 20), (translucent >> 16) & 0xFF);
+    }
+
+    @Test
+    void brightnessOfARedrawnTypeRoundsTranslucentColorsAsTheLegacy() {
+        // T132: the legacy brightness first draws custom, indexed and premultiplied
+        // types into a TYPE_4BYTE_ABGR image; at alpha 1 the blend keeps no color
+        int[] pixels = { 0xFF64C800, 0x013B3B3B, 0x80102030 };
+        ArgbImage image = new ArgbImage(3, 1, pixels);
+        BufferedImage legacy = new BufferedImage(3, 1, BufferedImage.TYPE_INT_ARGB);
+        legacy.setRGB(0, 0, 3, 1, pixels, 0, 3);
+        BufferedImage redrawn = ImageUtil.getImageFromType(legacy, BufferedImage.TYPE_4BYTE_ABGR);
+        RescaleOp op = new RescaleOp(new float[] { 1.8f, 1.8f, 1.8f, 1 },
+                new float[] { 40 / 1.5f, 40 / 1.5f, 40 / 1.5f, 0 }, null);
+        BufferedImage expected = op.filter(redrawn, null);
+        ArgbImage actual = AwtImages.brightness(image, 40, true);
+        for (int x = 0; x < 3; x++) {
+            assertEquals(expected.getRGB(x, 0), actual.pixel(x, 0), "pixel " + x);
+        }
+        // alpha 1, color 0x3B: the redraw drops it to 0, then the offset of 26
+        assertEquals(0x011A1A1A, actual.pixel(1, 0));
+        // without the redraw the color is scaled as it is
+        assertEquals(0x01848484, AwtImages.brightness(image, 40, false).pixel(1, 0));
+        // an opaque image is not changed by the redraw
+        ArgbImage opaque = new ArgbImage(1, 1, new int[] { 0xFF64C800 });
+        assertEquals(AwtImages.brightness(opaque, 40, false).pixel(0, 0),
+                AwtImages.brightness(opaque, 40, true).pixel(0, 0));
     }
 
     @Test
