@@ -28,6 +28,14 @@ import org.junit.jupiter.api.Test;
  * {@code RcpKey.Space} holds the same names, so each catalog must have them,
  * translated, and they must render without a doubled apostrophe or a
  * placeholder.
+ *
+ * <p>
+ * T153 (TB-09 and BM-06): the items of "advanced check" show Ctrl or Alt plus a
+ * letter, as Swing writes the modifiers ({@code KeyEvent.getKeyModifiersText}:
+ * "Strg" in German, "Ctrl" in the other locales, "Alt" in all), held by the new
+ * keys {@code RcpKey.Ctrl} and {@code RcpKey.Alt}; the legacy texts of the new
+ * items render, formatted as the legacy formats them, without a doubled
+ * apostrophe or a placeholder ({@code d''origine} of the Italian catalog).
  */
 class ContextMenuCatalogTest {
 
@@ -42,6 +50,39 @@ class ContextMenuCatalogTest {
      */
     private static final Map<String, String> SPACE = Map.of("en", "Space", "pt_BR", "Espaço", "de_DE", "Leertaste",
             "es_AR", "Espacio", "fr_FR", "Espace", "it_IT", "Barra spaziatrice");
+
+    /** The names of the Ctrl modifier that Swing shows in each locale (AWT.control of the JDK). */
+    private static final Map<String, String> CTRL = Map.of("en", "Ctrl", "pt_BR", "Ctrl", "de_DE", "Strg", "es_AR",
+            "Ctrl", "fr_FR", "Ctrl", "it_IT", "Ctrl");
+
+    /** The legacy texts of the items T153 adds to the menu. */
+    private static final List<String> T153_KEYS = List.of("MenuClass.CheckAdvanced",
+            "MenuClass.CheckHighlightedAndSubItems", "MenuClass.UncheckHighlightedAndSubItems",
+            "MenuClass.CheckHighlightedAndParent", "MenuClass.UncheckHighlightedAndParent",
+            "MenuClass.CheckHighlightedAndReferences", "MenuClass.UncheckHighlightedAndReferences",
+            "MenuClass.CheckHighlightedAndReferencedBy", "MenuClass.UncheckHighlightedAndReferencedBy",
+            "MenuClass.LoadBookmarks", "MenuClass.SaveBookmarks", "BookmarksManager.Dataset",
+            "BookmarksManager.Highlighted", "BookmarksManager.Checked", "BookmarksManager.AddDuplicates",
+            "BookmarksManager.AlertNoCheckedtems", "BookmarksManager.AlertNoHighlightedItems",
+            "BookmarksManager.SearchingDuplicates", "BookmarksController.LoadSuccess",
+            "BookmarksController.LoadSuccess.Title", "BookmarksController.LoadError",
+            "BookmarksController.LoadError.Title", "BookmarksController.SaveSuccess",
+            "BookmarksController.SaveSuccess.Title", "BookmarksController.SaveError",
+            "BookmarksController.SaveError.Title", "SearchStateFilter.BookmarksFile");
+
+    @Test
+    void advancedCheckKeysAndBookmarkFileTextsInAllCatalogs() throws IOException {
+        Path dir = findLocalizationDir();
+        assumeTrue(dir != null, "localization folder not found from " + System.getProperty("user.dir"));
+        for (String locale : List.of("en", "pt_BR", "de_DE", "es_AR", "fr_FR", "it_IT")) {
+            Properties catalog = load(dir.resolve(BUNDLE + ("en".equals(locale) ? "" : "_" + locale) + ".properties"));
+            assertEquals(CTRL.get(locale), catalog.getProperty("RcpKey.Ctrl"), "the Swing name of Ctrl in " + locale);
+            assertEquals("Alt", catalog.getProperty("RcpKey.Alt"), "the Swing name of Alt in " + locale);
+            for (String key : T153_KEYS) {
+                checkFormat(locale, key, catalog.getProperty(key));
+            }
+        }
+    }
 
     @Test
     void menuKeysAreTranslatedAndFormatSafeInAllCatalogs() throws IOException {

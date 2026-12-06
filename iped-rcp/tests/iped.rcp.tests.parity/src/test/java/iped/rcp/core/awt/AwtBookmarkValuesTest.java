@@ -10,6 +10,7 @@ import java.awt.Color;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.io.BufferedOutputStream;
+import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -109,6 +110,46 @@ class AwtBookmarkValuesTest {
         assertEquals(0x102030, colors.get(AwtBookmarkValues.colorMemoKey("Other")));
 
         assertTrue(AwtBookmarkValues.readColorMemo(tmp.resolve("missing.dat")).isEmpty());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void colorMemoIsWrittenInTheLegacyFormat(@TempDir Path tmp) throws Exception {
+        // a memory of the Swing UI, with a translucent color it keeps as is
+        Map<Integer, Color> legacy = Collections.synchronizedMap(new LinkedHashMap<Integer, Color>());
+        legacy.put(AwtBookmarkValues.colorMemoKey("Hits"), new Color(0xC81E1E));
+        legacy.put(AwtBookmarkValues.colorMemoKey("Other"), new Color(0x10, 0x20, 0x30, 0x40));
+        Path file = tmp.resolve("bkmclr.dat");
+        try (ObjectOutputStream out = new ObjectOutputStream(new BufferedOutputStream(Files.newOutputStream(file)))) {
+            out.writeObject(legacy);
+        }
+
+        // T153: "Edit" remembers a color; a name already there keeps its place
+        AwtBookmarkValues.storeColorMemo(file, "Novo àç", 0xFF123456);
+        AwtBookmarkValues.storeColorMemo(file, "HITS", 0x00FF00);
+        assertFalse(Files.exists(tmp.resolve("bkmclr.dat.tmp")), "no temporary file is left");
+
+        Object read;
+        try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(file))) {
+            read = in.readObject();
+        }
+        assertEquals(Collections.synchronizedMap(new HashMap<>()).getClass(), read.getClass(),
+                "the synchronized map of the legacy BookmarkColorsUtil");
+        Map<Integer, Color> memo = (Map<Integer, Color>) read;
+        assertEquals(List.of(AwtBookmarkValues.colorMemoKey("Hits"), AwtBookmarkValues.colorMemoKey("Other"),
+                AwtBookmarkValues.colorMemoKey("Novo àç")), new ArrayList<>(memo.keySet()));
+        assertEquals(new Color(0x00FF00), memo.get(AwtBookmarkValues.colorMemoKey("hits")));
+        assertEquals(new Color(0x10, 0x20, 0x30, 0x40), memo.get(AwtBookmarkValues.colorMemoKey("Other")),
+                "another color stays exactly as stored");
+        assertEquals(new Color(0x123456), memo.get(AwtBookmarkValues.colorMemoKey("NOVO ÀÇ")), "opaque");
+
+        // a missing folder is created; an unreadable memory starts anew
+        Path nested = tmp.resolve("a").resolve("b").resolve("bkmclr.dat");
+        AwtBookmarkValues.storeColorMemo(nested, "x", 0x010203);
+        assertEquals(Map.of(AwtBookmarkValues.colorMemoKey("x"), 0x010203), AwtBookmarkValues.readColorMemo(nested));
+        Path corrupt = Files.write(tmp.resolve("corrupt.dat"), new byte[] { 1, 2, 3 });
+        AwtBookmarkValues.storeColorMemo(corrupt, "y", 0x040506);
+        assertEquals(Map.of(AwtBookmarkValues.colorMemoKey("y"), 0x040506), AwtBookmarkValues.readColorMemo(corrupt));
     }
 
     @Test

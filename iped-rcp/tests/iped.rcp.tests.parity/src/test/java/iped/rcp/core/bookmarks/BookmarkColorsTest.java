@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.awt.Color;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -76,6 +79,37 @@ class BookmarkColorsTest {
         Color expected = (Color) legacy.invoke(null, new Color(color));
         assertEquals(rgb(expected), BookmarkColors.foreground(color),
                 () -> "text color over " + Integer.toHexString(color));
+    }
+
+    /**
+     * Task T153 (BM-07): the rules of the initial color of a new bookmark; the
+     * comparison with the legacy class, whose color memory is the one of the
+     * user, runs in child JVMs ({@code BookmarkInitialColorParityTest}).
+     */
+    @Test
+    void theInitialColorFollowsTheLegacyRules() {
+        int[] palette = BookmarkColors.palette();
+        int n = BookmarkColors.STANDARD_COUNT;
+        // the start position is the key modulo the standard colors, also for a negative key
+        assertEquals(palette[5], BookmarkColors.initialColor(5, Set.of(), Map.of()));
+        assertEquals(palette[n - 1], BookmarkColors.initialColor(-1, Set.of(), Map.of()));
+        assertEquals(palette[(Integer.MIN_VALUE % n + n) % n],
+                BookmarkColors.initialColor(Integer.MIN_VALUE, Set.of(), Map.of()));
+        // the first color not used, going round
+        assertEquals(palette[7], BookmarkColors.initialColor(5, Set.of(palette[5], palette[6]), Map.of()));
+        assertEquals(palette[0], BookmarkColors.initialColor(n - 1, Set.of(palette[n - 1]), Map.of()));
+        // the grays out of the standard colors are never chosen
+        Set<Integer> allStandard = new HashSet<>();
+        for (int i = 0; i < n; i++) {
+            allStandard.add(palette[i]);
+        }
+        assertEquals(palette[5], BookmarkColors.initialColor(5, allStandard, Map.of()),
+                "every standard color used: the start color");
+        // the memory wins, used or not
+        assertEquals(0x10A0F0, BookmarkColors.initialColor(5, Set.of(), Map.of(5, 0xFF10A0F0)));
+        assertEquals(palette[5], BookmarkColors.initialColor(5, Set.of(palette[5]), Map.of(5, palette[5])));
+        assertEquals(palette[6], BookmarkColors.initialColor(5, Set.of(palette[5]), Map.of(6, palette[9])),
+                "the memory of another name does not count");
     }
 
     @Test
