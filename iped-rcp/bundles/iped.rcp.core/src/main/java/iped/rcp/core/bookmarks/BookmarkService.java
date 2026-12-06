@@ -42,6 +42,7 @@ import iped.rcp.core.events.IUiEventPublisher;
 import iped.rcp.core.search.KeywordImport;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.core.session.SessionReloadListener;
 import iped.search.IMultiSearchResult;
 
@@ -297,13 +298,46 @@ public class BookmarkService implements IBookmarkService {
      * asked ({@link KeywordImport#run}), then saves the bookmarks and publishes
      * one change when they were asked for (legacy
      * {@code KeywordListImporter.done}).
+     *
+     * @throws SessionClosedException
+     *             when no case is open, or when the case was closed or
+     *             replaced by another one during the import: its searches
+     *             failed from then on, so nothing is saved and the caller
+     *             treats it as a cancellation
      */
     public KeywordImport.Outcome importKeywords(List<String> keywords, String prefix, String fileName,
             boolean listBookmark, boolean keywordBookmarks, KeywordImport.Progress progress) {
-        KeywordImport.Outcome outcome = KeywordImport.run(source(), keywords, prefix, fileName, listBookmark,
-                keywordBookmarks, progress);
+        CaseSession session = sessionManager != null ? sessionManager.getSession() : null;
+        if (session == null) {
+            throw new SessionClosedException("No case session is open");
+        }
+        IPEDMultiSource source = session.getSource();
+        // a case closed or replaced stops the import before the next keyword
+        KeywordImport.Progress guarded = new KeywordImport.Progress() {
+
+            @Override
+            public boolean isCanceled() {
+                return progress.isCanceled() || sessionManager.getSession() != session;
+            }
+
+            @Override
+            public void setMaximum(long max) {
+                progress.setMaximum(max);
+            }
+
+            @Override
+            public void setProgress(long done) {
+                progress.setProgress(done);
+            }
+        };
+        KeywordImport.Outcome outcome = KeywordImport.run(source, keywords, prefix, fileName, listBookmark,
+                keywordBookmarks, guarded);
+        if (sessionManager.getSession() != session) {
+            throw new SessionClosedException("The case session was closed during the keyword import");
+        }
         if (listBookmark || keywordBookmarks) {
-            save(null);
+            source.getMultiBookmarks().saveState();
+            publish(null);
         }
         return outcome;
     }
