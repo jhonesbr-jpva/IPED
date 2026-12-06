@@ -490,13 +490,15 @@ public class ResultsTablePart {
      * The icon and the hits of the name cell (task T110, legacy
      * {@code TableCellRenderer.java:83-97} and {@code ResultTableModel.java:341-354}):
      * the folder, media type, type, drive or file icon, and the spans the
-     * query of the result set hits.
+     * highlight query of the rendered result set hits — the query of its
+     * search and the values of a facet of literal values (task T096), the
+     * legacy {@code App.getQuery()} ({@link SearchService#getHighlightQuery}).
      */
     private void fillNameCell(TableItem item, int column, Document doc, ResultSet current, CaseSession session) {
         if (doc != null) {
             item.setImage(column, itemIcons.get(ItemIcons.forDocument(doc)));
         }
-        Query query = QueryHighlights.queryOf(current);
+        Query query = searchService.getHighlightQuery(current);
         if (query == null) {
             return;
         }

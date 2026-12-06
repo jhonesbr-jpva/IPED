@@ -141,6 +141,5 @@ class QueryHighlightsTest {
         assertTrue(QueryHighlights.spans(query, analyzer, NAME, null).isEmpty());
         assertTrue(QueryHighlights.spans(query, analyzer, "path", "report - final").isEmpty(), "other field");
         assertFalse(QueryHighlights.spans(query, analyzer, NAME, "report - final").isEmpty());
-        assertEquals(null, QueryHighlights.queryOf(null));
     }
 }

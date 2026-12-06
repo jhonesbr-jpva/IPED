@@ -694,6 +694,7 @@ public class SearchService implements ISearchService {
             // the cached highlight holds the result set, and through its
             // searcher the source, of the closed case (task T096)
             highlightCache.set(null);
+            highlightQueryCache.set(null);
         }
     }
 
@@ -780,6 +781,15 @@ public class SearchService implements ISearchService {
     }
 
     /**
+     * The highlight query of the result set it was last asked for by
+     * {@link #getHighlightQuery(ResultSet)}, with the facet it was built with.
+     */
+    private final AtomicReference<CachedQuery> highlightQueryCache = new AtomicReference<>();
+
+    private record CachedQuery(ResultSet resultSet, FacetHighlight facet, Query query) {
+    }
+
+    /**
      * Highlight terms for the content viewers: the terms of
      * {@link #getHighlight()} (the legacy {@code App.getHighlightTerms()}), in
      * a new set the caller may change. Never throws.
@@ -836,6 +846,55 @@ public class SearchService implements ISearchService {
     }
 
     /**
+     * The highlight query of {@code resultSet}: the query of
+     * {@link #getHighlight()} for the result set a view renders, which may
+     * already have been replaced by a newer one. The results table marks the
+     * hits in the names with it (task T110), as the legacy table marked them
+     * with {@code App.getQuery()} ({@code ResultTableModel.java:341-342},
+     * {@code TextHighlighter.java:41}), the query that
+     * {@code UICaseSearchFilterListener.saveHighlightTerms} also gives the
+     * viewers: the query of the search in an OR with the query of the values
+     * of a facet of literal values (task T096).
+     *
+     * <p>
+     * Unlike {@link #getHighlight()}, it does not enumerate the terms of the
+     * query in the index, so the UI thread may call it: the query is built
+     * once per result set and facet, and the search job builds it before it
+     * publishes the result set ({@code results/CHANGED}), so the table paints
+     * without parsing the facet values.
+     *
+     * @param resultSet the result set the view renders, or {@code null}
+     * @return the query, or {@code null} without result set or open session,
+     *         for a result set without a query, or when the query cannot be
+     *         built; never throws
+     */
+    public Query getHighlightQuery(ResultSet resultSet) {
+        CaseSession session = sessionManager == null ? null : sessionManager.getSession();
+        if (resultSet == null || session == null) {
+            return null;
+        }
+        FilterStateService filters = filterState;
+        FacetHighlight facet = filters == null ? null : filters.facetHighlight();
+        CachedHighlight highlight = highlightCache.get();
+        if (highlight != null && highlight.resultSet() == resultSet && highlight.facet() == facet) {
+            return highlight.highlight().query();
+        }
+        CachedQuery cached = highlightQueryCache.get();
+        if (cached != null && cached.resultSet() == resultSet && cached.facet() == facet) {
+            return cached.query();
+        }
+        Query query;
+        try {
+            query = highlightQuery(resultSet, facet, session.getSource());
+        } catch (RuntimeException e) {
+            LOGGER.debug("Could not build the highlight query of '{}'", resultSet.queryText(), e);
+            return null;
+        }
+        highlightQueryCache.set(new CachedQuery(resultSet, facet, query));
+        return query;
+    }
+
+    /**
      * The highlight of {@code resultSet} and {@code facet} on {@code source}
      * ({@code UICaseSearchFilterListener.saveHighlightTerms}).
      */
@@ -845,10 +904,22 @@ public class SearchService implements ISearchService {
         if (text != null && !text.isBlank()) {
             terms.addAll(new QueryBuilder(source).getQueryStrings(text));
         }
+        if (facet != null) {
+            terms.addAll(facet.terms());
+        }
+        return new ResultHighlight(terms, highlightQuery(resultSet, facet, source));
+    }
+
+    /**
+     * The highlight query of {@code resultSet} and {@code facet} on
+     * {@code source} ({@code UICaseSearchFilterListener.saveHighlightTerms}):
+     * the query of the searcher of the result set, in an OR with the query of
+     * the facet values when they add terms.
+     */
+    private static Query highlightQuery(ResultSet resultSet, FacetHighlight facet, IPEDMultiSource source) {
         IPEDSearcher searcher = resultSet.result().getIpedSearcher();
         Query query = searcher == null ? null : searcher.getQuery();
         if (facet != null && !facet.isEmpty()) {
-            terms.addAll(facet.terms());
             BooleanQuery.Builder builder = new BooleanQuery.Builder();
             builder.add(facet.query(source), Occur.SHOULD);
             if (query != null) {
@@ -856,7 +927,7 @@ public class SearchService implements ISearchService {
             }
             query = builder.build();
         }
-        return new ResultHighlight(terms, query);
+        return query;
     }
 
     private MultiSearchResult doSearch(IPEDMultiSource source, String queryText) {
@@ -949,6 +1020,10 @@ public class SearchService implements ISearchService {
     }
 
     private void publishResultsChanged(ResultSet resultSet) {
+        // the results table marks the names with the highlight query on the
+        // UI thread: build it here, in the job that computed the result set
+        // (the query of the values of a facet parses each value)
+        getHighlightQuery(resultSet);
         IUiEventPublisher publisher = eventPublisher;
         if (publisher != null) {
             publisher.post(UiEventTopics.RESULTS_CHANGED, resultSet.generation());

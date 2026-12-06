@@ -2,6 +2,7 @@ package iped.rcp.tests.parity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -23,12 +24,20 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.apache.lucene.analysis.Analyzer;
+import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.queryparser.complexPhrase.ComplexPhraseQueryParser;
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Query;
+import org.apache.lucene.search.highlight.DefaultEncoder;
+import org.apache.lucene.search.highlight.Highlighter;
+import org.apache.lucene.search.highlight.NullFragmenter;
+import org.apache.lucene.search.highlight.QueryScorer;
+import org.apache.lucene.search.highlight.SimpleHTMLFormatter;
+import org.apache.lucene.search.highlight.TextFragment;
+import org.apache.lucene.search.highlight.TokenSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.Logger;
@@ -36,6 +45,7 @@ import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
 import iped.engine.task.NamedEntityTask;
@@ -51,6 +61,8 @@ import iped.rcp.core.metadata.FacetHighlight;
 import iped.rcp.core.metadata.MetadataAggregator;
 import iped.rcp.core.metadata.ValueCount;
 import iped.rcp.core.metadata.ValueCountFilter;
+import iped.rcp.core.search.QueryHighlights;
+import iped.rcp.core.search.QueryHighlights.Span;
 import iped.rcp.core.search.ResultHighlight;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
@@ -97,6 +109,14 @@ import iped.rcp.core.session.ICaseSessionManager;
  * "Clear" the same items have no hit.
  *
  * <p>
+ * The results table follows the same highlight (task T110 with T096): at every
+ * step, also sorted and in the timeline view, its query
+ * ({@link SearchService#getHighlightQuery}) is the legacy query, which holds a
+ * clause the query of the search lacks whenever the facet adds terms, and the
+ * names of the first {@value #MAX_NAMES} rows are marked as the legacy
+ * {@code ResultTableModel} marked them.
+ *
+ * <p>
  * Item content is read in a child JVM whose only case is the copy
  * ({@link ChildJvm}, iped-rcp/CLAUDE.md §4.3). Needs {@code -Dcase.dir} (a
  * disposable copy of the reference case); skipped without it.
@@ -128,6 +148,15 @@ class FacetHighlightParityTest {
 
     /** Fields of a kind tried until the first values of one are hits in the text of their items. */
     static final int MAX_FIELDS_TRIED = 4;
+
+    /** Rows of a step whose names are marked as the results table and the legacy table mark them. */
+    static final int MAX_NAMES = 100;
+
+    /** {@code ATextViewer.HIGHLIGHT_START_TAG}, the mark of the legacy name cell. */
+    static final String MARK_START = "<font color=\"black\" bgcolor=\"yellow\">";
+
+    /** {@code ATextViewer.HIGHLIGHT_END_TAG}. */
+    static final String MARK_END = "</font>";
 
     /** Regex fields tried first: their values are words of the text. */
     static final List<String> PREFERRED_REGEX_FIELDS = List.of(RegexTask.REGEX_PREFIX + "EMAIL",
@@ -197,6 +226,13 @@ class FacetHighlightParityTest {
 
     /** The text leg of a step: items compared, hits, the items with hits. */
     private record TextLeg(int compared, int hits, List<IItemId> withHits) {
+    }
+
+    /**
+     * The name leg of a step: names compared with the legacy table, names
+     * marked, names marked by the facet values only.
+     */
+    private record NameLeg(int compared, int marked, int facetOnly) {
     }
 
     private static final class Script {
@@ -350,10 +386,91 @@ class FacetHighlightParityTest {
             assertEquals(legacyTerms, highlight.terms(), name + ": highlight terms");
             assertEquals(legacyQuery, highlight.query(), name + ": highlight query");
             assertEquals(legacyTerms, search.getHighlightTerms(), name + ": terms of the former accessor");
-            report.add(String.format(Locale.ROOT, "%s (%s, query '%s', %d values, %d items): %d terms", name,
-                    field == null ? "no facet" : field, queryText, selected.size(), resultSet.size(),
-                    legacyTerms.size()));
+
+            // the results table marks the names with the same query (task T110
+            // with T096): the legacy ResultTableModel.java:341-342 highlights
+            // with TextHighlighter.java:41, which reads App.getQuery()
+            Query tableQuery = search.getHighlightQuery(resultSet);
+            assertEquals(legacyQuery, tableQuery, name + ": highlight query of the results table");
+            IPEDSearcher searcher = resultSet.result().getIpedSearcher();
+            Query searchQuery = searcher == null ? null : searcher.getQuery();
+            if (!facetTerms.isEmpty()) {
+                assertNotEquals(searchQuery, tableQuery,
+                        name + ": the facet values must reach the query of the results table");
+            }
+            NameLeg names = compareNames(name, resultSet, tableQuery, legacyQuery, searchQuery);
+            report.add(String.format(Locale.ROOT,
+                    "%s (%s, query '%s', %d values, %d items): %d terms; names: %d like the legacy table, "
+                            + "%d marked, %d by the facet values only",
+                    name, field == null ? "no facet" : field, queryText, selected.size(), resultSet.size(),
+                    legacyTerms.size(), names.compared(), names.marked(), names.facetOnly()));
             return new Step(name, queryText, field, aggregator, selected, resultSet, highlight, facetTerms);
+        }
+
+        /**
+         * The names of the first {@value #MAX_NAMES} rows of {@code resultSet}
+         * as the results table marks them ({@link QueryHighlights#spans} under
+         * {@link SearchService#getHighlightQuery}) and as the legacy table did
+         * ({@code ResultTableModel.java:341-354}, {@code TextHighlighter.java:38-62}:
+         * {@code getHighlightedFrags(false, name, NAME, 0)} under
+         * {@code App.getQuery()}, the plain name when the fragment score is 0).
+         * Counts the names with marks and those the query of the search alone
+         * leaves unmarked: marked by the facet values only.
+         */
+        private NameLeg compareNames(String step, ResultSet resultSet, Query tableQuery, Query legacyQuery,
+                Query searchQuery) throws Exception {
+            Analyzer analyzer = source.getAnalyzer();
+            MultiSearchResult result = resultSet.result();
+            int compared = 0;
+            int marked = 0;
+            int facetOnly = 0;
+            for (int i = 0; i < Math.min(result.getLength(), MAX_NAMES); i++) {
+                Document doc = source.getReader().document(source.getLuceneId(result.getItem(i)));
+                String itemName = doc.get(BasicProps.NAME);
+                if (itemName == null || itemName.isEmpty()) {
+                    continue;
+                }
+                List<Span> spans = QueryHighlights.spans(tableQuery, analyzer, BasicProps.NAME, itemName);
+                assertEquals(legacyMarkedName(legacyQuery, analyzer, itemName), marked(spans, itemName),
+                        step + ": marks of the name " + itemName);
+                compared++;
+                if (!spans.isEmpty()) {
+                    marked++;
+                    if (QueryHighlights.spans(searchQuery, analyzer, BasicProps.NAME, itemName).isEmpty()) {
+                        facetOnly++;
+                    }
+                }
+            }
+            return new NameLeg(compared, marked, facetOnly);
+        }
+
+        /**
+         * What the legacy table wrote in the name cell, without its HTML
+         * wrapper and with the legacy encoder left out (it only escapes HTML):
+         * {@code TextHighlighter.getHighlightedFrags(false, name, NAME, 0)}
+         * with the deprecated {@code TokenSources.getTokenStream} it calls.
+         */
+        @SuppressWarnings("deprecation")
+        private static String legacyMarkedName(Query query, Analyzer analyzer, String text) throws Exception {
+            TokenStream stream = TokenSources.getTokenStream(BasicProps.NAME, text, analyzer);
+            Highlighter highlighter = new Highlighter(new SimpleHTMLFormatter(MARK_START, MARK_END),
+                    new DefaultEncoder(), new QueryScorer(query, BasicProps.NAME));
+            highlighter.setTextFragmenter(new NullFragmenter());
+            highlighter.setMaxDocCharsToAnalyze(Integer.MAX_VALUE);
+            TextFragment[] fragments = highlighter.getBestTextFragments(stream, text, false, 1);
+            return fragments[0].getScore() > 0 ? fragments[0].toString() : text;
+        }
+
+        /** The name with the spans marked as the legacy marks them. */
+        private static String marked(List<Span> spans, String text) {
+            StringBuilder out = new StringBuilder();
+            int position = 0;
+            for (Span span : spans) {
+                out.append(text, position, span.start()).append(MARK_START).append(text, span.start(), span.end())
+                        .append(MARK_END);
+                position = span.end();
+            }
+            return out.append(text.substring(position)).toString();
         }
 
         /**
@@ -384,6 +501,8 @@ class FacetHighlightParityTest {
             ResultHighlight highlight = search.getHighlight();
             assertEquals(step.highlight().terms(), highlight.terms(), view + ": highlight terms of " + step.name());
             assertEquals(step.highlight().query(), highlight.query(), view + ": highlight query of " + step.name());
+            assertEquals(step.highlight().query(), search.getHighlightQuery(search.getCurrent()),
+                    view + ": highlight query of the results table of " + step.name());
         }
 
         /** A step and the comparison of the text of its items. */

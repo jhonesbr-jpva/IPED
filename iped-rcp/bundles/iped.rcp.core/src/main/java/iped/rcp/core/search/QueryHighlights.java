@@ -15,8 +15,6 @@ import org.apache.lucene.search.highlight.TextFragment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.engine.search.IPEDSearcher;
-
 /**
  * The hits of the query in a field value, for the hit highlight of the results
  * table (task T110, inventory TB-05): the legacy {@code ResultTableModel} marks
@@ -25,7 +23,8 @@ import iped.engine.search.IPEDSearcher;
  * {@link QueryScorer} over the query, the whole value as one fragment, the
  * case analyzer). This class runs the same highlighter, with a formatter that
  * records where the marks would go instead of writing HTML, so the SWT table
- * can paint them.
+ * can paint them. The query is the highlight query of the result set
+ * ({@link SearchService#getHighlightQuery}).
  */
 public final class QueryHighlights {
 
@@ -36,16 +35,6 @@ public final class QueryHighlights {
     }
 
     private QueryHighlights() {
-    }
-
-    /**
-     * The query that highlights the hits of a result set: the query of its
-     * search (legacy {@code App.getQuery()}, set from the searcher of each
-     * search), or {@code null} when the result set has none.
-     */
-    public static Query queryOf(ResultSet resultSet) {
-        IPEDSearcher searcher = resultSet == null ? null : resultSet.result().getIpedSearcher();
-        return searcher == null ? null : searcher.getQuery();
     }
 
     /**

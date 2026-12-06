@@ -9,8 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 
+import org.apache.lucene.index.Term;
+import org.apache.lucene.search.Query;
+import org.apache.lucene.search.TermQuery;
 import org.junit.jupiter.api.Test;
 
+import iped.engine.data.IPEDSource;
+import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.session.CaseSession;
@@ -238,5 +243,45 @@ class SearchServiceSessionTest {
         RuntimeException e = assertThrows(RuntimeException.class, () -> search.runSearch("x"));
         assertFalse(e instanceof SessionClosedException, "a real failure must not pass for a cancellation: " + e);
         assertNull(search.getCurrent());
+    }
+
+    /**
+     * The results table marks the names with the highlight query of the
+     * result set it renders (task T110 with T096): the query the viewers get
+     * from {@link SearchService#getHighlight()} while that result set is the
+     * active one, still its own query when a newer result set replaced it
+     * before the table repainted, and nothing once its session closed. The
+     * facet values in that query are covered over a case by
+     * {@code FacetHighlightParityTest}.
+     */
+    @Test
+    void theTableHighlightQueryIsTheQueryOfTheRenderedResultSet() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession session = sessions.openSession(CASE_A, null);
+        assertNull(search.getHighlightQuery(null));
+        assertNull(search.getHighlightQuery(resultSet("*")), "a result set without a searcher has no query");
+
+        Query first = new TermQuery(new Term("name", "report"));
+        ResultSet listed = searchedBy(first);
+        assertTrue(search.install(session, listed));
+        assertSame(first, search.getHighlightQuery(listed));
+        assertSame(search.getHighlight().query(), search.getHighlightQuery(listed),
+                "the table and the viewers highlight the same query");
+
+        ResultSet next = searchedBy(new TermQuery(new Term("name", "final")));
+        assertTrue(search.install(session, next));
+        assertSame(first, search.getHighlightQuery(listed), "the rows on screen keep the query they were listed by");
+        assertSame(next.result().getIpedSearcher().getQuery(), search.getHighlightQuery(next));
+
+        sessions.close();
+        assertNull(search.getHighlightQuery(next), "the closed case's query must not mark names");
+    }
+
+    /** A result set of a search by {@code query}, without query text (no term to enumerate). */
+    private static ResultSet searchedBy(Query query) {
+        MultiSearchResult rows = new MultiSearchResult();
+        rows.setIpedSearcher(new IPEDSearcher((IPEDSource) null, query));
+        return new ResultSet(null, rows, 1, null, true, false, rows);
     }
 }
