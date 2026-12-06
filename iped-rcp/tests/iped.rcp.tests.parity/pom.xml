@@ -18,6 +18,7 @@
          test classes included):
            mvn -f iped-rcp/pom.xml clean verify \
                -Dcase.dir=<disposable copy of the reference case> \
+               [-Dcase.dir2=<second disposable copy, multicase legs (T158)>] \
                [-Dtest=<class> -Dsurefire.failIfNoSpecifiedTests=false]
          Since T121 this module depends on every module the toolkit guard
          scans, and a -pl run would resolve them from the local repository:
@@ -112,6 +113,15 @@
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- T158: MulticaseFilterParityTest runs the multicase filter legs in
+             a child JVM through the JUnit launcher (the platform version of
+             junit-jupiter 5.10.2). -->
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-launcher</artifactId>
+            <version>1.10.2</version>
             <scope>test</scope>
         </dependency>
         <!-- T121 (FR-031): RcpToolkitFreeBytecodeTest reads the constant pool
@@ -227,6 +237,7 @@
                         --add-exports=java.desktop/sun.awt.image=ALL-UNNAMED</argLine>
                     <systemPropertyVariables>
                         <case.dir>${case.dir}</case.dir>
+                        <case.dir2>${case.dir2}</case.dir2>
                         <iped.install.dir>${iped.install.dir}</iped.install.dir>
                         <iped.rcp.toolkit.strict>${iped.rcp.toolkit.strict}</iped.rcp.toolkit.strict>
                     </systemPropertyVariables>
@@ -240,6 +251,7 @@
              iped.install.dir = processing release for the opt-in tests that
              launch iped.jar (feature 005 equivalence test) -->
         <case.dir></case.dir>
+        <case.dir2></case.dir2>
         <iped.install.dir></iped.install.dir>
         <!-- T121 toolkit guard: true rejects every migration: entry of
              toolkit-allowlist.txt (the default from T145) -->

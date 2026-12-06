@@ -499,6 +499,7 @@ public class CaseSessionService implements ICaseSessionManager {
         if (caseDirs.size() == 1) {
             return new IPEDMultiSource(new IPEDSource(caseDirs.get(0), null, false));
         }
+        loadConfigurationBeforeParallelOpen(caseDirs.get(0));
         List<IIPEDSource> sources = new ArrayList<>();
         ExecutorService executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors());
         try {
@@ -523,6 +524,28 @@ public class CaseSessionService implements ICaseSessionManager {
             executor.shutdownNow();
         }
         return new IPEDMultiSource(sources);
+    }
+
+    /**
+     * Loads the process-wide engine configuration, which also loads the
+     * native libraries sleuthkit needs, from the first case of a multicase
+     * before its cases are opened in parallel (task T158, FR-002). The
+     * constructor of each {@code IPEDSource} loads it from its own case, but
+     * the engine marks it loaded as soon as the first load starts: the other
+     * cases skip the load and reach sleuthkit before its libraries are loaded,
+     * so a multicase opened first in the process (the product started with
+     * {@code -multicases}) failed with an {@code UnsatisfiedLinkError}. The
+     * current UI ({@code AppMain}) and the Web API ({@code Sources}) also load
+     * the configuration before opening the cases. No-op once a case was opened
+     * in the process: the configuration is loaded once per process.
+     */
+    private static void loadConfigurationBeforeParallelOpen(File firstCaseDir) throws CaseOpenException {
+        try {
+            Configuration.getInstance()
+                    .loadConfigurables(new File(firstCaseDir, IPEDSource.MODULE_DIR).getAbsolutePath(), true);
+        } catch (IOException | RuntimeException e) {
+            throw openFailure(e);
+        }
     }
 
     /**

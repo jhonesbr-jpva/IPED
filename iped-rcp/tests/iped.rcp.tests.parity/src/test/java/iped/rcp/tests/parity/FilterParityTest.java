@@ -70,8 +70,8 @@ import iped.viewers.api.IQueryFilter;
  *
  * <p>
  * One test instance per class: the session is opened over
- * {@link #caseDirs()}, which {@link MulticaseFilterParityTest} overrides to run
- * every leg again on a multicase session (task T158, FR-002).
+ * {@link #caseDirs()}, which {@link MulticaseFilterLegs} overrides to run every
+ * leg again on a multicase session (task T158, FR-002).
  */
 @TestInstance(Lifecycle.PER_CLASS)
 class FilterParityTest {

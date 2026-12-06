@@ -43,7 +43,10 @@ import iped.rcp.core.session.ICaseSessionManager;
  * <ul>
  * <li>the multicase is the first source of the process, as when the product
  * starts with {@code -multicases} (scenario 9 of quickstart.md): every item
- * maps back;</li>
+ * maps back. It is also the first case the process opens, the path in which
+ * the cases of a multicase failed to load (sleuthkit reached before its native
+ * libraries were loaded) until {@code CaseSessionService} loaded the engine
+ * configuration before opening them in parallel;</li>
  * <li>a case is opened and closed alone first, as when a multicase is opened
  * at runtime (File ▸ Open Case, Recent Cases) after another case: today the
  * items of the second case map to documents of the first (known gap, recorded
