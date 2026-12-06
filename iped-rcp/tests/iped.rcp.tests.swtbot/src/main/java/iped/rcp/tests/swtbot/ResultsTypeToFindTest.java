@@ -41,6 +41,8 @@ import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
 import iped.properties.BasicProps;
@@ -86,6 +88,8 @@ import iped.rcp.views.ResultsTablePart;
  * {@link CaseBookmarkFiles}).
  */
 public class ResultsTypeToFindTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ResultsTypeToFindTest.class);
 
     private static final long OPEN_TIMEOUT_MS = 300_000;
     private static final long SEARCH_TIMEOUT_MS = 120_000;
@@ -178,7 +182,10 @@ public class ResultsTypeToFindTest {
         assertArrayEquals("every key of '" + prefix + "' is taken", consumedKeys(prefix.length()),
                 burst(table, prefix));
         assertHighlighted(table, expected, "the prefix '" + prefix + "'");
-        assertEquals(0, TypeToFindOracle.compare(cell(table, expected, column), prefix));
+        String found = cell(table, expected, column);
+        assertEquals(0, TypeToFindOracle.compare(found, prefix));
+        LOGGER.info("T169 type-to-find: prefix '{}' over {} rows sorted by name highlights row {} ('{}')", prefix,
+                table.rowCount(), expected, found);
     }
 
     /**
@@ -212,6 +219,8 @@ public class ResultsTypeToFindTest {
         assertEquals("from the last row, the first row with '" + letter + "' from the top", first, round);
         burst(table, letter);
         assertHighlighted(table, round, "the letter '" + letter + "' from the last row");
+        LOGGER.info("T169 type-to-find: letter '{}' highlights row {}, typed twice row {}, from the last row {} row {}",
+                letter, first, third, last, round);
     }
 
     /**
@@ -244,6 +253,8 @@ public class ResultsTypeToFindTest {
         int expected = legacy.type(prefix);
         assertArrayEquals(consumedKeys(prefix.length()), burst(table, prefix));
         assertHighlighted(table, expected, "the prefix '" + prefix + "' with the key removed");
+        LOGGER.info("T169 type-to-find: with the single key Q nothing happens for '{}' nor 'q'; with it removed '{}'"
+                + " highlights row {}", prefix, prefix, expected);
     }
 
     /** No reaction in the engine order, nor on a column of numbers or of dates. */
