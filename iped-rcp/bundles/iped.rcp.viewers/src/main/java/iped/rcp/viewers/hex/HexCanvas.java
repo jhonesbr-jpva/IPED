@@ -131,8 +131,12 @@ public final class HexCanvas extends Canvas {
     // ------------------------------------------------------------------
     // model
 
-    /** Shows {@code source} from its start (legacy {@code loadFile}: position reset, matches cleared). */
-    public void setData(HexDataSource source) {
+    /**
+     * Shows {@code source} from its start (legacy {@code loadFile}: position
+     * reset, matches cleared). The canvas does not close the previous source:
+     * its owner does.
+     */
+    public void setDataSource(HexDataSource source) {
         data = source == null ? new HexDataSource() : source;
         data.setReadErrorListener(() -> getDisplay().asyncExec(this::readError));
         modeOverride = null;
@@ -149,7 +153,7 @@ public final class HexCanvas extends Canvas {
     }
 
     /** The shown content. */
-    public HexDataSource getData() {
+    public HexDataSource getDataSource() {
         return data;
     }
 
@@ -668,7 +672,7 @@ public final class HexCanvas extends Canvas {
         } else {
             c = charTable[line[index] & 0xFF];
         }
-        return printable(c, settings.showUnprintables);
+        return HexSettings.printable(c, settings.showUnprintables);
     }
 
     private void prepareCharTable() {
@@ -690,29 +694,6 @@ public final class HexCanvas extends Canvas {
         }
         maxBytesPerChar = Math.max(1, (int) Math.ceil(max));
         charTableCharset = charset;
-    }
-
-    /** DeltaHex unprintable characters mapping ({@code buildUnprintableCharactersMapping}). */
-    static char printable(char c, boolean showUnprintables) {
-        if (c == ' ') {
-            return showUnprintables ? '·' : ' ';
-        }
-        if (c < 32 || c == 127) {
-            if (!showUnprintables) {
-                return ' ';
-            }
-            return switch (c) {
-                case '\t' -> '»';
-                case '\r' -> '¤';
-                case '\n' -> '¶';
-                case 127 -> '°';
-                default -> (char) (0x2400 + c);
-            };
-        }
-        if (Character.isISOControl(c)) {
-            return ' ';
-        }
-        return c;
     }
 
     private void paintCaret(GC gc, int y, int column, boolean code, boolean preview, boolean textActive) {
@@ -743,7 +724,8 @@ public final class HexCanvas extends Canvas {
         drawCursorShape(gc, settings.cursorShape, x, y, width, lineHeight);
     }
 
-    private static void drawCursorShape(GC gc, CursorShape shape, int x, int y, int w, int h) {
+    /** Draws a cursor shape in the colors of {@code gc}; also used by the example of the settings dialog. */
+    static void drawCursorShape(GC gc, CursorShape shape, int x, int y, int w, int h) {
         switch (shape) {
             case BOX -> gc.fillRectangle(x, y, w, h);
             case FRAME -> gc.drawRectangle(x, y, w - 1, h - 1);
@@ -992,45 +974,48 @@ public final class HexCanvas extends Canvas {
      * lines do not fit in an {@code int} (contents of several gigabytes with
      * few bytes per line). Pure arithmetic, tested headless.
      */
-    static final class ScrollMap {
+    public static final class ScrollMap {
 
         /** Largest scroll bar maximum used. */
-        static final int MAX = 1 << 30;
+        public static final int MAX = 1 << 30;
 
         private final long lines;
         private final long visible;
         private final long scale;
 
-        ScrollMap(long lines, long visible) {
+        public ScrollMap(long lines, long visible) {
             this.lines = Math.max(1, lines);
             this.visible = Math.max(1, visible);
             this.scale = Math.max(1, (this.lines + MAX - 1) / MAX);
         }
 
         /** Lines per scroll bar unit. */
-        long scale() {
+        public long scale() {
             return scale;
         }
 
-        int maximum() {
+        /** Scroll bar maximum. */
+        public int maximum() {
             return (int) ((lines + scale - 1) / scale);
         }
 
-        int thumb() {
+        /** Scroll bar thumb: the visible lines, in scroll bar units. */
+        public int thumb() {
             return (int) Math.max(1, Math.min(maximum(), visible / scale));
         }
 
-        int selection(long topLine) {
+        /** Scroll bar selection showing {@code topLine} first. */
+        public int selection(long topLine) {
             return (int) Math.min(maximum(), Math.max(0, topLine) / scale);
         }
 
         /** The first line shown for a scroll bar selection. */
-        long top(int selection) {
+        public long top(int selection) {
             return Math.max(0, Math.min((long) selection * scale, maxTop(lines, visible)));
         }
 
         /** Largest first line: the last page of lines. */
-        static long maxTop(long lines, long visible) {
+        public static long maxTop(long lines, long visible) {
             return Math.max(0, lines - visible);
         }
     }

@@ -336,8 +336,8 @@ public final class HexViewer implements ContentViewer {
             source = new HexDataSource();
         }
         discardSearch();
-        HexDataSource old = canvas.getData();
-        canvas.setData(source);
+        HexDataSource old = canvas.getDataSource();
+        canvas.setDataSource(source);
         if (old != source) {
             old.close();
         }
@@ -345,6 +345,7 @@ public final class HexViewer implements ContentViewer {
         // legacy loadFile: hits and result cleared, search history emptied
         result.setText(""); //$NON-NLS-1$
         searchState.history.clear();
+        searchState.term = ""; //$NON-NLS-1$
         updatePosition();
         updateSelection();
     }
@@ -352,13 +353,14 @@ public final class HexViewer implements ContentViewer {
     @Override
     public void clear() {
         discardSearch();
-        HexDataSource old = canvas.getData();
-        canvas.setData(new HexDataSource());
+        HexDataSource old = canvas.getDataSource();
+        canvas.setDataSource(new HexDataSource());
         old.close();
         closePrepared();
         shown = null;
         result.setText(""); //$NON-NLS-1$
         searchState.history.clear();
+        searchState.term = ""; //$NON-NLS-1$
     }
 
     @Override
@@ -495,7 +497,7 @@ public final class HexViewer implements ContentViewer {
         if (!canvas.hasSelection()) {
             return null;
         }
-        HexDataSource data = canvas.getData();
+        HexDataSource data = canvas.getDataSource();
         long first = Math.max(0, canvas.selectionFirst());
         long last = Math.min(canvas.selectionLast(), data.size() - 1);
         if (last < first) {
@@ -622,7 +624,7 @@ public final class HexViewer implements ContentViewer {
         if (!goToState.fromStart) {
             target += canvas.getCaret();
         }
-        long size = canvas.getData().size();
+        long size = canvas.getDataSource().size();
         target = Math.min(target, size);
         canvas.revealPosition(target);
         canvas.setCaret(target);
@@ -651,7 +653,7 @@ public final class HexViewer implements ContentViewer {
         if (selectState.bySize) {
             second += first;
         }
-        long size = canvas.getData().size();
+        long size = canvas.getDataSource().size();
         first = Math.min(first, size);
         second = Math.min(second, size);
         canvas.revealPosition(second);

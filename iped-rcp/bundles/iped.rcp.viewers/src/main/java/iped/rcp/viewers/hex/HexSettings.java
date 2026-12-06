@@ -299,6 +299,33 @@ public final class HexSettings {
         }
     }
 
+    /**
+     * The character the text preview paints for {@code c}: the DeltaHex
+     * unprintable characters mapping ({@code buildUnprintableCharactersMapping})
+     * with "show all characters", otherwise a blank for control characters.
+     */
+    public static char printable(char c, boolean showUnprintables) {
+        if (c == ' ') {
+            return showUnprintables ? '·' : ' ';
+        }
+        if (c < 32 || c == 127) {
+            if (!showUnprintables) {
+                return ' ';
+            }
+            return switch (c) {
+                case '\t' -> '»';
+                case '\r' -> '¤';
+                case '\n' -> '¶';
+                case 127 -> '°';
+                default -> (char) (0x2400 + c);
+            };
+        }
+        if (Character.isISOControl(c)) {
+            return ' ';
+        }
+        return c;
+    }
+
     /** The code of one byte. */
     public static String code(byte value, CodeType type, boolean lowerCase) {
         char[] chars = new char[type.digits()];

@@ -14,6 +14,8 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.layout.RowData;
+import org.eclipse.swt.layout.RowLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
@@ -91,13 +93,13 @@ public final class HexSearchDialog extends Dialog {
     @Override
     protected Control createDialogArea(Composite parent) {
         Composite area = (Composite) super.createDialogArea(parent);
-        area.setLayout(new GridLayout(4, false));
+        area.setLayout(new GridLayout(2, false));
 
         label(area, "HexViewerPlus.search"); //$NON-NLS-1$
         termCombo = new Combo(area, SWT.DROP_DOWN);
         termCombo.setItems(state.history.toArray(new String[0]));
         termCombo.setText(state.term);
-        GridData termData = new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1);
+        GridData termData = new GridData(SWT.FILL, SWT.CENTER, true, false);
         termData.widthHint = 400;
         termCombo.setLayoutData(termData);
         id(termCombo, "search.term"); //$NON-NLS-1$
@@ -108,37 +110,42 @@ public final class HexSearchDialog extends Dialog {
         });
 
         label(area, "HexViewerPlus.type"); //$NON-NLS-1$
-        textButton = radio(area, "HexViewerPlus.text", "search.type.text"); //$NON-NLS-1$ //$NON-NLS-2$
-        hexButton = radio(area, "HexViewerPlus.hexadecimal", "search.type.hex"); //$NON-NLS-1$ //$NON-NLS-2$
-        new Label(area, SWT.NONE);
+        Composite types = radioRow(area);
+        textButton = radio(types, "HexViewerPlus.text", "search.type.text"); //$NON-NLS-1$ //$NON-NLS-2$
+        hexButton = radio(types, "HexViewerPlus.hexadecimal", "search.type.hex"); //$NON-NLS-1$ //$NON-NLS-2$
         textButton.setSelection(state.text);
         hexButton.setSelection(!state.text);
         textButton.addListener(SWT.Selection, event -> setHexMode(!textButton.getSelection()));
+        hexButton.addListener(SWT.Selection, event -> setHexMode(hexButton.getSelection()));
 
         label(area, "HexViewerPlus.relative"); //$NON-NLS-1$
-        startButton = radio(area, "HexViewerPlus.start", "search.relative.start"); //$NON-NLS-1$ //$NON-NLS-2$
-        cursorButton = radio(area, "HexViewerPlus.cursor", "search.relative.cursor"); //$NON-NLS-1$ //$NON-NLS-2$
-        new Label(area, SWT.NONE);
+        Composite relative = radioRow(area);
+        startButton = radio(relative, "HexViewerPlus.start", "search.relative.start"); //$NON-NLS-1$ //$NON-NLS-2$
+        cursorButton = radio(relative, "HexViewerPlus.cursor", "search.relative.cursor"); //$NON-NLS-1$ //$NON-NLS-2$
         startButton.setSelection(state.fromStart);
         cursorButton.setSelection(!state.fromStart);
-        radioGroup(startButton, cursorButton);
 
         label(area, "HexViewerPlus.hits"); //$NON-NLS-1$
-        allButton = radio(area, "HexViewerPlus.all", "search.hits.all"); //$NON-NLS-1$ //$NON-NLS-2$
-        maxButton = radio(area, "HexViewerPlus.max", "search.hits.max"); //$NON-NLS-1$ //$NON-NLS-2$
-        maxText = new Text(area, SWT.BORDER | SWT.RIGHT);
-        GridData maxData = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
-        maxData.widthHint = 60;
-        maxText.setLayoutData(maxData);
+        Composite hits = radioRow(area);
+        allButton = radio(hits, "HexViewerPlus.all", "search.hits.all"); //$NON-NLS-1$ //$NON-NLS-2$
+        maxButton = radio(hits, "HexViewerPlus.max", "search.hits.max"); //$NON-NLS-1$ //$NON-NLS-2$
+        maxText = new Text(hits, SWT.BORDER | SWT.RIGHT);
+        maxText.setLayoutData(new RowData(60, SWT.DEFAULT));
         maxText.setText(state.maxHits);
         id(maxText, "search.max"); //$NON-NLS-1$
         maxText.addListener(SWT.Verify, event -> event.doit = isDigits(event.text, 10));
         allButton.setSelection(state.allHits);
         maxButton.setSelection(!state.allHits);
-        radioGroup(allButton, maxButton);
 
         charsetLabel = label(area, "HexViewerPlus.charset"); //$NON-NLS-1$
-        charsetCombo = new Combo(area, SWT.DROP_DOWN);
+        Composite charsetRow = new Composite(area, SWT.NONE);
+        GridLayout charsetLayout = new GridLayout(2, false);
+        charsetLayout.marginWidth = 0;
+        charsetLayout.marginHeight = 0;
+        charsetLayout.horizontalSpacing = 30;
+        charsetRow.setLayout(charsetLayout);
+        charsetRow.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        charsetCombo = new Combo(charsetRow, SWT.DROP_DOWN);
         GridData charsetData = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
         charsetData.widthHint = 150;
         charsetCombo.setLayoutData(charsetData);
@@ -147,10 +154,9 @@ public final class HexSearchDialog extends Dialog {
         installCharsetFilter(charsetCombo, charsets, initial, name -> {
             // the choice is only kept on OK
         });
-        caseButton = new Button(area, SWT.CHECK);
+        caseButton = new Button(charsetRow, SWT.CHECK);
         caseButton.setText(HexViewer.text("HexViewerPlus.caseSensitive")); //$NON-NLS-1$
         caseButton.setSelection(state.caseSensitive);
-        caseButton.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false, 2, 1));
         id(caseButton, "search.case"); //$NON-NLS-1$
 
         setHexMode(!state.text);
@@ -166,6 +172,7 @@ public final class HexSearchDialog extends Dialog {
         id(cancel, "search.cancel"); //$NON-NLS-1$
     }
 
+    /** Legacy: a hexadecimal search hides the charset and the case option and accepts only hexadecimal digits. */
     private void setHexMode(boolean hex) {
         hexMode = hex;
         charsetLabel.setVisible(!hex);
@@ -312,27 +319,22 @@ public final class HexSearchDialog extends Dialog {
     }
 
     /**
-     * Makes {@code buttons} one group even when they share a parent with other
-     * radio buttons (SWT groups all radio buttons of a parent).
+     * A row for one group of radio buttons: SWT makes the radio buttons of one
+     * parent a single group, so each legacy {@code ButtonGroup} gets its own
+     * row.
      */
-    static void radioGroup(Button... buttons) {
-        for (Button button : buttons) {
-            button.getParent().setData("radioGroupsManaged", Boolean.TRUE); //$NON-NLS-1$
-            button.addListener(SWT.Selection, event -> {
-                if (!button.getSelection()) {
-                    return;
-                }
-                for (Button other : buttons) {
-                    if (other != button) {
-                        other.setSelection(false);
-                    }
-                }
-            });
-        }
-        for (Button button : buttons) {
-            // SWT radio buttons of one parent behave as one group: keep only this group's own
-            button.setData("radioGroup", buttons); //$NON-NLS-1$
-        }
+    static Composite radioRow(Composite parent) {
+        Composite row = new Composite(parent, SWT.NONE);
+        RowLayout layout = new RowLayout(SWT.HORIZONTAL);
+        layout.marginLeft = 0;
+        layout.marginRight = 0;
+        layout.marginTop = 0;
+        layout.marginBottom = 0;
+        layout.spacing = 16;
+        layout.center = true;
+        row.setLayout(layout);
+        row.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        return row;
     }
 
     static void id(Control control, String suffix) {
