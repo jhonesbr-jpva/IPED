@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -49,6 +50,8 @@ import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
 import iped.properties.BasicProps;
@@ -82,7 +85,9 @@ import iped.rcp.views.bookmarks.BookmarkManagerDialog;
  * The actions resolve the highlighted rows by position against the result
  * set the table lists: after selecting every row of a result of at least
  * {@value #BIG_RESULT} rows, the bookmark manager adds all of them, also the
- * rows the virtual table never painted ({@code BookmarksManager.java:550-551});
+ * rows the virtual table never painted ({@code BookmarksManager.java:550-551}),
+ * and the refresh of a near-live reload keeps them all highlighted without
+ * holding the UI thread (the table does not highlight them row by row);
  * and Space pressed while a new result set is already active but not yet
  * listed toggles the item the user saw highlighted, not the item of the new
  * result set at that row. The select-all is the one of the native Ctrl+A of
@@ -101,6 +106,8 @@ import iped.rcp.views.bookmarks.BookmarkManagerDialog;
  */
 public class ResultsSelectionTest {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ResultsSelectionTest.class);
+
     private static final long OPEN_TIMEOUT_MS = 300_000;
     private static final long SEARCH_TIMEOUT_MS = 120_000;
     private static final long WAIT_MS = 60_000;
@@ -115,6 +122,17 @@ public class ResultsSelectionTest {
     private static final int BIG_RESULT = 100_000;
 
     private static final String BOOKMARK = "T168 Ctrl+A";
+
+    /**
+     * Longest the UI thread may be held while a near-live refresh keeps every
+     * row of a big result highlighted. Highlighting them row by row held it
+     * for 21.8 s over the 502,283 rows of the reference listing (7 to 50 us
+     * a row measured on Windows: 3.5 s at the fastest).
+     */
+    private static final long MAX_UI_HOLD_MS = 3_000;
+
+    /** Period of the empty tasks that time how long the UI thread is held. */
+    private static final long PING_MS = 50;
 
     private static final String RESULTS_TAB = Messages.getString("App.Table");
     private static final String GALLERY_TAB = Messages.getString("App.Gallery");
@@ -321,6 +339,59 @@ public class ResultsSelectionTest {
             assertEquals(rows, bookmarks.getBookmarkCount(BOOKMARK));
             assertTrue("the last row, never painted, is in the bookmark",
                     bookmarks.getBookmarksOf(itemOf(all, rows - 1)).contains(BOOKMARK));
+        } finally {
+            // a selection of every row stays out of the next tests
+            unselectEveryRow(table);
+        }
+    }
+
+    /**
+     * The refresh of a near-live reload after Ctrl+A in a result of at least
+     * {@value #BIG_RESULT} rows keeps every row highlighted, with the same
+     * shared selection, without holding the UI thread: the table highlights
+     * every row at once, not row by row (a window message per row on
+     * Windows). The UI thread is timed by empty tasks posted to it from
+     * another thread while the refresh is listed.
+     */
+    @Test
+    public void aNearLiveRefreshAfterCtrlAKeepsEveryRowWithoutHoldingTheUiThread() throws Exception {
+        files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        SWTBot main = mainBot();
+        SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+        ResultSet listed = searchService.getCurrent();
+        int rows = listed.size();
+        assumeTrue("the case must list at least " + BIG_RESULT + " items, it lists " + rows, rows >= BIG_RESULT);
+        try {
+            assertTrue("the table must take Ctrl+A", pressSelectAll(table));
+            Snapshot before = waitCoherent(table, "every row selected");
+            assertEquals("Ctrl+A must highlight every row", rows, before.rows().length);
+
+            UiThreadHold hold = new UiThreadHold(Display.getDefault());
+            try {
+                // what the commit monitor of a near-live session does on each commit
+                assertTrue("the near-live reload must swap the source",
+                        ((CaseSessionService) sessions).reloadSources());
+                waitUntil("the refresh of the reload must be listed", () -> {
+                    ResultSet current = searchService.getCurrent();
+                    return current != null && current != listed && table.rowCount() == current.size()
+                            && SearchBarDriver.columnsSettled(table) >= current.generation();
+                }, SEARCH_TIMEOUT_MS);
+            } finally {
+                // the wait of a task posted while the rows were listed counts too
+                hold.close();
+            }
+            long longest = hold.longestMs();
+            ResultSet refreshed = searchService.getCurrent();
+            assertEquals("the reload refreshes the same listing", ResultSet.Relation.REFRESHED,
+                    refreshed.relationTo(listed));
+            LOGGER.info("T168 near-live refresh of {} highlighted rows: the UI thread was held for {} ms at most",
+                    rows, longest);
+
+            Snapshot after = waitCoherent(table, "after the near-live refresh");
+            assertEquals("every row stays highlighted", refreshed.size(), after.rows().length);
+            assertSame("the same selection: the viewers do not reload", before.shared(), after.shared());
+            assertTrue("the refresh held the UI thread for " + longest + " ms (at most " + MAX_UI_HOLD_MS
+                    + " ms)", longest <= MAX_UI_HOLD_MS);
         } finally {
             // a selection of every row stays out of the next tests
             unselectEveryRow(table);
@@ -720,6 +791,48 @@ public class ResultsSelectionTest {
 
     // ------------------------------------------------------------------
     // workbench
+
+    /**
+     * Times the UI thread: from another thread, posts an empty task to it
+     * every {@value #PING_MS} ms and keeps the longest wait for one to run,
+     * until closed.
+     */
+    private static final class UiThreadHold {
+
+        private final AtomicLong longestMs = new AtomicLong();
+        private final Thread pinger;
+        private volatile boolean stopped;
+
+        UiThreadHold(Display display) {
+            pinger = new Thread(() -> {
+                while (!stopped && !display.isDisposed()) {
+                    long start = System.nanoTime();
+                    display.syncExec(() -> {
+                        // nothing: the time the UI thread takes to get to it
+                    });
+                    longestMs.accumulateAndGet((System.nanoTime() - start) / 1_000_000, Math::max);
+                    try {
+                        Thread.sleep(PING_MS);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }, "T168 UI thread hold");
+            pinger.setDaemon(true);
+            pinger.start();
+        }
+
+        /** The longest wait so far, in milliseconds. */
+        long longestMs() {
+            return longestMs.get();
+        }
+
+        /** Stops the tasks, once the last one ran. */
+        void close() throws InterruptedException {
+            stopped = true;
+            pinger.join(WAIT_MS);
+        }
+    }
 
     private static Shell mainShell() {
         for (Shell candidate : Display.getDefault().getShells()) {

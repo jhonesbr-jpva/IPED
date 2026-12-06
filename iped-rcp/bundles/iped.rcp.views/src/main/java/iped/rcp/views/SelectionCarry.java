@@ -116,6 +116,47 @@ public final class SelectionCarry {
         return from == 0 && to == sorted.length ? sorted : Arrays.copyOfRange(sorted, from, to);
     }
 
+    /** Every row of a result set of {@code size} rows, ascending: what Ctrl+A highlights. */
+    public static int[] allRows(int size) {
+        int[] rows = new int[Math.max(0, size)];
+        Arrays.setAll(rows, row -> row);
+        return rows;
+    }
+
+    /**
+     * The rows of a result set of {@code size} rows that are not among
+     * {@code rows}, ascending. {@code rows} must be ascending; repeated rows
+     * and rows out of range are ignored. A view whose widget highlights rows
+     * one at a time highlights most of the rows faster as every row less the
+     * others.
+     */
+    public static int[] complement(int[] rows, int size) {
+        int inside = 0;
+        int last = -1;
+        for (int row : rows) {
+            if (row > last && row < size) {
+                inside++;
+                last = row;
+            }
+        }
+        int[] others = new int[Math.max(0, size - inside)];
+        int count = 0;
+        int next = 0;
+        for (int row : rows) {
+            if (row < next || row >= size) {
+                continue;
+            }
+            while (next < row) {
+                others[count++] = next++;
+            }
+            next = row + 1;
+        }
+        while (next < size) {
+            others[count++] = next++;
+        }
+        return others;
+    }
+
     /** The items of {@code rows} of {@code result}, in the order of the rows; rows out of range are left out. */
     public static List<ItemId> itemsOf(ResultSet result, int[] rows) {
         if (result == null) {

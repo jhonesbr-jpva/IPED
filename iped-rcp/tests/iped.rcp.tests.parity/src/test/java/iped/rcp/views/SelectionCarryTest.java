@@ -166,6 +166,34 @@ class SelectionCarryTest {
         assertArrayEquals(new int[0], SelectionCarry.inRange(new int[] { 5, -3 }, LISTED));
     }
 
+    @Test
+    void allRowsAreEveryRowAscending() {
+        assertArrayEquals(new int[] { 0, 1, 2, 3 }, SelectionCarry.allRows(4));
+        assertArrayEquals(new int[0], SelectionCarry.allRows(0));
+        assertArrayEquals(new int[0], SelectionCarry.allRows(-1));
+    }
+
+    /**
+     * The rows a view takes out after highlighting every row, when most of
+     * the rows stay highlighted (the refresh of a near-live reload after
+     * Ctrl+A): the rows of the result set not among the highlighted ones.
+     */
+    @Test
+    void complementHasTheOtherRowsAscending() {
+        assertArrayEquals(new int[] { 0, 2, 5 }, SelectionCarry.complement(new int[] { 1, 3, 4, 6 }, 7));
+        assertArrayEquals(new int[0], SelectionCarry.complement(new int[] { 0, 1, 2 }, 3), "every row");
+        assertArrayEquals(new int[] { 0, 1, 2 }, SelectionCarry.complement(new int[0], 3), "no row");
+        assertArrayEquals(new int[] { 1, 3 }, SelectionCarry.complement(new int[] { -2, 0, 0, 2, 2, 4, 5, 9 }, 5),
+                "repeated rows and rows out of range are ignored");
+        assertArrayEquals(new int[0], SelectionCarry.complement(new int[] { 0, 1 }, 0), "no rows in the result set");
+
+        int size = 502_283;
+        int[] kept = SelectionCarry.complement(new int[] { 7, size - 1 }, size);
+        int[] others = SelectionCarry.complement(kept, size);
+        assertArrayEquals(new int[] { 7, size - 1 }, others, "the complement of the complement");
+        assertEquals(size - 2, kept.length);
+    }
+
     /** The rows read by position resolve every highlighted row, also the ones a virtual table never painted. */
     @Test
     void itemsOfResolvesEveryRowByPosition() {

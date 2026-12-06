@@ -1004,18 +1004,22 @@ public class ResultsTablePart {
      * lists, painted or not, and publishes them, as a selection by the user
      * does; the programmatic {@code selectAll} sends no selection event. The
      * rows are not read back from the widget: on Windows that costs one
-     * window message per highlighted row.
+     * window message per highlighted row. With every row highlighted already
+     * nothing changes, as the legacy {@code selectAll} of a table whose rows
+     * are all selected sends no selection event; the rows were published
+     * when they were highlighted.
      */
     private void highlightEveryRow() {
         ResultSet shown = rendered;
-        if (shown == null || shown.size() == 0 || searchService.getCurrent() == null) {
+        if (shown == null || shown.size() == 0 || searchService.getCurrent() == null
+                || table.getSelectionCount() == shown.size()) {
             return;
         }
-        // the lead row (the focus) stays: read while the highlighted rows are few
+        // the lead row (the focus) stays: read while some rows are not
+        // highlighted (the read walks the highlighted rows up to the focus)
         int lead = table.getSelectionIndex();
         table.selectAll();
-        int[] rows = new int[shown.size()];
-        Arrays.setAll(rows, row -> row);
+        int[] rows = SelectionCarry.allRows(shown.size());
         linkSelection(rows, lead, publishSelection(rows));
     }
 
@@ -1093,10 +1097,19 @@ public class ResultsTablePart {
     /**
      * The highlighted rows, ascending, as positions in the result set the
      * table lists (task T168): read from the widget by index, so the rows
-     * the table never painted count too.
+     * the table never painted count too. Every key, the context menu and
+     * every new result set read them: with every row highlighted (Ctrl+A)
+     * they are not read back, since on Windows the read costs a window
+     * message per highlighted row (0.2 s over the 502,283 rows of the
+     * reference listing; more when the highlighted rows are not contiguous).
      */
     private int[] highlightedRows() {
-        return SelectionCarry.inRange(table.getSelectionIndices(), rendered);
+        ResultSet shown = rendered;
+        int count = table.getSelectionCount();
+        if (shown != null && count > 0 && count == shown.size() && count == table.getItemCount()) {
+            return SelectionCarry.allRows(count);
+        }
+        return count == 0 ? new int[0] : SelectionCarry.inRange(table.getSelectionIndices(), shown);
     }
 
     /** Generation of the result set the table lists, or -1. */
@@ -1358,9 +1371,7 @@ public class ResultsTablePart {
     private void keepHighlighted(ResultSet next, SelectionCarry.Carried carried) {
         if (!carried.isEmpty()) {
             int top = table.getTopIndex();
-            // focus (the anchor of Shift+click and Shift+arrows) on the lead row
-            table.setSelection(carried.lead());
-            table.select(carried.rows());
+            highlight(carried.rows(), carried.lead());
             if (carried.relation() == ResultSet.Relation.REFRESHED) {
                 // a near-live refresh does not scroll; a sort shows the lead
                 // row, as the legacy table did
@@ -1374,6 +1385,33 @@ public class ResultsTablePart {
             application.getContext().set(UiEventTopics.SELECTION_KEY, context);
         }
         ResultSelectionLink.selected(selectionLink, next.generation(), carried.rows(), carried.lead(), context);
+    }
+
+    /**
+     * Highlights {@code rows} (ascending rows of the table, {@code lead} one
+     * of them) and nothing else, with the focus, the anchor of Shift+click and
+     * Shift+arrows, on the {@code lead} row, scrolled into view. The widget
+     * highlights a given row with a window message of its own on Windows
+     * (7 to 50 µs a row: 21.8 s on the UI thread for the 502,283 rows of
+     * the reference listing), and only "every row" is a single message. So
+     * when more than half of the rows stay highlighted, every row is
+     * highlighted and the others are taken out: the refresh of a near-live
+     * reload after Ctrl+A costs the rows the commit added, not the rows kept.
+     * UI thread.
+     */
+    private void highlight(int[] rows, int lead) {
+        table.setSelection(lead);
+        int count = table.getItemCount();
+        if (rows.length > count / 2) {
+            // every row less the others: the focus stays on the lead row
+            table.selectAll();
+            int[] others = SelectionCarry.complement(rows, count);
+            if (others.length > 0) {
+                table.deselect(others);
+            }
+        } else {
+            table.select(rows);
+        }
     }
 
     /**
