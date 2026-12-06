@@ -140,6 +140,19 @@ public final class ResultMenu {
         void showLayout(ResultColumns.Layout layout);
     }
 
+    /**
+     * The "copy viewer image" of a viewer part (task T153, VW-25), which
+     * "Copy viewer image" of this menu calls.
+     */
+    public interface ViewerImageCopier {
+
+        /** Whether the part is shown with a viewer whose image can be copied. UI thread. */
+        boolean canCopy();
+
+        /** Puts the image of the viewer shown on the clipboard. UI thread. */
+        void copy();
+    }
+
     /** The services the items act through. */
     public record Services(SearchService searchService, BookmarkService bookmarkService,
             FilterStateService filterState, ICaseSessionManager sessionManager, MApplication application,
@@ -153,7 +166,7 @@ public final class ResultMenu {
      * "Copy viewer image" of the live viewer parts that have it (task T153);
      * the last one registered wins.
      */
-    private static final List<Runnable> VIEWER_IMAGE_COPIERS = new CopyOnWriteArrayList<>();
+    private static final List<ViewerImageCopier> VIEWER_IMAGE_COPIERS = new CopyOnWriteArrayList<>();
 
     private ResultMenu() {
     }
@@ -175,7 +188,7 @@ public final class ResultMenu {
      *
      * @return the action that takes it out
      */
-    public static Runnable registerViewerImageCopier(Runnable copier) {
+    public static Runnable registerViewerImageCopier(ViewerImageCopier copier) {
         VIEWER_IMAGE_COPIERS.add(copier);
         return () -> VIEWER_IMAGE_COPIERS.remove(copier);
     }
@@ -354,7 +367,12 @@ public final class ResultMenu {
         MenuItem copyViewerImage = new MenuItem(menu, SWT.PUSH);
         copyViewerImage.setText(legacy("MenuClass.CopyViewerImage"));
         copyViewerImage.setData(SearchBarPart.SWTBOT_KEY, COPY_VIEWER_IMAGE_WIDGET_ID);
-        copyViewerImage.addListener(SWT.Selection, event -> copyViewerImage());
+        copyViewerImage.addListener(SWT.Selection, event -> {
+            ViewerImageCopier copier = viewerImageCopier();
+            if (copier != null) {
+                copier.copy();
+            }
+        });
 
         new MenuItem(menu, SWT.SEPARATOR);
 
@@ -440,6 +458,9 @@ public final class ResultMenu {
             importKeywords.setEnabled(open);
             goToParent.setEnabled(open);
             goToChat.setEnabled(NavigationActions.hasChat(firstItem(source.shown(), rows), sessionManager));
+            // a viewer whose image is on the screen: the preview shown beside
+            // the view of the menu (the legacy viewer dock is always shown)
+            copyViewerImage.setEnabled(viewerImageCopier() != null);
             similarImages.setEnabled(open && SimilarityFilters.isImageSimilarityEnabled());
             similarImagesCurrent.setEnabled(highlighted);
             similarFaces.setEnabled(open && SimilarityFilters.isFaceRecognitionEnabled());
@@ -497,18 +518,18 @@ public final class ResultMenu {
     }
 
     /**
-     * "Copy viewer image": the image of the viewer the preview shows, on the
-     * clipboard, as the button of the preview does; nothing while no viewer
-     * part offers it.
+     * The viewer part whose image "Copy viewer image" copies, as the button
+     * of its toolbar does: the last registered of the parts shown with a
+     * viewer, or {@code null}.
      */
-    private static void copyViewerImage() {
-        Runnable copier = null;
-        for (Runnable registered : VIEWER_IMAGE_COPIERS) {
-            copier = registered;
+    private static ViewerImageCopier viewerImageCopier() {
+        ViewerImageCopier found = null;
+        for (ViewerImageCopier copier : VIEWER_IMAGE_COPIERS) {
+            if (copier.canCopy()) {
+                found = copier;
+            }
         }
-        if (copier != null) {
-            copier.run();
-        }
+        return found;
     }
 
     /**

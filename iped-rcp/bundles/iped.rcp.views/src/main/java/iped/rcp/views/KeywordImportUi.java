@@ -31,7 +31,6 @@ import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.KeywordImport;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
-import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.common.ProgressPopup;
 
 /**
@@ -108,8 +107,9 @@ final class KeywordImportUi {
                         keywordBookmarks, progress);
                 uiSync.asyncExec(() -> done(shell, outcome));
                 return Status.OK_STATUS;
-            } catch (SessionClosedException | IllegalStateException e) {
-                // the case was closed or switched while the keywords ran
+            } catch (IllegalStateException e) {
+                // the case was closed or switched while the keywords ran (a
+                // SessionClosedException), or there was no case
                 LOGGER.debug("Keyword import cancelled: {}", e.getMessage());
                 return Status.CANCEL_STATUS;
             } finally {

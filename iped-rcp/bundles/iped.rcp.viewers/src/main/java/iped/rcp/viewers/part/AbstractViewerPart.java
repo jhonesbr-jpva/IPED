@@ -192,7 +192,18 @@ public abstract class AbstractViewerPart implements ViewerHost {
         if (hasCopyImage()) {
             // the "copy viewer image" of the results context menu does what
             // the chrome button does (task T153, legacy MenuListener.java:360-362)
-            stopCopyFromMenu = ResultMenu.registerViewerImageCopier(this::copyViewerImage);
+            stopCopyFromMenu = ResultMenu.registerViewerImageCopier(new ResultMenu.ViewerImageCopier() {
+                @Override
+                public boolean canCopy() {
+                    // the rule of the button, on a part on the screen
+                    return !disposed && partVisible && viewers.currentViewer() != null;
+                }
+
+                @Override
+                public void copy() {
+                    copyViewerImage();
+                }
+            });
         }
     }
 
