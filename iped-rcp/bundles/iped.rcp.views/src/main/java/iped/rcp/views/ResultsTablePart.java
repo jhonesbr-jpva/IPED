@@ -2,6 +2,7 @@ package iped.rcp.views;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -16,7 +17,10 @@ import org.apache.lucene.document.Document;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.store.AlreadyClosedException;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.di.annotations.Optional;
 import org.eclipse.e4.ui.di.UIEventTopic;
@@ -56,6 +60,7 @@ import iped.engine.localization.CategoryLocalization;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.TimelineResults.TimeItemId;
 import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -68,6 +73,7 @@ import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.QueryHighlights;
 import iped.rcp.core.search.QueryHighlights.Span;
 import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.ResultSorter;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -111,7 +117,9 @@ import jakarta.inject.Inject;
  * set the table lists ({@link SelectionCarry}), painted or not, and a new
  * result set keeps highlighted what the legacy table kept: nothing after a new
  * search or filter (the viewers empty), the lead item after a sort, every
- * highlighted item after a near-live refresh.
+ * highlighted item after a near-live refresh. Since task T169 the characters
+ * typed in the table search the column the rows are sorted by, as the legacy
+ * type-to-find ({@link TypeToFind}).
  */
 public class ResultsTablePart {
 
@@ -142,6 +150,12 @@ public class ResultsTablePart {
      * bookmark.
      */
     public static final String BOOKMARK_CHIPS_KEY = "iped.rcp.views.results.bookmarkChips";
+
+    /**
+     * Family of the Jobs of the type-to-find searches (task T169): the SWTBot
+     * tests wait for them.
+     */
+    public static final Object TYPE_TO_FIND_FAMILY = new Object();
 
     /** Width of the row number column, which also holds the check box. */
     private static final int ROW_COLUMN_WIDTH = 70;
@@ -214,6 +228,48 @@ public class ResultsTablePart {
 
     /** Colors of the bookmark chips, by {@code 0xRRGGBB}. */
     private final Map<Integer, Color> chipColors = new HashMap<>();
+
+    /** The typed text of the type-to-find (task T169). UI thread. */
+    private final TypeToFind typeToFind = new TypeToFind();
+
+    /** The type-to-find searches not shown yet (task T169), or null. UI thread. */
+    private FindChain findChain;
+
+    /** Runs the type-to-find searches one at a time, in the order of the keys (task T169). */
+    private final ISchedulingRule findRule = new ISchedulingRule() {
+        @Override
+        public boolean contains(ISchedulingRule rule) {
+            return rule == this;
+        }
+
+        @Override
+        public boolean isConflicting(ISchedulingRule rule) {
+            return rule == this;
+        }
+    };
+
+    /**
+     * Type-to-find searches over the same rows, typed before the earlier ones
+     * were shown (task T169): each one starts from the row the one before
+     * found, as the legacy searches started from the row the one before had
+     * highlighted.
+     */
+    private static final class FindChain {
+
+        /** The result set the table listed when the first key of the chain was typed. */
+        final ResultSet rows;
+
+        /** The row the next search starts after: the last row found, or the highlighted row at the start. */
+        volatile int row;
+
+        /** Searches scheduled and not shown yet. UI thread. */
+        int pending;
+
+        FindChain(ResultSet rows, int row) {
+            this.rows = rows;
+            this.row = row;
+        }
+    }
 
     @PostConstruct
     public void createComposite(Composite parent) {
@@ -756,8 +812,9 @@ public class ResultsTablePart {
      * space toggles the highlighted checks, Ctrl/Alt+R/P/F/D check/uncheck
      * the highlighted rows plus their related sets, the key of a bookmark
      * adds the highlighted rows to it and Alt+key removes them (T108), Ctrl+C
-     * copies the highlighted rows and Ctrl+A highlights every row (T168).
-     * Ctrl+B is a window-level e4 binding.
+     * copies the highlighted rows and Ctrl+A highlights every row (T168), and
+     * the other typed characters search the sorted column (T169,
+     * {@link #findTyped}). Ctrl+B is a window-level e4 binding.
      */
     private void onKeyDown(Event event) {
         // the shared keys of the results views (T106): Space (the native
@@ -768,7 +825,8 @@ public class ResultsTablePart {
         // pressed while a newer result set waits to be listed acts on the
         // items the user sees highlighted
         ResultSet shown = rendered;
-        if (ResultKeyActions.handle(event, new ResultKeyActions.Target(highlightedRows(), shown, this::repaintRows),
+        int[] highlighted = highlightedRows();
+        if (ResultKeyActions.handle(event, new ResultKeyActions.Target(highlighted, shown, this::repaintRows),
                 bookmarkService, sessionManager, uiSync)) {
             return;
         }
@@ -783,7 +841,146 @@ public class ResultsTablePart {
             // the table takes it on every platform
             event.doit = false;
             highlightEveryRow();
+        } else {
+            findTyped(event, shown, highlighted);
         }
+    }
+
+    /**
+     * Type-to-find in the sorted column (task T169, inventory KB-08, legacy
+     * {@code ResultTableListener.keyTyped}, {@code ResultTableListener.java:386-430}):
+     * with the rows sorted by a column of text, a typed character adds to the
+     * text of the search ({@link TypeToFind}) and a Job looks for the first
+     * row after the highlighted one whose cell starts with it, going round to
+     * the top; the row found is highlighted and published as a click does.
+     * Nothing happens when the rows are in the engine order, when the sorted
+     * field has no column, when its column shows numbers or dates, or while
+     * a bookmark has a single key ({@link BookmarkService#hasSingleKeyShortcut}).
+     * The searches run one at a time in the order of the keys, each one from
+     * the row the one before left highlighted, as the legacy searches ran on
+     * the event thread. UI thread.
+     *
+     * @param shown       the result set the table lists
+     * @param highlighted the highlighted rows of {@code shown}, ascending
+     */
+    private void findTyped(Event event, ResultSet shown, int[] highlighted) {
+        if (!TypeToFind.typesText(event.character, event.stateMask)) {
+            return;
+        }
+        CaseSession session = sessionManager.getSession();
+        String field = shown == null ? null : shown.sortField();
+        int column = field == null ? -1 : columnOf(field);
+        if (session == null || column < 0 || searchService.getCurrent() == null || TypeToFind.isDateField(field)) {
+            return;
+        }
+        try {
+            if (!ResultSorter.isTextSort(session.getSource(), field) || bookmarkService.hasSingleKeyShortcut()) {
+                return;
+            }
+        } catch (RuntimeException e) {
+            // the session closing under the key: the table is emptied next
+            LOGGER.debug("No type-to-find on {}: {}", field, e.toString());
+            return;
+        }
+        String text = typeToFind.type(event.character, System.currentTimeMillis());
+        event.doit = false;
+        if (findChain == null || findChain.rows != shown) {
+            // the first key of a burst, or a key after the table listed other
+            // rows: the search starts from the first highlighted row, as the
+            // legacy getSelectedRow
+            findChain = new FindChain(shown, highlighted.length == 0 ? -1 : highlighted[0]);
+        }
+        FindChain chain = findChain;
+        chain.pending++;
+        Job job = new Job("type-to-find") {
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
+                int found = -1;
+                try {
+                    found = TypeToFind.find(row -> cellText(session, chain.rows, row, field, monitor),
+                            chain.rows.size(), chain.row, text, TypeToFind.newCollator());
+                } catch (OperationCanceledException | AlreadyClosedException e) {
+                    // the case closed or reloaded under the search: other rows follow
+                    LOGGER.debug("Type-to-find of '{}' not finished: {}", text, e.toString());
+                } catch (RuntimeException e) {
+                    if (sessionManager.getSession() == session) {
+                        LOGGER.warn("Type-to-find of '{}' in {} failed", text, field, e);
+                    } else {
+                        LOGGER.debug("Type-to-find of '{}' not finished", text, e);
+                    }
+                }
+                if (found >= 0) {
+                    chain.row = found;
+                }
+                int result = found;
+                uiSync.asyncExec(() -> showFound(chain, result, field));
+                return Status.OK_STATUS;
+            }
+
+            @Override
+            public boolean belongsTo(Object family) {
+                return family == TYPE_TO_FIND_FAMILY;
+            }
+        };
+        job.setSystem(true);
+        job.setRule(findRule);
+        job.schedule();
+    }
+
+    /**
+     * The text of a cell of the sorted column, as {@link #fillRow} shows it,
+     * read off the UI thread for the type-to-find (task T169). The cell text
+     * has none of the highlight tags the legacy cell text has, so there is
+     * nothing to take out. The group of events of a row of the timeline view
+     * is read from doc values of its own: those the row keeps are read on the
+     * UI thread as the table paints.
+     *
+     * @throws OperationCanceledException when the session changed or the Job
+     *                                    was canceled
+     */
+    private String cellText(CaseSession session, ResultSet rows, int row, String field, IProgressMonitor monitor) {
+        if (monitor.isCanceled() || sessionManager.getSession() != session) {
+            throw new OperationCanceledException();
+        }
+        IItemId itemId = rows.result().getItem(row);
+        if (ResultColumns.BOOKMARK.equals(field)) {
+            return String.join(" | ", bookmarkService.getBookmarksOf(toApiId(itemId)));
+        }
+        IPEDMultiSource source = session.getSource();
+        try {
+            if (itemId instanceof TimeItemId timeItem && BasicProps.TIME_EVENT.equals(field)) {
+                return timeItem.getTimeEventValue(
+                        source.getLeafReader().getSortedSetDocValues(ExtraProperties.TIME_EVENT_GROUPS));
+            }
+            Document doc = source.getReader().document(source.getLuceneId(itemId), Set.of(field));
+            return valueOf(rows, row, itemId, doc, field);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Highlights the row a type-to-find search found (task T169) and publishes
+     * it, as a click does, with the sorted column scrolled into view (legacy
+     * {@code scrollRectToVisible} of the cell); nothing when the search found
+     * no row or the table lists other rows by now. UI thread.
+     */
+    private void showFound(FindChain chain, int found, String field) {
+        chain.pending--;
+        if (chain.pending == 0 && findChain == chain) {
+            // the next key starts from the rows highlighted then
+            findChain = null;
+        }
+        if (table.isDisposed() || rendered != chain.rows || found < 0 || found >= chain.rows.size()) {
+            return;
+        }
+        table.setSelection(found);
+        int column = columnOf(field);
+        if (column > 0) {
+            table.showColumn(table.getColumn(column));
+        }
+        int[] rows = { found };
+        linkSelection(rows, found, publishSelection(rows));
     }
 
     /**
@@ -1179,6 +1376,8 @@ public class ResultsTablePart {
         }
         rendered = null;
         pendingLink = null;
+        // searches of the type-to-find still running find rows no longer listed (T169)
+        findChain = null;
         table.setItemCount(0);
         // the service dropped the sort keys with the session (T164)
         sortField = null;

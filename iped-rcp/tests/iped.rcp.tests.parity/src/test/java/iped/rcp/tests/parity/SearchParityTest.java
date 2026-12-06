@@ -239,6 +239,27 @@ class SearchParityTest {
         }
     }
 
+    /**
+     * T169 (inventory KB-08): the sorts that are in the order of a text, on
+     * which the type-to-find of the results table depends, are those of the
+     * legacy {@code RowComparator.isStringComparator}: the fields with sorted
+     * or sorted-set doc values (names, categories, and also the file dates,
+     * indexed as ISO text: divergence DV-49) and the bookmark names; never a
+     * number, the score, the checked state or a field without doc values.
+     */
+    @Test
+    void textSortsAreTheStringComparatorsOfTheLegacy() {
+        for (String field : List.of(BasicProps.NAME, BasicProps.EXT, BasicProps.TYPE, BasicProps.PATH,
+                BasicProps.CATEGORY, BasicProps.TIME_EVENT, BasicProps.CREATED, BasicProps.TIMESTAMP,
+                ResultSorter.FIELD_BOOKMARK)) {
+            assertTrue(ResultSorter.isTextSort(session.getSource(), field), field);
+        }
+        for (String field : List.of(BasicProps.LENGTH, ResultSorter.FIELD_SCORE, ResultSorter.FIELD_CHECKED,
+                "t169:noSuchField")) {
+            assertFalse(ResultSorter.isTextSort(session.getSource(), field), field);
+        }
+    }
+
     @Test
     void querySyntaxErrorIsUserPresentable() {
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,

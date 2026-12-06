@@ -10,6 +10,9 @@ import java.util.HashSet;
 import java.util.Set;
 
 import org.apache.lucene.document.Document;
+import org.apache.lucene.index.DocValuesType;
+import org.apache.lucene.index.FieldInfo;
+import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.SortedDocValues;
@@ -116,6 +119,43 @@ public final class ResultSorter {
             return timelineComparator(input, BasicProps.TIMESTAMP.equals(field));
         }
         return new DocValuesComparator(source, input, field);
+    }
+
+    /**
+     * Whether rows sorted by {@code field} are in the order of a text: the
+     * legacy {@code RowComparator.isStringComparator}
+     * ({@code RowComparator.java:229-231}), on which the type-to-find of the
+     * results table depends (task T169). The bookmark names are; the score
+     * and the checked state are not; an index field is when its sort goes by
+     * sorted-set or sorted doc values, the decision of the
+     * {@link DocValuesComparator} (a field whose metadata type is not
+     * {@code String} goes by its numeric doc values when it has them), and a
+     * field without doc values is not. Reads the field infos of the index
+     * only; any thread.
+     */
+    public static boolean isTextSort(IPEDMultiSource source, String field) {
+        if (FIELD_BOOKMARK.equals(field)) {
+            return true;
+        }
+        if (FIELD_SCORE.equals(field) || FIELD_CHECKED.equals(field)) {
+            return false;
+        }
+        FieldInfos infos = source.getLeafReader().getFieldInfos();
+        Class<?> metadataType = IndexItem.getMetadataTypes().get(field);
+        if (metadataType == null || !metadataType.equals(String.class)) {
+            DocValuesType numeric = docValuesType(infos, field);
+            if (numeric == DocValuesType.NUMERIC || numeric == DocValuesType.SORTED_NUMERIC) {
+                return false;
+            }
+        }
+        String prefix = ExtraProperties.LOCATIONS.equals(field) ? IndexItem.GEO_SSDV_PREFIX : "";
+        return docValuesType(infos, prefix + field) == DocValuesType.SORTED_SET
+                || docValuesType(infos, field) == DocValuesType.SORTED;
+    }
+
+    private static DocValuesType docValuesType(FieldInfos infos, String field) {
+        FieldInfo info = infos.fieldInfo(field);
+        return info == null ? DocValuesType.NONE : info.getDocValuesType();
     }
 
     /**

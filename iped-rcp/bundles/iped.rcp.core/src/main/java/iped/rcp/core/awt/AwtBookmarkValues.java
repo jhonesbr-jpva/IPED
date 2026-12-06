@@ -409,6 +409,31 @@ public final class AwtBookmarkValues {
         return Optional.ofNullable(found);
     }
 
+    /**
+     * Whether a bookmark has a single key: a digit or a letter without Ctrl,
+     * Alt or Shift (legacy {@code BookmarksManager.hasSingleKeyShortcut},
+     * {@code BookmarksManager.java:719-730}). The type-to-find of the results
+     * table is off while one exists (task T169): those keys would both add
+     * to the bookmark and type the text. The legacy map also holds each key
+     * with Alt (the remove keys), which never counts, so only the keys
+     * themselves are looked at.
+     *
+     * @param bookmarkNames the bookmarks to look at
+     */
+    public static boolean hasSingleKeyShortcut(IMultiBookmarks bookmarks, Iterable<String> bookmarkNames) {
+        for (String name : bookmarkNames) {
+            KeyStroke key = bookmarks.getBookmarkKeyStroke(name);
+            if (key != null
+                    && (key.getModifiers() & (AWT_CTRL_DOWN_MASK | AWT_ALT_DOWN_MASK | AWT_SHIFT_DOWN_MASK)) == 0) {
+                int code = key.getKeyCode();
+                if ((code >= KeyEvent.VK_0 && code <= KeyEvent.VK_9) || (code >= KeyEvent.VK_A && code <= KeyEvent.VK_Z)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** The key stroke that removes from a bookmark: its key with Alt (legacy {@code getRemoveKey}). */
     private static KeyStroke removeKey(KeyStroke key) {
         return KeyStroke.getKeyStroke(key.getKeyCode(), key.getModifiers() | AWT_ALT_DOWN_MASK, true);

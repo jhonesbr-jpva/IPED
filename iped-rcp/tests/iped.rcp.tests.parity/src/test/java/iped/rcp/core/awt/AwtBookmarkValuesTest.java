@@ -328,6 +328,50 @@ class AwtBookmarkValuesTest {
         assertFalse(AwtBookmarkValues.hasKey(bookmarks, "none", SWT.CTRL | 'k'));
     }
 
+    /**
+     * The legacy {@code BookmarksManager.hasSingleKeyShortcut} (task T169): a
+     * key of a digit or a letter without Ctrl, Alt or Shift turns the
+     * type-to-find of the results table off; other keys never do, Meta is not
+     * one of the modifiers it looks at, and only the given bookmarks count.
+     */
+    @Test
+    void aSingleKeyIsADigitOrALetterWithoutCtrlAltOrShift() {
+        FakeBookmarks fake = new FakeBookmarks();
+        IMultiBookmarks bookmarks = fake.proxy();
+        fake.keys.put("ctrl", swing(KeyEvent.VK_K, InputEvent.CTRL_DOWN_MASK));
+        fake.keys.put("shift", swing(KeyEvent.VK_A, InputEvent.SHIFT_DOWN_MASK));
+        fake.keys.put("alt", swing(KeyEvent.VK_1, InputEvent.ALT_DOWN_MASK));
+        fake.keys.put("f9", swing(KeyEvent.VK_F9, 0));
+        fake.keys.put("keypad", swing(KeyEvent.VK_NUMPAD1, 0));
+        // the 'ç' key of the ABNT2 layout, stored without a virtual key
+        fake.keys.put("cedilla", swing(KeyEvent.VK_UNDEFINED, 0));
+        List<String> others = List.of("ctrl", "shift", "alt", "f9", "keypad", "cedilla", "none");
+        assertFalse(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, others));
+        assertFalse(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, List.of()));
+
+        fake.keys.put("letter", swing(KeyEvent.VK_Q, 0));
+        fake.keys.put("digit", swing(KeyEvent.VK_7, 0));
+        fake.keys.put("meta", swing(KeyEvent.VK_M, InputEvent.META_DOWN_MASK));
+        for (String name : List.of("letter", "digit", "meta")) {
+            List<String> names = new ArrayList<>(others);
+            names.add(name);
+            assertTrue(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, names), name);
+        }
+        assertFalse(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, others), "only the given bookmarks count");
+
+        // keys the RCP sets from SWT key events
+        AwtBookmarkValues.setSwtAccelerator(bookmarks, "swt", 'q');
+        assertTrue(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, List.of("swt")));
+        AwtBookmarkValues.setSwtAccelerator(bookmarks, "swt", '7');
+        assertTrue(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, List.of("swt")));
+        AwtBookmarkValues.setSwtAccelerator(bookmarks, "swt", SWT.CTRL | 'q');
+        assertFalse(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, List.of("swt")));
+        AwtBookmarkValues.setSwtAccelerator(bookmarks, "swt", SWT.SHIFT | 'q');
+        assertFalse(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, List.of("swt")));
+        AwtBookmarkValues.setSwtAccelerator(bookmarks, "swt", SWT.F2);
+        assertFalse(AwtBookmarkValues.hasSingleKeyShortcut(bookmarks, List.of("swt")));
+    }
+
     /** The AWT modifier masks mirrored in the boundary are InputEvent's. */
     @Test
     @SuppressWarnings("deprecation")

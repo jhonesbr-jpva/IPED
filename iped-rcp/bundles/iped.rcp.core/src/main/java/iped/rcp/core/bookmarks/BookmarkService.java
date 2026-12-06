@@ -263,6 +263,16 @@ public class BookmarkService implements IBookmarkService {
         return AwtBookmarkValues.bookmarkOfKey(marks, legacyListOrder(marks.getBookmarkSet()), accelerator);
     }
 
+    /**
+     * Whether some bookmark has a single key, a digit or a letter without
+     * Ctrl, Alt or Shift: the type-to-find of the results table is off then
+     * (task T169, legacy {@code BookmarksManager.hasSingleKeyShortcut}).
+     */
+    public boolean hasSingleKeyShortcut() {
+        IMultiBookmarks marks = bookmarks();
+        return AwtBookmarkValues.hasSingleKeyShortcut(marks, marks.getBookmarkSet());
+    }
+
     /** Whether {@code accelerator} can be stored as a bookmark key (it has an AWT counterpart). */
     public boolean isStorableKey(int accelerator) {
         return AwtBookmarkValues.isStorableKey(accelerator);
