@@ -278,6 +278,45 @@ class SearchServiceSessionTest {
         assertNull(search.getHighlightQuery(next), "the closed case's query must not mark names");
     }
 
+    /**
+     * Only the active result set of the open session keeps its highlight query
+     * in the cache. The search job builds the query of a result set right after
+     * installing it, before publishing it: when the session closes in between
+     * (a case switch), or a newer result set replaced it, the query is still
+     * answered, but the cache does not keep the result set, its searcher or
+     * its source reachable.
+     */
+    @Test
+    void onlyTheActiveResultSetKeepsItsHighlightQueryCached() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        SearchService search = new SearchService(sessions);
+        CaseSession caseA = sessions.openSession(CASE_A, null);
+
+        Query first = new TermQuery(new Term("name", "report"));
+        ResultSet listed = searchedBy(first);
+        assertTrue(search.install(caseA, listed));
+        assertSame(first, search.getHighlightQuery(listed));
+        assertSame(listed, search.cachedHighlightQueryResultSet(), "the active result set keeps its query");
+
+        // a newer result set of the same session: the one it replaced is answered, not cached
+        ResultSet next = searchedBy(new TermQuery(new Term("name", "final")));
+        assertTrue(search.install(caseA, next));
+        assertSame(next.result().getIpedSearcher().getQuery(), search.getHighlightQuery(next));
+        assertSame(next, search.cachedHighlightQueryResultSet());
+        assertSame(first, search.getHighlightQuery(listed), "the replaced result set keeps its own query");
+        assertSame(next, search.cachedHighlightQueryResultSet(), "the replaced result set must not be cached");
+
+        // the case switches between the install of a result set and its publication
+        ResultSet installed = searchedBy(new TermQuery(new Term("name", "draft")));
+        assertTrue(search.install(caseA, installed));
+        sessions.close();
+        assertNull(search.cachedHighlightQueryResultSet(), "closing the case empties the cache");
+        sessions.openSession(CASE_B, null);
+        assertSame(installed.result().getIpedSearcher().getQuery(), search.getHighlightQuery(installed),
+                "what the publication of the result set of the closed case asks");
+        assertNull(search.cachedHighlightQueryResultSet(), "a result set of the closed case must not be cached");
+    }
+
     /** A result set of a search by {@code query}, without query text (no term to enumerate). */
     private static ResultSet searchedBy(Query query) {
         MultiSearchResult rows = new MultiSearchResult();

@@ -863,6 +863,13 @@ public class SearchService implements ISearchService {
      * publishes the result set ({@code results/CHANGED}), so the table paints
      * without parsing the facet values.
      *
+     * <p>
+     * Only the active result set of the open session is cached, with a query
+     * built on the source it was computed on. A result set that a newer one
+     * or a case switch replaced, also between its install and its
+     * publication, gets its query built on the source the session reads, and
+     * the cache never keeps it, its searcher or its source reachable.
+     *
      * @param resultSet the result set the view renders, or {@code null}
      * @return the query, or {@code null} without result set or open session,
      *         for a result set without a query, or when the query cannot be
@@ -883,15 +890,32 @@ public class SearchService implements ISearchService {
         if (cached != null && cached.resultSet() == resultSet && cached.facet() == facet) {
             return cached.query();
         }
+        Active current = active;
+        boolean activeOne = current != null && current.resultSet() == resultSet && current.session() == session;
         Query query;
         try {
-            query = highlightQuery(resultSet, facet, session.getSource());
+            query = highlightQuery(resultSet, facet, activeOne ? current.source() : session.getSource());
         } catch (RuntimeException e) {
             LOGGER.debug("Could not build the highlight query of '{}'", resultSet.queryText(), e);
             return null;
         }
-        highlightQueryCache.set(new CachedQuery(resultSet, facet, query));
+        if (activeOne) {
+            // under the lock of clear(): a close that lands after the check
+            // above must not find the result set of its session cached
+            synchronized (installLock) {
+                Active now = active;
+                if (now == current && isCurrentSession(now.session())) {
+                    highlightQueryCache.set(new CachedQuery(resultSet, facet, query));
+                }
+            }
+        }
         return query;
+    }
+
+    /** The result set whose highlight query is cached, or {@code null} (tests). */
+    ResultSet cachedHighlightQueryResultSet() {
+        CachedQuery cached = highlightQueryCache.get();
+        return cached == null ? null : cached.resultSet();
     }
 
     /**
