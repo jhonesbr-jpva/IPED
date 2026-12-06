@@ -1,5 +1,6 @@
 package iped.rcp.views;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -17,6 +18,7 @@ import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.layout.LayoutReset;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
@@ -54,7 +56,14 @@ import iped.rcp.views.similarity.SimilarityActions;
  * Task T153 (inventory TB-09 and BM-06) adds, in the legacy places, the
  * "advanced check" submenu, whose items do what Ctrl/Alt+R/P/F/D do
  * ({@link CheckActions#checkWithRelated}) and show those keys, and "Load
- * bookmarks" and "Save bookmarks" ({@link BookmarkFileActions}).
+ * bookmarks" and "Save bookmarks" ({@link BookmarkFileActions}); then
+ * (inventory FI-02, TB-10, TB-11, BU-06, BU-07, WS-09, VW-25 and TA-06)
+ * "Manage filters", the "Manage columns" submenu (the columns dialog, "Pin
+ * first columns", "Load last layout", "Save layout" and "Reset layout"),
+ * "Import keywords", "Clear search history", the "Layout and appearance"
+ * submenu ("Restore layout" and "Icon size"), "Copy viewer image", "Go to
+ * parent" and "Go to chat", in the legacy order relative to the items the
+ * menu had.
  */
 public final class ResultMenu {
 
@@ -75,6 +84,22 @@ public final class ResultMenu {
 
     /** SWTBot id of the "save bookmarks" item (task T153). */
     public static final String SAVE_BOOKMARKS_WIDGET_ID = "iped.rcp.views.results.saveBookmarks";
+
+    /** SWTBot ids of the other items of task T153. */
+    public static final String MANAGE_FILTERS_WIDGET_ID = "iped.rcp.views.results.manageFilters";
+    public static final String COLUMNS_WIDGET_ID = "iped.rcp.views.results.columns";
+    public static final String PIN_COLUMNS_WIDGET_ID = "iped.rcp.views.results.pinColumns";
+    public static final String LOAD_COLUMN_LAYOUT_WIDGET_ID = "iped.rcp.views.results.loadColumnLayout";
+    public static final String SAVE_COLUMN_LAYOUT_WIDGET_ID = "iped.rcp.views.results.saveColumnLayout";
+    public static final String RESET_COLUMN_LAYOUT_WIDGET_ID = "iped.rcp.views.results.resetColumnLayout";
+    public static final String IMPORT_KEYWORDS_WIDGET_ID = "iped.rcp.views.results.importKeywords";
+    public static final String CLEAR_SEARCHES_WIDGET_ID = "iped.rcp.views.results.clearSearches";
+    public static final String LAYOUT_APPEARANCE_WIDGET_ID = "iped.rcp.views.results.layoutAppearance";
+    public static final String RESTORE_LAYOUT_WIDGET_ID = "iped.rcp.views.results.restoreLayout";
+    public static final String ICON_SIZE_WIDGET_ID = "iped.rcp.views.results.iconSize";
+    public static final String COPY_VIEWER_IMAGE_WIDGET_ID = "iped.rcp.views.results.copyViewerImage";
+    public static final String GO_TO_PARENT_WIDGET_ID = "iped.rcp.views.results.goToParent";
+    public static final String GO_TO_CHAT_WIDGET_ID = "iped.rcp.views.results.goToChat";
 
     /** The view a menu opens on. */
     public interface Source {
@@ -100,6 +125,19 @@ public final class ResultMenu {
 
         /** Opens the columns dialog over the columns and applies what it changed. UI thread. */
         void manage(Shell shell);
+
+        /**
+         * "Save layout" (task T153, TB-11): keeps the visible columns, in
+         * order, with their widths ({@link ResultColumns#saveLayout}). UI
+         * thread.
+         */
+        void saveLayout();
+
+        /**
+         * Shows {@code layout}: its columns, in its order, with its widths
+         * ("Load last layout" and "Reset layout", task T153). UI thread.
+         */
+        void showLayout(ResultColumns.Layout layout);
     }
 
     /** The services the items act through. */
@@ -110,6 +148,12 @@ public final class ResultMenu {
 
     /** The columns of the live results tables; the last one registered wins. */
     private static final List<Columns> TABLE_COLUMNS = new CopyOnWriteArrayList<>();
+
+    /**
+     * "Copy viewer image" of the live viewer parts that have it (task T153);
+     * the last one registered wins.
+     */
+    private static final List<Runnable> VIEWER_IMAGE_COPIERS = new CopyOnWriteArrayList<>();
 
     private ResultMenu() {
     }
@@ -122,6 +166,18 @@ public final class ResultMenu {
     /** The results table is gone. */
     public static void unregisterTableColumns(Columns columns) {
         TABLE_COLUMNS.remove(columns);
+    }
+
+    /**
+     * A viewer part offers its "copy viewer image" to "Copy viewer image" of
+     * this menu (task T153, VW-25; legacy {@code MenuListener.java:360-362},
+     * which copies the current viewer of the preview).
+     *
+     * @return the action that takes it out
+     */
+    public static Runnable registerViewerImageCopier(Runnable copier) {
+        VIEWER_IMAGE_COPIERS.add(copier);
+        return () -> VIEWER_IMAGE_COPIERS.remove(copier);
     }
 
     /**
@@ -224,9 +280,96 @@ public final class ResultMenu {
         bookmarks.addListener(SWT.Selection, event -> new BookmarkManagerDialog(control.getShell(), bookmarkService,
                 () -> items(source), BoundKeys.of(services.application()), sessionManager).open());
 
-        MenuItem manageColumns = new MenuItem(menu, SWT.PUSH);
-        manageColumns.setText(Messages.getString("MenuClass.ManageColumns"));
+        // legacy MenuClass.java:143-168: "Manage filters" and the "Manage
+        // columns" submenu (T153, FI-02, TB-10 and TB-11)
+        MenuItem manageFilters = new MenuItem(menu, SWT.PUSH);
+        manageFilters.setText(legacy("MenuClass.ManageFilters"));
+        manageFilters.setData(SearchBarPart.SWTBOT_KEY, MANAGE_FILTERS_WIDGET_ID);
+        manageFilters.addListener(SWT.Selection, event -> NavigationActions.manageFilters(services.application()));
+
+        MenuItem columnsItem = new MenuItem(menu, SWT.CASCADE);
+        columnsItem.setText(legacy("MenuClass.ManageColumns"));
+        columnsItem.setData(SearchBarPart.SWTBOT_KEY, COLUMNS_WIDGET_ID);
+        Menu columnsMenu = new Menu(columnsItem);
+        columnsItem.setMenu(columnsMenu);
+        MenuItem manageColumns = new MenuItem(columnsMenu, SWT.PUSH);
+        manageColumns.setText(legacy("MenuClass.ManageVisibleCols"));
         manageColumns.addListener(SWT.Selection, event -> tableColumns(sessionManager).manage(control.getShell()));
+        MenuItem pinColumns = new MenuItem(columnsMenu, SWT.PUSH);
+        pinColumns.setText(legacy("MenuClass.PinFirstCols"));
+        pinColumns.setData(SearchBarPart.SWTBOT_KEY, PIN_COLUMNS_WIDGET_ID);
+        pinColumns.addListener(SWT.Selection, event -> PinColumnsDialog.open(control.getShell()));
+        MenuItem loadLayout = new MenuItem(columnsMenu, SWT.PUSH);
+        loadLayout.setText(legacy("MenuClass.LoadLastColLayout"));
+        loadLayout.setData(SearchBarPart.SWTBOT_KEY, LOAD_COLUMN_LAYOUT_WIDGET_ID);
+        // the legacy reads the state file and logs a failure: without a saved
+        // layout, nothing changes
+        loadLayout.addListener(SWT.Selection, event -> ResultColumns.savedLayout()
+                .ifPresent(layout -> tableColumns(sessionManager).showLayout(layout)));
+        MenuItem saveLayout = new MenuItem(columnsMenu, SWT.PUSH);
+        saveLayout.setText(legacy("MenuClass.SaveColLayout"));
+        saveLayout.setData(SearchBarPart.SWTBOT_KEY, SAVE_COLUMN_LAYOUT_WIDGET_ID);
+        saveLayout.addListener(SWT.Selection, event -> tableColumns(sessionManager).saveLayout());
+        MenuItem resetLayout = new MenuItem(columnsMenu, SWT.PUSH);
+        resetLayout.setText(legacy("MenuClass.ResetColLayout"));
+        resetLayout.setData(SearchBarPart.SWTBOT_KEY, RESET_COLUMN_LAYOUT_WIDGET_ID);
+        resetLayout.addListener(SWT.Selection,
+                event -> tableColumns(sessionManager).showLayout(ResultColumns.defaultLayout()));
+
+        new MenuItem(menu, SWT.SEPARATOR);
+
+        // legacy MenuClass.java:201-207: the keywords of a list become
+        // searches, and the history of the searches is cleared (T153, BU-06
+        // and BU-07)
+        MenuItem importKeywords = new MenuItem(menu, SWT.PUSH);
+        importKeywords.setText(legacy("MenuClass.ImportKeywords"));
+        importKeywords.setData(SearchBarPart.SWTBOT_KEY, IMPORT_KEYWORDS_WIDGET_ID);
+        importKeywords.addListener(SWT.Selection,
+                event -> KeywordImportUi.open(control.getShell(), bookmarkService, sessionManager, uiSync));
+        MenuItem clearSearches = new MenuItem(menu, SWT.PUSH);
+        clearSearches.setText(legacy("MenuClass.ClearSearches"));
+        clearSearches.setData(SearchBarPart.SWTBOT_KEY, CLEAR_SEARCHES_WIDGET_ID);
+        clearSearches.addListener(SWT.Selection, event -> SearchHistory.clear());
+
+        new MenuItem(menu, SWT.SEPARATOR);
+
+        // legacy MenuClass.java:219-267: the "Layout and appearance" submenu
+        // with the items the RCP ports ("Restore layout" and "Icon size"; the
+        // panel layouts and the disposition are the proposal DV-22, the
+        // gallery columns are its zoom, theme and UI zoom are in the View
+        // menu) and "Copy viewer image" (T153, WS-09 and VW-25)
+        MenuItem layoutAppearance = new MenuItem(menu, SWT.CASCADE);
+        layoutAppearance.setText(legacy("MenuClass.LayoutAppearance"));
+        layoutAppearance.setData(SearchBarPart.SWTBOT_KEY, LAYOUT_APPEARANCE_WIDGET_ID);
+        Menu layoutMenu = new Menu(layoutAppearance);
+        layoutAppearance.setMenu(layoutMenu);
+        MenuItem restoreLayout = new MenuItem(layoutMenu, SWT.PUSH);
+        restoreLayout.setText(legacy("MenuClass.ResetLayout"));
+        restoreLayout.setData(SearchBarPart.SWTBOT_KEY, RESTORE_LAYOUT_WIDGET_ID);
+        restoreLayout.addListener(SWT.Selection, event -> LayoutReset.reset(services.application()));
+        MenuItem iconSize = new MenuItem(layoutMenu, SWT.PUSH);
+        iconSize.setText(legacy("MenuClass.IconSize"));
+        iconSize.setData(SearchBarPart.SWTBOT_KEY, ICON_SIZE_WIDGET_ID);
+        iconSize.addListener(SWT.Selection, event -> IconSizeDialog.open(control.getShell()));
+        MenuItem copyViewerImage = new MenuItem(menu, SWT.PUSH);
+        copyViewerImage.setText(legacy("MenuClass.CopyViewerImage"));
+        copyViewerImage.setData(SearchBarPart.SWTBOT_KEY, COPY_VIEWER_IMAGE_WIDGET_ID);
+        copyViewerImage.addListener(SWT.Selection, event -> copyViewerImage());
+
+        new MenuItem(menu, SWT.SEPARATOR);
+
+        // legacy MenuClass.java:271-286: the parent of the first highlighted
+        // item in the evidence tree, and the chat of a message (T153, TA-06)
+        MenuItem goToParent = new MenuItem(menu, SWT.PUSH);
+        goToParent.setText(legacy("MenuClass.GoToParent"));
+        goToParent.setData(SearchBarPart.SWTBOT_KEY, GO_TO_PARENT_WIDGET_ID);
+        goToParent.addListener(SWT.Selection,
+                event -> NavigationActions.goToParent(firstItem(source), services.application()));
+        MenuItem goToChat = new MenuItem(menu, SWT.PUSH);
+        goToChat.setText(legacy("MenuClass.GoToChat"));
+        goToChat.setData(SearchBarPart.SWTBOT_KEY, GO_TO_CHAT_WIDGET_ID);
+        goToChat.addListener(SWT.Selection, event -> NavigationActions.goToChat(control.getShell(), firstItem(source),
+                sessionManager, services.application()));
 
         new MenuItem(menu, SWT.SEPARATOR);
 
@@ -292,6 +435,11 @@ public final class ResultMenu {
             // without a case there are no bookmarks to load or save
             loadBookmarks.setEnabled(open);
             saveBookmarks.setEnabled(open);
+            // nor keywords to search or a tree to go to (T153); the legacy
+            // menu exists only with a case
+            importKeywords.setEnabled(open);
+            goToParent.setEnabled(open);
+            goToChat.setEnabled(NavigationActions.hasChat(firstItem(source.shown(), rows), sessionManager));
             similarImages.setEnabled(open && SimilarityFilters.isImageSimilarityEnabled());
             similarImagesCurrent.setEnabled(highlighted);
             similarFaces.setEnabled(open && SimilarityFilters.isFaceRecognitionEnabled());
@@ -329,6 +477,37 @@ public final class ResultMenu {
         @Override
         public void manage(Shell shell) {
             openColumnsDialog(shell, new ResultColumns(), sessionManager);
+        }
+
+        @Override
+        public void saveLayout() {
+            ResultColumns columns = new ResultColumns();
+            List<String> fields = columns.getVisibleFields();
+            List<Integer> widths = new ArrayList<>();
+            for (String field : fields) {
+                widths.add(columns.widthOf(field));
+            }
+            ResultColumns.saveLayout(new ResultColumns.Layout(fields, widths));
+        }
+
+        @Override
+        public void showLayout(ResultColumns.Layout layout) {
+            new ResultColumns().setVisibleFields(layout.fields());
+        }
+    }
+
+    /**
+     * "Copy viewer image": the image of the viewer the preview shows, on the
+     * clipboard, as the button of the preview does; nothing while no viewer
+     * part offers it.
+     */
+    private static void copyViewerImage() {
+        Runnable copier = null;
+        for (Runnable registered : VIEWER_IMAGE_COPIERS) {
+            copier = registered;
+        }
+        if (copier != null) {
+            copier.run();
         }
     }
 

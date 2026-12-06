@@ -4,6 +4,7 @@ import java.util.Map;
 
 import org.apache.lucene.search.Query;
 import org.eclipse.e4.core.di.annotations.Optional;
+import org.eclipse.e4.ui.di.Focus;
 import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.jface.dialogs.InputDialog;
@@ -216,6 +217,19 @@ public class FiltersPanelPart {
         }
         Object raw = savedList.getData(savedList.getItem(index));
         return raw != null ? raw.toString() : savedList.getItem(index);
+    }
+
+    /**
+     * The saved filters take the focus when the part is activated, as by
+     * "Manage filters" of the results context menu (task T153, inventory
+     * FI-02), which opens the legacy dialog of the saved filters
+     * ({@code FilterManager}), the list of this panel.
+     */
+    @Focus
+    public void setFocus() {
+        if (savedList != null && !savedList.isDisposed()) {
+            savedList.setFocus();
+        }
     }
 
     private void showSelectedExpression() {

@@ -31,6 +31,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.common.IconSizes;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 
@@ -66,6 +67,9 @@ public class CategoryTreePart {
     private TreeViewer viewer;
     private Query lastApplied;
 
+    /** Icons of the categories, at the size of "Icon size" (task T153). UI thread. */
+    private CategoryIcons icons;
+
     /** True while the part re-applies a tree state: those selection events are not user choices. */
     private boolean restoringState;
 
@@ -75,10 +79,13 @@ public class CategoryTreePart {
         viewer = new TreeViewer(parent, SWT.MULTI | SWT.H_SCROLL | SWT.V_SCROLL | SWT.BORDER);
         viewer.getTree().setData(SearchBarPart.SWTBOT_KEY, TREE_WIDGET_ID);
         viewer.setContentProvider(new CategoryContentProvider());
-        CategoryIcons icons = new CategoryIcons(parent.getDisplay());
-        viewer.setLabelProvider(new CategoryLabelProvider(icons));
+        icons = new CategoryIcons(parent.getDisplay());
+        viewer.setLabelProvider(new CategoryLabelProvider());
         viewer.getTree().addDisposeListener(e -> icons.dispose());
         viewer.addSelectionChangedListener(event -> onSelectionChanged());
+        // "Icon size" (task T153): the categories take a new size at once
+        Runnable stopIconSize = IconSizes.addListener(IconSizes.CATEGORIES, this::applyIconSize);
+        viewer.getTree().addDisposeListener(e -> stopIconSize.run());
 
         CaseSession session = sessionManager.getSession();
         if (session != null) {
@@ -212,6 +219,36 @@ public class CategoryTreePart {
         }
     }
 
+    /**
+     * Shows the categories with icons of the size "Icon size" set (task T153,
+     * legacy {@code IconManager.setCategoryIconSize} and
+     * {@code categoryTree.updateUI()}): new icons, and the tree items made
+     * again, because the native tree keeps the size of its first image (on
+     * Windows, emptying the tree releases its image list). The expansion and
+     * the selection carry over, as on a near-live reload, and the category
+     * filter stays as it was. UI thread.
+     */
+    private void applyIconSize() {
+        if (viewer == null || viewer.getTree().isDisposed()) {
+            return;
+        }
+        CategoryIcons previous = icons;
+        icons = new CategoryIcons(viewer.getTree().getDisplay());
+        Object input = viewer.getInput();
+        if (input != null) {
+            TreeViewState state = TreeViewState.capture(viewer, CategoryTreePart::keyOf);
+            restoringState = true;
+            try {
+                // a new input empties the tree and lists it again
+                viewer.setInput(input);
+                state.restore(viewer);
+            } finally {
+                restoringState = false;
+            }
+        }
+        previous.dispose();
+    }
+
     /** Key of a category in a {@link TreeViewState}: its name, unique in the tree. */
     private static String keyOf(Object element) {
         if (!(element instanceof Category category)) {
@@ -225,13 +262,7 @@ public class CategoryTreePart {
      * and adds the category decorator icon (parity with the Swing
      * {@code CategoryTreeCellRenderer}).
      */
-    private static class CategoryLabelProvider extends LabelProvider {
-
-        private final CategoryIcons icons;
-
-        CategoryLabelProvider(CategoryIcons icons) {
-            this.icons = icons;
-        }
+    private class CategoryLabelProvider extends LabelProvider {
 
         @Override
         public String getText(Object element) {

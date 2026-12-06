@@ -1,5 +1,6 @@
 package iped.rcp.views.trees;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,12 +17,16 @@ import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
 import org.eclipse.jface.viewers.ITreeContentProvider;
 import org.eclipse.jface.viewers.LabelProvider;
+import org.eclipse.jface.viewers.TreePath;
+import org.eclipse.jface.viewers.TreeSelection;
 import org.eclipse.jface.viewers.TreeViewer;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
 import iped.engine.task.index.IndexItem;
@@ -54,6 +59,8 @@ public class EvidenceTreePart {
 
     /** SWTBot widget id. */
     public static final String TREE_WIDGET_ID = "iped.rcp.views.evidence.tree";
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(EvidenceTreePart.class);
 
     /** Key of {@link #treeRoot} in a {@link TreeViewState}. */
     private static final String ROOT_KEY = "\u0000root";
@@ -100,6 +107,9 @@ public class EvidenceTreePart {
 
     /** True while the part re-applies a tree state: those selection events are not user choices. */
     private boolean restoringState;
+
+    /** The item of a "Go to parent" asked while the tree was loading (task T153). UI thread. */
+    private ItemId pendingParent;
 
     @PostConstruct
     public void createComposite(Composite parent) {
@@ -185,6 +195,58 @@ public class EvidenceTreePart {
         } finally {
             restoringState = false;
         }
+        if (pendingParent != null) {
+            ItemId pending = pendingParent;
+            pendingParent = null;
+            navigateToParent(pending);
+        }
+    }
+
+    /**
+     * "Go to parent" of the results context menu (task T153, inventory TA-06;
+     * legacy {@code TreeListener.navigateToParent}): selects the folder that
+     * is the parent of {@code item}, expanding the folders above it and
+     * scrolling it into view; the selection then filters the results and
+     * shows the folder in the viewers, as a click on it does. For an evidence
+     * root, the root of the tree is selected. Asked while the tree is loading,
+     * it is done when the tree is shown. A parent the index lacks is logged,
+     * as in the legacy, and nothing is selected. UI thread.
+     */
+    public void navigateToParent(ItemId item) {
+        if (viewer == null || viewer.getTree().isDisposed() || item == null) {
+            return;
+        }
+        if (model == null) {
+            pendingParent = item;
+            return;
+        }
+        List<Integer> path;
+        try {
+            path = model.parentPath(new iped.engine.data.ItemId(item.sourceId(), item.id()));
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("Navigate to parent failed!", e);
+            return;
+        }
+        List<Object> segments = new ArrayList<>();
+        segments.add(treeRoot);
+        List<EvidenceTreeModel.Node> level = roots;
+        for (int docId : path) {
+            EvidenceTreeModel.Node found = null;
+            for (EvidenceTreeModel.Node node : level) {
+                if (node.docId == docId) {
+                    found = node;
+                    break;
+                }
+            }
+            if (found == null) {
+                LOGGER.error("Navigate to parent failed: folder {} is not in the evidence tree", docId);
+                return;
+            }
+            segments.add(found);
+            level = found.getChildren();
+        }
+        // expands the folders above it and fires the selection listener
+        viewer.setSelection(new TreeSelection(new TreePath(segments.toArray())), true);
     }
 
     private static void prefetchExpanded(TreeViewState state, List<EvidenceTreeModel.Node> nodes) {
@@ -304,6 +366,7 @@ public class EvidenceTreePart {
         model = null;
         roots = List.of();
         filterApplied = false;
+        pendingParent = null;
         viewer.setInput(null);
         // drop the part's own selection too: e4 replays a part's last
         // selection when the part is tracked again

@@ -5,6 +5,7 @@ import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 
@@ -18,6 +19,7 @@ import org.apache.lucene.store.AlreadyClosedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.data.IIPEDSource;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
@@ -121,6 +123,41 @@ public class EvidenceTreeModel {
         this.source = source;
         this.collator = Collator.getInstance();
         this.collator.setStrength(Collator.PRIMARY);
+    }
+
+    /**
+     * The doc ids of the nodes from the evidence root down to the parent of
+     * {@code item}, root first (task T153, "Go to parent"; legacy
+     * {@code TreeListener.navigateToParent}): each document's
+     * {@code parentId} read in its own case and made global with the base of
+     * that case. Empty for an evidence root.
+     *
+     * @throws IOException
+     *             when a document cannot be read
+     * @throws IllegalStateException
+     *             when a parent is not in the index (legacy message)
+     */
+    public List<Integer> parentPath(IItemId item) throws IOException {
+        LinkedList<Integer> path = new LinkedList<>();
+        int docId = source.getLuceneId(item);
+        if (docId < 0) {
+            throw new IllegalStateException("Item " + item + " not found in the index");
+        }
+        String parentId;
+        do {
+            Document document = source.getReader().document(docId);
+            parentId = document.get(IndexItem.PARENTID);
+            if (parentId != null) {
+                IIPEDSource atomic = source.getAtomicSource(docId);
+                int parentDoc = atomic.getLuceneId(Integer.parseInt(parentId));
+                if (parentDoc == -1) {
+                    throw new IllegalStateException("Parent with id = " + parentId + " not found in the index");
+                }
+                docId = parentDoc + source.getBaseLuceneId(atomic);
+                path.addFirst(docId);
+            }
+        } while (parentId != null);
+        return path;
     }
 
     /** Evidence roots ({@code isRoot:true}), name-sorted (legacy root query). */

@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.data.Category;
+import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.common.SwtImageData;
 
 /**
@@ -44,10 +45,12 @@ final class CategoryIcons {
 
     /**
      * Display size in pixels at 100% — the native PNGs are 32x32 and the legacy
-     * tree renders categories at {@code IconManager.defaultCategorySize}. The
-     * actual paint size is derived per monitor zoom from this base.
+     * tree renders categories at the category size of "Icon size"
+     * ({@link IconSizes#CATEGORIES}, {@code IconManager.defaultCategorySize}
+     * by default; task T153), read when the icons are created. The actual
+     * paint size is derived per monitor zoom from this base.
      */
-    private static final int ICON_SIZE = 20;
+    private final int size;
 
     private final Display display;
     /** Cached by icon base name; misses cache a {@code null} to avoid retrying. */
@@ -55,6 +58,7 @@ final class CategoryIcons {
 
     CategoryIcons(Display display) {
         this.display = display;
+        this.size = IconSizes.get(IconSizes.CATEGORIES);
     }
 
     /** The decorator for a category node, or the blank fallback. */
@@ -81,8 +85,8 @@ final class CategoryIcons {
                 // preserved, as smooth as the legacy QualityIcon rendering.
                 ImageData source = new ImageData(is);
                 ImageDataProvider provider = zoom -> {
-                    int size = Math.max(1, Math.round(ICON_SIZE * zoom / 100f));
-                    return SwtImageData.scaledTo(source, size, size);
+                    int scaled = Math.max(1, Math.round(size * zoom / 100f));
+                    return SwtImageData.scaledTo(source, scaled, scaled);
                 };
                 image = new Image(display, provider);
             }

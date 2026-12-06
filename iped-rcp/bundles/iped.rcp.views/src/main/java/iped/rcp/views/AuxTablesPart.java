@@ -45,6 +45,7 @@ import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.bookmarks.BookmarkIcons;
 import iped.rcp.views.common.ExternalOpenUi;
+import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.common.ItemIconImages;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
@@ -145,6 +146,30 @@ public class AuxTablesPart {
             tab.create(folder);
         }
         folder.setSelection(0);
+        // "Icon size" (task T153): the names take a new size at once
+        Runnable stopIconSize = IconSizes.addListener(IconSizes.TABLES, this::applyIconSize);
+        folder.addListener(SWT.Dispose, event -> stopIconSize.run());
+    }
+
+    /**
+     * Shows the names with icons of the size "Icon size" set (task T153,
+     * legacy {@code App.updateIconContainersUI}, which also sets the row
+     * height and the width of the bookmark icon column of the auxiliary
+     * tables): new icons and the rows made again, because the native table
+     * keeps the size of its first image (on Windows, emptying the table
+     * releases its image list, and the rows take the height of the new
+     * icons). UI thread.
+     */
+    private void applyIconSize() {
+        if (folder == null || folder.isDisposed()) {
+            return;
+        }
+        ItemIconImages previous = itemIcons;
+        itemIcons = new ItemIconImages(folder.getDisplay());
+        for (AuxTab tab : tabs) {
+            tab.applyIconSize();
+        }
+        previous.dispose();
     }
 
     /** Selection sync: refresh all aux tables for the new active item. */
@@ -290,6 +315,10 @@ public class AuxTablesPart {
         private Table table;
         /** Bookmark icons of the rows shown, renewed with the rows. */
         private BookmarkIcons bookmarkIcons;
+        /** The rows shown, made again for a new icon size (task T153). UI thread. */
+        private List<Row> shownRows = List.of();
+        private TableColumn seqColumn;
+        private TableColumn bookmarkIconColumn;
 
         AuxTab(String titleKey, QueryFactory queryFactory) {
             this.titleKey = titleKey;
@@ -306,11 +335,10 @@ public class AuxTablesPart {
             bookmarkIcons = new BookmarkIcons(table.getDisplay());
             // on Windows the first column of a table with images keeps the
             // room of an image (T110)
-            TableColumn seq = new TableColumn(table, SWT.RIGHT);
-            seq.setWidth(SEQ_COLUMN_WIDTH + ("win32".equals(SWT.getPlatform()) ? ItemIconImages.ICON_SIZE : 0));
+            seqColumn = new TableColumn(table, SWT.RIGHT);
             // legacy BaseTableModel column $BookmarkIcon (T110)
-            TableColumn bookmarkIcon = new TableColumn(table, SWT.LEFT);
-            bookmarkIcon.setWidth(ItemIconImages.ICON_SIZE + 8);
+            bookmarkIconColumn = new TableColumn(table, SWT.LEFT);
+            setIconColumnWidths();
             TableColumn name = new TableColumn(table, SWT.LEFT);
             name.setText(ResultColumns.labelOf(BasicProps.NAME));
             name.setWidth(250);
@@ -357,24 +385,57 @@ public class AuxTablesPart {
                 if (table.isDisposed() || stamp != refreshStamp.get()) {
                     return;
                 }
-                BookmarkIcons previous = bookmarkIcons;
-                bookmarkIcons = new BookmarkIcons(table.getDisplay());
-                table.setRedraw(false);
-                table.removeAll();
-                for (Row row : rows) {
-                    TableItem item = new TableItem(table, SWT.NONE);
-                    item.setText(SEQ_COLUMN, row.seq() == null ? "" : row.seq());
-                    item.setText(NAME_COLUMN, row.name() == null ? "" : row.name());
-                    item.setImage(NAME_COLUMN, itemIcons.get(row.icon()));
-                    item.setText(PATH_COLUMN, row.path() == null ? "" : row.path());
-                    item.setData(row.id()); // ItemId for selection publishing
-                    showBookmarks(item);
-                    showChecked(item);
-                }
-                table.setRedraw(true);
-                previous.dispose();
+                fill(rows);
                 tabItem.setText(title(total > 0 ? countLabel : ""));
             });
+        }
+
+        /** Lists {@code rows}, with new bookmark icons. UI thread. */
+        private void fill(List<Row> rows) {
+            shownRows = rows;
+            BookmarkIcons previous = bookmarkIcons;
+            bookmarkIcons = new BookmarkIcons(table.getDisplay());
+            table.setRedraw(false);
+            table.removeAll();
+            for (Row row : rows) {
+                TableItem item = new TableItem(table, SWT.NONE);
+                item.setText(SEQ_COLUMN, row.seq() == null ? "" : row.seq());
+                item.setText(NAME_COLUMN, row.name() == null ? "" : row.name());
+                item.setImage(NAME_COLUMN, itemIcons.get(row.icon()));
+                item.setText(PATH_COLUMN, row.path() == null ? "" : row.path());
+                item.setData(row.id()); // ItemId for selection publishing
+                showBookmarks(item);
+                showChecked(item);
+            }
+            table.setRedraw(true);
+            previous.dispose();
+        }
+
+        /**
+         * The rows shown made again with the icons of the new size, keeping
+         * the highlighted rows and the scroll position (task T153). UI thread.
+         */
+        void applyIconSize() {
+            if (table == null || table.isDisposed()) {
+                return;
+            }
+            int[] highlighted = table.getSelectionIndices();
+            int top = table.getTopIndex();
+            setIconColumnWidths();
+            fill(shownRows);
+            table.setSelection(highlighted);
+            table.setTopIndex(top);
+        }
+
+        /**
+         * The widths that follow the icon size: on Windows the first column
+         * of a table with images keeps the room of an image (T110), and the
+         * bookmark icon column fits an icon.
+         */
+        private void setIconColumnWidths() {
+            int size = IconSizes.get(IconSizes.TABLES);
+            seqColumn.setWidth(SEQ_COLUMN_WIDTH + ("win32".equals(SWT.getPlatform()) ? size : 0));
+            bookmarkIconColumn.setWidth(size + 8);
         }
 
         /** Shows the current bookmarks and checked state of every row. UI thread. */

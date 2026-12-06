@@ -60,6 +60,7 @@ final class PinColumnsDialog extends Dialog {
         spinner.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         spinner.setData(SearchBarPart.SWTBOT_KEY, SPINNER_WIDGET_ID);
         spinner.addListener(SWT.Modify, event -> value = spinner.getSelection());
+        spinner.addListener(SWT.Selection, event -> value = spinner.getSelection());
         return area;
     }
 

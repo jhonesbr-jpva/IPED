@@ -17,7 +17,8 @@ import iped.rcp.core.items.ItemIcons;
 /**
  * SWT images of the legacy item icons (task T110, inventory TB-05) that
  * {@link ItemIcons} chooses for the name column of the results and auxiliary
- * tables, at the legacy table icon size per monitor zoom (technique of the
+ * tables, at the table icon size of "Icon size" per monitor zoom (task T153;
+ * a new size takes new instances) (technique of the
  * category icons, T066: the PNG of the iped-app jar the {@code iped.rcp.libs}
  * wrapper embeds, read through a wrapper class and scaled by
  * {@link SwtImageData#scaledTo}). One instance per control or part, which
@@ -28,18 +29,31 @@ public final class ItemIconImages {
     private static final Logger LOGGER = LoggerFactory.getLogger(ItemIconImages.class);
 
     /**
-     * Display size at 100%: the legacy table icon size
+     * Default display size at 100%: the legacy table icon size
      * ({@code IconManager.defaultSize}, the default of the icon size option),
      * also the row height of the legacy tables.
      */
     public static final int ICON_SIZE = 18;
 
     private final Display display;
+
+    /**
+     * Display size at 100% of these images: the "tables and others" size of
+     * "Icon size" when they were created ({@link IconSizes#TABLES}, task
+     * T153; {@link #ICON_SIZE} by default).
+     */
+    private final int size;
     /** By resource path; a resource that cannot be read caches {@code null}. */
     private final Map<String, Image> cache = new HashMap<>();
 
     public ItemIconImages(Display display) {
         this.display = display;
+        this.size = IconSizes.get(IconSizes.TABLES);
+    }
+
+    /** The display size at 100% of these images. */
+    public int size() {
+        return size;
     }
 
     /** The image of an icon, or {@code null} when there is none or it cannot be read. */
@@ -56,8 +70,8 @@ public final class ItemIconImages {
             if (in != null) {
                 ImageData source = new ImageData(in);
                 ImageDataProvider provider = zoom -> {
-                    int size = Math.max(1, Math.round(ICON_SIZE * zoom / 100f));
-                    return SwtImageData.scaledTo(source, size, size);
+                    int scaled = Math.max(1, Math.round(size * zoom / 100f));
+                    return SwtImageData.scaledTo(source, scaled, scaled);
                 };
                 image = new Image(display, provider);
             }

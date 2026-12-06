@@ -45,6 +45,7 @@ import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.layout.LayoutReset;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -198,6 +199,11 @@ public class GalleryPart {
 
     /** Current gallery cell size (zoom state) and its upper bound. */
     private int cellSize;
+    /**
+     * The cell size the gallery starts with, which "Restore layout" brings
+     * back (task T153).
+     */
+    private int defaultCellSize;
     private int maxCell;
     private ToolItem zoomInItem;
     private ToolItem zoomOutItem;
@@ -250,6 +256,7 @@ public class GalleryPart {
 
         int thumbSize = currentThumbSize();
         cellSize = thumbSize;
+        defaultCellSize = thumbSize;
         maxCell = Math.max(thumbSize * 2, MIN_CELL + ZOOM_STEP);
 
         createToolBar(parent);
@@ -312,6 +319,12 @@ public class GalleryPart {
                 redrawGallery();
             }
         }, new ResultMenu.Services(searchService, bookmarkService, filterState, sessionManager, application, uiSync));
+
+        // "Restore layout" of the results context menu brings the cells back
+        // to their first size, as the legacy reset brings the gallery back to
+        // its default column count (T153, App.java:1524-1525)
+        Runnable stopLayoutReset = LayoutReset.addListener(() -> zoom(defaultCellSize - cellSize));
+        gallery.addListener(SWT.Dispose, event -> stopLayoutReset.run());
 
         gallery.setItemCount(1);
         updateZoomButtons();

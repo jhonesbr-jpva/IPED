@@ -81,6 +81,7 @@ import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.views.bookmarks.BookmarkChips;
 import iped.rcp.views.common.ExternalOpenUi;
+import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.common.ItemIconImages;
 import iped.rcp.views.common.SwtImageData;
 import iped.utils.LocalizedFormat;
@@ -330,6 +331,9 @@ public class ResultsTablePart {
         rebuildColumns();
 
         itemIcons = new ItemIconImages(table.getDisplay());
+        // "Icon size" (task T153): the names take a new size at once
+        Runnable stopIconSize = IconSizes.addListener(IconSizes.TABLES, this::applyIconSize);
+        table.addListener(SWT.Dispose, event -> stopIconSize.run());
         table.addListener(SWT.SetData, this::fillRow);
         // owner drawn cells (task T110): marked names and bookmark chips
         table.addListener(SWT.EraseItem, this::onEraseItem);
@@ -457,7 +461,7 @@ public class ResultsTablePart {
         // of an image, so it grows by the icon size of the names (T110)
         TableColumn rowColumn = new TableColumn(table, SWT.RIGHT);
         rowColumn.setText("");
-        rowColumn.setWidth(ROW_COLUMN_WIDTH + ("win32".equals(SWT.getPlatform()) ? ItemIconImages.ICON_SIZE : 0));
+        rowColumn.setWidth(rowColumnWidth());
 
         for (String field : visibleFields) {
             TableColumn column = new TableColumn(table, SWT.LEFT);
@@ -1447,6 +1451,52 @@ public class ResultsTablePart {
             application.getContext().set(UiEventTopics.SELECTION_KEY, context);
         }
         ResultSelectionLink.selected(selectionLink, next.generation(), carried.rows(), carried.lead(), context);
+    }
+
+    /**
+     * The width of the row number column: on Windows the first column of a
+     * table with images keeps the room of an image, so it grows by the icon
+     * size of the names (T110), the size of "Icon size" (T153).
+     */
+    private static int rowColumnWidth() {
+        return ROW_COLUMN_WIDTH + ("win32".equals(SWT.getPlatform()) ? IconSizes.get(IconSizes.TABLES) : 0);
+    }
+
+    /**
+     * Shows the names with icons of the size "Icon size" set (task T153,
+     * legacy {@code App.updateIconContainersUI}, which also sets the row
+     * height): new icons and the rows made again, because the native table
+     * keeps the size of its first image (on Windows, emptying the table
+     * releases its image list, and the rows take the height of the new
+     * icons). The highlighted rows, their lead row and the scroll position
+     * stay; nothing is published, the selection being the same. UI thread.
+     */
+    private void applyIconSize() {
+        if (table == null || table.isDisposed()) {
+            return;
+        }
+        ItemIconImages previous = itemIcons;
+        itemIcons = new ItemIconImages(table.getDisplay());
+        int count = table.getItemCount();
+        int top = table.getTopIndex();
+        int[] rows = highlightedRows();
+        int lead = rows.length == 0 ? -1
+                : SelectionCarry.leadRow(rendered, rows, partSelection == null ? null : partSelection.activeItem());
+        table.setRedraw(false);
+        try {
+            table.removeAll();
+            table.setItemCount(count);
+            if (table.getColumnCount() > 0) {
+                table.getColumn(0).setWidth(rowColumnWidth());
+            }
+            if (lead >= 0) {
+                highlight(rows, lead);
+            }
+            table.setTopIndex(top);
+        } finally {
+            table.setRedraw(true);
+        }
+        previous.dispose();
     }
 
     /**

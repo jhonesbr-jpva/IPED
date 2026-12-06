@@ -35,6 +35,7 @@ import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.views.ResultMenu;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -146,6 +147,11 @@ public abstract class AbstractViewerPart implements ViewerHost {
      */
     private boolean hitNavigationSuspended;
     private boolean disposed;
+    /**
+     * Takes this part's "copy viewer image" out of the results context menu
+     * (task T153), or {@code null} when the part has none.
+     */
+    private Runnable stopCopyFromMenu;
 
     @PostConstruct
     public final void createPartControl(Composite parent) {
@@ -183,6 +189,11 @@ public abstract class AbstractViewerPart implements ViewerHost {
         // replays the current state: the selection may predate this part
         coordinator.addListener(coordinatorListener);
         updateChrome();
+        if (hasCopyImage()) {
+            // the "copy viewer image" of the results context menu does what
+            // the chrome button does (task T153, legacy MenuListener.java:360-362)
+            stopCopyFromMenu = ResultMenu.registerViewerImageCopier(this::copyViewerImage);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -576,6 +587,9 @@ public abstract class AbstractViewerPart implements ViewerHost {
     @PreDestroy
     public final void dispose() {
         disposed = true;
+        if (stopCopyFromMenu != null) {
+            stopCopyFromMenu.run();
+        }
         if (partListener != null && partService != null) {
             try {
                 partService.removePartListener(partListener);

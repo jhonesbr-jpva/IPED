@@ -622,7 +622,10 @@ public class ColumnsDialogTest {
 
     private SWTBotShell openDialog() {
         SWTBotTable table = mainWindow().bot().tableWithId(RESULTS_TABLE_ID);
-        table.contextMenu().menu(Messages.getString("MenuClass.ManageColumns")).click();
+        // "Manage columns" is the legacy submenu since T153 (TB-10/TB-11):
+        // the dialog is its "Manage visible columns"
+        table.contextMenu().menu(Messages.getString("MenuClass.ManageColumns", new Object[0]))
+                .menu(Messages.getString("MenuClass.ManageVisibleCols", new Object[0])).click();
         WaitForObjectCondition<Shell> opened = Conditions
                 .waitForShell(WidgetMatcherFactory.withText(Messages.getString("MenuClass.ManageColumns")));
         bot.waitUntil(opened, UI_TIMEOUT_MS);
