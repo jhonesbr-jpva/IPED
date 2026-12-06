@@ -19,7 +19,7 @@
 
 | Atalho | UI atual (`ResultTableListener`) | UI RCP (`ResultsTablePart.onKeyDown`) | Status |
 |---|---|---|---|
-| `Espaço` | Alterna o check das linhas destacadas (valor-alvo = inverso da PRIMEIRA linha destacada) | Idêntico (`CheckActions.toggleChecked`); o space-check nativo de linha única do SWT é suprimido para manter a semântica legada | preservado |
+| `Espaço` | Alterna o check das linhas destacadas (valor-alvo = inverso da PRIMEIRA linha destacada) | Idêntico (`CheckActions.toggleChecked`); o space-check nativo de linha única do SWT é suprimido para manter a semântica legada; os itens de topo do menu de contexto "marcar destacados"/"desmarcar destacados" mostram o Espaço, como o acelerador dos itens legados (`MenuClass.java:69-77`), e põem o estado em vez de alterná-lo, também como no legado (`CheckActions.setChecked`; T170, o mesmo menu na galeria) | preservado |
 | `Ctrl+R` / `Alt+R` | Marca/desmarca destacados + subitens | Idêntico (`CheckActions.checkWithRelated(SUBITEMS)`, queries do `RelatedItemsQueries` = porte 1:1 dos models auxiliares) | preservado |
 | `Ctrl+P` / `Alt+P` | Marca/desmarca destacados + item pai | Idêntico (`PARENT`) | preservado |
 | `Ctrl+F` / `Alt+F` | Marca/desmarca destacados + itens referenciados | Idêntico (`REFERENCING`) | preservado |
@@ -34,7 +34,7 @@
 |---|---|---|---|
 | Setas / `Shift+Setas` | Navegação/extensão de seleção a partir da âncora (`GalleryTable`: esquerda/direita passam de uma linha à outra, `GalleryTable.java:27-34,164-190`) | Filtro do `Display` na `GalleryPart` (T106), antes do widget: a célula vizinha pela geometria do Nebula Gallery a partir da célula líder, sozinha (vira a âncora) ou, com Shift, o intervalo âncora→célula; o Shift+clique também estende a partir da âncora | preservado |
 | `Page Up`/`Page Down`, `Home`/`End` (com Shift estendem) | Teclas padrão do `JTable` (Nimbus): página acima/abaixo; `Home`/`End` = primeira/última célula da linha, `Ctrl+Home`/`Ctrl+End` = primeira/última linha | Mesmo filtro, com a geometria do Nebula: página acima/abaixo; `Home`/`End` = primeira/última célula da galeria, com ou sem Ctrl | remapeado (`Home`/`End`: divergência DV-27 no §18 do inventário) |
-| `Espaço` | Alterna o check dos destacados (a galeria repassa as teclas aos listeners da tabela, `GalleryListener.java:95-99`) | Idêntico à tabela (`ResultKeyActions` → `CheckActions.toggleChecked`, T106) | preservado |
+| `Espaço` | Alterna o check dos destacados (a galeria repassa as teclas aos listeners da tabela, `GalleryListener.java:95-99`) | Idêntico à tabela (`ResultKeyActions` → `CheckActions.toggleChecked`, T106); o botão direito abre o menu da tabela, com o Espaço nos itens de topo (T170) | preservado |
 | `Ctrl+R/P/F/D` / `Alt+R/P/F/D` | Marca/desmarca destacados + relacionados (repassadas à tabela, idem) | Idêntico à tabela (`ResultKeyActions` → `CheckActions.checkWithRelated`, T106) | preservado |
 
 ## Gerenciador de bookmarks
