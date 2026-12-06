@@ -1100,7 +1100,7 @@ public class ResultsTablePart {
      * the table never painted count too. Every key, the context menu and
      * every new result set read them: with every row highlighted (Ctrl+A)
      * they are not read back, since on Windows the read costs a window
-     * message per highlighted row (0.2 s over the 502,283 rows of the
+     * message per highlighted row (0.2 to 0.6 s over the 502,283 rows of the
      * reference listing; more when the highlighted rows are not contiguous).
      */
     private int[] highlightedRows() {
