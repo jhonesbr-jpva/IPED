@@ -203,12 +203,17 @@ public final class HexCanvas extends Canvas {
         fireSelection();
     }
 
-    public long getCaret() {
+    /**
+     * The caret position, from 0 to the size of the content (DeltaHex
+     * {@code getCaretPosition().getDataPosition()}); not {@code getCaret()},
+     * which {@link Canvas} already declares for the SWT caret.
+     */
+    public long caretPosition() {
         return caret;
     }
 
     /** Moves the caret (clamped to the content) without touching the selection. */
-    public void setCaret(long position) {
+    public void setCaretPosition(long position) {
         caret = Math.max(0, Math.min(position, data.size()));
         caretOn = true;
         redraw();

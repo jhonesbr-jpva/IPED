@@ -393,7 +393,7 @@ public final class HexViewer implements ContentViewer {
 
     private void updatePosition() {
         if (position != null && !position.isDisposed()) {
-            position.setText(settings.positionFormat.format(canvas.getCaret()));
+            position.setText(settings.positionFormat.format(canvas.caretPosition()));
         }
     }
 
@@ -550,7 +550,7 @@ public final class HexViewer implements ContentViewer {
             return;
         }
         HexSearchDialog.Request request = dialog.request();
-        long offset = searchState.fromStart ? 0 : canvas.getCaret();
+        long offset = searchState.fromStart ? 0 : canvas.caretPosition();
         Charset charset = request.charset() != null ? request.charset() : canvas.getCharset();
         HexSearchJob.Request search = new HexSearchJob.Request(shown.item(), charset, request.term(), offset,
                 request.text(), request.ignoreCase(), request.maxHits());
@@ -573,7 +573,7 @@ public final class HexViewer implements ContentViewer {
             canvas.setCurrentMatch(0);
             HexSearchJob.Match first = matches.get(0);
             canvas.revealPosition(first.position());
-            canvas.setCaret(first.position() + first.length());
+            canvas.setCaretPosition(first.position() + first.length());
             result.setText(desktopText("HexSearcherImpl.hit") + " 1 " + desktopText("HexSearcherImpl.of") + " " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                     + matches.size());
         } else {
@@ -610,7 +610,7 @@ public final class HexViewer implements ContentViewer {
         canvas.setCurrentMatch(index);
         HexSearchJob.Match match = canvas.getMatches().get(index);
         canvas.revealPosition(match.position());
-        canvas.setCaret(match.position() + match.length());
+        canvas.setCaretPosition(match.position() + match.length());
     }
 
     private void showHitPosition() {
@@ -627,13 +627,13 @@ public final class HexViewer implements ContentViewer {
         long target = dialog.value();
         if (!goToState.fromStart) {
             // both are non-negative: saturate instead of overflowing
-            long caret = canvas.getCaret();
+            long caret = canvas.caretPosition();
             target = target > Long.MAX_VALUE - caret ? Long.MAX_VALUE : target + caret;
         }
         long size = canvas.getDataSource().size();
         target = Math.min(target, size);
         canvas.revealPosition(target);
-        canvas.setCaret(target);
+        canvas.setCaretPosition(target);
     }
 
     private void openGoToHit() {
@@ -664,7 +664,7 @@ public final class HexViewer implements ContentViewer {
         first = Math.min(first, size);
         second = Math.min(second, size);
         canvas.revealPosition(second);
-        canvas.setCaret(second);
+        canvas.setCaretPosition(second);
         canvas.setSelection(first, second);
     }
 

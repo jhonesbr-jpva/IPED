@@ -197,7 +197,7 @@ public class HexViewerTest {
             if (expected.size() > 1) {
                 bot.toolbarButtonWithId(part.widgetId(AbstractViewerPart.NEXT_HIT)).click();
                 assertEquals(1, (int) ui(canvas::getCurrentMatch));
-                assertEquals(expected.get(1).position() + expected.get(1).length(), (long) ui(canvas::getCaret));
+                assertEquals(expected.get(1).position() + expected.get(1).length(), (long) ui(canvas::caretPosition));
                 assertEquals(viewerText("HexViewerPlus.hit") + " 2 " + viewerText("HexViewerPlus.of") + " " //$NON-NLS-1$ //$NON-NLS-2$
                         + expected.size(), ui(shown.viewer()::resultText));
             }
@@ -226,7 +226,7 @@ public class HexViewerTest {
         assertEquals("the matches of the viewer", expected, ui(canvas::getMatches));
         assertEquals(0, (int) ui(canvas::getCurrentMatch));
         assertEquals("the caret goes after the first match", expected.get(0).position() + expected.get(0).length(),
-                (long) ui(canvas::getCaret));
+                (long) ui(canvas::caretPosition));
         assertEquals(desktopText("HexSearcherImpl.hit") + " 1 " + desktopText("HexSearcherImpl.of") + " " //$NON-NLS-1$ //$NON-NLS-2$
                 + expected.size(), ui(viewer::resultText));
     }
@@ -246,7 +246,7 @@ public class HexViewerTest {
         bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("100"); //$NON-NLS-1$ //$NON-NLS-2$
         bot.radioWithId(HexViewer.ID_PREFIX + "goto.relative.start").click(); //$NON-NLS-1$
         bot.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
-        assertEquals(100L, (long) ui(canvas::getCaret));
+        assertEquals(100L, (long) ui(canvas::caretPosition));
 
         // hexadecimal, from the cursor: 100 + 0x10
         pressOnCanvas(canvas, 'g');
@@ -254,14 +254,14 @@ public class HexViewerTest {
         bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("10"); //$NON-NLS-1$ //$NON-NLS-2$
         bot.radioWithId(HexViewer.ID_PREFIX + "goto.relative.cursor").click(); //$NON-NLS-1$
         bot.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
-        assertEquals(116L, (long) ui(canvas::getCaret));
+        assertEquals(116L, (long) ui(canvas::caretPosition));
 
         // beyond the end: the size (legacy clamp)
         pressOnCanvas(canvas, 'g');
         bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("FFFFFFFF"); //$NON-NLS-1$ //$NON-NLS-2$
         bot.radioWithId(HexViewer.ID_PREFIX + "goto.relative.start").click(); //$NON-NLS-1$
         bot.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
-        assertEquals(size, (long) ui(canvas::getCaret));
+        assertEquals(size, (long) ui(canvas::caretPosition));
 
         // select block: an interval includes its end (SelectionRange(16, 31))
         selectMenu(canvas, "HexViewerPlus.selectBlock"); //$NON-NLS-1$
@@ -272,7 +272,7 @@ public class HexViewerTest {
         bot.buttonWithId(HexViewer.ID_PREFIX + "select.ok").click(); //$NON-NLS-1$
         assertEquals(16L, (long) ui(canvas::selectionFirst));
         assertEquals(31L, (long) ui(canvas::selectionLast));
-        assertEquals(31L, (long) ui(canvas::getCaret));
+        assertEquals(31L, (long) ui(canvas::caretPosition));
 
         // a size is added to the start: SelectionRange(16, 32), as the legacy dialog did
         selectMenu(canvas, "HexViewerPlus.selectBlock"); //$NON-NLS-1$
@@ -431,7 +431,7 @@ public class HexViewerTest {
     private void browse(HexCanvas canvas, HexDataSource data, String context) {
         // Ctrl+End: the caret after the last byte, the last page of lines on screen
         key(canvas, SWT.END, SWT.MOD1);
-        assertEquals(context, HUGE, (long) ui(canvas::getCaret));
+        assertEquals(context, HUGE, (long) ui(canvas::caretPosition));
         long lines = HUGE / ui(canvas::bytesPerLine) + 1;
         int visible = ui(canvas::visibleLines);
         assertEquals(context + ": Ctrl+End shows the last line", ScrollMap.maxTop(lines, visible),
@@ -446,7 +446,7 @@ public class HexViewerTest {
         for (int i = 0; i < 100; i++) {
             key(canvas, SWT.PAGE_UP, 0);
         }
-        assertTrue(context + ": Page Up moves back", ui(canvas::getCaret) < HUGE);
+        assertTrue(context + ": Page Up moves back", ui(canvas::caretPosition) < HUGE);
 
         // jumps all over the content: each paint reads the visible lines only
         Random random = new Random(130);
@@ -455,7 +455,7 @@ public class HexViewerTest {
                 for (int i = 0; i < 100; i++) {
                     long position = (random.nextLong() >>> 1) % HUGE;
                     canvas.revealPosition(position);
-                    canvas.setCaret(position);
+                    canvas.setCaretPosition(position);
                     canvas.update();
                 }
                 return data.cachedPages();
@@ -467,7 +467,7 @@ public class HexViewerTest {
         assertEquals(context + ": the last byte", VirtualStream.valueAt(HUGE - 1), (int) ui(() -> data.byteAt(HUGE - 1)));
 
         key(canvas, SWT.HOME, SWT.MOD1);
-        assertEquals(context, 0L, (long) ui(canvas::getCaret));
+        assertEquals(context, 0L, (long) ui(canvas::caretPosition));
         assertEquals(context, 0L, (long) ui(canvas::topLine));
     }
 
@@ -509,7 +509,7 @@ public class HexViewerTest {
                 (long) ui(() -> canvas.getDataSource().size()));
         UIThreadRunnable.syncExec((VoidResult) () -> {
             canvas.clearSelection();
-            canvas.setCaret(0);
+            canvas.setCaretPosition(0);
             canvas.setFocus();
         });
         return new Shown(viewer.get(), canvas, content);
