@@ -221,9 +221,15 @@
                          com.sun.imageio.plugins.png2) reaches into
                          java.desktop internals, and without them ImageIO
                          cannot read a PNG in the headless image boundary tests
-                         (T122, AwtImagesTest) and the gallery parity test. -->
+                         (T122, AwtImagesTest) and the gallery parity test.
+                         The bookmark color memory goes to target/
+                         (BookmarkService.COLOR_MEMO_FILE_PROP, T153): the
+                         RCP code under test never touches ~/.iped/bkmclr.dat
+                         (the legacy color tests run in child JVMs with their
+                         own user.home). -->
                     <argLine>-Xmx4g
                         -Djava.security.manager=allow
+                        -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED

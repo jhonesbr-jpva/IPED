@@ -22,6 +22,7 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.bookmarks.BookmarkFileActions;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
 import iped.rcp.views.bookmarks.BoundKeys;
 import iped.rcp.views.common.ExternalOpenUi;
@@ -48,6 +49,12 @@ import iped.rcp.views.similarity.SimilarityActions;
  * the table registers them ({@link #registerTableColumns}); while it does not
  * exist yet (e4 creates a part of a stack when it is first shown) they are
  * the saved columns, which the table reads when it is created.
+ *
+ * <p>
+ * Task T153 (inventory TB-09 and BM-06) adds, in the legacy places, the
+ * "advanced check" submenu, whose items do what Ctrl/Alt+R/P/F/D do
+ * ({@link CheckActions#checkWithRelated}) and show those keys, and "Load
+ * bookmarks" and "Save bookmarks" ({@link BookmarkFileActions}).
  */
 public final class ResultMenu {
 
@@ -59,6 +66,15 @@ public final class ResultMenu {
 
     /** SWTBot id of the "uncheck highlighted items" item (task T170). */
     public static final String UNCHECK_WIDGET_ID = "iped.rcp.views.results.uncheckHighlighted";
+
+    /** SWTBot id of the "advanced check" submenu (task T153). */
+    public static final String CHECK_ADVANCED_WIDGET_ID = "iped.rcp.views.results.checkAdvanced";
+
+    /** SWTBot id of the "load bookmarks" item (task T153). */
+    public static final String LOAD_BOOKMARKS_WIDGET_ID = "iped.rcp.views.results.loadBookmarks";
+
+    /** SWTBot id of the "save bookmarks" item (task T153). */
+    public static final String SAVE_BOOKMARKS_WIDGET_ID = "iped.rcp.views.results.saveBookmarks";
 
     /** The view a menu opens on. */
     public interface Source {
@@ -148,6 +164,34 @@ public final class ResultMenu {
         uncheck.addListener(SWT.Selection, event -> CheckActions.setChecked(source.highlightedRows(), source.shown(),
                 false, bookmarkService, source::repaint, uiSync));
 
+        // legacy MenuClass.java:79-126: "advanced check", the items of
+        // Ctrl/Alt+R/P/F/D with their keys (T153, TB-09)
+        MenuItem advanced = new MenuItem(menu, SWT.CASCADE);
+        advanced.setText(legacy("MenuClass.CheckAdvanced"));
+        advanced.setData(SearchBarPart.SWTBOT_KEY, CHECK_ADVANCED_WIDGET_ID);
+        Menu advancedMenu = new Menu(advanced);
+        advanced.setMenu(advancedMenu);
+        String[][] related = { { "MenuClass.CheckHighlightedAndSubItems", "MenuClass.UncheckHighlightedAndSubItems" },
+                { "MenuClass.CheckHighlightedAndParent", "MenuClass.UncheckHighlightedAndParent" },
+                { "MenuClass.CheckHighlightedAndReferences", "MenuClass.UncheckHighlightedAndReferences" },
+                { "MenuClass.CheckHighlightedAndReferencedBy", "MenuClass.UncheckHighlightedAndReferencedBy" } };
+        CheckActions.Related[] kinds = { CheckActions.Related.SUBITEMS, CheckActions.Related.PARENT,
+                CheckActions.Related.REFERENCING, CheckActions.Related.REFERENCED_BY };
+        char[] letters = { 'R', 'P', 'F', 'D' };
+        for (int i = 0; i < kinds.length; i++) {
+            if (i > 0) {
+                new MenuItem(advancedMenu, SWT.SEPARATOR);
+            }
+            for (boolean value : new boolean[] { true, false }) {
+                CheckActions.Related kind = kinds[i];
+                MenuItem item = new MenuItem(advancedMenu, SWT.PUSH);
+                item.setText(legacy(related[i][value ? 0 : 1]) + "\t" + keyText(value, letters[i])); //$NON-NLS-1$
+                item.addListener(SWT.Selection,
+                        event -> CheckActions.checkWithRelated(source.highlightedRows(), source.shown(), kind, value,
+                                sessionManager, bookmarkService, source::repaint, uiSync));
+            }
+        }
+
         new MenuItem(menu, SWT.SEPARATOR);
 
         MenuItem export = new MenuItem(menu, SWT.PUSH);
@@ -162,10 +206,23 @@ public final class ResultMenu {
 
         new MenuItem(menu, SWT.SEPARATOR);
 
+        // legacy MenuClass.java:130-136: load and save the bookmarks of the
+        // case to a file of the current format (T153, BM-06)
+        MenuItem loadBookmarks = new MenuItem(menu, SWT.PUSH);
+        loadBookmarks.setText(legacy("MenuClass.LoadBookmarks"));
+        loadBookmarks.setData(SearchBarPart.SWTBOT_KEY, LOAD_BOOKMARKS_WIDGET_ID);
+        loadBookmarks.addListener(SWT.Selection,
+                event -> BookmarkFileActions.load(control.getShell(), bookmarkService, sessionManager));
+        MenuItem saveBookmarks = new MenuItem(menu, SWT.PUSH);
+        saveBookmarks.setText(legacy("MenuClass.SaveBookmarks"));
+        saveBookmarks.setData(SearchBarPart.SWTBOT_KEY, SAVE_BOOKMARKS_WIDGET_ID);
+        saveBookmarks.addListener(SWT.Selection,
+                event -> BookmarkFileActions.save(control.getShell(), bookmarkService, sessionManager));
+
         MenuItem bookmarks = new MenuItem(menu, SWT.PUSH);
         bookmarks.setText(Messages.getString("MenuClass.ManageBookmarks"));
         bookmarks.addListener(SWT.Selection, event -> new BookmarkManagerDialog(control.getShell(), bookmarkService,
-                () -> items(source), BoundKeys.of(services.application())).open());
+                () -> items(source), BoundKeys.of(services.application()), sessionManager).open());
 
         MenuItem manageColumns = new MenuItem(menu, SWT.PUSH);
         manageColumns.setText(Messages.getString("MenuClass.ManageColumns"));
@@ -232,6 +289,9 @@ public final class ResultMenu {
             int[] rows = source.highlightedRows();
             boolean open = sessionManager.getSession() != null;
             boolean highlighted = rows.length > 0;
+            // without a case there are no bookmarks to load or save
+            loadBookmarks.setEnabled(open);
+            saveBookmarks.setEnabled(open);
             similarImages.setEnabled(open && SimilarityFilters.isImageSimilarityEnabled());
             similarImagesCurrent.setEnabled(highlighted);
             similarFaces.setEnabled(open && SimilarityFilters.isFaceRecognitionEnabled());
@@ -270,6 +330,31 @@ public final class ResultMenu {
         public void manage(Shell shell) {
             openColumnsDialog(shell, new ResultColumns(), sessionManager);
         }
+    }
+
+    /**
+     * A legacy text of the desktop catalog, formatted as the legacy
+     * {@code Messages.getString} formats every text (the catalogs escape the
+     * apostrophe for {@code MessageFormat}, as in {@code d''origine}).
+     */
+    private static String legacy(String key) {
+        return Messages.getString(key, new Object[0]);
+    }
+
+    /**
+     * The key of an item of "advanced check", shown after its text as the
+     * legacy menu shows the accelerator ({@code KeyStroke} with
+     * {@code CTRL_MASK} or {@code ALT_MASK}): the modifier as Swing names it
+     * ({@code RcpKey.Ctrl}, {@code RcpKey.Alt}: the AWT names of the JDK), a
+     * plus and the letter. Ctrl stands for the first modifier of SWT, which
+     * the results views read: on macOS it is Command, shown with its symbol,
+     * as is Option for Alt.
+     */
+    static String keyText(boolean check, char letter) {
+        if (SWT.MOD1 == SWT.COMMAND) {
+            return (check ? "⌘" : "⌥") + letter; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return Messages.getString(check ? "RcpKey.Ctrl" : "RcpKey.Alt") + "+" + letter; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /** The items of every highlighted row, painted or not (task T168). */

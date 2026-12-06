@@ -3,11 +3,14 @@ package iped.rcp.core.awt;
 import java.awt.Color;
 import java.awt.event.KeyEvent;
 import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -284,6 +287,62 @@ public final class AwtBookmarkValues {
      */
     public static Map<Integer, Integer> readColorMemo(Path file) {
         Map<Integer, Integer> colors = new LinkedHashMap<>();
+        for (Map.Entry<Integer, Color> entry : readRawColorMemo(file).entrySet()) {
+            colors.put(entry.getKey(), entry.getValue().getRGB() & 0xFFFFFF);
+        }
+        return colors;
+    }
+
+    /**
+     * Remembers the color of a bookmark name in the color memory of the legacy
+     * bookmark manager, as {@code BookmarkColorsUtil.storeNameToColor} does
+     * when "Edit" changes the color of a bookmark (task T153, inventory
+     * BM-07): the memory gets the color (opaque) under
+     * {@link #colorMemoKey(String)}, the other names keep theirs, and the file
+     * is written in the legacy format (a serialized synchronized
+     * {@code LinkedHashMap} of {@code Integer} to {@code java.awt.Color}),
+     * first to {@code <file>.tmp}, then moved over {@code file}. Unlike the
+     * legacy, which reads the memory once per process, the file is read again
+     * first, so that a color another IPED process remembered meanwhile stays;
+     * and the folder of the file is created when missing. A failure is logged,
+     * as the legacy only prints it.
+     *
+     * @param file
+     *            the color memory ({@link #colorMemoFile()}, or the file of
+     *            the tests)
+     */
+    public static synchronized void storeColorMemo(Path file, String bookmarkName, int rgb) {
+        Map<Integer, Color> memo = Collections.synchronizedMap(new LinkedHashMap<Integer, Color>());
+        memo.putAll(readRawColorMemo(file));
+        memo.put(colorMemoKey(bookmarkName), new Color(rgb & 0xFFFFFF));
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        try {
+            Path parent = file.toAbsolutePath().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            try (ObjectOutputStream out = new ObjectOutputStream(
+                    new BufferedOutputStream(Files.newOutputStream(tmp)))) {
+                out.writeObject(memo);
+            }
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not write the bookmark color memory {}", file, e);
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (IOException ignored) {
+                // nothing more to clean up
+            }
+        }
+    }
+
+    /**
+     * The entries of the color memory as stored (colors with their alpha), in
+     * the stored order; empty when the file is missing or unreadable (logged).
+     * Only the classes of the memory are deserialized.
+     */
+    private static synchronized Map<Integer, Color> readRawColorMemo(Path file) {
+        Map<Integer, Color> colors = new LinkedHashMap<>();
         if (!Files.isRegularFile(file)) {
             return colors;
         }
@@ -295,9 +354,11 @@ public final class AwtBookmarkValues {
                         memo == null ? null : memo.getClass().getName());
                 return colors;
             }
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (entry.getKey() instanceof Integer key && entry.getValue() instanceof Color color) {
-                    colors.put(key, color.getRGB() & 0xFFFFFF);
+            synchronized (map) {
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (entry.getKey() instanceof Integer key && entry.getValue() instanceof Color color) {
+                        colors.put(key, color);
+                    }
                 }
             }
         } catch (IOException | ClassNotFoundException | RuntimeException e) {

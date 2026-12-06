@@ -1,7 +1,9 @@
 package iped.rcp.core.bookmarks;
 
 import java.util.Arrays;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The bookmark colors of the legacy UI as {@code 0xRRGGBB} ints (task T110,
@@ -62,6 +64,40 @@ public final class BookmarkColors {
     /** The color a bookmark is painted with: its own, or {@link #DEFAULT} when it has none. */
     public static int orDefault(Optional<Integer> color) {
         return color.map(rgb -> rgb & 0xFFFFFF).orElse(DEFAULT);
+    }
+
+    /**
+     * The color of a new bookmark of the bookmark manager, as the legacy
+     * {@code BookmarkColorsUtil.getInitialColor} chooses it (task T153,
+     * inventory BM-07): the color the color memory keeps for the name, when it
+     * keeps one; otherwise the first standard color no bookmark of the case
+     * uses, from a start position given by the key of the name and going round
+     * the {@link #STANDARD_COUNT} standard colors, or the color of the start
+     * position when every standard color is used.
+     *
+     * @param memoKey
+     *            the key of the name in the color memory (the legacy
+     *            {@code nameToKey}: the name in lower case, then
+     *            {@code hashCode})
+     * @param usedColors
+     *            the colors the bookmarks of the case use, {@code 0xRRGGBB}
+     * @param memo
+     *            the color memory: color by key, {@code 0xRRGGBB}
+     * @return the color, {@code 0xRRGGBB}
+     */
+    public static int initialColor(int memoKey, Set<Integer> usedColors, Map<Integer, Integer> memo) {
+        Integer remembered = memo.get(memoKey);
+        if (remembered != null) {
+            return remembered & 0xFFFFFF;
+        }
+        int start = (memoKey % STANDARD_COUNT + STANDARD_COUNT) % STANDARD_COUNT;
+        for (int i = 0; i < STANDARD_COUNT; i++) {
+            int color = PALETTE[(start + i) % STANDARD_COUNT];
+            if (!usedColors.contains(color)) {
+                return color;
+            }
+        }
+        return PALETTE[start];
     }
 
     /**

@@ -1,5 +1,6 @@
 package iped.rcp.views.bookmarks;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -26,6 +27,7 @@ import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
 import iped.utils.LocalizedFormat;
 
@@ -59,6 +61,19 @@ import iped.utils.LocalizedFormat;
  * of the system; the legacy manager has no "Color" button. A new color shows
  * in the list at once, and in the results views through
  * {@code bookmarks/CHANGED}.
+ *
+ * <p>
+ * Task T153 (inventory BM-03 and BM-07): above the list, the "Dataset" of the
+ * legacy manager ({@code BookmarksManager.java:101-108,137-151,166-171}) — the
+ * highlighted items or the checked items, each with its count, and "Add
+ * duplicates (hash)" ({@link BookmarkDataset}, kept for the process as the
+ * legacy singleton keeps them). "Add", "Remove" and "New" act on that dataset
+ * in a job, as the legacy does in a thread, and the list shows the new counts
+ * when it ends; "New" creates the bookmark with its initial color
+ * ({@link BookmarkService#newBookmark}) and adds the dataset to it, without a
+ * warning when it is empty; "Edit" remembers a new color in the color memory
+ * ({@link BookmarkService#rememberColor}), which gives the initial color of a
+ * new bookmark of the same name.
  */
 public class BookmarkManagerDialog extends Dialog {
 
@@ -68,26 +83,43 @@ public class BookmarkManagerDialog extends Dialog {
     /** SWTBot id of the shell of the key warnings (task T108). */
     public static final String ALERT_SHELL_ID = "iped.rcp.views.bookmarks.alert";
 
+    /** SWTBot id of the "highlighted items" choice of the dataset (task T153). */
+    public static final String HIGHLIGHTED_WIDGET_ID = "iped.rcp.views.bookmarks.highlighted";
+
+    /** SWTBot id of the "checked items" choice of the dataset (task T153). */
+    public static final String CHECKED_WIDGET_ID = "iped.rcp.views.bookmarks.checked";
+
+    /** SWTBot id of "add duplicates (hash)" (task T153). */
+    public static final String DUPLICATES_WIDGET_ID = "iped.rcp.views.bookmarks.duplicates";
+
     private final BookmarkService bookmarks;
     private final Supplier<List<ItemId>> selectionSupplier;
     private final Set<Integer> boundAccelerators;
+    private final ICaseSessionManager sessionManager;
 
     private Table bookmarksTable;
+    private Button highlightedChoice;
+    private Button checkedChoice;
 
     /** Icons of the bookmark colors the list shows, renewed with the rows (task T171). */
     private BookmarkIcons bookmarkIcons;
 
     /**
+     * @param selectionSupplier the highlighted items, read when the dialog
+     *                          opens and at each action
      * @param boundAccelerators keys of the key bindings of the application
      *                          model ({@link BoundKeys#of}), which the list
      *                          does not give to a bookmark
+     * @param sessionManager    the session whose items the actions bookmark
      */
     public BookmarkManagerDialog(Shell parentShell, BookmarkService bookmarks,
-            Supplier<List<ItemId>> selectionSupplier, Set<Integer> boundAccelerators) {
+            Supplier<List<ItemId>> selectionSupplier, Set<Integer> boundAccelerators,
+            ICaseSessionManager sessionManager) {
         super(parentShell);
         this.bookmarks = bookmarks;
         this.selectionSupplier = selectionSupplier;
         this.boundAccelerators = Set.copyOf(boundAccelerators);
+        this.sessionManager = sessionManager;
     }
 
     @Override
@@ -107,6 +139,27 @@ public class BookmarkManagerDialog extends Dialog {
         Composite content = new Composite(area, SWT.NONE);
         content.setLayout(new GridLayout(2, false));
         content.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+
+        // the dataset of the legacy manager, at its top (T153)
+        Composite dataset = new Composite(content, SWT.NONE);
+        dataset.setLayout(new GridLayout(2, true));
+        dataset.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false, 2, 1));
+        Label datasetLabel = new Label(dataset, SWT.NONE);
+        datasetLabel.setText(Messages.getString("BookmarksManager.Dataset"));
+        datasetLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        highlightedChoice = new Button(dataset, SWT.RADIO);
+        highlightedChoice.setData(SearchBarPart.SWTBOT_KEY, HIGHLIGHTED_WIDGET_ID);
+        checkedChoice = new Button(dataset, SWT.RADIO);
+        checkedChoice.setData(SearchBarPart.SWTBOT_KEY, CHECKED_WIDGET_ID);
+        highlightedChoice.setSelection(!BookmarkDataset.isChecked());
+        checkedChoice.setSelection(BookmarkDataset.isChecked());
+        checkedChoice.addListener(SWT.Selection, event -> BookmarkDataset.setChecked(checkedChoice.getSelection()));
+        Button duplicates = new Button(dataset, SWT.CHECK);
+        duplicates.setText(Messages.getString("BookmarksManager.AddDuplicates"));
+        duplicates.setData(SearchBarPart.SWTBOT_KEY, DUPLICATES_WIDGET_ID);
+        duplicates.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        duplicates.setSelection(BookmarkDataset.isDuplicates());
+        duplicates.addListener(SWT.Selection, event -> BookmarkDataset.setDuplicates(duplicates.getSelection()));
 
         // the hint of the legacy manager, right above its list
         Label keyHint = new Label(content, SWT.WRAP);
@@ -169,6 +222,7 @@ public class BookmarkManagerDialog extends Dialog {
      * disposed.
      */
     private void refresh() {
+        updateCounters();
         BookmarkIcons previous = bookmarkIcons;
         bookmarkIcons = new BookmarkIcons(bookmarksTable.getDisplay());
         bookmarksTable.removeAll();
@@ -182,6 +236,33 @@ public class BookmarkManagerDialog extends Dialog {
             item.setText(2, bookmarks.getComment(name).orElse(""));
         }
         previous.dispose();
+    }
+
+    /**
+     * The counts of the dataset choices, as the legacy
+     * {@code BookmarksManager.updateCounters} writes them: the highlighted
+     * items and the checked items of the case.
+     */
+    private void updateCounters() {
+        highlightedChoice.setText(Messages.getString("BookmarksManager.Highlighted") + " (" //$NON-NLS-1$
+                + LocalizedFormat.format(selectionSupplier.get().size()) + ")"); //$NON-NLS-1$
+        checkedChoice.setText(Messages.getString("BookmarksManager.Checked") + " (" //$NON-NLS-1$
+                + LocalizedFormat.format(bookmarks.getTotalChecked()) + ")"); //$NON-NLS-1$
+        highlightedChoice.requestLayout();
+        checkedChoice.requestLayout();
+    }
+
+    /** Lists the bookmarks again when the dialog is still open (after an action of a job). UI thread. */
+    private void refreshIfOpen() {
+        if (bookmarksTable != null && !bookmarksTable.isDisposed()) {
+            refresh();
+        }
+    }
+
+    /** The shell of the warnings and progress of the actions: the dialog, or its parent once it closed. */
+    private Shell actionOwner() {
+        Shell shell = getShell();
+        return shell != null && !shell.isDisposed() ? shell : getParentShell();
     }
 
     /** Selects the row of a bookmark, scrolled into view; nothing when the list does not have it. */
@@ -267,12 +348,22 @@ public class BookmarkManagerDialog extends Dialog {
         return html.replaceAll("(?i)<br\\s*/?>", "\n").replaceAll("<[^>]*>", "").trim();
     }
 
+    /**
+     * "New" (legacy {@code BookmarksManager.java:446-461,467-475}): creates the
+     * bookmark with its initial color, selects it and adds the items of the
+     * dataset to it; without items, the bookmark stays empty, without a
+     * warning.
+     */
     private void newBookmark() {
         InputDialog input = new InputDialog(getShell(), Messages.getString("BookmarksManager.New"),
                 Messages.getString("BookmarksManager.NewBookmark.Tip"), "", name -> validateNewName(name));
         if (input.open() == OK) {
-            bookmarks.createBookmark(input.getValue().trim());
+            String name = input.getValue().trim();
+            bookmarks.newBookmark(name);
             refresh();
+            select(name);
+            BookmarkDataset.apply(this::actionOwner, selectionSupplier.get(), List.of(name), true, true, bookmarks,
+                    sessionManager, this::refreshIfOpen);
         }
     }
 
@@ -319,6 +410,8 @@ public class BookmarkManagerDialog extends Dialog {
         }
         if (!color.equals(Optional.of(dialog.getNewColor()))) {
             bookmarks.setColor(name, dialog.getNewColor());
+            // the initial color of a new bookmark of this name (T153, legacy :518)
+            bookmarks.rememberColor(name, dialog.getNewColor());
         }
         refresh();
         select(name);
@@ -367,6 +460,11 @@ public class BookmarkManagerDialog extends Dialog {
         applyToSelectedBookmarks(false);
     }
 
+    /**
+     * "Add" and "Remove" (legacy {@code BookmarksManager.java:467-475,556-583}):
+     * the items of the dataset go to, or leave, every selected bookmark, in a
+     * job; the list shows the new counts when it ends.
+     */
     private void applyToSelectedBookmarks(boolean add) {
         TableItem[] selection = bookmarksTable.getSelection();
         if (selection.length == 0) {
@@ -374,21 +472,12 @@ public class BookmarkManagerDialog extends Dialog {
                     Messages.getString("BookmarksManager.AlertNoSelectedBookmarks"));
             return;
         }
-        List<ItemId> items = selectionSupplier.get();
-        if (items.isEmpty()) {
-            MessageDialog.openInformation(getShell(), Messages.getString("BookmarksManager.Title"),
-                    Messages.getString("BookmarksManager.AlertNoHighlightedItems"));
-            return;
-        }
+        List<String> names = new ArrayList<>(selection.length);
         for (TableItem bookmarkItem : selection) {
-            String name = nameOf(bookmarkItem);
-            if (add) {
-                bookmarks.addToBookmark(name, items);
-            } else {
-                bookmarks.removeFromBookmark(name, items);
-            }
+            names.add(nameOf(bookmarkItem));
         }
-        refresh();
+        BookmarkDataset.apply(this::actionOwner, selectionSupplier.get(), names, add, false, bookmarks,
+                sessionManager, this::refreshIfOpen);
     }
 
     private String singleSelection() {

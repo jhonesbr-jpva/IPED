@@ -12,6 +12,7 @@ import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
 import iped.rcp.views.bookmarks.BoundKeys;
 
@@ -26,12 +27,13 @@ import iped.rcp.views.bookmarks.BoundKeys;
 public class ManageBookmarksHandler {
 
     @Execute
-    public void execute(IEclipseContext context, BookmarkService bookmarks, MApplication application) {
+    public void execute(IEclipseContext context, BookmarkService bookmarks, MApplication application,
+            ICaseSessionManager sessionManager) {
         Supplier<List<ItemId>> selectionSupplier = () -> {
             Object selection = context.get(UiEventTopics.SELECTION_KEY);
             return selection instanceof SelectionContext sc ? sc.selectedItems() : List.of();
         };
         new BookmarkManagerDialog(Display.getDefault().getActiveShell(), bookmarks, selectionSupplier,
-                BoundKeys.of(application)).open();
+                BoundKeys.of(application), sessionManager).open();
     }
 }

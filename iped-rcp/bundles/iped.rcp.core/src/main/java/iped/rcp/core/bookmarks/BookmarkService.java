@@ -1,8 +1,11 @@
 package iped.rcp.core.bookmarks;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.text.Collator;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -21,6 +24,8 @@ import org.osgi.service.component.annotations.ReferencePolicy;
 import iped.data.IItemId;
 import iped.data.IMultiBookmarks;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.data.IPEDSource;
+import iped.engine.data.ItemIdSet;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.rcp.api.IBookmarkService;
@@ -48,6 +53,13 @@ import iped.search.IMultiSearchResult;
  */
 @Component(service = { IBookmarkService.class, BookmarkService.class })
 public class BookmarkService implements IBookmarkService {
+
+    /**
+     * System property naming the file of the bookmark color memory instead of
+     * the legacy {@code ~/.iped/bkmclr.dat} (tests, which must not touch the
+     * memory of the user).
+     */
+    public static final String COLOR_MEMO_FILE_PROP = "iped.rcp.bookmarkcolors.file";
 
     @Reference
     private ICaseSessionManager sessionManager;
@@ -228,6 +240,155 @@ public class BookmarkService implements IBookmarkService {
     }
 
     // ------------------------------------------------------------------
+    // Bookmark manager datasets and bookmark files (task T153)
+    // ------------------------------------------------------------------
+
+    /**
+     * The checked items of the session, the "checked items" dataset of the
+     * bookmark manager (inventory BM-03): a port of the legacy
+     * {@code BookmarksManager.getUniqueSelectedIds} ({@code :530-554}), source
+     * by source and in index order, each item once. The legacy reads the
+     * checked state of each atomic source ({@code IPEDSource.getBookmarks()}),
+     * which a "Load bookmarks" leaves behind the loaded state; this reads the
+     * state of the session ({@link IMultiBookmarks#isChecked}), the one the
+     * results views show (DV-53).
+     */
+    public List<IItemId> getCheckedItems() {
+        IPEDMultiSource source = source();
+        IMultiBookmarks marks = source.getMultiBookmarks();
+        List<IItemId> checked = new ArrayList<>(marks.getTotalChecked());
+        List<IPEDSource> sources = source.getAtomicSources();
+        for (int sourceId = 0; sourceId < sources.size(); sourceId++) {
+            IPEDSource atomic = sources.get(sourceId);
+            int finalSourceId = sourceId;
+            BitSet seen = new BitSet();
+            atomic.getLuceneIdStream().forEach(luceneId -> {
+                int id = atomic.getId(luceneId);
+                if (!seen.get(id) && marks.isChecked(new iped.engine.data.ItemId(finalSourceId, id))) {
+                    checked.add(new iped.engine.data.ItemId(finalSourceId, id));
+                    seen.set(id);
+                }
+            });
+        }
+        return checked;
+    }
+
+    /**
+     * "Add duplicates (hash)" of the bookmark manager: appends to
+     * {@code items} the other items with the hash of one of them
+     * ({@link BookmarkDuplicates#addDuplicates}).
+     *
+     * @return how many duplicates were added
+     */
+    public int addDuplicates(List<IItemId> items, BookmarkDuplicates.Progress progress) throws IOException {
+        return BookmarkDuplicates.addDuplicates(source(), items, progress);
+    }
+
+    /**
+     * Adds {@code items} to (or removes them from) each bookmark of
+     * {@code names}, then saves once and publishes one change, as the legacy
+     * manager does with its "Add" and "Remove" ({@code BookmarksManager.bookmark},
+     * {@code :556-583}). A bookmark deleted meanwhile is left out, not created
+     * again.
+     */
+    public void applyToBookmarks(Collection<IItemId> items, Collection<String> names, boolean add) {
+        IMultiBookmarks marks = bookmarks();
+        ItemIdSet ids = new ItemIdSet();
+        ids.addAll(items);
+        Set<String> existing = marks.getBookmarkSet();
+        for (String name : names) {
+            if (!existing.contains(name)) {
+                continue;
+            }
+            if (add) {
+                marks.addBookmark(ids, name);
+            } else {
+                marks.removeBookmark(ids, name);
+            }
+        }
+        save(names.size() == 1 ? names.iterator().next() : null);
+    }
+
+    /**
+     * "New" of the bookmark manager ({@code BookmarksManager.java:446-453}):
+     * creates the bookmark with its initial color ({@link #initialColor}),
+     * unless the case has it.
+     *
+     * @return whether the bookmark was created
+     */
+    public boolean newBookmark(String name) {
+        IMultiBookmarks marks = bookmarks();
+        if (marks.getBookmarkSet().contains(name)) {
+            return false;
+        }
+        marks.newBookmark(name);
+        AwtBookmarkValues.setColor(marks, name, initialColor(name));
+        save(name);
+        return true;
+    }
+
+    /**
+     * The color a new bookmark of the manager gets (inventory BM-07): the one
+     * the color memory keeps for its name, else the first standard color the
+     * bookmarks of the case do not use, from a start given by the name
+     * ({@link BookmarkColors#initialColor}). The memory is the file of the
+     * legacy manager, {@code ~/.iped/bkmclr.dat}, read through the headless
+     * boundary ({@link AwtBookmarkValues}); {@link #COLOR_MEMO_FILE_PROP}
+     * replaces it.
+     */
+    public int initialColor(String name) {
+        return BookmarkColors.initialColor(AwtBookmarkValues.colorMemoKey(name),
+                AwtBookmarkValues.usedColors(bookmarks()), AwtBookmarkValues.readColorMemo(colorMemoFile()));
+    }
+
+    /**
+     * Remembers {@code rgb} as the color of the bookmark name in the color
+     * memory, as the legacy "Edit" does when it changes the color of a
+     * bookmark ({@code BookmarksManager.java:514-519},
+     * {@code BookmarkColorsUtil.storeNameToColor}).
+     */
+    public void rememberColor(String name, int rgb) {
+        AwtBookmarkValues.storeColorMemo(colorMemoFile(), name, rgb);
+    }
+
+    /**
+     * The color memory of the bookmark manager: the file of
+     * {@link #COLOR_MEMO_FILE_PROP} when set, else the legacy
+     * {@code ~/.iped/bkmclr.dat}, shared with the Swing UI.
+     */
+    public static Path colorMemoFile() {
+        String override = System.getProperty(COLOR_MEMO_FILE_PROP);
+        return override != null && !override.isBlank() ? Path.of(override.trim())
+                : AwtBookmarkValues.colorMemoFile();
+    }
+
+    /**
+     * "Load bookmarks" ({@code BookmarksController.askAndLoadState}, inventory
+     * BM-06): the bookmarks of the session become the ones of a file written
+     * by "Save bookmarks" of either UI, in the current format
+     * ({@link IMultiBookmarks#loadState(File)}), and the views follow the
+     * change. As in the legacy, loading does not write the bookmark file of the
+     * case: the next change does.
+     *
+     * @throws IllegalArgumentException
+     *             when the file belongs to another case ("Incompatible state
+     *             file!" of the engine)
+     */
+    public void loadBookmarks(File file) throws IOException, ClassNotFoundException {
+        bookmarks().loadState(file);
+        publish(null);
+    }
+
+    /**
+     * "Save bookmarks" ({@code BookmarksController.askAndSaveState}): writes
+     * the bookmarks of the session to {@code file}, in the current format
+     * ({@link IMultiBookmarks#saveState(File)}).
+     */
+    public void saveBookmarks(File file) throws IOException {
+        bookmarks().saveState(file);
+    }
+
+    // ------------------------------------------------------------------
     // Quick bookmark keys (task T108, inventory KB-04)
     // ------------------------------------------------------------------
     // A key is an SWT accelerator (modifier bits plus the key code of SWT key
@@ -346,6 +507,11 @@ public class BookmarkService implements IBookmarkService {
     /** Async save (current SaveStateThread discipline) + change event. */
     private void save(String bookmarkName) {
         bookmarks().saveState();
+        publish(bookmarkName);
+    }
+
+    /** The change event of the bookmarks, {@code null} for bulk changes. */
+    private void publish(String bookmarkName) {
         IUiEventPublisher publisher = eventPublisher;
         if (publisher != null) {
             publisher.post(UiEventTopics.BOOKMARKS_CHANGED, bookmarkName);
