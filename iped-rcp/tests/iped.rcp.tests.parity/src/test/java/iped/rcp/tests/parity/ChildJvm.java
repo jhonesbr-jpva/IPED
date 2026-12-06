@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -46,6 +47,20 @@ final class ChildJvm {
      */
     static List<String> run(Class<?> mainClass, Duration timeout, String... args)
             throws IOException, InterruptedException {
+        return run(mainClass, timeout, Map.of(), args);
+    }
+
+    /**
+     * Runs {@code mainClass} with {@code args} and the variables of
+     * {@code environment} added to the environment of this JVM, and returns its
+     * output lines (standard output and standard error).
+     *
+     * @throws AssertionError when the child does not end within
+     *                        {@code timeout} (it is killed, with its
+     *                        descendants) or ends with a status other than 0
+     */
+    static List<String> run(Class<?> mainClass, Duration timeout, Map<String, String> environment, String... args)
+            throws IOException, InterruptedException {
         String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java";
         List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", exe).toString(),
                 "-Xmx2g",
@@ -71,6 +86,7 @@ final class ChildJvm {
         // surefire class paths overflow the Windows command line (error=206);
         // the CLASSPATH environment variable has no such limit
         builder.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+        builder.environment().putAll(environment);
         builder.redirectErrorStream(true);
         Process process = builder.start();
         List<String> lines = Collections.synchronizedList(new ArrayList<>());
