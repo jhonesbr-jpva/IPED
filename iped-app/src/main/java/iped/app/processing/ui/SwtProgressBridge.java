@@ -1,10 +1,12 @@
 package iped.app.processing.ui;
 
 import java.io.File;
+import java.io.IOException;
+import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.util.ArrayList;
-import java.util.List;
+import java.security.CodeSource;
+import java.util.Locale;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,12 +26,20 @@ import iped.engine.util.UIPropertyListenerProvider;
  * platform-specific SWT jar, side by side in one folder):
  * <ol>
  * <li>already on the classpath ({@code Class.forName}) — post cut-over
- * layout;</li>
+ * layout, where the class path must then carry the SWT of the window, not
+ * the old {@code lib/swt-4.527.jar};</li>
  * <li>{@code -Diped.progress.ui.dir} / {@code IPED_PROGRESS_UI_DIR} env var
  * (dev validation; env vars propagate to the processing child JVM);</li>
  * <li>{@code <install root>/ui/progress} (release layout — packaging task
- * T052).</li>
+ * T098).</li>
  * </ol>
+ *
+ * <p>
+ * The jars of a folder are loaded by a {@link ProgressWindowClassLoader}
+ * (task T098): the window and SWT come from the folder even though the class
+ * path of {@code iped.jar} carries the SWT of 2015 of
+ * {@code iped-viewers-impl}, and the engine types come from the processing
+ * class path.
  */
 public class SwtProgressBridge {
 
@@ -40,6 +50,9 @@ public class SwtProgressBridge {
     public static final String PROGRESS_UI_DIR_ENV = "IPED_PROGRESS_UI_DIR";
 
     private static final String WINDOW_CLASS = "iped.rcp.progress.ProgressWindow";
+
+    /** SWT class whose code source tells which SWT jar the window uses. */
+    private static final String SWT_CLASS = "org.eclipse.swt.SWT";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SwtProgressBridge.class);
 
@@ -100,24 +113,62 @@ public class SwtProgressBridge {
         if (dir == null) {
             return null;
         }
-        File[] jars = dir.listFiles((d, name) -> name.toLowerCase().endsWith(".jar"));
-        if (jars == null || jars.length == 0) {
-            return null;
-        }
+        URLClassLoader loader = null;
         try {
-            List<URL> urls = new ArrayList<>();
-            for (File jar : jars) {
-                urls.add(jar.toURI().toURL());
+            loader = newWindowLoader(dir);
+            if (loader == null) {
+                return null;
             }
             // the loader stays alive with the window for the whole processing
-            URLClassLoader loader = new URLClassLoader(urls.toArray(new URL[0]),
-                    SwtProgressBridge.class.getClassLoader());
             windowClass = Class.forName(WINDOW_CLASS, true, loader);
             LOGGER.info("SWT progress window loaded from {}", dir.getAbsolutePath());
+            LOGGER.info("SWT progress window uses the SWT of {}", swtLocation(loader));
             return windowClass;
         } catch (Throwable t) {
             LOGGER.warn("Error loading the SWT progress window from {} ({})", dir, t.toString());
+            closeQuietly(loader);
             return null;
+        }
+    }
+
+    /**
+     * Class loader of the window jars in a progress folder, built as the bridge
+     * builds it: a {@link ProgressWindowClassLoader} over every {@code .jar}
+     * of the folder, with the class loader of this class as parent.
+     *
+     * @param dir the progress folder
+     * @return the loader, or {@code null} when the folder has no jar
+     */
+    static URLClassLoader newWindowLoader(File dir) throws MalformedURLException {
+        File[] jars = dir.listFiles((d, name) -> name.toLowerCase(Locale.ROOT).endsWith(".jar"));
+        if (jars == null || jars.length == 0) {
+            return null;
+        }
+        URL[] urls = new URL[jars.length];
+        for (int i = 0; i < jars.length; i++) {
+            urls[i] = jars[i].toURI().toURL();
+        }
+        return new ProgressWindowClassLoader(urls, SwtProgressBridge.class.getClassLoader());
+    }
+
+    /** Location of the SWT jar the window classes resolve, for the log. */
+    private static String swtLocation(ClassLoader loader) {
+        try {
+            CodeSource source = Class.forName(SWT_CLASS, false, loader).getProtectionDomain().getCodeSource();
+            return source != null ? String.valueOf(source.getLocation()) : "an unknown location";
+        } catch (Throwable t) {
+            return "nowhere (" + t + ")";
+        }
+    }
+
+    private static void closeQuietly(URLClassLoader loader) {
+        if (loader == null) {
+            return;
+        }
+        try {
+            loader.close();
+        } catch (IOException e) {
+            LOGGER.debug("Error closing the progress window class loader", e);
         }
     }
 

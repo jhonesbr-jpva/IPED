@@ -37,7 +37,10 @@ iped-<ver>/
   `<raiz da instalação>/ui/progress` depois do classpath e de
   `-Diped.progress.ui.dir`/`IPED_PROGRESS_UI_DIR`
   (`iped-app/src/main/java/iped/app/processing/ui/SwtProgressBridge.java`), e
-  sem ela cai no `ProgressFrame` Swing (até o cut-over T059). O build do produto
+  sem ela cai no `ProgressFrame` Swing (até o cut-over T059). A janela e o SWT
+  vêm dos jars da pasta, não do classpath do `iped.jar`, que traz o
+  `lib/swt-4.527.jar` do NOA (loader filho-primeiro para `org.eclipse.swt.` e
+  `iped.rcp.progress.`, `ProgressWindowClassLoader`, T098). O build do produto
   limpa a pasta, copia os 2 jars (perfis `rcp-product-windows`/`rcp-product-linux`
   de `iped-rcp/products/iped.rcp.product/pom.xml`) e falha se ela não tiver
   exatamente os 2. No macOS não há cópia: a janela de progresso fica fora do

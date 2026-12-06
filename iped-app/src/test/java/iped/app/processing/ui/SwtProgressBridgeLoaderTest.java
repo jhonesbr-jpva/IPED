@@ -1,0 +1,321 @@
+package iped.app.processing.ui;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.CodeSource;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.slf4j.LoggerFactory;
+
+import iped.app.processing.ui.ProgressUiChooser.ProgressUi;
+import iped.engine.util.UIPropertyListenerProvider;
+
+/**
+ * Class loader of the SWT progress window (task T098, item 6), built as
+ * {@link SwtProgressBridge} builds it, under the arrangement of the release:
+ * the parent class path carries an SWT older than the one of
+ * {@code ui/progress} ({@code iped.jar} lists {@code lib/swt-4.527.jar}, the
+ * SWT of {@code iped-viewers-impl}; here the same jar is a transitive
+ * dependency of iped-app). With the former parent-first {@link URLClassLoader}
+ * the window got that SWT and failed with {@link NoSuchMethodError} on
+ * {@code Color(int, int, int)} in every update with task times.
+ *
+ * <p>
+ * The test with the real SWT of {@code ui/progress} takes the jar of this
+ * platform (win32 on Windows, GTK on Linux) from the local Maven repository
+ * or its p2 cache, or from {@code -Diped.progress.test.swt.jar}, and is
+ * skipped when none is there. The other tests need no SWT jar but the one of
+ * the class path.
+ */
+public class SwtProgressBridgeLoaderTest {
+
+    /** Version of the SWT jar that the release ships in {@code ui/progress} (swt.version of iped-rcp). */
+    private static final String PROGRESS_SWT_VERSION = "3.126.0";
+
+    /** Optional override: an SWT jar of a {@code ui/progress} folder, e.g. of a release. */
+    private static final String SWT_JAR_PROP = "iped.progress.test.swt.jar";
+
+    private static final String SWT = "org.eclipse.swt.SWT";
+
+    private static final String COLOR = "org.eclipse.swt.graphics.Color";
+
+    private static final String DISPLAY = "org.eclipse.swt.widgets.Display";
+
+    /** The parent the bridge gives its loader, as in the processing JVM. */
+    private static final ClassLoader PARENT = SwtProgressBridge.class.getClassLoader();
+
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
+    @Test
+    public void windowSwtComesFromTheProgressFolderAndSharedTypesFromTheParent() throws Exception {
+        File swtJar = progressSwtJar();
+        assumeTrue("no SWT " + PROGRESS_SWT_VERSION + " jar of ui/progress for this platform in the local Maven"
+                + " repository (or -D" + SWT_JAR_PROP + ")", swtJar != null);
+        Class<?> oldColor = oldSwtColorOfTheParent();
+        File folder = progressFolder();
+        File jar = new File(folder, swtJar.getName());
+        Files.copy(swtJar.toPath(), jar.toPath());
+        String jarUrl = jar.toURI().toURL().toExternalForm();
+        try (URLClassLoader loader = SwtProgressBridge.newWindowLoader(folder)) {
+            Class<?> swt = Class.forName(SWT, false, loader);
+            Class<?> color = Class.forName(COLOR, false, loader);
+            assertEquals(jarUrl, codeSource(swt));
+            assertEquals(jarUrl, codeSource(color));
+            assertSame(loader, color.getClassLoader());
+            assertNotSame(oldColor, color);
+            assertTrue("Color(int, int, int) of SWT " + PROGRESS_SWT_VERSION, hasRgbConstructor(color));
+            assertSame("a repeated lookup answers the class already defined", color, loader.loadClass(COLOR));
+
+            // SWT reads its own class file through its class loader (Library.isLoadable) and
+            // extracts its native libraries from the root of its jar
+            assertInJar(jarUrl, loader.getResource("org/eclipse/swt/internal/Library.class"));
+            assertInJar(jarUrl, loader.getResource(firstRootNativeLibrary(jar)));
+
+            // the types the window shares with the processing are the parent's Class objects
+            for (Class<?> shared : List.of(UIPropertyListenerProvider.class, LoggerFactory.class)) {
+                assertSame(shared.getName(), shared, Class.forName(shared.getName(), false, loader));
+            }
+        }
+    }
+
+    @Test
+    public void swtNamesAreChildFirstAndOtherNamesParentFirst() throws Exception {
+        oldSwtColorOfTheParent();
+        Class<?> oldSwt = Class.forName(SWT, false, PARENT);
+        File oldSwtJar = new File(oldSwt.getProtectionDomain().getCodeSource().getLocation().toURI());
+        String oldNative = firstRootNativeLibrary(oldSwtJar);
+        String swtClassFile = SWT.replace('.', '/') + ".class";
+        String chooserClassFile = ProgressUiChooser.class.getName().replace('.', '/') + ".class";
+
+        // a progress folder holding copies of names the parent also has
+        File folder = progressFolder();
+        File jar = new File(folder, "fixture.jar");
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        entries.put(swtClassFile, parentBytes(swtClassFile));
+        entries.put(oldNative, "native library stand-in".getBytes(StandardCharsets.UTF_8));
+        entries.put(chooserClassFile, parentBytes(chooserClassFile));
+        writeJar(jar, entries);
+        String jarUrl = jar.toURI().toURL().toExternalForm();
+
+        try (URLClassLoader loader = SwtProgressBridge.newWindowLoader(folder)) {
+            // under org.eclipse.swt.: the copy of the folder
+            Class<?> swt = loader.loadClass(SWT);
+            assertSame(loader, swt.getClassLoader());
+            assertNotSame(oldSwt, swt);
+            assertEquals(jarUrl, codeSource(swt));
+            assertSame("a repeated lookup answers the class already defined", swt, loader.loadClass(SWT));
+            assertSame(swt, Class.forName(SWT, false, loader));
+            // under org.eclipse.swt. but missing from the folder: the parent's
+            assertSame(Class.forName(DISPLAY, false, PARENT), loader.loadClass(DISPLAY));
+            // outside the two prefixes: delegated to the parent, although the folder has a copy
+            assertSame(ProgressUiChooser.class, loader.loadClass(ProgressUiChooser.class.getName()));
+            assertSame(ProgressUiChooser.class, Class.forName(ProgressUiChooser.class.getName(), false, loader));
+
+            // resources: SWT's and the native libraries at the jar root from the folder first
+            assertInJar(jarUrl, loader.getResource(swtClassFile));
+            assertInJar(jarUrl, loader.getResource(oldNative));
+            List<URL> all = Collections.list(loader.getResources(swtClassFile));
+            assertTrue(all.toString(), all.size() >= 2);
+            assertInJar(jarUrl, all.get(0));
+            assertNotInJar(jarUrl, all.get(1));
+            // everything else from the parent
+            assertNotInJar(jarUrl, loader.getResource(chooserClassFile));
+            List<URL> chooser = Collections.list(loader.getResources(chooserClassFile));
+            assertNotInJar(jarUrl, chooser.get(0));
+            assertInJar(jarUrl, chooser.get(chooser.size() - 1));
+        }
+    }
+
+    @Test
+    public void childFirstNamesStopAtThePackageBoundaries() {
+        for (String name : List.of("org.eclipse.swt.SWT", "org.eclipse.swt.graphics.Color",
+                "org.eclipse.swt.internal.win32.OS", "iped.rcp.progress.ProgressWindow",
+                "iped.rcp.progress.ProgressWindow$Row")) {
+            assertTrue(name, ProgressWindowClassLoader.isChildFirstClass(name));
+        }
+        for (String name : List.of("org.eclipse.swtbot.swt.finder.SWTBot", "org.eclipse.core.runtime.Platform",
+                "iped.rcp.progressive.Probe", "iped.rcp.core.session.CaseSession",
+                "iped.engine.util.UIPropertyListenerProvider", "org.slf4j.LoggerFactory", "java.lang.String")) {
+            assertFalse(name, ProgressWindowClassLoader.isChildFirstClass(name));
+        }
+        for (String name : List.of("org/eclipse/swt/internal/Library.class",
+                "org/eclipse/swt/internal/SWTMessages.properties", "swt-win32-4965r11.dll",
+                "swt-gdip-win32-4965r11.dll", "WebView2Loader.dll", "libswt-pi3-gtk-4965r11.so",
+                "libswt-pi-cocoa-4965r11.jnilib", "libswt-cocoa.dylib")) {
+            assertTrue(name, ProgressWindowClassLoader.isChildFirstResource(name));
+        }
+        for (String name : List.of("version.txt", "about.html", "META-INF/MANIFEST.MF", "lib/swt-win32-4965r11.dll",
+                "iped/rcp/progress/ProgressWindow.class", "iped/app/icon/stop.png", "org/eclipse/swtbot/x.dll")) {
+            assertFalse(name, ProgressWindowClassLoader.isChildFirstResource(name));
+        }
+    }
+
+    @Test
+    public void missingOrBrokenProgressFolderKeepsTheLegacyFallback() throws Exception {
+        assumeTrue("a progress UI folder is configured for this JVM",
+                System.getProperty(SwtProgressBridge.PROGRESS_UI_DIR_PROP) == null
+                        && System.getenv(SwtProgressBridge.PROGRESS_UI_DIR_ENV) == null);
+        File root = tmp.newFolder("release");
+        assertNull("no ui/progress", SwtProgressBridge.tryOpen(null, root.getPath()));
+        File folder = new File(root, "ui" + File.separator + "progress");
+        assertTrue(folder.mkdirs());
+        assertNull("empty ui/progress", SwtProgressBridge.tryOpen(null, root.getPath()));
+
+        // a jar that is no jar, and SWT without the window classes
+        Files.write(new File(folder, "broken.jar").toPath(), "not a jar".getBytes(StandardCharsets.UTF_8));
+        String swtClassFile = SWT.replace('.', '/') + ".class";
+        writeJar(new File(folder, "swt-only.jar"), Map.of(swtClassFile, parentBytes(swtClassFile)));
+        assertNull("broken ui/progress", SwtProgressBridge.tryOpen(null, root.getPath()));
+        assertFalse(SwtProgressBridge.showStartupError("title", "message", root.getPath()));
+
+        // without the window and with a display, the processing shows the legacy frame (T039; until T059)
+        assertEquals(ProgressUi.LEGACY_FRAME, ProgressUiChooser.choose(false, false, false));
+    }
+
+    /**
+     * Premise of the tests: the parent class path carries an SWT that predates
+     * {@code Color(int, int, int)}, as the release does.
+     */
+    private static Class<?> oldSwtColorOfTheParent() {
+        Class<?> color;
+        try {
+            color = Class.forName(COLOR, false, PARENT);
+        } catch (ClassNotFoundException e) {
+            throw new AssertionError("premise: the class path of iped-app carries the SWT 4.527 of"
+                    + " iped-viewers-impl (lib/swt-4.527.jar in the release)", e);
+        }
+        assertFalse("premise: the SWT of the parent predates Color(int, int, int)", hasRgbConstructor(color));
+        return color;
+    }
+
+    private static boolean hasRgbConstructor(Class<?> color) {
+        try {
+            color.getConstructor(int.class, int.class, int.class);
+            return true;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
+    private File progressFolder() throws IOException {
+        File folder = new File(tmp.newFolder("install"), "ui" + File.separator + "progress");
+        assertTrue(folder.mkdirs());
+        return folder;
+    }
+
+    /**
+     * @return the SWT jar of {@code ui/progress} for this platform, or
+     *         {@code null}
+     */
+    private static File progressSwtJar() {
+        String override = System.getProperty(SWT_JAR_PROP);
+        if (override != null && !override.isBlank()) {
+            File jar = new File(override);
+            return jar.isFile() ? jar : null;
+        }
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        String bundle;
+        if (os.startsWith("windows")) {
+            bundle = "org.eclipse.swt.win32.win32.x86_64";
+        } else if (os.startsWith("linux")) {
+            bundle = "org.eclipse.swt.gtk.linux.x86_64";
+        } else {
+            // no ui/progress on other platforms (iped-rcp/CLAUDE.md, section 13)
+            return null;
+        }
+        for (File repository : localRepositories()) {
+            File maven = new File(repository, "org/eclipse/platform/" + bundle + "/" + PROGRESS_SWT_VERSION + "/"
+                    + bundle + "-" + PROGRESS_SWT_VERSION + ".jar");
+            if (maven.isFile()) {
+                return maven;
+            }
+            File[] p2Versions = new File(repository, "p2/osgi/bundle/" + bundle)
+                    .listFiles(dir -> dir.isDirectory() && dir.getName().startsWith(PROGRESS_SWT_VERSION + "."));
+            if (p2Versions != null) {
+                for (File version : p2Versions) {
+                    File p2 = new File(version, bundle + "-" + version.getName() + ".jar");
+                    if (p2.isFile()) {
+                        return p2;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static List<File> localRepositories() {
+        List<File> repositories = new ArrayList<>();
+        String configured = System.getProperty("maven.repo.local");
+        if (configured != null && !configured.isBlank()) {
+            repositories.add(new File(configured));
+        }
+        repositories.add(new File(System.getProperty("user.home"), ".m2" + File.separator + "repository"));
+        return repositories;
+    }
+
+    private static String firstRootNativeLibrary(File jar) throws IOException {
+        try (ZipFile zip = new ZipFile(jar)) {
+            return zip.stream().map(ZipEntry::getName).filter(name -> name.matches("[^/]+\\.(dll|so|jnilib|dylib)"))
+                    .findFirst().orElseThrow(() -> new AssertionError("no native library at the root of " + jar));
+        }
+    }
+
+    private static byte[] parentBytes(String resource) throws IOException {
+        try (InputStream in = PARENT.getResourceAsStream(resource)) {
+            assertNotNull(resource, in);
+            return in.readAllBytes();
+        }
+    }
+
+    private static void writeJar(File jar, Map<String, byte[]> entries) throws IOException {
+        try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(jar))) {
+            for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
+                out.putNextEntry(new ZipEntry(entry.getKey()));
+                out.write(entry.getValue());
+                out.closeEntry();
+            }
+        }
+    }
+
+    private static String codeSource(Class<?> cls) {
+        CodeSource source = cls.getProtectionDomain().getCodeSource();
+        return source == null ? null : source.getLocation().toExternalForm();
+    }
+
+    private static void assertInJar(String jarUrl, URL resource) {
+        assertNotNull("resource of " + jarUrl, resource);
+        assertTrue(resource + " in " + jarUrl, resource.toExternalForm().startsWith("jar:" + jarUrl + "!/"));
+    }
+
+    private static void assertNotInJar(String jarUrl, URL resource) {
+        assertNotNull("resource outside " + jarUrl, resource);
+        assertFalse(resource + " not in " + jarUrl, resource.toExternalForm().startsWith("jar:" + jarUrl + "!/"));
+    }
+}
