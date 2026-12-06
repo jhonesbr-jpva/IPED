@@ -136,7 +136,7 @@ public final class BookmarkIconRaster {
     /**
      * The icon of a color of the color grid of the bookmark edit dialog (task
      * T171, inventory BM-08): the legacy {@code BookmarkIcon.getIcon(color,
-     * checked)} ({@code BookmarkEditDialog.java:124}), 2 px larger than the
+     * checked)} ({@code BookmarkEditDialog.java:129}), 2 px larger than the
      * table icon size (20 px at the default 18), the rounded square inset by
      * 1 px with the corner arc {@code size / 3 + 2}, and, on the chosen color,
      * the check mark of the legacy: a polyline 2.5 px wide with round caps and

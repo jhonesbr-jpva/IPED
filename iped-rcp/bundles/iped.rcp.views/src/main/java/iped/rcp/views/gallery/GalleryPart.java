@@ -626,7 +626,7 @@ public class GalleryPart {
 
     /**
      * The tooltip of the gallery (task T171, legacy
-     * {@code GalleryCellRenderer.java:105-106}, where the name label has it):
+     * {@code GalleryCellRenderer.java:107-108}, where the name label has it):
      * the bookmarks of the item of the cell whose label row is under the
      * pointer, none elsewhere or without bookmarks.
      */
