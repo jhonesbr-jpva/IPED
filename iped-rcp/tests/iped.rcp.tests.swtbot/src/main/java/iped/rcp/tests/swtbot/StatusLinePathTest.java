@@ -5,9 +5,11 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 
@@ -33,6 +35,8 @@ import org.osgi.framework.ServiceReference;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.event.EventConstants;
 import org.osgi.service.event.EventHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.data.IItem;
 import iped.data.IItemId;
@@ -61,6 +65,15 @@ import iped.rcp.core.session.SessionState;
  * around the opening.
  *
  * <p>
+ * All the classes share one workbench and run in file system order, so the
+ * viewer tests that run before this class (facet highlight, hex, image and
+ * external similarity) have already opened the evidences of the case. The
+ * first access test forgets the opening of the evidence it selects in
+ * {@link EvidenceOpening}'s process-wide set (the legacy
+ * {@code dataSourceOpened}), so its selection opens that evidence again; the
+ * set holds it again once the viewers opened it.
+ *
+ * <p>
  * The items are selected in the listing of the whole case, never in a
  * narrower result: this class runs right after {@code SpecializedViewsTest},
  * whose bridged legacy map may still be loading its page, and a narrower
@@ -70,6 +83,8 @@ import iped.rcp.core.session.SessionState;
  * test class (2026-12-05, {@code iped-rcp/CLAUDE.md} §12.1).
  */
 public class StatusLinePathTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(StatusLinePathTest.class);
 
     /** {@code StatusLineControl.PATH_WIDGET_ID}. */
     static final String PATH_ID = "iped.rcp.views.statusline.path";
@@ -140,9 +155,8 @@ public class StatusLinePathTest {
     public void theFirstAccessToAnEvidencePostsTheIndicator() throws Exception {
         CaseSession session = openSession();
         SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS); //$NON-NLS-1$
-        int targetRow = firstUnopenedEvidenceRow(session, listing());
-        assumeTrue("the case needs an item of a Sleuthkit, ZIP or AD1 evidence not opened yet in this run",
-                targetRow >= 0);
+        int targetRow = firstAccessRow(session, listing());
+        assumeTrue("the case needs an item of a Sleuthkit, ZIP or AD1 evidence", targetRow >= 0);
         List<Boolean> events = new CopyOnWriteArrayList<>();
         BundleContext context = FrameworkUtil.getBundle(StatusLinePathTest.class).getBundleContext();
         Dictionary<String, Object> properties = new Hashtable<>();
@@ -183,28 +197,50 @@ public class StatusLinePathTest {
     }
 
     /**
-     * Row in {@code listed} of an item of a container evidence whose first
-     * access in this process is still to come, or -1. The candidates are the
-     * first items of the case that are not subitems (those are read from their
+     * Row in {@code listed} of an item of a container evidence whose next read
+     * is the first access to that evidence, or -1. The candidates are the first
+     * items of the case that are not subitems (those are read from their
      * parent), looked for apart from the listing, where the items of an
-     * evidence opened later may come far down.
+     * evidence opened later may come far down. An evidence that an earlier
+     * class opened is forgotten in {@link EvidenceOpening}'s process-wide set
+     * (see the class comment); the opening of an evidence that is not chosen
+     * is kept.
      */
-    private static int firstUnopenedEvidenceRow(CaseSession session, MultiSearchResult listed) throws IOException {
+    private static int firstAccessRow(CaseSession session, MultiSearchResult listed)
+            throws IOException, ReflectiveOperationException {
+        Set<String> opened = openedEvidences();
         MultiSearchResult candidates = new IPEDSearcher(session.getSource(),
                 new TermQuery(new Term(BasicProps.SUBITEM, Boolean.FALSE.toString()))).multiSearch();
         for (int i = 0; i < candidates.getLength() && i < MAX_ROWS; i++) {
             IItemId itemId = candidates.getItem(i);
             IItem item = session.getSource().getItemByItemId(itemId);
-            if (item != null && !item.isDir() && EvidenceOpening.isFirstAccess(item)) {
+            if (item == null || item.isDir() || item.getDataSource() == null) {
+                continue;
+            }
+            String uuid = item.getDataSource().getUUID();
+            boolean forgotten = uuid != null && opened.remove(uuid);
+            if (EvidenceOpening.isFirstAccess(item)) {
                 for (int row = 0; row < listed.getLength(); row++) {
                     if (itemId.equals(listed.getItem(row))) {
+                        LOGGER.info("First access test: evidence {} of {} {}", uuid, item.getPath(), //$NON-NLS-1$
+                                forgotten ? "opened by an earlier class, forgotten" : "not opened yet"); //$NON-NLS-1$ //$NON-NLS-2$
                         return row;
                     }
                 }
-                return -1;
+            }
+            if (forgotten) {
+                opened.add(uuid);
             }
         }
         return -1;
+    }
+
+    /** {@code EvidenceOpening.OPENED}: the UUIDs of the evidences opened in this process. */
+    @SuppressWarnings("unchecked")
+    private static Set<String> openedEvidences() throws ReflectiveOperationException {
+        Field field = EvidenceOpening.class.getDeclaredField("OPENED"); //$NON-NLS-1$
+        field.setAccessible(true);
+        return (Set<String>) field.get(null);
     }
 
     /** Shows and activates the part {@code partId} of the main window. */
