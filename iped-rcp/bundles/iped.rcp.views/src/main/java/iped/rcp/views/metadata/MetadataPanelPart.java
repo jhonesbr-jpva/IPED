@@ -288,7 +288,12 @@ public class MetadataPanelPart {
                 MetadataAggregator newAggregator = new MetadataAggregator(session.getSource());
                 countScale.applyTo(newAggregator);
                 ResultSet active = searchService.getCurrent();
-                MultiSearchResult result = active != null ? active.result()
+                // the rows in the order the engine listed them: the legacy panel
+                // counted App.ipedResult, which a sort of the table never
+                // reorders, and the aggregator reads the doc values forward, so
+                // rows sorted by a column (kept for every new result set since
+                // task T164) would make it fail
+                MultiSearchResult result = active != null ? active.engineOrder()
                         : new IPEDSearcher(session.getSource(), "").multiSearch();
                 List<ValueCount> counts = newAggregator.countValues(field, result);
                 // the category names are read here, by the thread that counted

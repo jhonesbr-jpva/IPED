@@ -570,10 +570,14 @@ class FacetHighlightParityTest {
         // --------------------------------------------------------------
         // the panel
 
-        /** "Update": the values of {@code field} over {@code listed}, as the panel lists them. */
+        /**
+         * "Update": the values of {@code field} over {@code listed}, as the
+         * panel lists them: over its rows in the engine order, which a sort
+         * does not change (after step 4 the session keeps the sort by name).
+         */
         private Counts update(String field, ResultSet listed) throws Exception {
             MetadataAggregator aggregator = new MetadataAggregator(source);
-            List<ValueCount> counts = aggregator.countValues(field, listed.result());
+            List<ValueCount> counts = aggregator.countValues(field, listed.engineOrder());
             counts.sort(new CountComparator());
             return new Counts(aggregator, counts);
         }

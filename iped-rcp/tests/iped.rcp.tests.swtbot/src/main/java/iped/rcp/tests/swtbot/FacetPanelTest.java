@@ -3,6 +3,7 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -213,6 +214,34 @@ public class FacetPanelTest {
                 chosen);
     }
 
+    /**
+     * With the rows sorted by a column, which the session keeps for every new
+     * result set (task T164), the panel counts the same values as over the
+     * engine order: the legacy panel counted {@code App.ipedResult}, which a
+     * sort of the table never reorders, and the aggregator reads the doc
+     * values forward, so counting the sorted rows failed.
+     */
+    @Test
+    public void aSortedResultCountsLikeItsEngineOrder() throws Exception {
+        showPart(RESULTS_PART_ID);
+        SWTBotTable results = SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
+        try {
+            ResultSet byName = SearchBarDriver.sortByHeader(bot, results, BasicProps.NAME, TIMEOUT_MS);
+            assumeTrue("the case must have rows to sort", byName.size() > 1);
+            assertNotSame("the sort must reorder the rows", byName.engineOrder(), byName.result());
+            String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+            chooseProperty(FieldGroups.ALL_GROUP, category);
+            int rows = waitValues(category + " over the rows sorted by name",
+                    () -> expected(category, FacetScale.LINEAR, FacetSort.COUNT));
+            LOGGER.info("{} values of {} counted over {} rows sorted by name", rows, category, byName.size());
+        } finally {
+            // closing the case drops the sort of its session: the next tests
+            // list in the engine order
+            showPart(RESULTS_PART_ID);
+            SearchBarDriver.reopenCase(bot, TIMEOUT_MS);
+        }
+    }
+
     @Test
     public void clearEmptiesThePanel() throws Exception {
         String size = FieldGroups.labelOf(BasicProps.LENGTH);
@@ -308,15 +337,18 @@ public class FacetPanelTest {
         return null;
     }
 
-    /** What the panel shows for {@code label} in {@code scale}: the aggregator over the active result. */
+    /**
+     * What the panel shows for {@code label} in {@code scale}: the aggregator
+     * over the rows of the active result in the engine order.
+     */
     private static FacetValues expected(String label, FacetScale scale, FacetSort... sorts) throws IOException {
         ResultSet active = service(SearchService.class).getCurrent();
         assertNotNull("no active result", active);
         MetadataAggregator aggregator = new MetadataAggregator(
                 service(ICaseSessionManager.class).getSession().getSource());
         scale.applyTo(aggregator);
-        FacetValues values = FacetValues.counted(aggregator.countValues(FieldGroups.fieldOf(label), active.result()),
-                aggregator);
+        FacetValues values = FacetValues.counted(
+                aggregator.countValues(FieldGroups.fieldOf(label), active.engineOrder()), aggregator);
         for (FacetSort sort : sorts) {
             values = values.sortedBy(sort);
         }
