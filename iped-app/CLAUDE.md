@@ -129,6 +129,7 @@ Roda na JVM filha. Orquestra o **processamento de caso**:
    - `ProgressFrame` (Swing) — fallback quando a janela SWT não está implantada (até o cut-over T059).
    - `ProgressConsole` (texto) quando `--nogui` (inalterado) ou sem display (fallback automático, contrato progress-ui-events).
 6. Eventos atualizam UI via `UIPropertyListenerProvider` (event bus, publicador inalterado — consumidor SWT registra-se como listener não-UI e marshala com `Display.asyncExec`).
+7. Falha na inicialização (pasta de configuração ou perfil, log, `loadConfigurables`, UI de progresso — as falhas do processamento em si o `startManager` trata): o `catch` do `main` imprime o stack trace (no log, se já configurado) e, sem `--nogui`, abre o diálogo SWT de erro de inicialização (`SwtProgressBridge.showStartupError`, T041). Desde o T147 (2026-12-06) o texto vem dos catálogos do engine — `Main.StartupError` + `Main.StartupError.Log` e o caminho do log, ou `Main.StartupError.NoLog` quando não há arquivo de log (`--nologfile`, ou falha antes do log) — e não mais do `e.toString()`, que só volta se os catálogos não forem lidos (`Main.startupErrorMessage`, coberto pelo `MainStartupErrorMessageTest`; toque no `Main` permitido pela linha do T147, FR-028).
 
 Construtores adicionais para integração com **ASAP** (sistema de gerenciamento de casos da PF): recebem `List<File> reports`, `output`, `configPath`, `logFile`, `keywordList` direto.
 
