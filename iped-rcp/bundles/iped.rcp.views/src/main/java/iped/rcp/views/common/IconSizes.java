@@ -139,9 +139,10 @@ public final class IconSizes {
     /**
      * Reads the sizes of {@code file} as the legacy {@code loadUserSetting}
      * does (without writing a missing or incomplete file). Never throws: what
-     * cannot be read keeps its default.
+     * cannot be read keeps its default. Public for the parity test of the
+     * shared file; the views use {@link #get}.
      */
-    static int[] read(Path file) {
+    public static int[] read(Path file) {
         int[] read = DEFAULTS.clone();
         File source = file.toFile();
         if (!source.isFile()) {
@@ -174,9 +175,10 @@ public final class IconSizes {
     /**
      * Writes {@code values} as the legacy {@code saveUserSetting} does: a
      * comment and a line per size, a blank line after each, and the time of
-     * the save, in UTF-8 with the platform line separator.
+     * the save, in UTF-8 with the platform line separator. Public for the
+     * parity test of the shared file; the views use {@link #set}.
      */
-    static void write(Path file, int[] values) throws IOException {
+    public static void write(Path file, int[] values) throws IOException {
         Path folder = file.toAbsolutePath().getParent();
         if (folder != null) {
             Files.createDirectories(folder);

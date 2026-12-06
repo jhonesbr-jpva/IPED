@@ -35,7 +35,10 @@
              writes the developer's ~/.iped/recent-cases.json, and the
              bookmark color memory (-Diped.rcp.bookmarkcolors.file,
              BookmarkService.COLOR_MEMO_FILE_PROP, T153) into target/, so the
-             bookmark manager never reads or writes ~/.iped/bkmclr.dat. -->
+             bookmark manager never reads or writes ~/.iped/bkmclr.dat, and
+             the icon sizes (-Diped.rcp.iconsize.file, IconSizes.FILE_PROP,
+             T153) into target/, so "Icon size" never reads or writes
+             ~/.iped/UiIconSize.txt. -->
         <iped.install.dir></iped.install.dir>
         <!-- T048/US6 opt-in hooks (default empty = legs assumption-skipped):
              - dropins.dir: a folder whose *.jar are installed at BOOT by
@@ -162,6 +165,7 @@
                         -Diped.rcp.test.case.dir=${case.dir}
                         -Diped.rcp.recentcases.file=${project.build.directory}/recent-cases.json
                         -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
+                        -Diped.rcp.iconsize.file=${project.build.directory}/UiIconSize.txt
                         -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED

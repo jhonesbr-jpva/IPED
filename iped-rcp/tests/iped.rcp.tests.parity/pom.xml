@@ -226,10 +226,13 @@
                          (BookmarkService.COLOR_MEMO_FILE_PROP, T153): the
                          RCP code under test never touches ~/.iped/bkmclr.dat
                          (the legacy color tests run in child JVMs with their
-                         own user.home). -->
+                         own user.home). The icon sizes go there too
+                         (IconSizes.FILE_PROP, T153): no test reads or writes
+                         ~/.iped/UiIconSize.txt. -->
                     <argLine>-Xmx4g
                         -Djava.security.manager=allow
                         -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
+                        -Diped.rcp.iconsize.file=${project.build.directory}/UiIconSize.txt
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED

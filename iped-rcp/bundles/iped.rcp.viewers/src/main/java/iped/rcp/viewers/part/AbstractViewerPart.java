@@ -196,7 +196,7 @@ public abstract class AbstractViewerPart implements ViewerHost {
                 @Override
                 public boolean canCopy() {
                     // the rule of the button, on a part on the screen
-                    return !disposed && partVisible && viewers.currentViewer() != null;
+                    return !disposed && viewers.currentViewer() != null && isOnScreen();
                 }
 
                 @Override
@@ -409,6 +409,23 @@ public abstract class AbstractViewerPart implements ViewerHost {
     private void toggleViewerToolbar() {
         viewers.setToolbarVisible(toolbarAction.isChecked());
         updateToolbarIcon();
+    }
+
+    /**
+     * Whether the part is on the screen now, as the model tells it: a part
+     * moved to another stack or put back behind another tab may not have had
+     * its visibility event yet (task T153, "Copy viewer image" of the results
+     * context menu).
+     */
+    private boolean isOnScreen() {
+        if (partService == null || part == null) {
+            return partVisible;
+        }
+        try {
+            return partService.isPartVisible(part);
+        } catch (RuntimeException e) {
+            return partVisible;
+        }
     }
 
     /** "Copy viewer image": the shown content as an image on the clipboard (legacy {@code copyScreen()}). */

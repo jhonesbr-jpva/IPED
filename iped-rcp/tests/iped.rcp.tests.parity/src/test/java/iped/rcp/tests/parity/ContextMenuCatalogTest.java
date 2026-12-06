@@ -55,7 +55,7 @@ class ContextMenuCatalogTest {
     private static final Map<String, String> CTRL = Map.of("en", "Ctrl", "pt_BR", "Ctrl", "de_DE", "Strg", "es_AR",
             "Ctrl", "fr_FR", "Ctrl", "it_IT", "Ctrl");
 
-    /** The legacy texts of the items T153 adds to the menu. */
+    /** The legacy texts of the items T153 adds to the menu and of their dialogs and messages. */
     private static final List<String> T153_KEYS = List.of("MenuClass.CheckAdvanced",
             "MenuClass.CheckHighlightedAndSubItems", "MenuClass.UncheckHighlightedAndSubItems",
             "MenuClass.CheckHighlightedAndParent", "MenuClass.UncheckHighlightedAndParent",
@@ -68,7 +68,17 @@ class ContextMenuCatalogTest {
             "BookmarksController.LoadSuccess.Title", "BookmarksController.LoadError",
             "BookmarksController.LoadError.Title", "BookmarksController.SaveSuccess",
             "BookmarksController.SaveSuccess.Title", "BookmarksController.SaveError",
-            "BookmarksController.SaveError.Title", "SearchStateFilter.BookmarksFile");
+            "BookmarksController.SaveError.Title", "SearchStateFilter.BookmarksFile",
+            // step 2 of T153: columns, keywords, history, layout, viewer image, navigation
+            "MenuClass.ManageFilters", "MenuClass.ManageColumns", "MenuClass.ManageVisibleCols",
+            "MenuClass.PinFirstCols", "MenuListener.PinFirstCols", "MenuClass.LoadLastColLayout",
+            "MenuClass.SaveColLayout", "MenuClass.ResetColLayout", "MenuClass.ImportKeywords",
+            "MenuListener.CheckAddKeywordsAsSingleBookmark", "MenuListener.CheckAddKeywordsAsMultipleBookmarks",
+            "KeywordListImporter.BookmarkPrefix", "KeywordListImporter.SyntaxError", "KeywordListImporter.Msg.1",
+            "KeywordListImporter.Msg.2", "MenuClass.ClearSearches", "MenuClass.LayoutAppearance",
+            "MenuClass.ResetLayout", "MenuClass.IconSize", "CategoryTreeModel.RootName", "App.Gallery",
+            "MenuListener.TableAndOthers", "MenuClass.CopyViewerImage", "MenuClass.GoToParent",
+            "MenuClass.GoToChat", "MenuListener.ChatNotFound");
 
     @Test
     void advancedCheckKeysAndBookmarkFileTextsInAllCatalogs() throws IOException {
