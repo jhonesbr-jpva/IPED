@@ -15,7 +15,6 @@ import org.eclipse.e4.ui.model.application.ui.advanced.MPerspective;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MPartSashContainerElement;
 import org.eclipse.e4.ui.model.application.ui.basic.MPartStack;
-import org.eclipse.e4.ui.model.application.ui.basic.MStackElement;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.IPresentationEngine;
 import org.eclipse.e4.ui.workbench.modeling.EModelService;
@@ -290,8 +289,8 @@ public final class LayoutReset {
             if (isUnder(part, newRoots)) {
                 continue;
             }
-            MElementContainer<MUIElement> parent = part.getParent();
-            if (parent instanceof MPartStack stack && stack.getSelectedElement() == (MStackElement) part) {
+            MElementContainer<?> parent = part.getParent();
+            if (parent instanceof MPartStack stack && stack.getSelectedElement() == part) {
                 shownLast.add(part);
             } else {
                 ordered.add(part);
