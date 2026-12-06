@@ -253,7 +253,7 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 Este módulo é, ao mesmo tempo, **fonte** da GUI RCP e **dependência** dela:
 - O jar **`classes`** (execution `attach-classes-jar`, todas as classes) é embutido no wrapper OSGi `iped.rcp.libs`. Assim a GUI RCP carrega **todo** o `iped-app`, inclusive a UI Swing, no mesmo class space. O jar sem classifier é sobrescrito pelo subset do hashdb, e por isso o wrapper usa o classifier.
 - Classes legadas **hospedadas sem reescrita** via `SWT_AWT`: `graph/AppGraphAnalytics`, `timelinegraph/IpedChartsPanel` (e o `MapViewer` de `iped-geo`). Para isso o RCP preenche campos do singleton `App.get()` (`appCase`, `casesPathFile`) sem chamar `App.init` (`iped.rcp.specialized.bridge.LegacyApp`). **Não** acrescente dependências novas de `App` nessas classes: cada leitura de `App` é um ponto que o bridge precisa simular.
-- Também usados pela RCP: `ui/utils/UiScale` (escala compartilhada `~/.iped/UiScale.txt`) e `processing/ui/{ProgressUiChooser,SwtProgressBridge,ProgressWindowClassLoader}` (janela de progresso SWT na JVM de processamento, §3.3).
+- Também usados pela RCP: `processing/ui/{ProgressUiChooser,SwtProgressBridge,ProgressWindowClassLoader}` (janela de progresso SWT na JVM de processamento, §3.3). O `~/.iped/UiScale.txt` é compartilhado, mas desde o T124 (2026-12-01) a RCP o lê e grava com o próprio `UiScaleSettings` (`iped.rcp.app.settings`, mesmo formato), sem a classe `ui/utils/UiScale`.
 - A UI Swing continua sendo o **default** do build até o cut-over (**T059**: remover `ui/**`, `BootstrapUI`/`AppMain`, `create-search-jar` e deps exclusivas, realocando os pacotes bridgeados). Mudanças em `ui/`, `graph/` e `timelinegraph/` devem ser testadas **nas duas UIs** enquanto elas coexistem.
 - Mapa completo do acoplamento: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
 
@@ -457,7 +457,7 @@ Estenda `BookmarksController` ou adicione listeners em `BookmarksTreeListener`. 
 | `IPEDConfig.txt` | Flags de feature do processamento (mas várias afetam UI: `enableHTMLReport`, `enableLanguageDetect`, etc.). |
 | `LocalConfig.txt` | Ambiente local: `locale`, `indexTemp`, `indexTempOnSSD`, `outputOnSSD`, `numThreads`, `pluginFolder`. |
 | `conf/AnalysisConfig.txt` | `embedLibreOffice`, `copyJREToUserHome`, `searchThreads`, `maxBackups`/`backupInterval` (bookmarks), `autoManageCols`, `preOpenImagesOnSleuth`, warmup do cache de imagens, `openWithDoubleClick`. |
-| `~/.iped/UiScale.txt` (por usuário, fora do release) | `uiScale` (DPI) — lido por `UiScale.loadUserSetting()` (Swing) **e** pela GUI RCP (`EarlyStartup`/`UiScaleHandler`). |
+| `~/.iped/UiScale.txt` (por usuário, fora do release) | `uiScale` (DPI) — lido por `UiScale.loadUserSetting()` (Swing) **e** pela GUI RCP (`EarlyStartup`/`UiScaleHandler`, pelo `UiScaleSettings` próprio desde o T124, sem a classe `UiScale`): mudou o formato, mude os dois. |
 | `conf/SplashScreenConfig.txt` | Splash. |
 | `conf/HTMLReportConfig.txt` | Relatório final. |
 | `conf/DefaultFilters.txt` | Filtros pré-instalados. |
@@ -496,7 +496,7 @@ Em Linux, várias dessas ferramentas vêm de pacotes `apt` (vide [`.github/workf
 ## 13. Checklist de PR
 
 - [ ] Mudanças na UI testadas com `App` rodando contra caso real, em pelo menos um locale (PT-BR e EN).
-- [ ] Se tocou `graph/`, `timelinegraph/`, `ui/utils/UiScale` ou `processing/ui/`: testado também na GUI RCP (`-P rcp`), que hospeda essas classes (§5.1).
+- [ ] Se tocou `graph/`, `timelinegraph/` ou `processing/ui/`: testado também na GUI RCP (`-P rcp`), que hospeda essas classes (§5.1); se mudou o formato do `~/.iped/UiScale.txt` (`ui/utils/UiScale`), mudou também o `UiScaleSettings` da RCP.
 - [ ] Layout dock IDs estáveis (não renomeei sem migração).
 - [ ] Strings novas adicionadas em **todos** os bundles (`localization/*.properties`).
 - [ ] Não bloqueei a EDT — operações longas em `SwingWorker`/`Platform.runLater`.
