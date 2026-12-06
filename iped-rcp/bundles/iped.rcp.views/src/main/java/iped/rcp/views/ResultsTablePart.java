@@ -789,16 +789,21 @@ public class ResultsTablePart {
     /**
      * Ctrl+A (task T168): highlights every row of the result set the table
      * lists, painted or not, and publishes them, as a selection by the user
-     * does; the programmatic {@code selectAll} sends no selection event.
+     * does; the programmatic {@code selectAll} sends no selection event. The
+     * rows are not read back from the widget: on Windows that costs one
+     * window message per highlighted row.
      */
     private void highlightEveryRow() {
         ResultSet shown = rendered;
         if (shown == null || shown.size() == 0 || searchService.getCurrent() == null) {
             return;
         }
+        // the lead row (the focus) stays: read while the highlighted rows are few
+        int lead = table.getSelectionIndex();
         table.selectAll();
-        SelectionContext published = publishSelection();
-        linkSelection(table.getSelectionIndex(), published);
+        int[] rows = new int[shown.size()];
+        Arrays.setAll(rows, row -> row);
+        linkSelection(rows, lead, publishSelection(rows));
     }
 
     /** Re-reads the visible rows (checked state, bookmark column). UI thread. */
@@ -864,12 +869,12 @@ public class ResultsTablePart {
     }
 
     /**
-     * Tells the gallery which rows the table selected (task T106), with the
-     * row acted on ({@code -1}: none) and the item selection published or
-     * followed.
+     * Tells the gallery which rows the table selected (task T106): the
+     * highlighted {@code rows}, ascending, with the row acted on ({@code -1}:
+     * none) and the item selection published or followed.
      */
-    private void linkSelection(int lead, SelectionContext selection) {
-        ResultSelectionLink.selected(selectionLink, renderedGeneration(), highlightedRows(), lead, selection);
+    private void linkSelection(int[] rows, int lead, SelectionContext selection) {
+        ResultSelectionLink.selected(selectionLink, renderedGeneration(), rows, lead, selection);
     }
 
     /**
@@ -957,18 +962,19 @@ public class ResultsTablePart {
             }
             return;
         }
-        SelectionContext published = publishSelection();
-        linkSelection(event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex(),
+        int[] rows = highlightedRows();
+        SelectionContext published = publishSelection(rows);
+        linkSelection(rows, event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex(),
                 published);
     }
 
     /**
-     * Publishes the items of the highlighted rows (task T168: every row,
-     * painted or not, resolved against the result set the table lists), the
-     * first one as the active item.
+     * Publishes the items of the highlighted {@code rows} (task T168: every
+     * row, painted or not, resolved against the result set the table lists),
+     * the first one as the active item.
      */
-    private SelectionContext publishSelection() {
-        List<ItemId> selected = SelectionCarry.itemsOf(rendered, highlightedRows());
+    private SelectionContext publishSelection(int[] rows) {
+        List<ItemId> selected = SelectionCarry.itemsOf(rendered, rows);
         ItemId active = selected.isEmpty() ? null : selected.get(0);
         SelectionContext context = new SelectionContext(active, selected, part.getElementId());
         setPartSelection(context);
@@ -1060,7 +1066,7 @@ public class ResultsTablePart {
                 // part is activated), and the gallery follows the table, as in
                 // the legacy UI (T106)
                 setPartSelection(selection);
-                linkSelection(resolved.length > 0 ? resolved[0] : -1, selection);
+                linkSelection(resolved, resolved.length > 0 ? resolved[0] : -1, selection);
             });
             return Status.OK_STATUS;
         });

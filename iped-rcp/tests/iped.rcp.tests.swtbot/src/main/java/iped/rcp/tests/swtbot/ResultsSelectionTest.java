@@ -323,7 +323,7 @@ public class ResultsSelectionTest {
                     bookmarks.getBookmarksOf(itemOf(all, rows - 1)).contains(BOOKMARK));
         } finally {
             // a selection of every row stays out of the next tests
-            table.unselect();
+            unselectEveryRow(table);
         }
     }
 
@@ -554,6 +554,20 @@ public class ResultsSelectionTest {
             event.doit = true;
             table.widget.notifyListeners(SWT.KeyDown, event);
             return !event.doit;
+        });
+    }
+
+    /**
+     * Unhighlights every row as a click that leaves no row highlighted does:
+     * the rows deselected, then one selection event. The {@code unselect} of
+     * SWTBot deselects the rows one by one with a selection event each, and
+     * each event publishes the rows still highlighted: hours over every row of
+     * the case.
+     */
+    private static void unselectEveryRow(SWTBotTable table) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            table.widget.deselectAll();
+            table.widget.notifyListeners(SWT.Selection, new Event());
         });
     }
 
