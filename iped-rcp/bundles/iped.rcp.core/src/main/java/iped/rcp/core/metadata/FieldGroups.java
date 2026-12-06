@@ -367,9 +367,10 @@ public final class FieldGroups {
 
     /**
      * Name the legacy code gives a field: the localized header for the score
-     * and bookmark columns, the field itself otherwise.
+     * and bookmark columns, the field itself otherwise. The properties export
+     * keeps its choice and names its CSV columns by these names (task T152).
      */
-    static String legacyName(String field) {
+    public static String legacyName(String field) {
         if (SCORE.equals(field)) {
             return Messages.getString(SCORE_HEADER_KEY);
         }
@@ -377,6 +378,21 @@ public final class FieldGroups {
             return Messages.getString(BOOKMARK_HEADER_KEY);
         }
         return field;
+    }
+
+    /**
+     * The field of a {@link #legacyName legacy name}: the pseudo-field of the
+     * score or bookmark column for their localized headers, the name itself
+     * otherwise.
+     */
+    public static String fieldOfLegacyName(String legacyName) {
+        if (Messages.getString(SCORE_HEADER_KEY).equals(legacyName)) {
+            return SCORE;
+        }
+        if (Messages.getString(BOOKMARK_HEADER_KEY).equals(legacyName)) {
+            return BOOKMARK;
+        }
+        return legacyName;
     }
 
     private static List<String> sorted(List<String> fields, Comparator<String> order) {

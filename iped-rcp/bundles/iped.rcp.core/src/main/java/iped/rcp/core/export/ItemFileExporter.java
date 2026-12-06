@@ -3,7 +3,6 @@ package iped.rcp.core.export;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
@@ -19,35 +18,36 @@ import iped.rcp.api.ItemId;
 import iped.utils.IOUtil;
 
 /**
- * Copies the content of case items into a folder: the file export of the
- * results table (task T022, FR-015), with the fast copy of the legacy UI since
- * task T115 (parity inventory EX-06). Toolkit-free, so the parity harness runs
- * the same code as the export job of the UI.
+ * Copies the content of case items into a folder: "Export items ▸
+ * Highlighted items" and "Checked items" of the results context menu (tasks
+ * T022 and T152, parity inventory EX-01, EX-07 and EX-10), with the fast copy
+ * of the legacy UI since task T115 (EX-06). Toolkit-free, so the parity
+ * harness runs the same code as the export job of the UI.
  *
  * <p>
- * Legacy parity ({@code iped.app.ui.CopyFiles}):
+ * A port of the legacy {@code iped.app.ui.CopyFiles.doInBackground}:
  * <ul>
+ * <li>the first {@value #MAX_FILES_PER_SUBDIR} items go into the target folder
+ * itself, each next {@value #MAX_FILES_PER_SUBDIR} into a numbered subfolder
+ * ({@code 1}, {@code 2}, ...; a number whose name is taken is skipped);</li>
  * <li>the file name is the item name with its true extension, made valid for
  * the file system ({@code Util.getValidFilename(Util.getNameWithTrueExt(item))}),
  * and a name already taken gets a number ({@code Util.concat});</li>
- * <li>the content is copied with {@link IOUtil#copyInputStreamToPath}, the NIO
- * channel copy with a direct 1 MiB buffer reused per thread of upstream
- * #3064/#3065;</li>
+ * <li>every item is copied, folders included (their content as the case
+ * gives it), with {@link IOUtil#copyInputStreamToPath}, the NIO channel copy
+ * with a direct 1 MiB buffer reused per thread of upstream #3064/#3065;</li>
  * <li>the copy gets the modification date of the item
  * ({@code File.setLastModified}), when the item has one;</li>
- * <li>more than 1000 items are spread over numbered subfolders of 1000
- * files.</li>
+ * <li>the first item that fails ends the export, with the error the legacy
+ * export shows ({@link Result#failure()}).</li>
  * </ul>
- * Kept from the RCP export of task T022, and still different from the legacy
- * one (export parity is task T152, inventory EX-01): with more than 1000
- * items every file goes into a numbered subfolder (the legacy code writes the
- * first 1000 into the target folder itself and the next ones into the
- * subfolders); folders are skipped; an item that fails to copy is logged and
- * the export goes on (the legacy code stops at the first failure).
+ * One difference, for a defect of the legacy loop: a numbered subfolder that
+ * cannot be created ends the export with an error, where the legacy loop
+ * tried the next number forever (parity inventory DV-63).
  */
 public final class ItemFileExporter {
 
-    /** Files per subfolder when the export has more items than this. */
+    /** Files in the target folder and in each numbered subfolder. */
     public static final int MAX_FILES_PER_SUBDIR = 1000;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ItemFileExporter.class);
@@ -56,102 +56,73 @@ public final class ItemFileExporter {
     }
 
     /**
-     * Progress of an export. Both methods are called on the exporting thread,
-     * once per item.
-     */
-    public interface Progress {
-
-        /** No cancellation, no progress report. */
-        Progress NONE = new Progress() {
-            @Override
-            public boolean isCanceled() {
-                return false;
-            }
-
-            @Override
-            public void worked() {
-                // nothing to report
-            }
-        };
-
-        /** @return true to stop before the next item */
-        boolean isCanceled();
-
-        /** One more item handled (copied, skipped or failed). */
-        void worked();
-    }
-
-    /**
      * What an export did.
      *
-     * @param copied   files written
-     * @param skipped  items without content to copy (folders, unknown ids)
-     * @param failed   items whose copy failed (logged)
-     * @param canceled whether the export stopped before the last item
+     * @param exported items written (the progress of the legacy export)
+     * @param failure  the error that ended the export, or {@code null}
+     * @param canceled whether the export stopped on a cancel
      */
-    public record Result(int copied, int skipped, int failed, boolean canceled) {
+    public record Result(int exported, IOException failure, boolean canceled) {
     }
 
     /**
      * Copies {@code items} of {@code source} into {@code dir}, creating it
      * when missing.
-     *
-     * @throws IOException when {@code dir} or a subfolder cannot be created
      */
-    public static Result export(IPEDMultiSource source, List<ItemId> items, File dir, Progress progress)
-            throws IOException {
+    public static Result export(IPEDMultiSource source, List<ItemId> items, File dir, ExportProgress progress) {
         Objects.requireNonNull(source, "source");
         return export(id -> source.getItemByItemId(new iped.engine.data.ItemId(id.sourceId(), id.id())), items, dir,
                 progress);
     }
 
     /**
-     * {@link #export(IPEDMultiSource, List, File, Progress)} over any item
-     * lookup ({@code null} for an unknown id).
+     * {@link #export(IPEDMultiSource, List, File, ExportProgress)} over any
+     * item lookup ({@code null} for an unknown id, which is skipped).
      */
-    static Result export(Function<ItemId, IItem> lookup, List<ItemId> items, File dir, Progress progress)
-            throws IOException {
-        Files.createDirectories(dir.toPath());
+    static Result export(Function<ItemId, IItem> lookup, List<ItemId> items, File dir, ExportProgress progress) {
+        LOGGER.info("Exporting files to {}", dir.getAbsolutePath()); //$NON-NLS-1$
+        dir.mkdirs();
         File subdir = dir;
-        int handled = 0;
+        int exported = 0;
         int subdirCount = 1;
-        int copied = 0;
-        int skipped = 0;
-        int failed = 0;
         for (ItemId itemId : items) {
-            if (progress.isCanceled()) {
-                return new Result(copied, skipped, failed, true);
-            }
-            if (items.size() > MAX_FILES_PER_SUBDIR && handled % MAX_FILES_PER_SUBDIR == 0) {
-                // the next free number, like the legacy export; a name that exists (folder or file)
-                // is skipped, but a folder that cannot be created ends the export instead of
-                // trying the next number forever, as the legacy loop did
-                subdir = new File(dir, Integer.toString(subdirCount++));
-                while (!subdir.mkdir()) {
-                    if (!subdir.exists()) {
-                        throw new IOException("Could not create the export folder " + subdir);
-                    }
+            try {
+                if (exported % MAX_FILES_PER_SUBDIR == 0 && exported > 0) {
                     subdir = new File(dir, Integer.toString(subdirCount++));
+                    while (!subdir.mkdir()) {
+                        if (!subdir.exists()) {
+                            // the legacy loop tried the next number forever
+                            throw new IOException("Could not create the export folder " + subdir); //$NON-NLS-1$
+                        }
+                        subdir = new File(dir, Integer.toString(subdirCount++));
+                    }
                 }
-            }
-            IItem item = lookup.apply(itemId);
-            if (item == null || item.isDir()) {
-                skipped++;
-            } else {
+                IItem item = lookup.apply(itemId);
+                if (item == null) {
+                    LOGGER.warn("Item {} not found, not exported", itemId); //$NON-NLS-1$
+                    continue;
+                }
                 try {
-                    copyFile(item, uniqueTarget(subdir, Util.getValidFilename(Util.getNameWithTrueExt(item))));
-                    copied++;
-                } catch (IOException e) {
-                    failed++;
-                    LOGGER.warn("Error exporting item {}", item.getPath(), e);
+                    String name = Util.getValidFilename(Util.getNameWithTrueExt(item));
+                    try (InputStream in = item.getBufferedInputStream()) {
+                        File target = uniqueTarget(subdir, name);
+                        LOGGER.info("Exporting file {}", item.getPath()); //$NON-NLS-1$
+                        IOUtil.copyInputStreamToPath(in, target.toPath());
+                        setModified(target, item);
+                    }
                 } finally {
                     item.dispose();
                 }
+            } catch (IOException e) {
+                LOGGER.error("Error exporting files to {}", dir, e); //$NON-NLS-1$
+                return new Result(exported, e, false);
             }
-            handled++;
-            progress.worked();
+            progress.progress(++exported, items.size());
+            if (progress.isCanceled()) {
+                return new Result(exported, null, true);
+            }
         }
-        return new Result(copied, skipped, failed, false);
+        return new Result(exported, null, false);
     }
 
     /**
@@ -163,14 +134,19 @@ public final class ItemFileExporter {
         try (InputStream in = item.getBufferedInputStream()) {
             IOUtil.copyInputStreamToPath(in, target.toPath());
         }
+        setModified(target, item);
+    }
+
+    /** The modification date of the item on {@code target}, when it has one (legacy {@code CopyFiles}). */
+    static void setModified(File target, IItem item) {
         Date modified = item.getModDate();
         if (modified != null && !target.setLastModified(modified.getTime())) {
-            LOGGER.debug("Could not set the modification date of {}", target);
+            LOGGER.debug("Could not set the modification date of {}", target); //$NON-NLS-1$
         }
     }
 
     /** {@code name} in {@code dir}, numbered like the legacy export when the name is taken. */
-    private static File uniqueTarget(File dir, String name) {
+    static File uniqueTarget(File dir, String name) {
         File target = new File(dir, name);
         int num = 1;
         while (target.exists()) {

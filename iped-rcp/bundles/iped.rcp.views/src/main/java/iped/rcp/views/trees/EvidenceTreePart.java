@@ -15,6 +15,7 @@ import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
+import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.viewers.ITreeContentProvider;
 import org.eclipse.jface.viewers.LabelProvider;
 import org.eclipse.jface.viewers.TreePath;
@@ -25,6 +26,8 @@ import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Menu;
+import org.eclipse.swt.widgets.MenuItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,8 +43,10 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SourceSnapshot;
 import iped.rcp.core.trees.EvidenceTreeModel;
+import iped.rcp.views.ResultMenu;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.export.ExportActions;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 
@@ -54,11 +59,24 @@ import jakarta.inject.Inject;
  * selection lists the evidence roots (non-recursive) or clears the filter.
  * Selecting a single node also drives the viewers (legacy
  * {@code FileProcessor} behavior) through the selection service.
+ *
+ * <p>
+ * The context menu has the three file tree exports of the legacy tree menu
+ * (task T152, inventory EX-02; {@code MenuClass(true)}, shown by
+ * {@code TreeListener.showTreeMenu}): with exactly one node selected they
+ * export the items under it (the whole case for the root), otherwise they
+ * warn with {@code MenuListener.ExportTree.Warn}
+ * ({@code MenuListener.exportFileTree}).
  */
 public class EvidenceTreePart {
 
     /** SWTBot widget id. */
     public static final String TREE_WIDGET_ID = "iped.rcp.views.evidence.tree";
+
+    /** SWTBot ids of the file tree exports of the context menu (task T152). */
+    public static final String EXPORT_TREE_WIDGET_ID = "iped.rcp.views.evidence.exportTree";
+    public static final String EXPORT_TREE_CHECKED_WIDGET_ID = "iped.rcp.views.evidence.exportTreeChecked";
+    public static final String EXPORT_TREE_CHECKED_ZIP_WIDGET_ID = "iped.rcp.views.evidence.exportTreeCheckedToZip";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EvidenceTreePart.class);
 
@@ -136,10 +154,60 @@ public class EvidenceTreePart {
             }
         });
         viewer.addSelectionChangedListener(event -> onSelectionChanged());
+        createContextMenu();
 
         if (sessionManager.getSession() != null) {
             loadRoots(null);
         }
+    }
+
+    /**
+     * The legacy tree menu: the three file tree exports (task T152), enabled
+     * while the tree shows a case.
+     */
+    private void createContextMenu() {
+        Menu menu = new Menu(viewer.getTree());
+        MenuItem[] exports = ResultMenu.addExportTreeItems(menu,
+                new String[] { EXPORT_TREE_WIDGET_ID, EXPORT_TREE_CHECKED_WIDGET_ID,
+                        EXPORT_TREE_CHECKED_ZIP_WIDGET_ID },
+                this::exportTree);
+        menu.addListener(SWT.Show, event -> {
+            for (MenuItem item : exports) {
+                item.setEnabled(model != null);
+            }
+        });
+        viewer.getTree().setMenu(menu);
+    }
+
+    /**
+     * A file tree export of the context menu (legacy
+     * {@code MenuListener.exportFileTree}): the selected node is the base, the
+     * root of the tree the whole case; without exactly one selected node, the
+     * legacy warning. UI thread.
+     */
+    private void exportTree(boolean onlyChecked, boolean toZip) {
+        List<?> selected = viewer.getStructuredSelection().toList();
+        if (selected.size() != 1) {
+            MessageDialog.openInformation(viewer.getTree().getShell(), exportTitle(onlyChecked, toZip),
+                    Messages.getString("MenuListener.ExportTree.Warn", new Object[0])); //$NON-NLS-1$
+            return;
+        }
+        IItemId base = null;
+        if (selected.get(0) instanceof EvidenceTreeModel.Node node) {
+            base = node.getItemId();
+            if (base == null) {
+                LOGGER.warn("Tree node {} has no item to export", node.docId); //$NON-NLS-1$
+                return;
+            }
+        }
+        ExportActions.exportTree(viewer.getTree().getShell(), sessionManager, base, onlyChecked, toZip);
+    }
+
+    /** The text of the export item, the title of its warning. */
+    private static String exportTitle(boolean onlyChecked, boolean toZip) {
+        String key = !onlyChecked ? "MenuClass.ExportTree" //$NON-NLS-1$
+                : toZip ? "MenuClass.ExportTreeToZip.Checked" : "MenuClass.ExportTree.Checked"; //$NON-NLS-1$ //$NON-NLS-2$
+        return Messages.getString(key, new Object[0]);
     }
 
     /**

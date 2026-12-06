@@ -3,7 +3,8 @@ package iped.rcp.core.export;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -33,16 +36,19 @@ import iped.utils.FileInputStreamFactory;
 import iped.utils.SeekableInputStreamFactory;
 
 /**
- * File export of the results table (task T115, parity inventory EX-06; T022):
- * {@link ItemFileExporter} over synthetic items backed by files, no case
- * needed. Checks that the exported files hold the item bytes (sizes around the
- * 1 MiB buffer of the fast copy), carry the item modification date (legacy
- * {@code CopyFiles}), get the legacy names, skip folders and unknown ids, go
- * on after a failed item, use numbered subfolders past 1000 items (skipping a
- * number that is taken, failing when no subfolder can be created) and stop on
- * cancel. The same exporter over a real case is checked by
- * {@code ItemExportCaseTest} and timed against the Swing export by
- * {@code ItemExportTimingTest}.
+ * File export of the results context menu (tasks T115 and T152, parity
+ * inventory EX-01, EX-06, EX-07 and EX-10): {@link ItemFileExporter} over
+ * synthetic items backed by files, no case needed. Checks the legacy
+ * {@code CopyFiles} behavior: the exported files hold the item bytes (sizes
+ * around the 1 MiB buffer of the fast copy) and the item modification date,
+ * get the legacy names, folders are exported as the case gives their content,
+ * the first 1000 items stay in the target folder and each next 1000 go to a
+ * numbered subfolder (skipping a number that is taken), the first failure ends
+ * the export with its error (also a subfolder that cannot be created, where
+ * the legacy loop hangs) and a cancel stops after the item in progress. The
+ * same exporter over a real case is checked by {@code ItemExportCaseTest},
+ * timed against the Swing export by {@code ItemExportTimingTest} and compared
+ * with the Swing output by {@code ExportParityTest}.
  */
 class ItemFileExporterTest {
 
@@ -68,10 +74,9 @@ class ItemFileExporterTest {
         }
 
         Path out = tmp.resolve("export");
-        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(),
-                ItemFileExporter.Progress.NONE);
+        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(), ExportProgress.NONE);
 
-        assertEquals(new ItemFileExporter.Result(sizes.length, 0, 0, false), result);
+        assertEquals(new ItemFileExporter.Result(sizes.length, null, false), result);
         for (Map.Entry<String, byte[]> entry : expected.entrySet()) {
             Path file = out.resolve(entry.getKey());
             assertArrayEquals(entry.getValue(), Files.readAllBytes(file), "bytes of " + entry.getKey());
@@ -85,7 +90,7 @@ class ItemFileExporterTest {
         long before = System.currentTimeMillis();
 
         Path out = tmp.resolve("export");
-        ItemFileExporter.export(lookup(), ids, out.toFile(), ItemFileExporter.Progress.NONE);
+        ItemFileExporter.export(lookup(), ids, out.toFile(), ExportProgress.NONE);
 
         long modified = Files.getLastModifiedTime(out.resolve("no-date.txt")).toMillis();
         assertTrue(modified >= before - 5_000, "the copy keeps the time it was written, got " + new Date(modified));
@@ -100,7 +105,7 @@ class ItemFileExporterTest {
         add(typedItem("archive", null));
 
         Path out = tmp.resolve("export");
-        ItemFileExporter.export(lookup(), ids, out.toFile(), ItemFileExporter.Progress.NONE);
+        ItemFileExporter.export(lookup(), ids, out.toFile(), ExportProgress.NONE);
 
         assertTrue(Files.isRegularFile(out.resolve("report.pdf")));
         assertTrue(Files.isRegularFile(out.resolve("report (1).pdf")));
@@ -110,38 +115,61 @@ class ItemFileExporterTest {
     }
 
     @Test
-    void foldersAndUnknownIdsAreSkippedAndAFailedItemDoesNotStopTheExport() throws IOException {
+    void aFolderIsExportedWithTheContentTheCaseGivesAndAnUnknownIdIsSkipped() throws IOException {
+        // the legacy CopyFiles copies every item: a folder without content gives an empty file
         Item folder = new Item();
         folder.setName("folder");
         folder.setIsDir(true);
+        folder.setModificationDate(MOD_DATE);
         add(folder);
         ids.add(new ItemId(0, 999)); // unknown id: the lookup gives null
+        add(fileItem("after.bin", new byte[] { 42 }, MOD_DATE));
+
+        Path out = tmp.resolve("export");
+        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(), ExportProgress.NONE);
+
+        assertEquals(new ItemFileExporter.Result(2, null, false), result);
+        assertTrue(Files.isRegularFile(out.resolve("folder")), "the folder item is exported as a file");
+        assertEquals(0, Files.size(out.resolve("folder")));
+        assertModificationDate(MOD_DATE, out.resolve("folder"));
+        assertArrayEquals(new byte[] { 42 }, Files.readAllBytes(out.resolve("after.bin")));
+    }
+
+    @Test
+    void theFirstFailureEndsTheExportWithItsError() throws IOException {
+        add(fileItem("before.bin", new byte[] { 1 }, MOD_DATE));
         add(failingItem("broken.bin"));
         add(fileItem("after.bin", new byte[] { 42 }, MOD_DATE));
 
         Path out = tmp.resolve("export");
-        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(),
-                ItemFileExporter.Progress.NONE);
+        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(), ExportProgress.NONE);
 
-        assertEquals(new ItemFileExporter.Result(1, 2, 1, false), result);
-        assertArrayEquals(new byte[] { 42 }, Files.readAllBytes(out.resolve("after.bin")));
-        assertFalse(Files.exists(out.resolve("folder")), "folders are not exported");
+        assertEquals(1, result.exported());
+        assertNotNull(result.failure(), "the error the legacy export shows");
+        assertEquals("unreadable evidence", result.failure().getMessage());
+        assertFalse(result.canceled());
+        assertTrue(Files.isRegularFile(out.resolve("before.bin")));
+        assertFalse(Files.exists(out.resolve("broken.bin")), "the item that failed to open leaves no file");
+        assertFalse(Files.exists(out.resolve("after.bin")), "the export stops at the first failure");
     }
 
     @Test
-    void moreThanAThousandItemsGoToNumberedSubfolders() throws IOException {
-        for (int i = 0; i < ItemFileExporter.MAX_FILES_PER_SUBDIR + 1; i++) {
+    void theFirstThousandItemsStayInTheFolderAndEachNextThousandGoesToANumberedSubfolder() throws IOException {
+        int count = 2 * ItemFileExporter.MAX_FILES_PER_SUBDIR + 1;
+        for (int i = 0; i < count; i++) {
             add(fileItem("f" + i + ".txt", new byte[] { (byte) i }, null));
         }
 
         Path out = tmp.resolve("export");
-        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(),
-                ItemFileExporter.Progress.NONE);
+        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(), ExportProgress.NONE);
 
-        assertEquals(ItemFileExporter.MAX_FILES_PER_SUBDIR + 1, result.copied());
+        assertEquals(new ItemFileExporter.Result(count, null, false), result);
+        assertEquals(ItemFileExporter.MAX_FILES_PER_SUBDIR, fileCount(out));
+        assertTrue(Files.isRegularFile(out.resolve("f999.txt")));
         assertEquals(ItemFileExporter.MAX_FILES_PER_SUBDIR, fileCount(out.resolve("1")));
+        assertTrue(Files.isRegularFile(out.resolve("1").resolve("f1000.txt")));
         assertEquals(1, fileCount(out.resolve("2")));
-        assertTrue(Files.isRegularFile(out.resolve("2").resolve("f1000.txt")));
+        assertTrue(Files.isRegularFile(out.resolve("2").resolve("f2000.txt")));
     }
 
     @Test
@@ -149,75 +177,72 @@ class ItemFileExporterTest {
         Path out = Files.createDirectories(tmp.resolve("export"));
         Files.createFile(out.resolve("1"));
         Files.createDirectory(out.resolve("2"));
-        add(fileItem("first.txt", new byte[] { 1 }, null));
-        for (int i = 1; i < ItemFileExporter.MAX_FILES_PER_SUBDIR; i++) {
-            ids.add(new ItemId(0, 100_000 + i)); // unknown ids: skipped, so the test stays fast
+        for (int i = 0; i <= ItemFileExporter.MAX_FILES_PER_SUBDIR; i++) {
+            add(fileItem("s" + i + ".txt", new byte[] { (byte) i }, null));
         }
-        add(fileItem("last.txt", new byte[] { 2 }, null));
 
-        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(),
-                ItemFileExporter.Progress.NONE);
+        ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(), ExportProgress.NONE);
 
-        assertEquals(new ItemFileExporter.Result(2, ItemFileExporter.MAX_FILES_PER_SUBDIR - 1, 0, false), result);
+        assertEquals(new ItemFileExporter.Result(ItemFileExporter.MAX_FILES_PER_SUBDIR + 1, null, false), result);
         assertTrue(Files.isRegularFile(out.resolve("1")), "the file named 1 is left alone");
         assertEquals(0, fileCount(out.resolve("2")), "the folder named 2 is left alone");
-        assertTrue(Files.isRegularFile(out.resolve("3").resolve("first.txt")));
-        assertTrue(Files.isRegularFile(out.resolve("4").resolve("last.txt")));
+        assertTrue(Files.isRegularFile(out.resolve("3").resolve("s1000.txt")));
     }
 
     @Test
-    void aSubfolderThatCannotBeCreatedEndsTheExport() {
+    void aSubfolderThatCannotBeCreatedEndsTheExportWithAnError() throws IOException {
         for (int i = 0; i <= ItemFileExporter.MAX_FILES_PER_SUBDIR; i++) {
-            ids.add(new ItemId(0, i)); // never looked up: the export ends before the first item
+            add(fileItem("g" + i + ".txt", new byte[] { (byte) i }, null));
         }
         Path out = tmp.resolve("export");
-        // the export folder disappears before the first subfolder, so no number can be created
-        ItemFileExporter.Progress removeTheFolder = new ItemFileExporter.Progress() {
+        // the export folder disappears after the first 1000 files, so no subfolder can be created
+        ExportProgress removeTheFolder = new ExportProgress() {
             @Override
             public boolean isCanceled() {
-                try {
-                    Files.deleteIfExists(out);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
                 return false;
             }
 
             @Override
-            public void worked() {
-                // nothing to report
+            public void progress(long done, long total) {
+                if (done == ItemFileExporter.MAX_FILES_PER_SUBDIR) {
+                    deleteTree(out);
+                }
             }
         };
 
         // the legacy loop tried the next number forever: bound the wait instead of hanging the build
-        IOException error = assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThrows(IOException.class,
-                () -> ItemFileExporter.export(lookup(), ids, out.toFile(), removeTheFolder)));
-        assertTrue(error.getMessage().contains(out.resolve("1").toString()), error.getMessage());
+        ItemFileExporter.Result result = assertTimeoutPreemptively(Duration.ofSeconds(60),
+                () -> ItemFileExporter.export(lookup(), ids, out.toFile(), removeTheFolder));
+        assertEquals(ItemFileExporter.MAX_FILES_PER_SUBDIR, result.exported());
+        assertNotNull(result.failure());
+        assertTrue(result.failure().getMessage().contains(out.resolve("1").toString()), result.failure().getMessage());
         assertFalse(Files.exists(out));
     }
 
     @Test
-    void cancelStopsBeforeTheNextItem() throws IOException {
+    void cancelStopsAfterTheItemInProgress() throws IOException {
         for (int i = 0; i < 5; i++) {
             add(fileItem("c" + i + ".txt", new byte[] { (byte) i }, null));
         }
-        AtomicInteger worked = new AtomicInteger();
-        ItemFileExporter.Progress cancelAfterTwo = new ItemFileExporter.Progress() {
+        AtomicInteger done = new AtomicInteger();
+        ExportProgress cancelAfterTwo = new ExportProgress() {
             @Override
             public boolean isCanceled() {
-                return worked.get() >= 2;
+                return done.get() >= 2;
             }
 
             @Override
-            public void worked() {
-                worked.incrementAndGet();
+            public void progress(long items, long total) {
+                assertEquals(5, total);
+                done.set((int) items);
             }
         };
 
         Path out = tmp.resolve("export");
         ItemFileExporter.Result result = ItemFileExporter.export(lookup(), ids, out.toFile(), cancelAfterTwo);
 
-        assertEquals(new ItemFileExporter.Result(2, 0, 0, true), result);
+        assertEquals(new ItemFileExporter.Result(2, null, true), result);
+        assertNull(result.failure());
         assertEquals(2, fileCount(out));
     }
 
@@ -252,7 +277,7 @@ class ItemFileExporterTest {
     }
 
     /** An item whose content cannot be opened. */
-    private static Item failingItem(String name) {
+    static Item failingItem(String name) {
         Item item = new Item();
         item.setName(name);
         item.setInputStreamFactory(new SeekableInputStreamFactory(URI.create("file:///missing/")) {
@@ -273,8 +298,18 @@ class ItemFileExporterTest {
     }
 
     private static long fileCount(Path dir) throws IOException {
-        try (var files = Files.list(dir)) {
+        try (Stream<Path> files = Files.list(dir)) {
             return files.filter(Files::isRegularFile).count();
+        }
+    }
+
+    private static void deleteTree(Path root) {
+        try (Stream<Path> paths = Files.walk(root)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(path);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 }

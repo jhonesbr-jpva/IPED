@@ -64,6 +64,13 @@ import iped.rcp.views.similarity.SimilarityActions;
  * submenu ("Restore layout" and "Icon size"), "Copy viewer image", "Go to
  * parent" and "Go to chat", in the legacy order relative to the items the
  * menu had.
+ *
+ * <p>
+ * Task T152 (inventory EX-01, EX-02 and EX-07..EX-09) puts the exports in the
+ * legacy places ({@code MenuClass.java:170-211}): the "Export items" submenu
+ * (highlighted items, checked items and checked items to ZIP, then the three
+ * file tree exports, of the whole case here), the two properties exports and
+ * "Export indexed words" after "Clear search history" ({@link ExportActions}).
  */
 public final class ResultMenu {
 
@@ -100,6 +107,18 @@ public final class ResultMenu {
     public static final String COPY_VIEWER_IMAGE_WIDGET_ID = "iped.rcp.views.results.copyViewerImage";
     public static final String GO_TO_PARENT_WIDGET_ID = "iped.rcp.views.results.goToParent";
     public static final String GO_TO_CHAT_WIDGET_ID = "iped.rcp.views.results.goToChat";
+
+    /** SWTBot ids of the exports (task T152). */
+    public static final String EXPORT_ITEMS_WIDGET_ID = "iped.rcp.views.results.exportItems";
+    public static final String EXPORT_HIGHLIGHTED_WIDGET_ID = "iped.rcp.views.results.exportHighlighted";
+    public static final String EXPORT_CHECKED_WIDGET_ID = "iped.rcp.views.results.exportChecked";
+    public static final String EXPORT_CHECKED_ZIP_WIDGET_ID = "iped.rcp.views.results.exportCheckedToZip";
+    public static final String EXPORT_TREE_WIDGET_ID = "iped.rcp.views.results.exportTree";
+    public static final String EXPORT_TREE_CHECKED_WIDGET_ID = "iped.rcp.views.results.exportTreeChecked";
+    public static final String EXPORT_TREE_CHECKED_ZIP_WIDGET_ID = "iped.rcp.views.results.exportTreeCheckedToZip";
+    public static final String EXPORT_PROPS_HIGHLIGHTED_WIDGET_ID = "iped.rcp.views.results.exportPropsHighlighted";
+    public static final String EXPORT_PROPS_CHECKED_WIDGET_ID = "iped.rcp.views.results.exportPropsChecked";
+    public static final String EXPORT_INDEXED_WORDS_WIDGET_ID = "iped.rcp.views.results.exportIndexedWords";
 
     /** The view a menu opens on. */
     public interface Source {
@@ -263,18 +282,6 @@ public final class ResultMenu {
 
         new MenuItem(menu, SWT.SEPARATOR);
 
-        MenuItem export = new MenuItem(menu, SWT.PUSH);
-        export.setText(Messages.getString("MenuClass.ExportItens"));
-        export.addListener(SWT.Selection,
-                event -> ExportActions.exportSelectedItems(control.getShell(), items(source), sessionManager));
-
-        MenuItem exportProps = new MenuItem(menu, SWT.PUSH);
-        exportProps.setText(Messages.getString("MenuClass.ExportProps.Highlighed"));
-        exportProps.addListener(SWT.Selection, event -> ExportActions.exportSelectedProperties(control.getShell(),
-                items(source), tableColumns(sessionManager).visibleFields(), sessionManager));
-
-        new MenuItem(menu, SWT.SEPARATOR);
-
         // legacy MenuClass.java:130-136: load and save the bookmarks of the
         // case to a file of the current format (T153, BM-06)
         MenuItem loadBookmarks = new MenuItem(menu, SWT.PUSH);
@@ -331,6 +338,39 @@ public final class ResultMenu {
 
         new MenuItem(menu, SWT.SEPARATOR);
 
+        // legacy MenuClass.java:172-187,350-363: the "Export items" submenu,
+        // the file tree exports of the whole case at its end (T152, EX-01,
+        // EX-02 and EX-07)
+        MenuItem exportItems = new MenuItem(menu, SWT.CASCADE);
+        exportItems.setText(legacy("MenuClass.ExportItens"));
+        exportItems.setData(SearchBarPart.SWTBOT_KEY, EXPORT_ITEMS_WIDGET_ID);
+        Menu exportMenu = new Menu(exportItems);
+        exportItems.setMenu(exportMenu);
+        exportItem(exportMenu, "MenuClass.ExportHighlighted", EXPORT_HIGHLIGHTED_WIDGET_ID,
+                () -> ExportActions.exportSelectedItems(control.getShell(), items(source), sessionManager));
+        exportItem(exportMenu, "MenuClass.ExportChecked", EXPORT_CHECKED_WIDGET_ID,
+                () -> ExportActions.exportChecked(control.getShell(), sessionManager));
+        exportItem(exportMenu, "MenuClass.ExportCheckedToZip", EXPORT_CHECKED_ZIP_WIDGET_ID,
+                () -> ExportActions.exportCheckedToZip(control.getShell(), sessionManager));
+        addExportTreeItems(exportMenu, new String[] { EXPORT_TREE_WIDGET_ID, EXPORT_TREE_CHECKED_WIDGET_ID,
+                EXPORT_TREE_CHECKED_ZIP_WIDGET_ID },
+                (onlyChecked, toZip) -> ExportActions.exportTree(control.getShell(), sessionManager, null,
+                        onlyChecked, toZip));
+
+        new MenuItem(menu, SWT.SEPARATOR);
+
+        // legacy MenuClass.java:191-197: the chosen properties of the
+        // highlighted and of the checked items, to CSV (T152, EX-01, EX-08)
+        MenuItem exportPropsHighlighted = exportItem(menu, "MenuClass.ExportProps.Highlighed",
+                EXPORT_PROPS_HIGHLIGHTED_WIDGET_ID, () -> ExportActions.exportHighlightedProperties(
+                        control.getShell(), items(source), () -> tableColumns(sessionManager).visibleFields(),
+                        sessionManager));
+        MenuItem exportPropsChecked = exportItem(menu, "MenuClass.ExportProps.Checked",
+                EXPORT_PROPS_CHECKED_WIDGET_ID, () -> ExportActions.exportCheckedProperties(control.getShell(),
+                        () -> tableColumns(sessionManager).visibleFields(), sessionManager));
+
+        new MenuItem(menu, SWT.SEPARATOR);
+
         // legacy MenuClass.java:201-207: the keywords of a list become
         // searches, and the history of the searches is cleared (T153, BU-06
         // and BU-07)
@@ -343,6 +383,10 @@ public final class ResultMenu {
         clearSearches.setText(legacy("MenuClass.ClearSearches"));
         clearSearches.setData(SearchBarPart.SWTBOT_KEY, CLEAR_SEARCHES_WIDGET_ID);
         clearSearches.addListener(SWT.Selection, event -> SearchHistory.clear());
+        // legacy MenuClass.java:209-211 (T152, EX-09)
+        MenuItem exportIndexedWords = exportItem(menu, "MenuClass.ExportIndexedWords",
+                EXPORT_INDEXED_WORDS_WIDGET_ID,
+                () -> ExportActions.exportIndexedWords(control.getShell(), sessionManager));
 
         new MenuItem(menu, SWT.SEPARATOR);
 
@@ -456,6 +500,11 @@ public final class ResultMenu {
             // nor keywords to search or a tree to go to (T153); the legacy
             // menu exists only with a case
             importKeywords.setEnabled(open);
+            // nor items to export (T152)
+            exportItems.setEnabled(open);
+            exportPropsHighlighted.setEnabled(open);
+            exportPropsChecked.setEnabled(open);
+            exportIndexedWords.setEnabled(open);
             goToParent.setEnabled(open);
             goToChat.setEnabled(NavigationActions.hasChat(firstItem(source.shown(), rows), sessionManager));
             // a viewer whose image is on the screen: the preview shown beside
@@ -470,6 +519,39 @@ public final class ResultMenu {
 
         control.setMenu(menu);
         return menu;
+    }
+
+    /** The file tree export of an item of the menus (task T152). */
+    public interface TreeExport {
+
+        /** Runs the export: of the checked items only, into a ZIP. UI thread. */
+        void run(boolean onlyChecked, boolean toZip);
+    }
+
+    /**
+     * The three file tree exports of the legacy {@code addExportTreeMenuItems}
+     * ({@code MenuClass.java:351-363}), in its order, with their legacy texts:
+     * the end of the "Export items" submenu of this menu (the whole case) and
+     * the context menu of the evidence tree (the selected node). Task T152,
+     * inventory EX-02.
+     *
+     * @param widgetIds the SWTBot ids of the three items, in order
+     * @return the three items
+     */
+    public static MenuItem[] addExportTreeItems(Menu menu, String[] widgetIds, TreeExport export) {
+        return new MenuItem[] {
+                exportItem(menu, "MenuClass.ExportTree", widgetIds[0], () -> export.run(false, false)),
+                exportItem(menu, "MenuClass.ExportTree.Checked", widgetIds[1], () -> export.run(true, false)),
+                exportItem(menu, "MenuClass.ExportTreeToZip.Checked", widgetIds[2], () -> export.run(true, true)) };
+    }
+
+    /** A push item with a legacy text and a SWTBot id. */
+    private static MenuItem exportItem(Menu menu, String key, String widgetId, Runnable action) {
+        MenuItem item = new MenuItem(menu, SWT.PUSH);
+        item.setText(legacy(key));
+        item.setData(SearchBarPart.SWTBOT_KEY, widgetId);
+        item.addListener(SWT.Selection, event -> action.run());
+        return item;
     }
 
     /**

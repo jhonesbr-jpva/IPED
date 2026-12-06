@@ -29,6 +29,9 @@ import iped.rcp.core.search.KeywordImport;
  * documents and keeps the duplicates found until then. "Import keywords"
  * (inventory BU-06) shows it with the default note of the legacy dialog
  * ({@code ProgressDialog.Searching}): the cancel stops before the next keyword.
+ * The exports of the results context menu (task T152) change the note as they
+ * go ({@link #setNote}), as the legacy {@code ProgressMonitor} and
+ * {@code ProgressDialog} of the exports do ("Copying 5 of 10").
  */
 public final class ProgressPopup implements BookmarkDuplicates.Progress, KeywordImport.Progress {
 
@@ -45,7 +48,7 @@ public final class ProgressPopup implements BookmarkDuplicates.Progress, Keyword
 
     private final Display display;
     private final Supplier<Shell> owner;
-    private final String note;
+    private volatile String note;
     private final AtomicBoolean canceled = new AtomicBoolean();
     private final AtomicBoolean updatePosted = new AtomicBoolean();
     private final Runnable opener = this::open;
@@ -56,6 +59,7 @@ public final class ProgressPopup implements BookmarkDuplicates.Progress, Keyword
 
     /** UI thread. */
     private Shell shell;
+    private Label noteLabel;
     private ProgressBar bar;
 
     /**
@@ -110,6 +114,16 @@ public final class ProgressPopup implements BookmarkDuplicates.Progress, Keyword
     @Override
     public void setProgress(long newDone) {
         done = newDone;
+        postUpdate();
+    }
+
+    /** Changes the text over the bar (any thread). */
+    public void setNote(String newNote) {
+        note = newNote;
+        postUpdate();
+    }
+
+    private void postUpdate() {
         if (shell != null && updatePosted.compareAndSet(false, true)) {
             asyncExec(() -> {
                 updatePosted.set(false);
@@ -130,9 +144,12 @@ public final class ProgressPopup implements BookmarkDuplicates.Progress, Keyword
         layout.marginWidth = 16;
         layout.marginHeight = 10;
         shell.setLayout(layout);
-        Label noteLabel = new Label(shell, SWT.NONE);
+        noteLabel = new Label(shell, SWT.NONE);
         noteLabel.setText(note);
-        noteLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        GridData noteData = new GridData(SWT.FILL, SWT.CENTER, true, false);
+        // room for the notes that grow as the action goes ("Copying 5 of 10")
+        noteData.widthHint = 280;
+        noteLabel.setLayoutData(noteData);
         bar = new ProgressBar(shell, SWT.HORIZONTAL | (indeterminate ? SWT.INDETERMINATE : SWT.NONE));
         GridData barData = new GridData(SWT.FILL, SWT.CENTER, true, false);
         barData.widthHint = 220;
@@ -156,7 +173,14 @@ public final class ProgressPopup implements BookmarkDuplicates.Progress, Keyword
 
     /** UI thread. */
     private void update() {
-        if (shell == null || shell.isDisposed() || indeterminate) {
+        if (shell == null || shell.isDisposed()) {
+            return;
+        }
+        String text = note;
+        if (!text.equals(noteLabel.getText())) {
+            noteLabel.setText(text);
+        }
+        if (indeterminate) {
             return;
         }
         long total = max;
