@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.document.Document;
@@ -210,6 +211,15 @@ public class ResultsTablePart {
 
     /** Rows the gallery selected in a result set the table has not listed yet (task T168). UI thread. */
     private ResultSelectionLink.LinkedRows pendingLink;
+
+    /**
+     * Count of the shared selections this part was given
+     * ({@link #onExternalSelection}): the rows of a selection of the
+     * specialized views are highlighted only while no newer shared selection
+     * came. The Jobs that resolve them can end in any order, and a marker
+     * click of the map publishes a clear and then the marker.
+     */
+    private final AtomicLong sharedSelections = new AtomicLong();
 
     /** This table in the selection link with the gallery (task T106). */
     private final ResultSelectionLink.Listener selectionLink = this::onLinkedSelection;
@@ -1249,11 +1259,14 @@ public class ResultsTablePart {
      * click, timeline highlight - US3/T033, FR-012). Only selections with the
      * specialized-bridge origin are consumed: the table stays the selection
      * SOURCE for every other part (no echo loops, gallery sync unchanged).
+     * The newest shared selection wins: the rows of one are highlighted only
+     * if no other shared selection came while they were resolved.
      */
     @Inject
     @Optional
     public void onExternalSelection(
             @jakarta.inject.Named(UiEventTopics.SELECTION_KEY) @Optional SelectionContext selection) {
+        long sequence = sharedSelections.incrementAndGet();
         if (table == null || table.isDisposed() || selection == null || selection.originPartId() == null
                 || !selection.originPartId().startsWith("iped.rcp.specialized.")) {
             return;
@@ -1279,8 +1292,9 @@ public class ResultsTablePart {
             }
             int[] resolved = found == rows.length ? rows : Arrays.copyOf(rows, found);
             uiSync.asyncExec(() -> {
-                if (table.isDisposed() || rendered != current) {
-                    return; // result swapped while resolving
+                if (table.isDisposed() || rendered != current || sharedSelections.get() != sequence) {
+                    // result swapped, or a newer shared selection, while resolving
+                    return;
                 }
                 // programmatic selection: no SWT.Selection event, no republish
                 table.deselectAll();

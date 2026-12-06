@@ -65,6 +65,7 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.rcp.specialized.bridge.LegacyUiBridge;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
@@ -90,7 +91,9 @@ import iped.rcp.views.bookmarks.BookmarkManagerDialog;
  * holding the UI thread (the table does not highlight them row by row);
  * and Space pressed while a new result set is already active but not yet
  * listed toggles the item the user saw highlighted, not the item of the new
- * result set at that row. The select-all is the one of the native Ctrl+A of
+ * result set at that row. Of two selections of the specialized views in a
+ * row, the table highlights the newer one, also when the older one takes
+ * longer to resolve. The select-all is the one of the native Ctrl+A of
  * the table: every row selected, then the selection event SWT sends after a
  * selection change of the user. The headless side (the lineage of the result
  * sets, what each change keeps, rows out of range) is covered by
@@ -399,6 +402,42 @@ public class ResultsSelectionTest {
     }
 
     /**
+     * Two selections of the specialized views in a row (a marker click of the
+     * map publishes a clear and then the marker): the table highlights the
+     * rows of the newer one, also when the older one takes longer to resolve.
+     * Here the older one is the item of the last row, found after a scan of
+     * every row, and the newer one the item of the first row.
+     */
+    @Test
+    public void theNewerSelectionOfTheSpecializedViewsWins() {
+        SWTBot main = mainBot();
+        SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+        ResultSet all = searchService.getCurrent();
+        int rows = all.size();
+        assumeTrue("the case needs two items", rows >= 2);
+        ItemId last = itemOf(all, rows - 1);
+        ItemId first = itemOf(all, 0);
+        try {
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                IEclipseContext application = mainWindowModel().getContext().get(MApplication.class).getContext();
+                application.set(UiEventTopics.SELECTION_KEY,
+                        new SelectionContext(last, List.of(last), LegacyUiBridge.ORIGIN_ID));
+                application.set(UiEventTopics.SELECTION_KEY,
+                        new SelectionContext(first, List.of(first), LegacyUiBridge.ORIGIN_ID));
+            });
+            waitUntil("the table must highlight the first row, of the newer selection",
+                    () -> Arrays.equals(new int[] { 0 }, highlightedRows(table)), WAIT_MS);
+            // the older selection, resolved after the scan, must not win later
+            bot.sleep(2_000);
+            assertEquals("the older selection of the specialized views must not win", "[0]",
+                    Arrays.toString(highlightedRows(table)));
+        } finally {
+            // the shared selection goes back to the one of the table
+            unselectEveryRow(table);
+        }
+    }
+
+    /**
      * Space pressed while a new result set is already active but the table
      * still lists the previous one (it lists a new result set in a later UI
      * task) toggles the item the user saw highlighted; the item of the new
@@ -639,6 +678,15 @@ public class ResultsSelectionTest {
         UIThreadRunnable.syncExec((VoidResult) () -> {
             table.widget.deselectAll();
             table.widget.notifyListeners(SWT.Selection, new Event());
+        });
+    }
+
+    /** The highlighted rows of the table, ascending. */
+    private static int[] highlightedRows(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<int[]>) () -> {
+            int[] rows = table.widget.getSelectionIndices();
+            Arrays.sort(rows);
+            return rows;
         });
     }
 
