@@ -138,11 +138,18 @@ public final class HexCanvas extends Canvas {
      * its owner does.
      */
     public void setDataSource(HexDataSource source) {
-        data = source == null ? new HexDataSource() : source;
+        HexDataSource shown = source == null ? new HexDataSource() : source;
+        data = shown;
         Display display = getDisplay();
         data.setReadErrorListener(() -> {
             if (!display.isDisposed()) {
-                display.asyncExec(this::readError);
+                // the switch runs later: by then another content may be shown,
+                // which must not inherit the text preview of this one
+                display.asyncExec(() -> {
+                    if (data == shown) {
+                        readError();
+                    }
+                });
             }
         });
         // a read that failed while the content was prepared: legacy fireReadError

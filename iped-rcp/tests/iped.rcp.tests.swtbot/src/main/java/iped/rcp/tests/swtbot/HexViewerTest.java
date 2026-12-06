@@ -378,6 +378,56 @@ public class HexViewerTest {
     }
 
     // ------------------------------------------------------------------
+    // a read error
+
+    /**
+     * A failed read switches the canvas to the text preview through a runnable
+     * posted to the UI thread (legacy {@code fireReadError}). When another
+     * content is shown before that runnable runs, the new content keeps its
+     * view mode (review of T130). Does not use the case.
+     */
+    @Test
+    public void aReadErrorOfAReplacedContentLeavesTheNewContentAlone() throws Exception {
+        HexCanvas canvas = ui(() -> {
+            hugeShell = new Shell(Display.getDefault());
+            hugeShell.setText("T130 read error"); //$NON-NLS-1$
+            hugeShell.setLayout(new FillLayout());
+            HexCanvas created = new HexCanvas(hugeShell);
+            hugeShell.setSize(600, 400);
+            hugeShell.open();
+            return created;
+        });
+        long size = 16L * HexDataSource.PAGE_SIZE;
+        long unreadable = 8L * HexDataSource.PAGE_SIZE;
+
+        // alone, the failing content switches to the text preview
+        HexDataSource alone = new HexDataSource(new FailingStream(size, unreadable));
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            canvas.setDataSource(alone);
+            alone.byteAt(unreadable);
+        });
+        // a syncExec runs after the runnables posted before it
+        assertTrue("the read of the unreadable page failed", ui(alone::hasReadError));
+        assertEquals("a read error shows the text preview", HexSettings.ViewMode.TEXT_PREVIEW,
+                ui(canvas::effectiveMode));
+
+        // the content is replaced before the switch posted by its read error runs
+        HexDataSource failing = new HexDataSource(new FailingStream(size, unreadable));
+        HexDataSource next = new HexDataSource(new VirtualStream(size));
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            canvas.setDataSource(failing);
+            failing.byteAt(unreadable);
+            canvas.setDataSource(next);
+            // the canvas does not close the contents it no longer shows: its owner does
+            alone.close();
+            failing.close();
+        });
+        assertEquals("the next content keeps its view mode", HexSettings.defaults().mode,
+                ui(canvas::effectiveMode));
+        assertEquals("the next content is shown whole", size, (long) ui(() -> canvas.getDataSource().size()));
+    }
+
+    // ------------------------------------------------------------------
     // a 5 GiB content
 
     @Test
@@ -803,6 +853,59 @@ public class HexViewerTest {
             }
             position += n;
             reads++;
+            return n;
+        }
+    }
+
+    /** A content whose bytes from {@code unreadableFrom} on cannot be read (a bad sector). */
+    private static final class FailingStream extends SeekableInputStream {
+
+        private final long size;
+        private final long unreadableFrom;
+        private long position;
+
+        FailingStream(long size, long unreadableFrom) {
+            this.size = size;
+            this.unreadableFrom = unreadableFrom;
+        }
+
+        @Override
+        public void seek(long pos) {
+            position = pos;
+        }
+
+        @Override
+        public long position() {
+            return position;
+        }
+
+        @Override
+        public long size() {
+            return size;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) == 1 ? one[0] & 0xFF : -1;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (len == 0) {
+                return 0;
+            }
+            if (position >= size) {
+                return -1;
+            }
+            if (position >= unreadableFrom) {
+                throw new IOException("unreadable test sector at " + position); //$NON-NLS-1$
+            }
+            int n = (int) Math.min(len, Math.min(size, unreadableFrom) - position);
+            for (int i = 0; i < n; i++) {
+                b[off + i] = (byte) VirtualStream.valueAt(position + i);
+            }
+            position += n;
             return n;
         }
     }
