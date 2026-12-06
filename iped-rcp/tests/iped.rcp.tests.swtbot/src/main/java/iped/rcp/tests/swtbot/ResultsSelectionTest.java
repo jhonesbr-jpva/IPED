@@ -284,9 +284,9 @@ public class ResultsSelectionTest {
     }
 
     /**
-     * Every row of a result of at least {@value #BIG_RESULT} rows selected (the
-     * native Ctrl+A of the table): the shared selection and the bookmark
-     * manager act on every row, also the ones the virtual table never painted.
+     * Ctrl+A in a result of at least {@value #BIG_RESULT} rows highlights every
+     * row, and the shared selection and the bookmark manager act on every row,
+     * also the ones the virtual table never painted.
      */
     @Test
     public void selectingEveryRowOfABigResultBookmarksEveryRow() throws Exception {
@@ -300,8 +300,9 @@ public class ResultsSelectionTest {
         bookmarks.createBookmark(BOOKMARK);
         createdBookmark = true;
         try {
-            selectEveryRow(table);
+            assertTrue("the table must take Ctrl+A", pressSelectAll(table));
             Snapshot selected = waitCoherent(table, "every row selected");
+            assertEquals("Ctrl+A must highlight every row", rows, selected.rows().length);
             assertEquals("the shared selection holds every row", rows, selected.shared().selectedItems().size());
             assertEquals("the last row, never painted", itemOf(all, rows - 1),
                     selected.shared().selectedItems().get(rows - 1));
@@ -537,18 +538,22 @@ public class ResultsSelectionTest {
     // actions
 
     /**
-     * Selects every row as the native Ctrl+A of the table does: all rows
-     * selected, then the selection event SWT sends after a selection change
-     * of the user (SWTBot posts no real key to a window without the focus of
-     * the system).
+     * Presses Ctrl+A in the table: the key event goes through the filters of
+     * the display (the e4 key bindings) and the listeners of the table, as a
+     * key the user types (SWTBot posts no real key to a window without the
+     * focus of the system).
+     *
+     * @return whether the table took the key
      */
-    private static void selectEveryRow(SWTBotTable table) {
-        UIThreadRunnable.syncExec((VoidResult) () -> {
-            table.widget.selectAll();
+    private static boolean pressSelectAll(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
             Event event = new Event();
-            int focused = table.widget.getSelectionIndex();
-            event.item = focused >= 0 ? table.widget.getItem(focused) : null;
-            table.widget.notifyListeners(SWT.Selection, event);
+            event.character = (char) 1; // what Windows reports for Ctrl+A
+            event.keyCode = 'a';
+            event.stateMask = SWT.MOD1;
+            event.doit = true;
+            table.widget.notifyListeners(SWT.KeyDown, event);
+            return !event.doit;
         });
     }
 

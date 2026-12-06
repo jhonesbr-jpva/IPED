@@ -756,7 +756,8 @@ public class ResultsTablePart {
      * space toggles the highlighted checks, Ctrl/Alt+R/P/F/D check/uncheck
      * the highlighted rows plus their related sets, the key of a bookmark
      * adds the highlighted rows to it and Alt+key removes them (T108), Ctrl+C
-     * copies the highlighted rows. Ctrl+B is a window-level e4 binding.
+     * copies the highlighted rows and Ctrl+A highlights every row (T168).
+     * Ctrl+B is a window-level e4 binding.
      */
     private void onKeyDown(Event event) {
         // the shared keys of the results views (T106): Space (the native
@@ -776,7 +777,28 @@ public class ResultsTablePart {
         if (ctrl && !alt && event.keyCode == 'c') {
             event.doit = false;
             copySelectionToClipboard();
+        } else if (ctrl && !alt && (event.stateMask & SWT.SHIFT) == 0 && event.keyCode == 'a') {
+            // the legacy JTable "selectAll" (Ctrl+A, exact modifiers): the
+            // list view behind the SWT table on Windows has no such key, so
+            // the table takes it on every platform
+            event.doit = false;
+            highlightEveryRow();
         }
+    }
+
+    /**
+     * Ctrl+A (task T168): highlights every row of the result set the table
+     * lists, painted or not, and publishes them, as a selection by the user
+     * does; the programmatic {@code selectAll} sends no selection event.
+     */
+    private void highlightEveryRow() {
+        ResultSet shown = rendered;
+        if (shown == null || shown.size() == 0 || searchService.getCurrent() == null) {
+            return;
+        }
+        table.selectAll();
+        SelectionContext published = publishSelection();
+        linkSelection(table.getSelectionIndex(), published);
     }
 
     /** Re-reads the visible rows (checked state, bookmark column). UI thread. */
