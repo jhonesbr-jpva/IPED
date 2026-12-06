@@ -111,7 +111,9 @@ public final class SimilarityImages {
     /**
      * Evidence of a case processed with the image similarity task: five
      * pictures, each also as a smaller PNG copy, a byte copy of the first one
-     * (the same features and hash) and a gray picture.
+     * (the same features and hash), two more scaled copies of it (a search for
+     * it finds more than three images, which the engine scorer re-ranks and
+     * scores again) and a gray picture.
      */
     public static List<Path> writeEvidence(Path dir) throws IOException {
         Files.createDirectories(dir);
@@ -120,6 +122,10 @@ public final class SimilarityImages {
             BufferedImage picture = pattern(seed, 800, 600, BufferedImage.TYPE_INT_RGB);
             files.add(write(picture, "jpg", dir.resolve("picture" + seed + ".jpg")));
             files.add(write(scale(picture, 320, 240), "png", dir.resolve("picture" + seed + "-small.png")));
+            if (seed == 11) {
+                files.add(write(scale(picture, 640, 480), "png", dir.resolve("picture11-medium.png")));
+                files.add(write(scale(picture, 200, 150), "jpg", dir.resolve("picture11-tiny.jpg")));
+            }
         }
         Path copy = dir.resolve("picture11-copy.jpg");
         Files.copy(dir.resolve("picture11.jpg"), copy);
@@ -130,14 +136,17 @@ public final class SimilarityImages {
 
     /**
      * External images searched in the case of {@link #writeEvidence}: a byte
-     * copy of an evidence picture, a brighter, a cropped and a translucent
-     * variant of others, a picture unlike any of them and a file that is no
-     * image.
+     * copy of an evidence picture, a lossless and a smaller copy of others, a
+     * brighter, a cropped and a translucent variant of others, a picture unlike
+     * any of them and a file that is no image.
      */
     public static List<Path> writeExternals(Path dir) throws IOException {
         Files.createDirectories(dir);
         List<Path> files = new ArrayList<>();
         files.add(write(pattern(11, 800, 600, BufferedImage.TYPE_INT_RGB), "jpg", dir.resolve("same11.jpg")));
+        files.add(write(pattern(12, 800, 600, BufferedImage.TYPE_INT_RGB), "png", dir.resolve("lossless12.png")));
+        files.add(write(scale(pattern(15, 800, 600, BufferedImage.TYPE_INT_RGB), 400, 300), "jpg",
+                dir.resolve("half15.jpg")));
         files.add(write(brighter(pattern(12, 800, 600, BufferedImage.TYPE_INT_RGB)), "jpg",
                 dir.resolve("brighter12.jpg")));
         files.add(write(convert(pattern(13, 800, 600, BufferedImage.TYPE_INT_RGB).getSubimage(100, 75, 600, 450),
