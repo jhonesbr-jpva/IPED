@@ -49,6 +49,13 @@ import iped.search.IMultiSearchResult;
  * {@link #ORIGIN_ID} as origin - the results table consumes that origin and
  * follows (FR-012).</li>
  * </ul>
+ * A data change of the mirror model (a new or refreshed result, a part that
+ * replays the result after creating its legacy content) clears the selection
+ * of the {@link JTable} without an event the bridge publishes, so the bridge
+ * then applies the selection the mirror showed again, resolved over the rows
+ * of the active result: a near-live refresh keeps the highlighted rows of the
+ * results table and publishes nothing new (task T168), and a part may replay
+ * the result after the user selected a row.
  *
  * <p>
  * Threading: SWT thread for e4 services, EDT for everything Swing, plus a
@@ -85,6 +92,14 @@ public final class LegacyUiBridge {
     });
     private final AtomicReference<SelectionContext> pendingSelection = new AtomicReference<>();
 
+    /**
+     * The selection the mirror shows: the last workbench selection applied to
+     * it, or the last one the bridged views published from it. Applied again
+     * after a data change of the mirror model, which clears the selection of
+     * the JTable ({@link #fireModelChangedOnEdt}); none after a case close.
+     */
+    private final AtomicReference<SelectionContext> shownSelection = new AtomicReference<>();
+
     private volatile long lastGeneration = Long.MIN_VALUE;
     /** EDT-confined echo guard while applying a workbench selection. */
     private boolean syncingFromWorkbench;
@@ -95,6 +110,8 @@ public final class LegacyUiBridge {
     private volatile int lastResolvedRows = -1;
     private volatile int appliedSelections;
     private volatile int publishedSelections;
+    /** Data changes of the mirror model so far (EDT writes; T168 review test support). */
+    private volatile int modelChanges;
 
     private LegacyUiBridge(Display display, SearchService searchService, ICaseSessionManager sessionManager,
             ESelectionService selectionService, IEclipseContext applicationContext) {
@@ -180,13 +197,17 @@ public final class LegacyUiBridge {
     /** Case closed: empty model, cleared selection (FR-001 lifecycle). */
     public void caseClosed() {
         lastGeneration = Long.MIN_VALUE;
+        // the items of the closed case are never selected again
+        shownSelection.set(null);
         SwingUtilities.invokeLater(this::fireModelChangedOnEdt);
     }
 
     /**
      * EDT. JTable clears its selection synchronously inside a full data
      * change; the echo guard keeps that implicit clear from being published
-     * as a (wrong) empty workbench selection.
+     * as a (wrong) empty workbench selection. The selection the mirror showed
+     * is then applied again over the rows of the active result, unless a
+     * newer selection already waits to be applied.
      */
     private void fireModelChangedOnEdt() {
         syncingFromWorkbench = true;
@@ -194,6 +215,11 @@ public final class LegacyUiBridge {
             model.fireTableDataChanged();
         } finally {
             syncingFromWorkbench = false;
+        }
+        modelChanges++;
+        SelectionContext shown = shownSelection.get();
+        if (shown != null && !shown.selectedItems().isEmpty() && pendingSelection.compareAndSet(null, shown)) {
+            selectionResolver.execute(this::drainPendingSelection);
         }
     }
 
@@ -211,7 +237,9 @@ public final class LegacyUiBridge {
                 selection == null ? 0 : selection.selectedItems().size());
         receivedSelections++;
         lastReceivedOrigin = selection == null ? "<null>" : selection.originPartId();
-        pendingSelection.set(selection == null ? CLEAR : selection);
+        SelectionContext wanted = selection == null ? CLEAR : selection;
+        shownSelection.set(wanted);
+        pendingSelection.set(wanted);
         selectionResolver.execute(this::drainPendingSelection);
     }
 
@@ -304,6 +332,7 @@ public final class LegacyUiBridge {
             active = items.get(0);
         }
         SelectionContext context = new SelectionContext(active, items, ORIGIN_ID);
+        shownSelection.set(context);
         publishedSelections++;
         display.asyncExec(() -> {
             if (!display.isDisposed()) {
@@ -335,7 +364,14 @@ public final class LegacyUiBridge {
         }
         return "received=" + bridge.receivedSelections + " lastOrigin=" + bridge.lastReceivedOrigin
                 + " lastResolvedRows=" + bridge.lastResolvedRows + " applied=" + bridge.appliedSelections
-                + " published=" + bridge.publishedSelections + " mirrorRows=" + bridge.model.getRowCount();
+                + " published=" + bridge.publishedSelections + " modelChanges=" + bridge.modelChanges
+                + " mirrorRows=" + bridge.model.getRowCount();
+    }
+
+    /** Data changes of the mirror model so far, 0 without the bridge (T168 review test support). */
+    public static int probeModelChanges() {
+        LegacyUiBridge bridge = instance;
+        return bridge == null ? 0 : bridge.modelChanges;
     }
 
     /** EDT-safe snapshot of the mirror selection (model indices, sorted). */

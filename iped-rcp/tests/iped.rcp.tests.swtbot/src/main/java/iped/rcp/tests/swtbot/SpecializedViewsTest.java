@@ -1,5 +1,6 @@
 package iped.rcp.tests.swtbot;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -13,7 +14,14 @@ import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.Test;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.ServiceReference;
 
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSessionService;
+import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.specialized.bridge.LegacyUiBridge;
 
 /**
@@ -33,6 +41,13 @@ import iped.rcp.specialized.bridge.LegacyUiBridge;
  * interval, expanding a graph node) happen inside JavaFX/Swing surfaces that
  * SWTBot cannot drive; those are covered by the manual checklist rows of the
  * parity inventory (SV-* items).
+ *
+ * <p>
+ * The selection of the mirror table survives a near-live refresh (FR-029, the
+ * source reopened as the commit monitor does), whichever side made it: the
+ * results table keeps its highlighted rows and publishes nothing new (task
+ * T168), and the data change of the mirror model clears the selection of the
+ * mirror, which the bridge applies again (review of wave 3 lane A).
  *
  * <p>
  * Contract of ids published by the US3 parts (this test is written first —
@@ -108,23 +123,15 @@ public class SpecializedViewsTest {
         // must reach the shared mirror table the legacy views listen to
         bot.cTabItem(RESULTS_TAB).activate();
         table.click(1, 0);
-        bot.waitUntil(new DefaultCondition() {
-            @Override
-            public boolean test() throws Exception {
-                return Arrays.equals(new int[] { 1 }, LegacyUiBridge.probeSelectedRows());
-            }
+        waitForMirrorRows(new int[] { 1 }, "mirror selection did not follow the table");
 
-            @Override
-            public String getFailureMessage() {
-                try {
-                    return "mirror selection did not follow the table: "
-                            + Arrays.toString(LegacyUiBridge.probeSelectedRows()) + " ["
-                            + LegacyUiBridge.probeDiagnostics() + "]";
-                } catch (Exception e) {
-                    return "mirror selection probe failed: " + e;
-                }
-            }
-        }, SYNC_TIMEOUT_MS);
+        // 3b. a near-live refresh keeps the row in the mirror: the results
+        // table keeps it highlighted and publishes nothing new (T168), and the
+        // bridge applies it again after the data change of the mirror model.
+        // One refresh only: a second one would close the source the legacy
+        // views were bound to (the source retired by the first one).
+        refreshNearLive(table);
+        waitForMirrorRows(new int[] { 1 }, "mirror selection lost on the near-live refresh");
 
         // 4. specialized views → table: a selection change on the mirror
         // table (what a map marker click or a timeline highlight worker does)
@@ -146,6 +153,68 @@ public class SpecializedViewsTest {
     /** First cell of a row (localized row number), for selection asserts. */
     private static String rowLabel(SWTBotTable table, int row) {
         return table.cell(row, 0);
+    }
+
+    /** Waits until the mirror table selects exactly {@code rows}. */
+    private void waitForMirrorRows(int[] rows, String failure) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() throws Exception {
+                return Arrays.equals(rows, LegacyUiBridge.probeSelectedRows());
+            }
+
+            @Override
+            public String getFailureMessage() {
+                try {
+                    return failure + ": " + Arrays.toString(LegacyUiBridge.probeSelectedRows()) + " ["
+                            + LegacyUiBridge.probeDiagnostics() + "]";
+                } catch (Exception e) {
+                    return "mirror selection probe failed: " + e;
+                }
+            }
+        }, SYNC_TIMEOUT_MS);
+    }
+
+    /**
+     * Reloads the source as the commit monitor of a near-live session does
+     * (FR-029) and waits until the results table lists the refresh and the
+     * mirror model took its data change, which clears the mirror selection.
+     * The EDT is drained first, so the data change counted is the one of the
+     * refresh, not a late replay of a part created just before.
+     */
+    private void refreshNearLive(SWTBotTable table) throws Exception {
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        SearchService searchService = service(SearchService.class);
+        ResultSet listed = searchService.getCurrent();
+        // the probe runs on the EDT after every task queued there so far
+        LegacyUiBridge.probeSelectedRows();
+        int changes = LegacyUiBridge.probeModelChanges();
+        assertTrue("the near-live reload must swap the source", ((CaseSessionService) sessions).reloadSources());
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                ResultSet current = searchService.getCurrent();
+                return current != null && current != listed && table.rowCount() == current.size()
+                        && SearchBarDriver.columnsSettled(table) >= current.generation()
+                        && LegacyUiBridge.probeModelChanges() > changes;
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the near-live refresh did not reach the table and the mirror ["
+                        + LegacyUiBridge.probeDiagnostics() + "]";
+            }
+        }, SEARCH_TIMEOUT_MS);
+        assertEquals("the reload refreshes the same listing", ResultSet.Relation.REFRESHED,
+                searchService.getCurrent().relationTo(listed));
+    }
+
+    private static <T> T service(Class<T> type) {
+        BundleContext context = FrameworkUtil.getBundle(SpecializedViewsTest.class).getBundleContext();
+        ServiceReference<T> ref = context.getServiceReference(type);
+        T service = ref != null ? context.getService(ref) : null;
+        assertNotNull(type.getSimpleName() + " must be registered", service);
+        return service;
     }
 
     private Composite waitForHost(String widgetId) {
