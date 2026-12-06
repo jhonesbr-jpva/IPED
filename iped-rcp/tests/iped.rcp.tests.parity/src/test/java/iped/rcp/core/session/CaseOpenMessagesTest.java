@@ -71,11 +71,13 @@ class CaseOpenMessagesTest {
     void failuresWithADedicatedTextAndACause() {
         Path list = Path.of("cases.txt").toAbsolutePath();
         String unreadableText = Messages.getString("OpenCase.error.unreadableList", (Object) list.toString());
-        // the cause adds nothing the text does not say: its message is the path,
-        // its class (the only hint of the reason) stays in the log (T147)
+        // the message of the cause is only the path the text names, and its
+        // class (the only hint of the reason) stays in the log (T147): its
+        // reason comes from the catalog, after the text
         CaseOpenException denied = new CaseOpenException(Reason.UNREADABLE_CASE_LIST, list,
                 "Error reading multicase list: " + list, new AccessDeniedException(list.toString()));
-        assertDescribed(unreadableText, denied);
+        assertDescribed(Messages.getString("OpenCase.error.cause", unreadableText,
+                Messages.getString("ErrorSummary.accessDenied")), denied);
         // a cause with a reason of its own is summarized after the text
         CaseOpenException locked = new CaseOpenException(Reason.UNREADABLE_CASE_LIST, list,
                 "Error reading multicase list: " + list,
@@ -147,6 +149,14 @@ class CaseOpenMessagesTest {
         assertDescribed(Messages.getString("OpenCase.error.cause", generic, "A case session is already OPENING"),
                 unexpected);
 
+        // a file system failure without a reason (the JDK gives the path
+        // alone): the path and the reason from the catalog
+        Path index = Path.of("case", "iped", "index").toAbsolutePath();
+        CaseOpenException denied = CaseSessionService
+                .openFailure(new RuntimeException(new AccessDeniedException(index.toString())));
+        assertDescribed(Messages.getString("OpenCase.error.cause", generic,
+                index + ": " + Messages.getString("ErrorSummary.accessDenied")), denied);
+
         // nothing to summarize: an interruption, a cause without a message
         assertDescribed(generic, new CaseOpenException("Case opening interrupted", new InterruptedException()));
         assertDescribed(generic, CaseSessionService.openFailure(new NullPointerException()));
@@ -176,6 +186,9 @@ class CaseOpenMessagesTest {
                 () -> sessions.resolveCaseFolders(List.of(emptyFolder)));
         CaseOpenException loadFailed = CaseSessionService
                 .openFailure(new RuntimeException(new IOException("read past EOF: segments_3")));
+        Path index = tmp.resolve("case").resolve("iped").resolve("index");
+        CaseOpenException denied = CaseSessionService
+                .openFailure(new RuntimeException(new AccessDeniedException(index.toString())));
 
         for (Locale locale : List.of(Locale.forLanguageTag("pt-BR"), Locale.ENGLISH)) {
             UiLocale.run(locale, () -> {
@@ -185,6 +198,10 @@ class CaseOpenMessagesTest {
                         notACase);
                 assertDescribed(UiLocale.format(catalog, "OpenCase.error.cause",
                         catalog.getProperty("OpenCase.error.failed"), "read past EOF: segments_3"), loadFailed);
+                // the reason of a file system failure without one, in the UI language
+                assertDescribed(UiLocale.format(catalog, "OpenCase.error.cause",
+                        catalog.getProperty("OpenCase.error.failed"),
+                        index + ": " + catalog.getProperty("ErrorSummary.accessDenied")), denied);
                 assertFalse(Messages.getString("AppLifeCycle.openError.title").startsWith("!"), "dialog title");
                 assertEquals(catalog.getProperty("AppLifeCycle.openError.title"),
                         Messages.getString("AppLifeCycle.openError.title"));

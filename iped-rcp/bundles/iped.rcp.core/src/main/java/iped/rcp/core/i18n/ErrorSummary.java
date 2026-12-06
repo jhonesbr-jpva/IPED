@@ -1,5 +1,11 @@
 package iped.rcp.core.i18n;
 
+import java.nio.file.AccessDeniedException;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
@@ -11,8 +17,16 @@ import java.util.regex.Pattern;
  * Principle III): the most specific message of the cause chain, without
  * exception class names and on one line. The exception types, the full
  * messages and the stack trace belong to the log; callers place the summary
- * inside a catalog text. Toolkit-free and catalog-free, so the parity harness
- * checks it headlessly.
+ * inside a catalog text.
+ *
+ * <p>
+ * The JDK builds the usual file system failures ({@link AccessDeniedException},
+ * {@link NoSuchFileException}, {@link NotDirectoryException}, ...) with the
+ * path alone: their reason is {@code null} and their type says what failed.
+ * Since the type stays in the log, such a failure is summarized as its path
+ * followed by its reason from the desktop catalog, in the UI language, as
+ * {@link FileSystemException#getMessage()} writes a reason it has. Toolkit-free,
+ * so the parity harness checks it headlessly.
  */
 public final class ErrorSummary {
 
@@ -43,19 +57,64 @@ public final class ErrorSummary {
      * @param error the failure (may be null)
      * @return the deepest non-blank message of the cause chain of
      *         {@code error}, without class names, on one line and at most
-     *         {@value #MAX_LENGTH} characters long; empty when no throwable of
-     *         the chain has a message
+     *         {@value #MAX_LENGTH} characters long, with the localized reason
+     *         of a file system failure that has none; empty when no throwable
+     *         of the chain has a message
      */
     public static String of(Throwable error) {
+        return of(error, null);
+    }
+
+    /**
+     * {@link #of(Throwable)} for a text that already names a path: a file
+     * system failure whose message is only a path that {@code shown} contains
+     * is summarized by its localized reason alone.
+     *
+     * @param error the failure (may be null)
+     * @param shown the text the summary goes with (may be null)
+     */
+    public static String of(Throwable error, String shown) {
         String summary = "";
         Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Throwable t = error; t != null && seen.size() < MAX_DEPTH && seen.add(t); t = t.getCause()) {
             String message = clean(t.getMessage());
+            String reason = fileSystemReason(t);
+            if (reason != null) {
+                boolean named = !message.isEmpty() && shown != null && shown.contains(message);
+                message = message.isEmpty() || named ? reason : clean(message + ": " + reason);
+            }
             if (!message.isEmpty()) {
                 summary = message;
             }
         }
         return summary;
+    }
+
+    /**
+     * The reason of a file system failure that carries none (its message is
+     * only its path, or its two paths), from the desktop catalog; {@code null}
+     * for any other throwable.
+     */
+    static String fileSystemReason(Throwable t) {
+        if (!(t instanceof FileSystemException failure) || failure.getReason() != null) {
+            return null;
+        }
+        String key;
+        if (failure instanceof AccessDeniedException) {
+            key = "ErrorSummary.accessDenied";
+        } else if (failure instanceof NoSuchFileException) {
+            key = "ErrorSummary.noSuchFile";
+        } else if (failure instanceof NotDirectoryException) {
+            key = "ErrorSummary.notDirectory";
+        } else if (failure instanceof FileAlreadyExistsException) {
+            key = "ErrorSummary.alreadyExists";
+        } else if (failure instanceof DirectoryNotEmptyException) {
+            key = "ErrorSummary.directoryNotEmpty";
+        } else {
+            // NotLinkException, FileSystemLoopException, a plain FileSystemException
+            key = "ErrorSummary.fileSystemError";
+        }
+        return Messages.getString(key);
     }
 
     /** {@code message} without class names, on one line and capped at {@value #MAX_LENGTH} characters. */

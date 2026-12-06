@@ -81,11 +81,12 @@ public final class CaseOpenMessages {
     /**
      * {@code text}, then the summary of {@code cause} (T147: no exception
      * class names, which only the log keeps). The text alone when there is no
-     * cause, when the cause has no message, or when the text already says it
-     * (an I/O failure whose message is only the path the text names).
+     * cause, when the cause has no message, or when the text already says it.
+     * A file system failure whose message is only the path the text names
+     * adds its reason alone, in the UI language ({@link ErrorSummary#of(Throwable, String)}).
      */
     private static String withCause(String text, Throwable cause) {
-        String summary = ErrorSummary.of(cause);
+        String summary = ErrorSummary.of(cause, text);
         if (summary.isEmpty() || text.contains(summary)) {
             return text;
         }

@@ -35,9 +35,15 @@ class ErrorDialogsCatalogTest {
 
     private static final List<String> LOCALES = List.of("pt_BR", "de_DE", "es_AR", "fr_FR", "it_IT");
 
+    /**
+     * The texts of the dialogs, and the reasons {@code ErrorSummary} gives the
+     * file system failures that have none (their summary in the dialogs).
+     */
     private static final List<String> DESKTOP_KEYS = List.of("AppLifeCycle.openError.title",
             "NewCaseWizard.nearLive.unavailable.title", "NewCaseWizard.nearLive.error",
-            "NewCaseWizard.nearLive.errorUnknown", "NewCaseWizard.nearLive.logUnknown");
+            "NewCaseWizard.nearLive.errorUnknown", "NewCaseWizard.nearLive.logUnknown", "ErrorSummary.accessDenied",
+            "ErrorSummary.noSuchFile", "ErrorSummary.notDirectory", "ErrorSummary.alreadyExists",
+            "ErrorSummary.directoryNotEmpty", "ErrorSummary.fileSystemError");
 
     private static final List<String> ENGINE_KEYS = List.of("Main.StartupError", "Main.StartupError.Log",
             "Main.StartupError.NoLog");
