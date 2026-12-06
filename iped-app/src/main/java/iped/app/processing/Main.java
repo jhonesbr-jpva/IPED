@@ -25,6 +25,7 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.net.URL;
 import java.util.List;
+import java.util.function.Function;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -328,6 +329,42 @@ public class Main {
         t.start();
     }
 
+    /**
+     * @return the log file this run writes, or null when it writes none:
+     *         {@code --nologfile}, or the failure came before the logging was
+     *         set up
+     */
+    private File writtenLogFile() {
+        if (logConfiguration == null || cmdLineParams == null || cmdLineParams.isNologfile()) {
+            return null;
+        }
+        File file = logConfiguration.getLogFile();
+        return file != null && file.isFile() ? file : null;
+    }
+
+    /**
+     * Text of the initializer error dialog (T147, Principle III): catalog texts
+     * of the processing that point to the log, or say that no log file was
+     * written; the exception itself only goes to the log. Falls back to the
+     * exception text when the catalogs cannot be read.
+     *
+     * @param catalog the processing catalog ({@code iped-engine-messages}); a
+     *                missing key throws
+     * @param logFile the log file of the run, or null when it writes none
+     * @param error   the initialization failure
+     */
+    static String startupErrorMessage(Function<String, String> catalog, File logFile, Exception error) {
+        try {
+            String details = logFile != null
+                    ? catalog.apply("Main.StartupError.Log") + "\n" + logFile.getAbsolutePath()
+                    : catalog.apply("Main.StartupError.NoLog");
+            return catalog.apply("Main.StartupError") + "\n\n" + details;
+        } catch (RuntimeException e) {
+            // no readable catalog (localization folder or key missing): the old text
+            return error.toString();
+        }
+    }
+
     private void closeFrameinEDT(Object frame) {
         javax.swing.SwingUtilities.invokeLater(new Runnable() {
             @Override
@@ -372,9 +409,12 @@ public class Main {
         } catch (Exception e) {
             e.printStackTrace();
             // initializer error dialog (T041, FR-027): best effort, only when
-            // a display exists and the SWT progress module is deployed
+            // a display exists and the SWT progress module is deployed. Its
+            // text comes from the catalogs and points to the log, which holds
+            // the stack trace printed above (T147, Principle III)
             if (!iped.cmdLineParams.isNogui()) {
-                SwtProgressBridge.showStartupError(Version.APP_NAME, e.toString(), iped.rootPath);
+                SwtProgressBridge.showStartupError(Version.APP_NAME,
+                        startupErrorMessage(Messages::getString, iped.writtenLogFile(), e), iped.rootPath);
             }
         }
 

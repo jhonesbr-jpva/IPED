@@ -42,9 +42,11 @@ import iped.rcp.core.session.ICaseSessionManager;
  * {@code CaseSessionService.open} needs, never a fixed delay. The wait stops,
  * and the user is told why, when the processing ends before the case is ready
  * (pointing to the processing log), when the index is built in the temporary
- * folder (no near-live open possible), on cancel and after
- * {@link #WAIT_TIMEOUT}. A run that already finished successfully is opened
- * normally (the case stays openable after processing ends).
+ * folder (no near-live open possible), on cancel, after {@link #WAIT_TIMEOUT}
+ * and on an unexpected failure of the wait (a catalog text with the
+ * summarized cause and the processing log, T147). A run that already finished
+ * successfully is opened normally (the case stays openable after processing
+ * ends).
  *
  * <p>
  * Declining keeps the previous behavior: the user is informed that processing
@@ -74,6 +76,9 @@ public final class NearLiveOpenOffer {
     private final ProcessingJobHandle job;
 
     private volatile Throwable waitError;
+
+    /** The processing log, looked up on the waiting thread when the wait failed (null: not found). */
+    private volatile Path waitErrorLog;
 
     /**
      * @param parent         parent shell of the dialogs (may be {@code null})
@@ -107,18 +112,19 @@ public final class NearLiveOpenOffer {
                 // the user stopped waiting; processing goes on (said in the dialog)
             }
             case PROCESSING_ENDED -> MessageDialog.openError(parent, title, processingEndedMessage());
-            case TEMP_INDEX -> MessageDialog.openInformation(parent, title,
-                    Messages.getString("NewCaseWizard.nearLive.tempIndex", (Object) openCaseMenuPath()));
+            case TEMP_INDEX -> MessageDialog.openInformation(parent, title, Messages
+                    .getString("NewCaseWizard.nearLive.tempIndex", (Object) NearLiveMessages.openCaseMenuPath()));
             case TIMEOUT -> MessageDialog.openWarning(parent, title, Messages.getString("NewCaseWizard.nearLive.timeout",
-                    Long.toString(WAIT_TIMEOUT.toMinutes()), openCaseMenuPath()));
-            case ERROR -> MessageDialog.openError(parent, title, String.valueOf(waitError));
+                    Long.toString(WAIT_TIMEOUT.toMinutes()), NearLiveMessages.openCaseMenuPath()));
+            // catalog text with the summarized cause and the processing log (T147); the exception is in the log
+            case ERROR -> MessageDialog.openError(parent, title, NearLiveMessages.waitError(waitError, waitErrorLog));
         }
     }
 
     /** @return true when the user chose to open the case now. */
     private boolean askToOpenNow() {
-        StringBuilder message = new StringBuilder(
-                Messages.getString("NewCaseWizard.nearLive.message", (Object) openCaseMenuPath()));
+        StringBuilder message = new StringBuilder(Messages.getString("NewCaseWizard.nearLive.message",
+                (Object) NearLiveMessages.openCaseMenuPath()));
         List<Path> openCases = sessionManager.getCasePaths();
         if (!openCases.isEmpty()) {
             message.append("\n\n").append(
@@ -141,8 +147,9 @@ public final class NearLiveOpenOffer {
             }
         };
         try {
-            dialog.run(true, true, monitor -> outcome.set(awaitReadiness(monitor)));
+            dialog.run(true, true, monitor -> outcome.set(awaitOrFail(monitor)));
         } catch (InvocationTargetException e) {
+            // an Error of the wait: awaitOrFail turns exceptions into ERROR itself
             waitError = e.getCause() != null ? e.getCause() : e;
             LOGGER.error("Waiting for the case being processed failed", waitError);
             return Outcome.ERROR;
@@ -151,6 +158,33 @@ public final class NearLiveOpenOffer {
             return Outcome.CANCELED;
         }
         return outcome.get();
+    }
+
+    /**
+     * {@link #awaitReadiness}, on the dialog's forked thread, with its
+     * unexpected failure turned into {@link Outcome#ERROR}: the failure is
+     * logged and the processing log the error dialog names is looked up here,
+     * off the UI thread (it reads the log folder).
+     */
+    private Outcome awaitOrFail(IProgressMonitor monitor) {
+        try {
+            return awaitReadiness(monitor);
+        } catch (RuntimeException e) {
+            LOGGER.error("Waiting for the case being processed failed", e);
+            waitError = e;
+            waitErrorLog = processingLogQuietly();
+            return Outcome.ERROR;
+        }
+    }
+
+    /** @return the processing log of the job, or null when it cannot be found */
+    private Path processingLogQuietly() {
+        try {
+            return launchService.processingLog(job);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Could not find the processing log of {}", job.outputDir(), e);
+            return null;
+        }
     }
 
     /**
@@ -238,22 +272,6 @@ public final class NearLiveOpenOffer {
         Path log = launchService.processingLog(job);
         String logText = log != null ? log.toString() : Messages.getString("NewCaseWizard.nearLive.logUnknown");
         return Messages.getString("NewCaseWizard.nearLive.ended", code, logText);
-    }
-
-    /** "File > Open Case", from the actual (localized) main-menu labels. */
-    private static String openCaseMenuPath() {
-        return stripEllipsis(Messages.getString("RcpMenu.File")) + " > "
-                + stripEllipsis(Messages.getString("RcpMenu.OpenCase"));
-    }
-
-    private static String stripEllipsis(String label) {
-        String result = label.trim();
-        if (result.endsWith("...")) {
-            result = result.substring(0, result.length() - 3);
-        } else if (result.endsWith("…")) {
-            result = result.substring(0, result.length() - 1);
-        }
-        return result.trim();
     }
 
     private static String caseNames(List<Path> cases) {
