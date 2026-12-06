@@ -15,6 +15,8 @@ Require-Bundle: iped.rcp.api,
  org.eclipse.e4.ui.workbench,
  org.eclipse.e4.ui.model.workbench
 Import-Package: jakarta.annotation,
+ org.osgi.framework,
+ org.osgi.framework.wiring,
  org.osgi.service.event
 Export-Package: iped.rcp.core.awt;x-internal:=true,
  iped.rcp.core.bookmarks;x-internal:=true,

@@ -3,6 +3,7 @@ package iped.rcp.views;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -10,7 +11,9 @@ import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
 
+import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.document.Document;
+import org.apache.lucene.search.Query;
 import org.apache.lucene.store.AlreadyClosedException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
@@ -24,9 +27,13 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageDataProvider;
+import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
@@ -52,10 +59,14 @@ import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.metadata.AutoManagedColumns;
 import iped.rcp.core.metadata.FieldGroups;
+import iped.rcp.core.search.QueryHighlights;
+import iped.rcp.core.search.QueryHighlights.Span;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -64,7 +75,11 @@ import iped.rcp.core.session.SessionClosedException;
 import org.eclipse.jface.wizard.WizardDialog;
 
 import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.views.bookmarks.BookmarkChips;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
+import iped.rcp.views.bookmarks.BoundKeys;
+import iped.rcp.views.common.ExternalOpenUi;
+import iped.rcp.views.common.ItemIconImages;
 import iped.rcp.views.common.SwtImageData;
 import iped.rcp.views.export.ExportActions;
 import iped.rcp.views.report.ReportWizard;
@@ -81,7 +96,16 @@ import jakarta.inject.Inject;
  * model) and selection publication through {@code ESelectionService}
  * (data-model {@code SelectionContext}). With the option of the columns
  * dialog on, the columns follow each search (task T162,
- * {@link AutoManagedColumns}).
+ * {@link AutoManagedColumns}). Since task T106 the gallery and the table
+ * select each other's rows ({@link ResultSelectionLink}) and share the keys
+ * that act on the highlighted items ({@link ResultKeyActions}). Since task
+ * T110 the cells render as the legacy {@code TableCellRenderer}: the icon of
+ * each item beside its name ({@link ItemIcons}), the hits of the query marked
+ * in the name ({@link QueryHighlights}) and the bookmarks as chips in their
+ * colors ({@link BookmarkChips}). Since task T164 the sort chosen on a column
+ * header follows every new result set ({@link SearchService} puts the sort
+ * keys of the session back on it), and the sort indicator always shows the
+ * order of the listed result set.
  */
 public class ResultsTablePart {
 
@@ -95,6 +119,26 @@ public class ResultsTablePart {
      * columns stop changing after a search.
      */
     public static final String COLUMNS_GENERATION_KEY = "iped.rcp.views.results.columnsGeneration";
+
+    /** SWTBot id of the "open view file" item of the context menu (task T127). */
+    public static final String OPEN_VIEW_FILE_WIDGET_ID = "iped.rcp.views.results.openViewFile";
+
+    /**
+     * Row data key holding the hits marked in the name cell, a
+     * {@code List<QueryHighlights.Span>} (task T110); absent when the name has
+     * no hit.
+     */
+    public static final String NAME_HITS_KEY = "iped.rcp.views.results.nameHits";
+
+    /**
+     * Row data key holding the chips of the bookmark cell, a
+     * {@code List<BookmarkChips.Chip>} (task T110); absent when the item has no
+     * bookmark.
+     */
+    public static final String BOOKMARK_CHIPS_KEY = "iped.rcp.views.results.bookmarkChips";
+
+    /** Width of the row number column, which also holds the check box. */
+    private static final int ROW_COLUMN_WIDTH = 70;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ResultsTablePart.class);
 
@@ -129,13 +173,27 @@ public class ResultsTablePart {
     /** Last width of each field's column, kept while it is hidden (legacy {@code ColumnsManagerUI.lastWidths}). */
     private final Map<String, Integer> lastWidths = new HashMap<>();
 
+    /**
+     * The field (or special sort key) and the direction of the listed result
+     * set, the one the sort indicator shows; null in the engine order (task
+     * T164).
+     */
     private String sortField;
     private boolean sortAscending = true;
     private volatile long renderedGeneration = -1;
 
+    /** This table in the selection link with the gallery (task T106). */
+    private final ResultSelectionLink.Listener selectionLink = this::onLinkedSelection;
+
     private ToolItem timelineToggle;
     private Image timelineIconOff;
     private Image timelineIconOn;
+
+    /** Icons beside the names (task T110). */
+    private ItemIconImages itemIcons;
+
+    /** Colors of the bookmark chips, by {@code 0xRRGGBB}. */
+    private final Map<Integer, Color> chipColors = new HashMap<>();
 
     @PostConstruct
     public void createComposite(Composite parent) {
@@ -152,10 +210,18 @@ public class ResultsTablePart {
 
         rebuildColumns();
 
+        itemIcons = new ItemIconImages(table.getDisplay());
         table.addListener(SWT.SetData, this::fillRow);
+        // owner drawn cells (task T110): marked names and bookmark chips
+        table.addListener(SWT.EraseItem, this::onEraseItem);
+        table.addListener(SWT.PaintItem, this::onPaintItem);
+        table.addListener(SWT.Dispose, event -> disposeCellResources());
         table.addListener(SWT.Selection, this::onSelection);
         table.addListener(SWT.KeyDown, this::onKeyDown);
+        table.addListener(SWT.MouseDoubleClick, this::onDoubleClick);
         createContextMenu();
+        ResultSelectionLink.register(selectionLink);
+        table.addListener(SWT.Dispose, event -> ResultSelectionLink.unregister(selectionLink));
 
         ResultSet current = searchService.getCurrent();
         if (current != null) {
@@ -250,12 +316,10 @@ public class ResultsTablePart {
     /**
      * Rebuilds the column set (initial creation, columns dialog apply and
      * automatic columns). A field keeps the width its column had, also after
-     * being hidden, and the sorted column keeps the sort indicator.
+     * being hidden, and the column of the field the rows are sorted by keeps
+     * the sort indicator.
      */
     private void rebuildColumns() {
-        TableColumn sortColumn = table.getSortColumn();
-        Object sortedField = sortColumn == null ? null : sortColumn.getData();
-        int sortDirection = table.getSortDirection();
         for (TableColumn column : table.getColumns()) {
             if (column.getData() instanceof String field) {
                 lastWidths.put(field, column.getWidth());
@@ -264,10 +328,12 @@ public class ResultsTablePart {
         }
         visibleFields = columns.getVisibleFields();
 
-        // fixed first column: row number (the platform checkbox renders here)
+        // fixed first column: row number (the platform checkbox renders here);
+        // on Windows the first column of a table with images keeps the room
+        // of an image, so it grows by the icon size of the names (T110)
         TableColumn rowColumn = new TableColumn(table, SWT.RIGHT);
         rowColumn.setText("");
-        rowColumn.setWidth(70);
+        rowColumn.setWidth(ROW_COLUMN_WIDTH + ("win32".equals(SWT.getPlatform()) ? ItemIconImages.ICON_SIZE : 0));
 
         for (String field : visibleFields) {
             TableColumn column = new TableColumn(table, SWT.LEFT);
@@ -275,31 +341,53 @@ public class ResultsTablePart {
             column.setWidth(lastWidths.getOrDefault(field, columns.widthOf(field)));
             column.setData(field);
             column.addListener(SWT.Selection, event -> sortBy(column));
-            if (field.equals(sortedField)) {
-                table.setSortColumn(column);
-                table.setSortDirection(sortDirection);
+        }
+        showSortIndicator();
+        table.clearAll();
+    }
+
+    /**
+     * Puts the sort indicator on the column of the field the listed rows are
+     * sorted by ({@link #sortField}), in their direction, or takes it off when
+     * the rows are in the engine order or the field has no visible column
+     * (task T164): the indicator always tells the order of the listed result
+     * set, never a sort that has not landed yet.
+     */
+    private void showSortIndicator() {
+        TableColumn sorted = null;
+        if (sortField != null) {
+            for (TableColumn column : table.getColumns()) {
+                if (sortField.equals(column.getData())) {
+                    sorted = column;
+                    break;
+                }
             }
         }
-        table.clearAll();
+        table.setSortColumn(sorted);
+        table.setSortDirection(sorted == null ? SWT.NONE : sortAscending ? SWT.UP : SWT.DOWN);
     }
 
     /**
      * Columns managed automatically after a search (task T162, legacy
      * {@code ColumnsManagerUI.updateDinamicCols()}, called after every search
      * of the legacy UI): with the option on, after a result set that does not
-     * come from a sort and is neither the whole case nor empty, a Job samples
-     * the fields the result uses and the UI thread arranges the columns by
-     * the legacy rule ({@link AutoManagedColumns}), without saving them. A
-     * newer result set drops the sample. Runs on the UI thread.
+     * come from a sort ({@link ResultSet#fromSort()}: a search sorted by the
+     * sort keys of the session still counts, task T164) and is neither the
+     * whole case nor empty, a Job samples the fields the result uses and the
+     * UI thread arranges the columns by the legacy rule
+     * ({@link AutoManagedColumns}), without saving them. The sample walks the
+     * rows in the engine order ({@link ResultSet#engineOrder()}), as the
+     * legacy code walks its table model, under the sorted view. A newer result
+     * set drops the sample. Runs on the UI thread.
      */
     private void autoManageColumns(ResultSet resultSet) {
         long generation = resultSet.generation();
         CaseSession session = sessionManager.getSession();
-        if (resultSet.sortField() != null || session == null || !columns.isAutoManage()) {
+        if (resultSet.fromSort() || session == null || !columns.isAutoManage()) {
             markColumnsSettled(generation);
             return;
         }
-        MultiSearchResult result = resultSet.result();
+        MultiSearchResult result = resultSet.engineOrder();
         IPEDMultiSource source = result.getIPEDSource() instanceof IPEDMultiSource own ? own : session.getSource();
         // the total of the source the result was computed on: a near-live reload may already have
         // swapped a bigger source into the session, and a listing of the whole case is never sampled
@@ -362,6 +450,10 @@ public class ResultsTablePart {
     private void fillRow(Event event) {
         TableItem item = (TableItem) event.item;
         int row = event.index;
+        // clearing a row keeps its keyed data: drop the cell data of the
+        // item the row showed before
+        item.setData(NAME_HITS_KEY, null);
+        item.setData(BOOKMARK_CHIPS_KEY, null);
         // the session first: the active result set is only valid in the
         // session it was computed on (SearchService drops it on close)
         CaseSession session = sessionManager.getSession();
@@ -381,13 +473,199 @@ public class ResultsTablePart {
 
         Document doc = loadDoc(session.getSource(), itemId);
         for (int col = 0; col < visibleFields.size(); col++) {
-            item.setText(col + 1, valueOf(current, row, itemId, doc, visibleFields.get(col)));
+            String field = visibleFields.get(col);
+            if (ResultColumns.BOOKMARK.equals(field)) {
+                fillBookmarkCell(item, col + 1, itemId);
+                continue;
+            }
+            item.setText(col + 1, valueOf(current, row, itemId, doc, field));
+            if (BasicProps.NAME.equals(field)) {
+                fillNameCell(item, col + 1, doc, current, session);
+            }
         }
+    }
+
+    /**
+     * The icon and the hits of the name cell (task T110, legacy
+     * {@code TableCellRenderer.java:83-97} and {@code ResultTableModel.java:341-354}):
+     * the folder, media type, type, drive or file icon, and the spans the
+     * query of the result set hits.
+     */
+    private void fillNameCell(TableItem item, int column, Document doc, ResultSet current, CaseSession session) {
+        if (doc != null) {
+            item.setImage(column, itemIcons.get(ItemIcons.forDocument(doc)));
+        }
+        Query query = QueryHighlights.queryOf(current);
+        if (query == null) {
+            return;
+        }
+        try {
+            Analyzer analyzer = session.getSource().getAnalyzer();
+            List<Span> hits = QueryHighlights.spans(query, analyzer, BasicProps.NAME, item.getText(column));
+            if (!hits.isEmpty()) {
+                item.setData(NAME_HITS_KEY, hits);
+            }
+        } catch (RuntimeException e) {
+            // session closing while the row paints: the table is cleared next
+            LOGGER.debug("Name hits unavailable", e);
+        }
+    }
+
+    /**
+     * The bookmark cell (task T110, legacy {@code TableCellRenderer.java:60-70}):
+     * the names joined by " | " as the text (copy, sort key) and the chips the
+     * cell paints, one per bookmark in its color.
+     */
+    private void fillBookmarkCell(TableItem item, int column, IItemId itemId) {
+        try {
+            List<String> names = bookmarkService.getBookmarksOf(toApiId(itemId));
+            item.setText(column, String.join(" | ", names));
+            if (!names.isEmpty()) {
+                List<BookmarkChips.Chip> chips = new ArrayList<>(names.size());
+                for (String name : names) {
+                    chips.add(new BookmarkChips.Chip(name, BookmarkColors.orDefault(bookmarkService.getColor(name))));
+                }
+                item.setData(BOOKMARK_CHIPS_KEY, List.copyOf(chips));
+            }
+        } catch (RuntimeException e) {
+            LOGGER.warn("Error rendering field {}", ResultColumns.BOOKMARK, e);
+            item.setText(column, Messages.getString("ResultTableModel.Error"));
+        }
+    }
+
+    /** The column of a visible field, or -1. */
+    private int columnOf(String field) {
+        int index = visibleFields.indexOf(field);
+        return index < 0 ? -1 : index + 1;
+    }
+
+    /** Whether the cell is owner drawn: a name with hits or a bookmark cell with chips. */
+    private boolean ownerDrawn(TableItem item, int column) {
+        if (column <= 0) {
+            return false;
+        }
+        if (column == columnOf(BasicProps.NAME)) {
+            return item.getData(NAME_HITS_KEY) != null;
+        }
+        if (column == columnOf(ResultColumns.BOOKMARK)) {
+            return item.getData(BOOKMARK_CHIPS_KEY) != null;
+        }
+        return false;
+    }
+
+    /** The table paints the background and the selection; the cell paints its content. */
+    private void onEraseItem(Event event) {
+        if (event.item instanceof TableItem item && ownerDrawn(item, event.index)) {
+            event.detail &= ~SWT.FOREGROUND;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void onPaintItem(Event event) {
+        if (!(event.item instanceof TableItem item) || !ownerDrawn(item, event.index)) {
+            return;
+        }
+        if (event.index == columnOf(BasicProps.NAME)) {
+            paintNameWithHits(event.gc, item, event.index, (List<Span>) item.getData(NAME_HITS_KEY));
+        } else {
+            BookmarkChips.paint(event.gc, item.getBounds(event.index),
+                    (List<BookmarkChips.Chip>) item.getData(BOOKMARK_CHIPS_KEY), this::chipColor);
+        }
+    }
+
+    /**
+     * The name cell with its hits in black on yellow, the legacy highlight
+     * ({@code ATextViewer.HIGHLIGHT_START_TAG}), where the table would put
+     * the icon and the text; a name wider than the cell ends in "...", like
+     * the native cells.
+     */
+    private void paintNameWithHits(GC gc, TableItem item, int column, List<Span> hits) {
+        Image image = item.getImage(column);
+        if (image != null) {
+            Rectangle area = item.getImageBounds(column);
+            Rectangle size = image.getBounds();
+            gc.drawImage(image, area.x, area.y + Math.max(0, (area.height - size.height) / 2));
+        }
+        Rectangle area = item.getTextBounds(column);
+        String text = item.getText(column);
+        String ellipsis = "...";
+        int shown = text.length();
+        boolean clipped = gc.stringExtent(text).x > area.width;
+        if (clipped) {
+            int low = 0;
+            int high = text.length();
+            while (low < high) {
+                int middle = (low + high + 1) / 2;
+                if (gc.stringExtent(text.substring(0, middle) + ellipsis).x <= area.width) {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            shown = low;
+        }
+        int top = area.y + Math.max(0, (area.height - gc.getFontMetrics().getHeight()) / 2);
+        Color foreground = gc.getForeground();
+        Color background = gc.getBackground();
+        Display display = table.getDisplay();
+        int x = area.x;
+        int position = 0;
+        for (Span hit : hits) {
+            int start = Math.min(hit.start(), shown);
+            int end = Math.min(hit.end(), shown);
+            if (start > position) {
+                x = drawText(gc, text.substring(position, start), x, top);
+                position = start;
+            }
+            if (end > start) {
+                String marked = text.substring(start, end);
+                int width = gc.stringExtent(marked).x;
+                gc.setBackground(display.getSystemColor(SWT.COLOR_YELLOW));
+                gc.fillRectangle(x, top, width, gc.getFontMetrics().getHeight());
+                gc.setForeground(display.getSystemColor(SWT.COLOR_BLACK));
+                gc.drawString(marked, x, top, true);
+                gc.setForeground(foreground);
+                gc.setBackground(background);
+                x += width;
+                position = end;
+            }
+        }
+        if (position < shown) {
+            x = drawText(gc, text.substring(position, shown), x, top);
+        }
+        if (clipped) {
+            drawText(gc, ellipsis, x, top);
+        }
+    }
+
+    private static int drawText(GC gc, String text, int x, int top) {
+        gc.drawString(text, x, top, true);
+        return x + gc.stringExtent(text).x;
+    }
+
+    /** The SWT color of a chip color, created once. */
+    private Color chipColor(int rgb) {
+        return chipColors.computeIfAbsent(rgb & 0xFFFFFF,
+                value -> new Color((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF));
+    }
+
+    private void disposeCellResources() {
+        if (itemIcons != null) {
+            itemIcons.dispose();
+        }
+        for (Color color : chipColors.values()) {
+            color.dispose();
+        }
+        chipColors.clear();
     }
 
     private Document loadDoc(IPEDMultiSource source, IItemId itemId) {
         try {
             Set<String> fieldsToLoad = new HashSet<>(visibleFields);
+            if (visibleFields.contains(BasicProps.NAME)) {
+                // the icon beside the name (T110)
+                fieldsToLoad.addAll(ItemIcons.FIELDS);
+            }
             return source.getReader().document(source.getLuceneId(itemId), fieldsToLoad);
         } catch (AlreadyClosedException e) {
             // session closed while the row paints: the table is cleared next
@@ -419,9 +697,6 @@ public class ResultsTablePart {
             if (ResultColumns.SCORE.equals(field)) {
                 return String.valueOf(current.result().getScore(row));
             }
-            if (ResultColumns.BOOKMARK.equals(field)) {
-                return String.join(" | ", bookmarkService.getBookmarksOf(toApiId(itemId)));
-            }
             if (doc == null) {
                 return "";
             }
@@ -452,36 +727,98 @@ public class ResultsTablePart {
      * Triage keyboard shortcuts of the table (task T046, FR-021 — legacy
      * {@code ResultTableListener} semantics; see keybindings-map.md):
      * space toggles the highlighted checks, Ctrl/Alt+R/P/F/D check/uncheck
-     * the highlighted rows plus their related sets, Ctrl+C copies the
-     * highlighted rows. Ctrl+B is a window-level e4 binding.
+     * the highlighted rows plus their related sets, the key of a bookmark
+     * adds the highlighted rows to it and Alt+key removes them (T108), Ctrl+C
+     * copies the highlighted rows. Ctrl+B is a window-level e4 binding.
      */
     private void onKeyDown(Event event) {
         ResultSet current = searchService.getCurrent();
+        // the shared keys of the results views (T106): Space (the native
+        // single-row space-check is suppressed: legacy semantics toggle ALL
+        // highlighted rows from the first row's state), Ctrl/Alt+R/P/F/D and
+        // the bookmark keys (T108; Ctrl+C is never one of them)
+        int[] rows = table.getSelectionIndices();
+        Arrays.sort(rows);
+        if (ResultKeyActions.handle(event, new ResultKeyActions.Target(rows, current, this::repaintRows),
+                bookmarkService, sessionManager, uiSync)) {
+            return;
+        }
         boolean ctrl = (event.stateMask & SWT.MOD1) != 0;
         boolean alt = (event.stateMask & SWT.ALT) != 0;
-        if (event.character == ' ' && !ctrl && !alt) {
-            // suppress the native single-row space-check: legacy semantics
-            // toggle ALL highlighted rows from the first row's state
-            event.doit = false;
-            CheckActions.toggleChecked(table, current, bookmarkService, uiSync);
-            return;
-        }
-        CheckActions.Related related = switch (event.keyCode) {
-            case 'r' -> CheckActions.Related.SUBITEMS;
-            case 'p' -> CheckActions.Related.PARENT;
-            case 'f' -> CheckActions.Related.REFERENCING;
-            case 'd' -> CheckActions.Related.REFERENCED_BY;
-            default -> null;
-        };
-        if (related != null && (ctrl ^ alt)) {
-            event.doit = false;
-            CheckActions.checkWithRelated(table, current, related, ctrl, sessionManager, bookmarkService, uiSync);
-            return;
-        }
         if (ctrl && !alt && event.keyCode == 'c') {
             event.doit = false;
             copySelectionToClipboard();
         }
+    }
+
+    /** Re-reads the visible rows (checked state, bookmark column). UI thread. */
+    private void repaintRows() {
+        if (table != null && !table.isDisposed()) {
+            table.clearAll();
+        }
+    }
+
+    /**
+     * Bookmarks or checked states changed (here, in the gallery or in the
+     * bookmark manager): the rows show them anew (task T106: the check box of
+     * a gallery cell and the check column of the table are the same state).
+     */
+    @Inject
+    @Optional
+    public void onBookmarksChanged(@UIEventTopic(UiEventTopics.BOOKMARKS_CHANGED) Object payload) {
+        uiSync.asyncExec(this::repaintRows);
+    }
+
+    /**
+     * The gallery selected rows (ascending) of the result set the table shows
+     * (task T106, legacy {@code GalleryListener.java:38-61}): select the same
+     * rows, without a selection event, scrolled to the lead row, which gets
+     * the focus when it is selected (a Ctrl+click can unselect it), and keep
+     * the item selection the gallery published as the selection of this part.
+     */
+    private void onLinkedSelection(long generation, int[] rows, int lead, SelectionContext selection) {
+        if (table == null || table.isDisposed() || generation != renderedGeneration) {
+            return;
+        }
+        int count = table.getItemCount();
+        if (lead >= 0 && lead < count && Arrays.binarySearch(rows, lead) >= 0) {
+            // focus (the anchor of Shift+click and Shift+arrows) and scroll on the lead
+            table.setSelection(lead);
+            table.select(rows);
+        } else {
+            table.setSelection(rows);
+            if (lead >= 0 && lead < count) {
+                table.showItem(table.getItem(lead));
+            }
+        }
+        selectionService.setSelection(selection);
+    }
+
+    /**
+     * Tells the gallery which rows the table selected (task T106), with the
+     * row acted on ({@code -1}: none) and the item selection published or
+     * followed.
+     */
+    private void linkSelection(int lead, SelectionContext selection) {
+        int[] rows = table.getSelectionIndices();
+        Arrays.sort(rows);
+        ResultSelectionLink.selected(selectionLink, renderedGeneration, rows, lead, selection);
+    }
+
+    /**
+     * Double click: opens the clicked item with the program the operating
+     * system associates with it, as the {@code openWithDoubleClick} policy
+     * says (task T127, legacy {@code ResultTableListener.java:158-160}).
+     */
+    private void onDoubleClick(Event event) {
+        if (event.button != 1) {
+            return;
+        }
+        TableItem row = table.getItem(new Point(event.x, event.y));
+        if (row == null || !(row.getData() instanceof IItemId itemId)) {
+            return;
+        }
+        ExternalOpenUi.openItem(table.getShell(), toApiId(itemId), sessionManager);
     }
 
     /**
@@ -528,10 +865,12 @@ public class ResultsTablePart {
             }
             return;
         }
-        publishSelection();
+        SelectionContext published = publishSelection();
+        linkSelection(event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex(),
+                published);
     }
 
-    private void publishSelection() {
+    private SelectionContext publishSelection() {
         TableItem[] selection = table.getSelection();
         List<ItemId> selected = new ArrayList<>(selection.length);
         for (TableItem item : selection) {
@@ -548,19 +887,23 @@ public class ResultsTablePart {
         // aggregator, which depends on real window focus (absent under the
         // SWTBot harness) - publishing parts set the shared key themselves
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
+        return context;
     }
 
-    /** Engine-side sort off the UI thread (FR-007). */
+    /**
+     * Engine-side sort off the UI thread (FR-007): ascending, or the reverse
+     * of the order the rows are listed in when they are sorted by this column
+     * already. The indicator moves when the sorted rows are listed
+     * ({@link #onResultsChanged}), as in the legacy UI, where it moves when
+     * its background sort ends (task T164); from then on every new result set
+     * of the session arrives sorted by this column.
+     */
     private void sortBy(TableColumn column) {
         String field = (String) column.getData();
         if (field == null || searchService.getCurrent() == null) {
             return;
         }
         boolean ascending = !field.equals(sortField) || !sortAscending;
-        sortField = field;
-        sortAscending = ascending;
-        table.setSortColumn(column);
-        table.setSortDirection(ascending ? SWT.UP : SWT.DOWN);
 
         Job job = Job.create(Messages.getString("ResultsTable.Sorting"), (IProgressMonitor monitor) -> {
             try {
@@ -612,7 +955,7 @@ public class ResultsTablePart {
                     rows[found++] = i;
                 }
             }
-            int[] resolved = found == rows.length ? rows : java.util.Arrays.copyOf(rows, found);
+            int[] resolved = found == rows.length ? rows : Arrays.copyOf(rows, found);
             uiSync.asyncExec(() -> {
                 ResultSet active = searchService.getCurrent();
                 if (table.isDisposed() || active == null || active.generation() != generation) {
@@ -624,6 +967,11 @@ public class ResultsTablePart {
                     table.select(resolved);
                     table.showSelection();
                 }
+                // the part keeps the followed selection (e4 replays it when the
+                // part is activated), and the gallery follows the table, as in
+                // the legacy UI (T106)
+                selectionService.setSelection(selection);
+                linkSelection(resolved.length > 0 ? resolved[0] : -1, selection);
             });
             return Status.OK_STATUS;
         });
@@ -631,7 +979,11 @@ public class ResultsTablePart {
         job.schedule();
     }
 
-    /** New active result (search, sort or near-live refresh - FR-029). */
+    /**
+     * New active result (search, sort or near-live refresh - FR-029). The sort
+     * indicator follows the order of the new result set (task T164): the
+     * column and direction of its sort keys, or none in the engine order.
+     */
     @Inject
     @Optional
     public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation) {
@@ -651,6 +1003,9 @@ public class ResultsTablePart {
             }
             table.setItemCount(current.size());
             table.clearAll();
+            sortField = current.sortField();
+            sortAscending = current.sortField() == null || current.sortAscending();
+            showSortIndicator();
             autoManageColumns(current);
         });
     }
@@ -671,10 +1026,10 @@ public class ResultsTablePart {
         }
         renderedGeneration = -1;
         table.setItemCount(0);
+        // the service dropped the sort keys with the session (T164)
         sortField = null;
         sortAscending = true;
-        table.setSortColumn(null);
-        table.setSortDirection(SWT.NONE);
+        showSortIndicator();
         // the service resets the timeline view mode with the result set
         timelineToggle.setSelection(searchService.isTimelineView());
         updateTimelineIcon();
@@ -706,7 +1061,8 @@ public class ResultsTablePart {
         MenuItem bookmarks = new MenuItem(menu, SWT.PUSH);
         bookmarks.setText(Messages.getString("MenuClass.ManageBookmarks"));
         bookmarks.addListener(SWT.Selection, event -> {
-            new BookmarkManagerDialog(table.getShell(), bookmarkService, this::selectedApiIds).open();
+            new BookmarkManagerDialog(table.getShell(), bookmarkService, this::selectedApiIds,
+                    BoundKeys.of(application)).open();
         });
 
         MenuItem manageColumns = new MenuItem(menu, SWT.PUSH);
@@ -739,6 +1095,18 @@ public class ResultsTablePart {
         similarDocs.setText(Messages.getString("MenuClass.FindSimilarDocs"));
         similarDocs.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarDocuments(table.getShell(),
                 firstSelectedApiId(), sessionManager, filterState, searchService, uiSync));
+
+        new MenuItem(menu, SWT.SEPARATOR);
+
+        // the view file or preview of the processing (T127, legacy
+        // MenuClass.java:324-327), enabled for the first highlighted item
+        MenuItem openViewFile = new MenuItem(menu, SWT.PUSH);
+        openViewFile.setText(Messages.getString("MenuClass.OpenViewFile"));
+        openViewFile.setData(SearchBarPart.SWTBOT_KEY, OPEN_VIEW_FILE_WIDGET_ID);
+        openViewFile.addListener(SWT.Selection,
+                event -> ExternalOpenUi.openViewFile(table.getShell(), firstSelectedApiId(), sessionManager));
+        menu.addListener(SWT.Show,
+                event -> openViewFile.setEnabled(ExternalOpenUi.hasViewFile(firstSelectedApiId(), sessionManager)));
 
         new MenuItem(menu, SWT.SEPARATOR);
 

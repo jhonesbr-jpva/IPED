@@ -22,6 +22,7 @@ import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.localization.CategoryLocalization;
 import iped.engine.search.MultiSearchResult;
+import iped.engine.search.TimelineResults.TimeItemId;
 import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
@@ -45,6 +46,12 @@ import iped.properties.ExtraProperties;
  * <p>
  * Special (non-index) sort keys of the results table: {@link #FIELD_SCORE}
  * and {@link #FIELD_BOOKMARK} mirror the legacy score/bookmark columns.
+ *
+ * <p>
+ * The rows of the timeline view (one {@code TimeItemId} per time stamp and
+ * event of an item) sort by {@link BasicProps#TIMESTAMP} and
+ * {@link BasicProps#TIME_EVENT} through their own value, as in the legacy
+ * {@code RowComparator}.
  */
 public final class ResultSorter {
 
@@ -105,7 +112,43 @@ public final class ResultSorter {
             return (a, b) -> Boolean.compare(source.getMultiBookmarks().isChecked(input.getItem(b)),
                     source.getMultiBookmarks().isChecked(input.getItem(a)));
         }
+        if ((BasicProps.TIMESTAMP.equals(field) || BasicProps.TIME_EVENT.equals(field)) && timelineRows(input)) {
+            return timelineComparator(input, BasicProps.TIMESTAMP.equals(field));
+        }
         return new DocValuesComparator(source, input, field);
+    }
+
+    /**
+     * Whether every row of {@code input} is a row of the timeline view of the
+     * table (task T081): one {@link TimeItemId} per time stamp and event of an
+     * item, as {@code TimelineResults.expandTimestamps} lists them.
+     */
+    private static boolean timelineRows(MultiSearchResult input) {
+        for (int i = 0; i < input.getLength(); i++) {
+            if (!(input.getItem(i) instanceof TimeItemId)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Rows of the timeline view sorted by their own time stamp or event, as
+     * the legacy {@code RowComparator} sorts a {@link TimeItemId} row
+     * ({@code RowComparator.java:259-267}: the ordinal of the row's value in
+     * the doc values the expansion read), not by every value of the item: the
+     * rows of one item would stay together, out of the time order.
+     */
+    private static Comparator<Integer> timelineComparator(MultiSearchResult input, boolean byTimeStamp) {
+        return (a, b) -> {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new RuntimeException("Sort canceled");
+            }
+            TimeItemId rowA = (TimeItemId) input.getItem(a);
+            TimeItemId rowB = (TimeItemId) input.getItem(b);
+            return byTimeStamp ? Integer.compare(rowA.getTimeStampOrd(), rowB.getTimeStampOrd())
+                    : Integer.compare(rowA.getTimeEventOrd(), rowB.getTimeEventOrd());
+        };
     }
 
     private static String bookmarkNames(IPEDMultiSource source, IItemId item) {

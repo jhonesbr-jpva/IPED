@@ -1,11 +1,13 @@
 package iped.rcp.tests.parity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Path;
@@ -17,11 +19,15 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import iped.data.IItemId;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
+import iped.engine.search.TimelineResults;
+import iped.engine.search.TimelineResults.TimeItemId;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.ResultSorter;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
@@ -143,6 +149,94 @@ class SearchParityTest {
 
         assertNull(listing.runInitialListing(), "a second listing must yield to the result set already listed");
         assertSame(listed, listing.getCurrent());
+    }
+
+    /**
+     * T164 (TB-01): once a sort was chosen, the rows of a new search and of a
+     * filter refresh arrive in the order of {@link ResultSorter} with the same
+     * keys over the engine result of the same query (the sort this harness
+     * compares with the legacy sorter in
+     * {@link #activeResultLifecycleAndSorting()}; ties of the descending order
+     * per DV-01), not marked as a sort, and keep the engine order of the query
+     * (the order the automatic columns of T162 sample).
+     */
+    @Test
+    void newResultsAreSortedByTheKeysOfTheLastSort() throws Exception {
+        // a service of its own: the sort keys of the shared one stay untouched
+        SearchService sorting = new SearchService(manager);
+        String folders = BasicProps.ISDIR + ":true";
+        String namesWithA = BasicProps.NAME + ":a*";
+        sorting.runSearch(folders);
+        ResultSet byName = sorting.sortBy(BasicProps.NAME, true);
+        assertTrue(byName.fromSort(), "a click on a header is a sort");
+
+        assertSortedByTheKeys(sorting.runSearch(namesWithA), namesWithA, BasicProps.NAME, true);
+        assertSortedByTheKeys(sorting.refresh(), namesWithA, BasicProps.NAME, true);
+
+        sorting.sortBy(BasicProps.LENGTH, false);
+        assertSortedByTheKeys(sorting.runSearch(folders), folders, BasicProps.LENGTH, false);
+        assertSortedByTheKeys(sorting.runSearch("a"), "a", BasicProps.LENGTH, false);
+    }
+
+    private static void assertSortedByTheKeys(ResultSet listed, String query, String field, boolean ascending)
+            throws Exception {
+        assertEquals(query, listed.queryText());
+        assertFalse(listed.fromSort(), "a result set of a query is not a sort, even sorted");
+        assertEquals(field, listed.sortField());
+        assertEquals(ascending, listed.sortAscending());
+        MultiSearchResult engine = new IPEDSearcher(session.getSource(), query).multiSearch();
+        assertTrue(engine.getLength() > 1, "the reference case must have rows to sort for " + query);
+        assertSameOrder("engine order of " + query, engine, listed.engineOrder());
+        MultiSearchResult reference = ResultSorter.sort(session.getSource(), engine, field, ascending);
+        assertSameOrder(query + " sorted by " + field + (ascending ? " ascending" : " descending"), reference,
+                listed.result());
+    }
+
+    /**
+     * T164 with the timeline view of the table (T081): a sort by the time
+     * stamp chosen before the toggle reaches the rows of the view, one per
+     * time stamp and event of an item, each in the order of its own time
+     * stamp, as the legacy {@code RowComparator} sorts them
+     * ({@code RowComparator.java:259-267}), and not the rows of each item
+     * together; the rows are those of the expansion of the same query.
+     */
+    @Test
+    void aTimeStampSortReachesTheTimelineViewRowByRow() throws Exception {
+        SearchService sorting = new SearchService(manager);
+        String folders = BasicProps.ISDIR + ":true";
+        sorting.runSearch(folders);
+        sorting.sortBy(BasicProps.TIMESTAMP, true);
+        ResultSet timeline = sorting.setTimelineView(true);
+        assertNotNull(timeline);
+        assertFalse(timeline.fromSort(), "the timeline toggle refreshes the query");
+        assertEquals(BasicProps.TIMESTAMP, timeline.sortField());
+        assertTrue(timeline.sortAscending());
+
+        MultiSearchResult expanded = new TimelineResults(session.getSource())
+                .expandTimestamps(new IPEDSearcher(session.getSource(), folders).multiSearch());
+        assertTrue(expanded.getLength() > 1, "the reference case must have time stamps of folders");
+        assertSameOrder("engine order of the timeline view", expanded, timeline.engineOrder());
+        assertEquals(expanded.getLength(), timeline.size());
+        int previous = Integer.MIN_VALUE;
+        for (int i = 0; i < timeline.size(); i++) {
+            int ord = ((TimeItemId) timeline.result().getItem(i)).getTimeStampOrd();
+            if (ord < previous) {
+                fail("row " + i + " of the timeline view has the time stamp ordinal " + ord + " after " + previous);
+            }
+            previous = ord;
+        }
+    }
+
+    private static void assertSameOrder(String message, MultiSearchResult expected, MultiSearchResult actual) {
+        assertEquals(expected.getLength(), actual.getLength(), message + ": number of rows");
+        for (int i = 0; i < expected.getLength(); i++) {
+            IItemId want = expected.getItem(i);
+            IItemId got = actual.getItem(i);
+            if (want.getSourceId() != got.getSourceId() || want.getId() != got.getId()) {
+                fail(message + ": row " + i + " holds " + got.getSourceId() + "/" + got.getId() + ", expected "
+                        + want.getSourceId() + "/" + want.getId());
+            }
+        }
     }
 
     @Test

@@ -79,7 +79,7 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 | Campo | Tipo | Regras |
 |---|---|---|
 | `result` | `MultiSearchResult` | Substituído atomicamente a cada busca/filtro (nunca mutado in-place na UI thread). |
-| `sortKey` | coluna + direção | Ordenação executada fora da UI thread (engine/parallelsorter). |
+| `sortKey` | coluna + direção | Ordenação executada fora da UI thread (engine/parallelsorter). Pertence à sessão (T164): a da última ordenação instalada é reaplicada, antes da instalação, a todo resultado novo de consulta (busca, listagem, filtro, timeline, recarregamento near-live), abaixo de `1 << 24` linhas, como o legado; o indicador do cabeçalho segue o resultado instalado, e o fechamento do caso descarta as chaves. |
 | `visibleColumns` | lista ordenada | Persistida em preferências do usuário (paridade `ColumnsManager`). |
 | `checkedItems` | conjunto de `ItemId` | Estado de marcação (checkbox) — semântica atual. |
 
@@ -88,7 +88,7 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 > de item recomeçam em 0 a cada caso. Ao fechar a sessão (Open Case, Recent
 > Cases e a abertura near-live após o New Case fecham o caso aberto antes de
 > abrir outro), o `SearchService` descarta o resultado, a última consulta
-> (termos de realce) e o modo timeline antes de `case/CLOSED`; tabela e galeria
+> (termos de realce), as chaves de ordenação (T164) e o modo timeline antes de `case/CLOSED`; tabela e galeria
 > esvaziam e **o próximo caso abre listando todos os itens, sem busca do perito** (T150, `6b7a8095b`, linha BU-04: no `case/OPENED` a barra de busca roda a busca vazia num Job pelo `SearchService.runInitialListing`, que cede a vez a uma busca, um refresh de filtro ou uma ordenação instalados antes na mesma sessão; a linha de status mostra a contagem).
 > `getCurrent()` nunca devolve o resultado de outra sessão, e uma busca ou
 > ordenação que termina depois de a sessão fechar ou ser trocada não instala

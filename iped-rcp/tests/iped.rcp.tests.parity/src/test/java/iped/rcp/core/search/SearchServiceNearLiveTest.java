@@ -19,15 +19,20 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.ToIntFunction;
 
 import org.apache.lucene.store.AlreadyClosedException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.data.ItemId;
 import iped.engine.search.MultiSearchResult;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.session.FakeSessionManager;
 import iped.rcp.core.session.SessionClosedException;
 
@@ -48,6 +53,16 @@ import iped.rcp.core.session.SessionClosedException;
  * engine is a double that records each run with the source it read, and the
  * reload lands at a chosen point of a run — inside it (the double calls
  * {@link FakeSessionManager#reload}) or on another thread held by latches.
+ *
+ * <p>
+ * T164: the sort chosen on a column header follows every new result set. The
+ * field and the direction of the last sort installed are the sort keys of the
+ * session, and the rows of a search, a filter refresh and the refresh of a
+ * near-live reload arrive sorted by them, with a single
+ * {@code results/CHANGED}, marked as not coming from a sort (the automatic
+ * columns of T162 follow them) and keeping their engine order. The
+ * {@link ResultSorter} order itself is checked against the reference case by
+ * {@code SearchParityTest}.
  */
 class SearchServiceNearLiveTest {
 
@@ -61,14 +76,19 @@ class SearchServiceNearLiveTest {
     private IPEDMultiSource s2;
     private ExecutorService threads;
 
+    /** Generations published with {@code results/CHANGED}, in order. */
+    private final List<Long> published = new CopyOnWriteArrayList<>();
+
     /** One run of the engine double: what it ran on and what it returned. */
     record Run(String operation, IPEDMultiSource source, String text, MultiSearchResult input,
             MultiSearchResult output) {
     }
 
     /**
-     * Engine double: every run returns a new, empty result and is recorded, in
-     * start order, with the source it read; a hook runs before it returns.
+     * Engine double: every run returns a new result and is recorded, in start
+     * order, with the source it read; a hook runs before it returns. A search
+     * returns {@link #rowsOf} new items (none by default); a sort returns a
+     * copy of its rows, recorded as "field asc" or "field desc".
      */
     static final class RecordingEngine implements SearchService.ResultEngine {
 
@@ -77,10 +97,17 @@ class SearchServiceNearLiveTest {
         };
         volatile BiConsumer<IPEDMultiSource, MultiSearchResult> onSort = (source, rows) -> {
         };
+        volatile ToIntFunction<String> rowsOf = text -> 0;
+        private final AtomicInteger nextId = new AtomicInteger();
 
         @Override
         public MultiSearchResult search(IPEDMultiSource source, String queryText) {
-            MultiSearchResult result = new MultiSearchResult();
+            int length = rowsOf.applyAsInt(queryText);
+            IItemId[] ids = new IItemId[length];
+            for (int i = 0; i < length; i++) {
+                ids[i] = new ItemId(0, nextId.getAndIncrement());
+            }
+            MultiSearchResult result = new MultiSearchResult(ids, new float[length]);
             runs.add(new Run("search", source, queryText, null, result));
             onSearch.accept(source, queryText);
             return result;
@@ -89,8 +116,8 @@ class SearchServiceNearLiveTest {
         @Override
         public MultiSearchResult sort(IPEDMultiSource source, MultiSearchResult rows, String field,
                 boolean ascending) {
-            MultiSearchResult sorted = new MultiSearchResult();
-            runs.add(new Run("sort", source, field, rows, sorted));
+            MultiSearchResult sorted = rows.clone();
+            runs.add(new Run("sort", source, field + (ascending ? " asc" : " desc"), rows, sorted));
             onSort.accept(source, rows);
             return sorted;
         }
@@ -106,7 +133,7 @@ class SearchServiceNearLiveTest {
     void openNearLiveSession() {
         sessions = new FakeSessionManager();
         engine = new RecordingEngine();
-        search = new SearchService(sessions, engine);
+        useSearchService(SearchService.MAX_RESORTED_ROWS);
         s1 = FakeSessionManager.emptySource();
         s2 = FakeSessionManager.emptySource();
         sessions.openSession(CASE, s1);
@@ -116,6 +143,22 @@ class SearchServiceNearLiveTest {
     @AfterEach
     void stopThreads() {
         threads.shutdownNow();
+    }
+
+    /**
+     * A new search service over the engine double that puts the sort keys
+     * back on results below {@code maxResortedRows} rows, in place of the
+     * current one (unsubscribed from the sessions).
+     */
+    private void useSearchService(int maxResortedRows) {
+        if (search != null) {
+            search.deactivate();
+        }
+        search = new SearchService(sessions, engine, maxResortedRows, (topic, data) -> {
+            if (UiEventTopics.RESULTS_CHANGED.equals(topic)) {
+                published.add((Long) data);
+            }
+        });
     }
 
     /** The runs as "operation source text", the sources named s1, s2 and s3. */
@@ -349,8 +392,10 @@ class SearchServiceNearLiveTest {
         Run rows = engine.runOf(sort.input());
         assertSame(s2, rows.source(), "the rows sorted must be those of the new source");
         assertEquals("Q1", rows.text());
-        assertEquals(List.of("search s1 Q1", "sort s1 name", "search s2 Q1", "sort s2 name"), runs());
+        assertEquals(List.of("search s1 Q1", "sort s1 name asc", "search s2 Q1", "sort s2 name asc"), runs());
         assertFalse(sort.input() == q1.result());
+        assertTrue(sorted.fromSort());
+        assertSame(sort.input(), sorted.engineOrder(), "the sort keeps the engine order of the rows it sorts");
     }
 
     /**
@@ -384,7 +429,8 @@ class SearchServiceNearLiveTest {
             assertSame(s2, sort.source());
             Run rows = engine.runOf(sort.input());
             assertSame(s2, rows.source(), "the rows sorted must be those of the new source");
-            assertEquals(List.of("search s1 Q1", "search s2 Q1", "search s2 Q1", "sort s2 name"), runs());
+            assertEquals(List.of("search s1 Q1", "search s2 Q1", "search s2 Q1", "sort s2 name desc"), runs());
+            assertSame(sort.input(), sorted.engineOrder());
         } finally {
             refreshMayEnd.countDown();
         }
@@ -402,5 +448,224 @@ class SearchServiceNearLiveTest {
         assertEquals("Q2", current.queryText());
         assertSame(s2, engine.runOf(current.result()).source());
         assertEquals(List.of("search s1 Q1", "search s1 Q2", "search s2 Q2"), runs());
+    }
+
+    /**
+     * Checks that {@code listed} holds the rows of a run of {@code queryText}
+     * sorted by {@code keys} ("field asc|desc"), keeps their engine order and
+     * is not marked as a sort; returns the run of the query.
+     */
+    private Run assertListedByTheSortKeys(ResultSet listed, String queryText, String keys) {
+        assertFalse(listed.fromSort(), "a result set of a query is not a sort, even sorted");
+        assertEquals(keys, listed.sortField() + (listed.sortAscending() ? " asc" : " desc"));
+        Run sort = engine.runOf(listed.result());
+        assertEquals("sort", sort.operation());
+        assertEquals(keys, sort.text());
+        Run query = engine.runOf(sort.input());
+        assertEquals("search", query.operation());
+        assertEquals(queryText, query.text());
+        assertSame(query.output(), listed.engineOrder(), "the engine order of the rows is kept");
+        assertEquals(query.output().getLength(), listed.size());
+        return query;
+    }
+
+    /** T164: after a sort, a new search arrives sorted by the same keys, with one results/CHANGED. */
+    @Test
+    void aNewSearchIsListedByTheSortKeysOfTheSession() {
+        engine.rowsOf = text -> 3;
+        ResultSet q1 = search.runSearch("Q1");
+        ResultSet sorted = search.sortBy("name", false);
+        assertTrue(sorted.fromSort(), "a sort is marked as such");
+        assertSame(q1.result(), sorted.engineOrder());
+        published.clear();
+
+        ResultSet q2 = search.runSearch("Q2");
+
+        assertSame(q2, search.getCurrent());
+        assertEquals("Q2", q2.queryText());
+        assertListedByTheSortKeys(q2, "Q2", "name desc");
+        assertEquals(List.of(q2.generation()), published, "one results/CHANGED for the sorted search");
+        assertEquals(List.of("search s1 Q1", "sort s1 name desc", "search s1 Q2", "sort s1 name desc"), runs());
+    }
+
+    /**
+     * T164: a filter refresh (what the filter parts run after changing a
+     * filter, {@link SearchService#refresh()}) arrives sorted by the keys too.
+     */
+    @Test
+    void aFilterRefreshIsListedByTheSortKeysOfTheSession() {
+        engine.rowsOf = text -> 3;
+        search.runSearch("Q");
+        search.sortBy("length", true);
+        published.clear();
+
+        ResultSet refreshed = search.refresh();
+
+        assertSame(refreshed, search.getCurrent());
+        assertListedByTheSortKeys(refreshed, "Q", "length asc");
+        assertEquals(List.of(refreshed.generation()), published);
+        assertEquals(List.of("search s1 Q", "sort s1 length asc", "search s1 Q", "sort s1 length asc"), runs());
+    }
+
+    /** T164: the refresh of a near-live reload lists the rows of the new source by the sort keys. */
+    @Test
+    void theRefreshOfANearLiveReloadListsTheNewRowsByTheSortKeys() {
+        engine.rowsOf = text -> 3;
+        search.runSearch("Q");
+        search.sortBy("name", true);
+        published.clear();
+
+        sessions.reload(s2);
+
+        ResultSet refreshed = search.getCurrent();
+        assertEquals("Q", refreshed.queryText());
+        Run query = assertListedByTheSortKeys(refreshed, "Q", "name asc");
+        assertSame(s2, query.source(), "the rows of the new source");
+        assertSame(s2, engine.runOf(refreshed.result()).source());
+        assertEquals(List.of(refreshed.generation()), published);
+        assertEquals(List.of("search s1 Q", "sort s1 name asc", "search s2 Q", "sort s2 name asc"), runs());
+    }
+
+    /** T164: with no sort chosen, every new result set keeps the engine order. */
+    @Test
+    void withoutASortTheEngineOrderIsKept() {
+        engine.rowsOf = text -> 3;
+        search.runInitialListing();
+        search.runSearch("Q");
+        search.refresh();
+        sessions.reload(s2);
+
+        ResultSet current = search.getCurrent();
+        assertNull(current.sortField());
+        assertFalse(current.fromSort());
+        assertSame(current.result(), current.engineOrder());
+        assertEquals(List.of("search s1 ", "search s1 Q", "search s1 Q", "search s2 Q"), runs(), "no sort without keys");
+    }
+
+    /** T164: the sort keys belong to the session: the next case lists its rows in the engine order. */
+    @Test
+    void closingTheCaseDropsTheSortKeys() {
+        engine.rowsOf = text -> 3;
+        search.runSearch("Q1");
+        search.sortBy("name", false);
+
+        sessions.close();
+        sessions.openSession(CASE, s2);
+        ResultSet listing = search.runInitialListing();
+        ResultSet q2 = search.runSearch("Q2");
+
+        assertNull(listing.sortField());
+        assertNull(q2.sortField());
+        assertSame(q2.result(), q2.engineOrder());
+        assertEquals(List.of("search s1 Q1", "sort s1 name desc", "search s2 ", "search s2 Q2"), runs());
+    }
+
+    /**
+     * T164, legacy limit ({@code UICaseSearchFilterListener}): a result of
+     * {@link SearchService#MAX_RESORTED_ROWS} rows or more keeps the engine
+     * order, and the keys wait for the next result; a click on a header still
+     * sorts it. The limit is 3 rows here.
+     */
+    @Test
+    void aResultOfTheLegacyLimitKeepsTheEngineOrderAndTheKeysWaitForTheNextOne() {
+        useSearchService(3);
+        engine.rowsOf = text -> text.equals("BIG") ? 3 : 2;
+        search.runSearch("Q1");
+        search.sortBy("name", true);
+
+        ResultSet big = search.runSearch("BIG");
+        assertNull(big.sortField(), "from the limit on, the engine order");
+        assertFalse(big.fromSort());
+        assertSame(big.result(), big.engineOrder());
+
+        ResultSet q2 = search.runSearch("Q2");
+        assertListedByTheSortKeys(q2, "Q2", "name asc");
+
+        ResultSet bigAgain = search.runSearch("BIG");
+        ResultSet header = search.sortBy("size", false);
+        assertTrue(header.fromSort());
+        assertEquals("size", header.sortField());
+        assertFalse(header.sortAscending());
+        assertSame(bigAgain.result(), header.engineOrder());
+
+        assertEquals(List.of("search s1 Q1", "sort s1 name asc", "search s1 BIG", "search s1 Q2", "sort s1 name asc",
+                "search s1 BIG", "sort s1 size desc"), runs());
+    }
+
+    /**
+     * T164: a sort installed while the rows of a search are sorted by the
+     * previous keys (two jobs of the user at once): the rows are sorted again
+     * by the new keys, without running the query again, and the search still
+     * publishes a single results/CHANGED.
+     */
+    @Test
+    void aSortInstalledWhileTheRowsOfASearchAreSortedSortsThemByItsKeys() {
+        engine.rowsOf = text -> 2;
+        search.runSearch("Q1");
+        search.sortBy("name", true);
+        AtomicBoolean clicked = new AtomicBoolean();
+        engine.onSort = (source, rows) -> {
+            if ("Q2".equals(engine.runOf(rows).text()) && clicked.compareAndSet(false, true)) {
+                search.sortBy("size", false); // installs while the Q2 rows are sorted by name
+            }
+        };
+        published.clear();
+
+        ResultSet q2 = search.runSearch("Q2");
+
+        assertSame(q2, search.getCurrent());
+        assertListedByTheSortKeys(q2, "Q2", "size desc");
+        assertEquals(2, published.size(), "one results/CHANGED for the sort, one for the search");
+        assertEquals(q2.generation(), published.get(1));
+        assertEquals(List.of("search s1 Q1", "sort s1 name asc", "search s1 Q2", "sort s1 name asc",
+                "sort s1 size desc", "sort s1 size desc"), runs());
+    }
+
+    /**
+     * T164: a sort installed while the query of a search runs: the rows are
+     * sorted once, by the keys of that sort.
+     */
+    @Test
+    void aSortInstalledWhileASearchRunsListsItsRowsByTheNewKeys() {
+        engine.rowsOf = text -> 2;
+        search.runSearch("Q1");
+        search.sortBy("name", true);
+        engine.onSearch = (source, text) -> {
+            if (text.equals("Q2")) {
+                search.sortBy("size", true);
+            }
+        };
+
+        ResultSet q2 = search.runSearch("Q2");
+
+        assertListedByTheSortKeys(q2, "Q2", "size asc");
+        assertEquals(List.of("search s1 Q1", "sort s1 name asc", "search s1 Q2", "sort s1 size asc",
+                "sort s1 size asc"), runs());
+    }
+
+    /**
+     * A sort installed during each arrangement of the rows of a search: after
+     * {@link SearchService#MAX_RUNS} arrangements the search gives up and
+     * installs nothing (a bound, like the one of the reloads).
+     */
+    @Test
+    void sortsInstalledDuringEveryArrangementGiveUpWithoutInstalling() {
+        engine.rowsOf = text -> 2;
+        search.runSearch("Q1");
+        search.sortBy("name", true);
+        AtomicInteger clicks = new AtomicInteger();
+        engine.onSort = (source, rows) -> {
+            if ("Q2".equals(engine.runOf(rows).text())) {
+                search.sortBy("size", clicks.incrementAndGet() % 2 == 0);
+            }
+        };
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> search.runSearch("Q2"));
+
+        assertTrue(e.getMessage().contains(SearchService.MAX_RUNS + " arrangements"), e.getMessage());
+        assertEquals(SearchService.MAX_RUNS, clicks.get());
+        ResultSet current = search.getCurrent();
+        assertTrue(current.fromSort(), "the last sort stays listed");
+        assertEquals("Q1", current.queryText());
     }
 }

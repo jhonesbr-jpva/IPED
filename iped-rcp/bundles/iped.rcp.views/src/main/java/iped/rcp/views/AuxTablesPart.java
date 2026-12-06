@@ -3,6 +3,7 @@ package iped.rcp.views;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -12,6 +13,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.di.annotations.Optional;
+import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
@@ -19,6 +21,7 @@ import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabFolder;
 import org.eclipse.swt.custom.CTabItem;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Table;
@@ -35,8 +38,14 @@ import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkColors;
+import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.bookmarks.BookmarkIcons;
+import iped.rcp.views.common.ExternalOpenUi;
+import iped.rcp.views.common.ItemIconImages;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
@@ -54,12 +63,31 @@ import jakarta.inject.Named;
  * Display is capped at {@value #MAX_ROWS} rows per table in this increment
  * (tab titles always show the real totals) — recorded in the parity
  * inventory.
+ *
+ * <p>
+ * The cells render as the legacy {@code TableCellRenderer} renders the
+ * auxiliary tables (task T110): a bookmark icon column with the icon of the
+ * colors of the item's bookmarks and their names as the tooltip
+ * ({@code BaseTableModel} column {@code $BookmarkIcon}), and the icon of each
+ * item beside its name ({@link ItemIcons}).
  */
 public class AuxTablesPart {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AuxTablesPart.class);
 
     private static final int MAX_ROWS = 1000;
+
+    /** Row data key of the bookmark names, the tooltip of the bookmark icon (task T110). */
+    public static final String BOOKMARK_NAMES_KEY = "iped.rcp.views.aux.bookmarkNames";
+
+    /** Column of the bookmark icon (task T110). */
+    public static final int BOOKMARK_ICON_COLUMN = 1;
+
+    /** Column of the name, with the item icon (task T110). */
+    public static final int NAME_COLUMN = 2;
+
+    private static final int SEQ_COLUMN = 0;
+    private static final int PATH_COLUMN = 3;
 
     @Inject
     private ICaseSessionManager sessionManager;
@@ -76,14 +104,27 @@ public class AuxTablesPart {
     @Inject
     private MApplication application;
 
+    @Inject
+    private BookmarkService bookmarkService;
+
     private CTabFolder folder;
     private final List<AuxTab> tabs = new ArrayList<>();
     private final AtomicLong refreshStamp = new AtomicLong();
+
+    /** Icons beside the names (task T110). */
+    private ItemIconImages itemIcons;
 
     @PostConstruct
     public void createComposite(Composite parent) {
         parent.setLayout(new FillLayout());
         folder = new CTabFolder(parent, SWT.BORDER | SWT.BOTTOM);
+        itemIcons = new ItemIconImages(parent.getDisplay());
+        folder.addListener(SWT.Dispose, event -> {
+            itemIcons.dispose();
+            for (AuxTab tab : tabs) {
+                tab.disposeIcons();
+            }
+        });
 
         tabs.add(new AuxTab("SubitemTableModel.Subitens", this::subitemsQuery));
         tabs.add(new AuxTab("ParentTableModel.ParentCount", this::parentQuery));
@@ -112,7 +153,7 @@ public class AuxTablesPart {
         long stamp = refreshStamp.incrementAndGet();
         if (active == null) {
             for (AuxTab tab : tabs) {
-                tab.show(stamp, "", List.of(), List.of(), 0);
+                tab.show(stamp, "", List.of(), 0);
             }
             return;
         }
@@ -139,23 +180,42 @@ public class AuxTablesPart {
             }
             Query query = tab.queryFactory.create(doc);
             if (query == null) {
-                tab.show(stamp, "", List.of(), List.of(), 0);
+                tab.show(stamp, "", List.of(), 0);
                 continue;
             }
             IPEDSearcher searcher = new IPEDSearcher(source, query);
             MultiSearchResult result = searcher.multiSearch();
-            List<String[]> rows = new ArrayList<>(Math.min(result.getLength(), MAX_ROWS));
-            List<ItemId> ids = new ArrayList<>(rows.size());
+            List<Row> rows = new ArrayList<>(Math.min(result.getLength(), MAX_ROWS));
             Set<String> fieldsToLoad = new HashSet<>(Set.of(BasicProps.NAME, BasicProps.PATH));
+            fieldsToLoad.addAll(ItemIcons.FIELDS);
             for (int i = 0; i < result.getLength() && i < MAX_ROWS; i++) {
                 IItemId itemId = result.getItem(i);
-                ids.add(new ItemId(itemId.getSourceId(), itemId.getId()));
                 Document rowDoc = source.getReader().document(source.getLuceneId(itemId), fieldsToLoad);
-                rows.add(new String[] { LocalizedFormat.format(i + 1), rowDoc.get(BasicProps.NAME),
-                        rowDoc.get(BasicProps.PATH) });
+                rows.add(new Row(new ItemId(itemId.getSourceId(), itemId.getId()), LocalizedFormat.format(i + 1),
+                        rowDoc.get(BasicProps.NAME), rowDoc.get(BasicProps.PATH), ItemIcons.forDocument(rowDoc)));
             }
-            tab.show(stamp, LocalizedFormat.format(result.getLength()), rows, ids, result.getLength());
+            tab.show(stamp, LocalizedFormat.format(result.getLength()), rows, result.getLength());
         }
+    }
+
+    /**
+     * The bookmarks of the items changed (here, in the results views or in
+     * the bookmark manager): the bookmark icons show them anew, as the legacy
+     * cells read the bookmarks on each paint.
+     */
+    @Inject
+    @Optional
+    public void onBookmarksChanged(@UIEventTopic(UiEventTopics.BOOKMARKS_CHANGED) Object payload) {
+        if (folder == null || folder.isDisposed()) {
+            return;
+        }
+        for (AuxTab tab : tabs) {
+            tab.refreshBookmarks();
+        }
+    }
+
+    /** One row of an auxiliary table, read off the UI thread. */
+    private record Row(ItemId id, String seq, String name, String path, ItemIcons.Icon icon) {
     }
 
     // ------------------------------------------------------------------
@@ -219,6 +279,8 @@ public class AuxTablesPart {
         private final QueryFactory queryFactory;
         private CTabItem tabItem;
         private Table table;
+        /** Bookmark icons of the rows shown, renewed with the rows. */
+        private BookmarkIcons bookmarkIcons;
 
         AuxTab(String titleKey, QueryFactory queryFactory) {
             this.titleKey = titleKey;
@@ -230,40 +292,121 @@ public class AuxTablesPart {
             tabItem.setText(title(""));
             table = new Table(parent, SWT.BORDER | SWT.FULL_SELECTION);
             table.setHeaderVisible(true);
+            bookmarkIcons = new BookmarkIcons(table.getDisplay());
+            // on Windows the first column of a table with images keeps the
+            // room of an image (T110)
             TableColumn seq = new TableColumn(table, SWT.RIGHT);
-            seq.setWidth(60);
+            seq.setWidth(60 + ("win32".equals(SWT.getPlatform()) ? ItemIconImages.ICON_SIZE : 0));
+            // legacy BaseTableModel column $BookmarkIcon (T110)
+            TableColumn bookmarkIcon = new TableColumn(table, SWT.LEFT);
+            bookmarkIcon.setWidth(ItemIconImages.ICON_SIZE + 8);
             TableColumn name = new TableColumn(table, SWT.LEFT);
             name.setText(ResultColumns.labelOf(BasicProps.NAME));
             name.setWidth(250);
             TableColumn path = new TableColumn(table, SWT.LEFT);
             path.setText(ResultColumns.labelOf(BasicProps.PATH));
             path.setWidth(500);
+            // the bookmark names as the tooltip of the bookmark icon (legacy
+            // TableCellRenderer.java:72-81)
+            table.addListener(SWT.MouseMove, e -> {
+                TableItem row = table.getItem(new Point(e.x, e.y));
+                String tip = null;
+                if (row != null && row.getBounds(BOOKMARK_ICON_COLUMN).contains(e.x, e.y)
+                        && row.getData(BOOKMARK_NAMES_KEY) instanceof String names) {
+                    tip = names;
+                }
+                if (!Objects.equals(tip, table.getToolTipText())) {
+                    table.setToolTipText(tip);
+                }
+            });
+            table.addListener(SWT.MouseExit, e -> table.setToolTipText(null));
             // Selecting a related item drives the content viewers, like the
             // results table (legacy: the aux tables share the viewer).
             table.addListener(SWT.Selection, e -> publishSelection(table));
+            // double click opens the item externally, as in the results
+            // table (T127, legacy BaseTableModel.java:121-125)
+            table.addListener(SWT.MouseDoubleClick, e -> {
+                TableItem row = e.button == 1 ? table.getItem(new Point(e.x, e.y)) : null;
+                if (row != null && row.getData() instanceof ItemId itemId) {
+                    ExternalOpenUi.openItem(table.getShell(), itemId, sessionManager);
+                }
+            });
             tabItem.setControl(table);
         }
 
-        void show(long stamp, String countLabel, List<String[]> rows, List<ItemId> ids, int total) {
+        void show(long stamp, String countLabel, List<Row> rows, int total) {
             uiSync.asyncExec(() -> {
                 if (table.isDisposed() || stamp != refreshStamp.get()) {
                     return;
                 }
+                BookmarkIcons previous = bookmarkIcons;
+                bookmarkIcons = new BookmarkIcons(table.getDisplay());
                 table.setRedraw(false);
                 table.removeAll();
-                for (int i = 0; i < rows.size(); i++) {
-                    String[] row = rows.get(i);
+                for (Row row : rows) {
                     TableItem item = new TableItem(table, SWT.NONE);
-                    item.setText(row[0] == null ? "" : row[0]);
-                    item.setText(1, row[1] == null ? "" : row[1]);
-                    item.setText(2, row[2] == null ? "" : row[2]);
-                    if (i < ids.size()) {
-                        item.setData(ids.get(i)); // ItemId for selection publishing
-                    }
+                    item.setText(SEQ_COLUMN, row.seq() == null ? "" : row.seq());
+                    item.setText(NAME_COLUMN, row.name() == null ? "" : row.name());
+                    item.setImage(NAME_COLUMN, itemIcons.get(row.icon()));
+                    item.setText(PATH_COLUMN, row.path() == null ? "" : row.path());
+                    item.setData(row.id()); // ItemId for selection publishing
+                    showBookmarks(item);
                 }
                 table.setRedraw(true);
+                previous.dispose();
                 tabItem.setText(title(total > 0 ? countLabel : ""));
             });
+        }
+
+        /** Shows the current bookmarks of every row. UI thread. */
+        void refreshBookmarks() {
+            if (table == null || table.isDisposed()) {
+                return;
+            }
+            BookmarkIcons previous = bookmarkIcons;
+            bookmarkIcons = new BookmarkIcons(table.getDisplay());
+            for (TableItem item : table.getItems()) {
+                showBookmarks(item);
+            }
+            previous.dispose();
+        }
+
+        /**
+         * The bookmark icon of a row (legacy {@code BookmarkIcon.getIcon}: one
+         * color, or a slice per bookmark) and its tooltip, the names joined
+         * by " | " with "|" doubled ({@code Util.concatStrings(names, true)}).
+         */
+        private void showBookmarks(TableItem item) {
+            item.setImage(BOOKMARK_ICON_COLUMN, null);
+            item.setData(BOOKMARK_NAMES_KEY, null);
+            if (!(item.getData() instanceof ItemId id)) {
+                return;
+            }
+            List<String> names;
+            List<Integer> colors = new ArrayList<>();
+            List<String> escaped = new ArrayList<>();
+            try {
+                names = bookmarkService.getBookmarksOf(id);
+                for (String name : names) {
+                    colors.add(BookmarkColors.orDefault(bookmarkService.getColor(name)));
+                    escaped.add(name.replace("|", "||"));
+                }
+            } catch (RuntimeException e) {
+                // the case is closing: the rows go away with the next selection
+                LOGGER.debug("Bookmarks of an auxiliary table row unavailable", e);
+                return;
+            }
+            if (names.isEmpty()) {
+                return;
+            }
+            item.setImage(BOOKMARK_ICON_COLUMN, bookmarkIcons.get(colors, table.getForeground().getRGB()));
+            item.setData(BOOKMARK_NAMES_KEY, String.join(" | ", escaped));
+        }
+
+        void disposeIcons() {
+            if (bookmarkIcons != null) {
+                bookmarkIcons.dispose();
+            }
         }
 
         private String title(String count) {

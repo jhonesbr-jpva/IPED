@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
@@ -73,6 +74,22 @@ import iped.rcp.core.session.SourceSnapshot;
  * most {@link #MAX_RUNS} runs), and the refresh that a reload runs (the query
  * of the active result set, on the new source) never replaces a result set
  * that a newer request installed meanwhile, in whatever order the two end.
+ *
+ * <p>
+ * The sort the user chose follows every new result set (task T164), as in the
+ * legacy UI, which takes the sort keys of the table when each listing starts
+ * and puts them back on the new result ({@code AppListener.updateFileListing},
+ * {@code UICaseSearchFilterListener.onDone}): the field and the direction of
+ * the last sort installed ({@link #sortBy}) are the sort keys of the session,
+ * and a search, the initial listing, a filter or timeline refresh and the
+ * refresh of a near-live reload sort their rows by them before the install,
+ * so the new result set arrives sorted, with a single
+ * {@code results/CHANGED}. Like the legacy UI, a result of
+ * {@link #MAX_RESORTED_ROWS} rows or more keeps the engine order, and the keys
+ * wait for the next one. The keys belong to the session, like the result set:
+ * closing it drops them. A result set says where it comes from
+ * ({@link ResultSet#fromSort()}): the columns that follow each search (task
+ * T162) skip only the sorts.
  */
 @Component(service = { ISearchService.class, SearchService.class })
 public class SearchService implements ISearchService {
@@ -83,9 +100,20 @@ public class SearchService implements ISearchService {
      * Runs of one search, listing or sort, at most, while near-live reloads
      * keep replacing the source it reads (task T163). A reload follows an
      * index commit of the processing, minutes apart by default, so even a
-     * second run is rare.
+     * second run is rare. Also the arrangements of the rows of one run, at
+     * most, while sorts chosen meanwhile keep changing the sort keys (task
+     * T164).
      */
     static final int MAX_RUNS = 4;
+
+    /**
+     * Rows from which a new result set keeps the engine order instead of the
+     * sort keys of the session (task T164): the legacy UI puts the sort keys
+     * back on a new result only below {@code 1 << 24} rows
+     * ({@code UICaseSearchFilterListener.java:52-54}) and keeps them for the
+     * next listing. A click on a column header sorts any size.
+     */
+    static final int MAX_RESORTED_ROWS = 1 << 24;
 
     private final AtomicLong generation = new AtomicLong();
 
@@ -97,19 +125,36 @@ public class SearchService implements ISearchService {
     private final AtomicLong requests = new AtomicLong();
 
     /**
-     * Guards {@link #active} and {@link #lastQueryText} against a concurrent
-     * session close, and the reads of the near-live refresh against a
-     * concurrent install.
+     * Guards {@link #active}, {@link #lastQueryText} and {@link #sortKeys}
+     * against a concurrent session close, and the reads of the near-live
+     * refresh against a concurrent install.
      */
     private final Object installLock = new Object();
     private volatile Active active;
     private volatile String lastQueryText;
 
     /**
+     * The sort keys of the session (task T164): those of the last result set
+     * installed in a sorted order, or null while no sort was chosen. Written
+     * under {@link #installLock}.
+     */
+    private volatile SortKeys sortKeys;
+
+    /** {@link #MAX_RESORTED_ROWS}; smaller in the headless tests. */
+    private final int maxResortedRows;
+
+    /**
      * The active result set, the session and the source it was computed on,
      * and the ticket of the request it answers.
      */
     private record Active(ResultSet resultSet, CaseSession session, IPEDMultiSource source, long request) {
+    }
+
+    /**
+     * The field (or special {@link ResultSorter} key) and the direction of a
+     * sort (task T164).
+     */
+    private record SortKeys(String field, boolean ascending) {
     }
 
     /** How {@link #install} treats the result set the session already lists. */
@@ -124,7 +169,9 @@ public class SearchService implements ISearchService {
 
     /** What {@link #install} did with a result set. */
     private enum Outcome {
-        INSTALLED, SESSION_CLOSED, SOURCE_REPLACED, ALREADY_LISTED, SUPERSEDED
+        INSTALLED, SESSION_CLOSED, SOURCE_REPLACED, ALREADY_LISTED, SUPERSEDED,
+        /** a sort was installed while the rows were arranged by the previous keys (task T164) */
+        KEYS_CHANGED
     }
 
     /**
@@ -208,6 +255,7 @@ public class SearchService implements ISearchService {
     /** DS constructor. */
     public SearchService() {
         this.engine = new IndexEngine();
+        this.maxResortedRows = MAX_RESORTED_ROWS;
     }
 
     /** Headless harness constructor (no OSGi injection). */
@@ -230,8 +278,21 @@ public class SearchService implements ISearchService {
      * T163).
      */
     SearchService(ICaseSessionManager sessionManager, ResultEngine engine) {
+        this(sessionManager, engine, MAX_RESORTED_ROWS, null);
+    }
+
+    /**
+     * Headless test constructor: {@code engine} stands in for the index (task
+     * T163), the sort keys of the session are put back on results below
+     * {@code maxResortedRows} rows and {@code eventPublisher} receives the
+     * events (task T164).
+     */
+    SearchService(ICaseSessionManager sessionManager, ResultEngine engine, int maxResortedRows,
+            IUiEventPublisher eventPublisher) {
         this.engine = engine;
+        this.maxResortedRows = maxResortedRows;
         this.sessionManager = sessionManager;
+        this.eventPublisher = eventPublisher;
         activate();
     }
 
@@ -276,14 +337,18 @@ public class SearchService implements ISearchService {
      * Runs the query and makes the outcome the active result set, publishing
      * {@code results/CHANGED}. A near-live reload that replaces the source
      * before the outcome is installed makes the query run again on the new
-     * source (T163).
+     * source (T163). The rows arrive sorted by the sort keys of the session,
+     * if any (T164).
      *
      * @throws SessionClosedException when no session is open, or when the
      *                                session was closed or replaced before
      *                                the search finished (nothing installed)
      * @throws IllegalStateException  when near-live reloads replaced the
      *                                source during each of {@link #MAX_RUNS}
-     *                                runs (nothing installed)
+     *                                runs, or sorts chosen meanwhile changed
+     *                                the sort keys during each of
+     *                                {@link #MAX_RUNS} arrangements (nothing
+     *                                installed)
      */
     public ResultSet runSearch(String queryText) {
         CaseSession session = requireSession();
@@ -327,7 +392,10 @@ public class SearchService implements ISearchService {
      * it, publishing {@code results/CHANGED} (task T163): when a near-live
      * reload replaced that source before the install, the computation runs
      * again on the new source, at most {@link #MAX_RUNS} times, so a result set
-     * computed on a replaced source is never installed.
+     * computed on a replaced source is never installed. The rows of a query
+     * are sorted by the sort keys of the session before the install (task
+     * T164); a sort chosen meanwhile makes them sorted again by its keys, at
+     * most {@link #MAX_RUNS} times, without running the query again.
      *
      * @return the installed result set, or {@code null} when the computation
      *         had nothing to compute (a sort without result set) or the session
@@ -341,11 +409,16 @@ public class SearchService implements ISearchService {
             ResultSet next = null;
             Outcome outcome;
             try {
-                next = computation.apply(basis);
-                if (next == null) {
+                ResultSet computed = computation.apply(basis);
+                if (computed == null) {
                     return null;
                 }
-                outcome = install(basis, next, request, mode);
+                int arrangements = 0;
+                do {
+                    SortKeys keys = sortKeys;
+                    next = computed.fromSort() ? computed : arranged(basis, computed, keys);
+                    outcome = install(basis, next, request, mode, keys);
+                } while (outcome == Outcome.KEYS_CHANGED && ++arrangements < MAX_RUNS);
             } catch (SourceReplacedException e) {
                 outcome = Outcome.SOURCE_REPLACED;
             }
@@ -365,6 +438,9 @@ public class SearchService implements ISearchService {
                     LOGGER.debug("A near-live reload replaced the case source during the {}, running it again",
                             operation);
                     break;
+                case KEYS_CHANGED:
+                    throw new IllegalStateException("New sort keys arrived during each of the " + MAX_RUNS
+                            + " arrangements of the rows of the " + operation);
                 default:
                     throw new IllegalStateException("Unexpected install outcome of the " + operation + ": " + outcome);
             }
@@ -373,7 +449,8 @@ public class SearchService implements ISearchService {
 
     /**
      * Runs {@code queryText} on the source of {@code basis} (timeline view
-     * applied, if on) without installing the outcome.
+     * applied, if on) without installing the outcome. The rows keep the
+     * engine order: {@link #arranged} sorts them.
      *
      * @throws SessionClosedException  when the run failed because the session
      *                                 was closed or replaced meanwhile
@@ -383,10 +460,49 @@ public class SearchService implements ISearchService {
     private ResultSet searchOn(SourceSnapshot basis, String queryText) {
         String text = queryText == null ? "" : queryText;
         try {
-            return new ResultSet(text, queryOn(basis, text), generation.incrementAndGet(), null, true);
+            MultiSearchResult rows = queryOn(basis, text);
+            return new ResultSet(text, rows, generation.incrementAndGet(), null, true, false, rows);
         } catch (RuntimeException e) {
             throw failureOf(basis, e, "search");
         }
+    }
+
+    /**
+     * The rows of {@code queried}, a result set of a query (a search, the
+     * initial listing, a filter or timeline refresh, the refresh of a
+     * near-live reload), sorted by the sort keys of the session (task T164),
+     * as the legacy UI puts the sort keys of the table back on every new
+     * result ({@code UICaseSearchFilterListener.java:52-54}). Without keys,
+     * or from {@link #MAX_RESORTED_ROWS} rows on (the legacy limit), the
+     * engine order. A sort that fails on the source the session still reads
+     * leaves the engine order too, logged, and the keys wait for the next
+     * result set: the query is not lost.
+     *
+     * @param keys the sort keys of the session when the rows were ready, or
+     *             null
+     * @throws SessionClosedException  when the sort failed because the
+     *                                 session was closed or replaced meanwhile
+     * @throws SourceReplacedException when the sort failed after a near-live
+     *                                 reload replaced its source
+     */
+    private ResultSet arranged(SourceSnapshot basis, ResultSet queried, SortKeys keys) {
+        if (keys == null || queried.size() >= maxResortedRows) {
+            return queried;
+        }
+        MultiSearchResult sorted;
+        try {
+            sorted = engine.sort(basis.source(), queried.result(), keys.field(), keys.ascending());
+        } catch (IOException | RuntimeException e) {
+            RuntimeException failure = failureOf(basis, e instanceof RuntimeException runtime ? runtime
+                    : new IllegalStateException("Error sorting results by " + keys.field(), e), "search");
+            if (failure instanceof SessionClosedException || failure instanceof SourceReplacedException) {
+                throw failure;
+            }
+            LOGGER.error("Could not sort the new result by {}; listing it in the engine order", keys.field(), e);
+            return queried;
+        }
+        return new ResultSet(queried.queryText(), sorted, generation.incrementAndGet(), keys.field(),
+                keys.ascending(), false, queried.result());
     }
 
     /** The engine result of {@code text} on the source of {@code basis}, timeline view applied, if on. */
@@ -423,6 +539,8 @@ public class SearchService implements ISearchService {
             IPEDMultiSource source = basis.source();
             MultiSearchResult expanded = new TimelineResults(source).expandTimestamps(result);
             expanded.setIPEDSource(source);
+            // the query still marks the hits (T110: results table, viewers)
+            expanded.setIpedSearcher(result.getIpedSearcher());
             return expanded;
         } catch (Exception e) {
             RuntimeException failure = failureOf(basis,
@@ -450,7 +568,9 @@ public class SearchService implements ISearchService {
      * Reorders the active result set by an indexed field (or a special
      * {@link ResultSorter} key), engine-side. No-op returning the current set
      * when no search ran yet. Like a search, a sort that a near-live reload
-     * overtook runs again on the new source (T163).
+     * overtook runs again on the new source (T163). Once installed, its field
+     * and direction are the sort keys of the session, which every new result
+     * set of a query follows (T164).
      *
      * @throws SessionClosedException when the session was closed or replaced
      *                                before the sort finished (nothing
@@ -468,7 +588,9 @@ public class SearchService implements ISearchService {
      * Sorts the active result set on the source of {@code basis}. When the
      * active result set was computed on an older source (a near-live reload
      * swapped it and its refresh has not landed yet), its query runs again on
-     * this source first, so the sorted rows are those of this source.
+     * this source first, so the sorted rows are those of this source. The
+     * result set is marked as coming from a sort ({@link ResultSet#fromSort()},
+     * task T164) and keeps the engine order of the rows it sorts.
      *
      * @return the sorted result set, or {@code null} when the session lists
      *         nothing to sort
@@ -483,10 +605,18 @@ public class SearchService implements ISearchService {
         }
         ResultSet listed = base.resultSet();
         try {
-            MultiSearchResult rows = base.source() == basis.source() ? listed.result()
-                    : queryOn(basis, listed.queryText() == null ? "" : listed.queryText());
+            MultiSearchResult rows;
+            MultiSearchResult engineOrder;
+            if (base.source() == basis.source()) {
+                rows = listed.result();
+                engineOrder = listed.engineOrder();
+            } else {
+                rows = queryOn(basis, listed.queryText() == null ? "" : listed.queryText());
+                engineOrder = rows;
+            }
             MultiSearchResult sorted = engine.sort(basis.source(), rows, field, ascending);
-            return new ResultSet(listed.queryText(), sorted, generation.incrementAndGet(), field, ascending);
+            return new ResultSet(listed.queryText(), sorted, generation.incrementAndGet(), field, ascending, true,
+                    engineOrder);
         } catch (IOException e) {
             throw failureOf(basis, new IllegalStateException("Error sorting results by " + field, e), "sort");
         } catch (RuntimeException e) {
@@ -501,15 +631,19 @@ public class SearchService implements ISearchService {
      * result set's request ticket, so a search, listing or sort requested
      * after it wins whatever the order in which the two end; one that was
      * running when the source was swapped runs again on the new source when it
-     * ends. Nothing listed yet: nothing to refresh.
+     * ends. The new rows are sorted by the sort keys of the session when the
+     * refresh started (T164): a sort installed after that supersedes the
+     * refresh anyway. Nothing listed yet: nothing to refresh.
      */
     private void refreshAfterReload() {
         Active base;
+        SortKeys keys;
         synchronized (installLock) {
             // under the lock of install: a result set computed on the old source
             // is either already active (and refreshed here) or not installed yet
             // (and its install sees the swap and runs it again)
             base = active;
+            keys = sortKeys;
         }
         if (base == null || base.resultSet().queryText() == null || !isCurrentSession(base.session())) {
             return;
@@ -517,12 +651,12 @@ public class SearchService implements ISearchService {
         SourceSnapshot basis = new SourceSnapshot(base.session(), base.session().getSource());
         ResultSet next;
         try {
-            next = searchOn(basis, base.resultSet().queryText());
+            next = arranged(basis, searchOn(basis, base.resultSet().queryText()), keys);
         } catch (SourceReplacedException e) {
             LOGGER.debug("Near-live result refresh overtaken by another reload");
             return;
         }
-        switch (install(basis, next, base.request(), Mode.REFRESH)) {
+        switch (install(basis, next, base.request(), Mode.REFRESH, keys)) {
             case INSTALLED:
                 publishResultsChanged(next);
                 break;
@@ -544,13 +678,14 @@ public class SearchService implements ISearchService {
     }
 
     /**
-     * Clears the active result set, the last query and the timeline view mode.
-     * Runs when the case session closes.
+     * Clears the active result set, the last query, the sort keys (task T164)
+     * and the timeline view mode. Runs when the case session closes.
      */
     public void clear() {
         synchronized (installLock) {
             active = null;
             lastQueryText = null;
+            sortKeys = null;
             timelineView = false;
         }
     }
@@ -558,13 +693,13 @@ public class SearchService implements ISearchService {
     /**
      * Makes {@code next} the active result set as a new request (tests), unless
      * {@code session} is no longer the open session: see
-     * {@link #install(SourceSnapshot, ResultSet, long, Mode)}.
+     * {@link #install(SourceSnapshot, ResultSet, long, Mode, SortKeys)}.
      *
      * @return false when the result set was dropped
      */
     boolean install(CaseSession session, ResultSet next) {
         return install(new SourceSnapshot(session, session.getSource()), next, requests.incrementAndGet(),
-                Mode.REPLACE) == Outcome.INSTALLED;
+                Mode.REPLACE, sortKeys) == Outcome.INSTALLED;
     }
 
     /**
@@ -578,7 +713,7 @@ public class SearchService implements ISearchService {
      */
     boolean installIfUnlisted(CaseSession session, ResultSet next) {
         return install(new SourceSnapshot(session, session.getSource()), next, requests.incrementAndGet(),
-                Mode.IF_UNLISTED) == Outcome.INSTALLED;
+                Mode.IF_UNLISTED, sortKeys) == Outcome.INSTALLED;
     }
 
     /**
@@ -586,11 +721,19 @@ public class SearchService implements ISearchService {
      * unless its session is no longer the open session (a search or sort that
      * finishes after its session was closed or replaced) or a near-live reload
      * replaced its source (task T163), and as {@code mode} says about the
-     * result set the session already lists. The checks and the install share
-     * the lock of {@link #clear()}, so a result set installed right before the
-     * session closed is still dropped by the close.
+     * result set the session already lists. A result set of a query must have
+     * been arranged by the sort keys the session still has (task T164):
+     * otherwise a sort was installed meanwhile, and its rows are sorted again
+     * by the new keys. A result set in a sorted order makes its field and
+     * direction the sort keys of the session; one in the engine order (no
+     * keys, or a result above the legacy limit) keeps them. The checks and
+     * the install share the lock of {@link #clear()}, so a result set
+     * installed right before the session closed is still dropped by the close.
+     *
+     * @param arrangedBy the sort keys {@code next} was arranged by (null: none),
+     *                   ignored for a result set of a sort
      */
-    private Outcome install(SourceSnapshot basis, ResultSet next, long request, Mode mode) {
+    private Outcome install(SourceSnapshot basis, ResultSet next, long request, Mode mode, SortKeys arrangedBy) {
         synchronized (installLock) {
             CaseSession session = basis.session();
             if (!isCurrentSession(session)) {
@@ -607,8 +750,14 @@ public class SearchService implements ISearchService {
             if (mode == Mode.REFRESH && (!listed || current.request() != request)) {
                 return Outcome.SUPERSEDED;
             }
+            if (!next.fromSort() && !Objects.equals(sortKeys, arrangedBy)) {
+                return Outcome.KEYS_CHANGED;
+            }
             active = new Active(next, session, basis.source(), request);
             lastQueryText = next.queryText();
+            if (next.sortField() != null) {
+                sortKeys = new SortKeys(next.sortField(), next.sortAscending());
+            }
             return Outcome.INSTALLED;
         }
     }
@@ -741,6 +890,8 @@ public class SearchService implements ISearchService {
                 boolean ascending) throws IOException {
             MultiSearchResult sorted = ResultSorter.sort(source, result, field, ascending);
             sorted.setIPEDSource(source);
+            // a sort keeps the query that marks the hits (T110: results table, viewers)
+            sorted.setIpedSearcher(result.getIpedSearcher());
             return sorted;
         }
     }

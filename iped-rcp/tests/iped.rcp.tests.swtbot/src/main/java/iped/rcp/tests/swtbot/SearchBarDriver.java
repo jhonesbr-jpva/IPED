@@ -1,8 +1,13 @@
 package iped.rcp.tests.swtbot;
 
+import java.nio.file.Path;
+import java.util.List;
+
+import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.results.StringResult;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
@@ -13,6 +18,9 @@ import org.osgi.framework.ServiceReference;
 
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseOpenException;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.ICaseSessionManager;
 
 /**
  * Runs a query through the search bar and waits for that search to finish.
@@ -34,6 +42,12 @@ import iped.rcp.core.search.SearchService;
  * </ul>
  * A failed search re-enables the button without a new result set, so it fails
  * the wait with a descriptive message instead of passing on old rows.
+ *
+ * <p>
+ * The sort chosen on a column header is kept by the session and follows every
+ * new result set (task T164): a test that sorts drops it at the end with
+ * {@link #reopenCase}, so the tests that run after it in the same workbench
+ * list their results in the engine order.
  */
 final class SearchBarDriver {
 
@@ -97,16 +111,116 @@ final class SearchBarDriver {
         return table;
     }
 
+    /**
+     * Clicks the header of the results table column that shows {@code field}
+     * (found by the field the part keeps as column data, never by position)
+     * and waits until the table lists the rows that sort produced, with the
+     * columns settled.
+     *
+     * @return the result set of the sort
+     */
+    static ResultSet sortByHeader(SWTBot bot, SWTBotTable table, String field, long timeoutMs) {
+        SearchService searchService = searchService();
+        String header = UIThreadRunnable.syncExec((StringResult) () -> {
+            for (TableColumn column : table.widget.getColumns()) {
+                if (field.equals(column.getData())) {
+                    return column.getText();
+                }
+            }
+            return null;
+        });
+        if (header == null) {
+            throw new AssertionError("the results table shows no column for the field '" + field + "'");
+        }
+        long previousGeneration = generationOf(searchService.getCurrent());
+        table.header(header).click();
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                ResultSet current = searchService.getCurrent();
+                return current != null && current.generation() > previousGeneration && current.fromSort()
+                        && field.equals(current.sortField()) && table.rowCount() == current.size()
+                        && columnsSettled(table) >= current.generation();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                ResultSet current = searchService.getCurrent();
+                String active = current == null ? "none"
+                        : "generation " + current.generation() + " sorted by " + current.sortField()
+                                + (current.fromSort() ? " (a sort)" : " (not a sort)");
+                return "the click on the '" + header + "' header did not list the rows sorted by " + field
+                        + ": active result " + active + " (generation before the click " + previousGeneration
+                        + "), table rows=" + table.rowCount() + ", columns settled for generation "
+                        + columnsSettled(table);
+            }
+        }, timeoutMs);
+        return searchService.getCurrent();
+    }
+
+    /**
+     * Closes the open case and opens it again through the session service, as
+     * File ▸ Open Case does once its folder is chosen, and waits until the
+     * results table lists the reopened case (task T150). Closing the case drops
+     * the sort keys of its session (task T164).
+     *
+     * @return the results table, showing the listing of the reopened case
+     */
+    static SWTBotTable reopenCase(SWTBot bot, long timeoutMs) {
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        SearchService searchService = searchService();
+        List<Path> casePaths = sessions.getCasePaths();
+        if (casePaths.isEmpty()) {
+            throw new AssertionError("no case is open to reopen");
+        }
+        // test thread, never the UI thread: open() blocks on the index load
+        sessions.close();
+        CaseSession session;
+        try {
+            session = sessions.open(casePaths);
+        } catch (CaseOpenException e) {
+            throw new AssertionError("the case did not reopen: " + e.getMessage(), e);
+        }
+        SWTBotButton run = bot.buttonWithId(TriageFlowTest.SEARCH_BUTTON_ID);
+        SWTBotTable table = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                ResultSet current = searchService.getCurrent();
+                return sessions.getSession() == session && current != null && "".equals(current.queryText())
+                        && run.isEnabled() && table.rowCount() == current.size()
+                        && columnsSettled(table) >= current.generation();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                ResultSet current = searchService.getCurrent();
+                String active = current == null ? "none"
+                        : "'" + current.queryText() + "' (generation " + current.generation() + ", "
+                                + current.size() + " items)";
+                return "the reopened case was not listed: same session=" + (sessions.getSession() == session)
+                        + ", active result " + active + ", run button enabled=" + run.isEnabled()
+                        + ", table rows=" + table.rowCount() + ", columns settled for generation "
+                        + columnsSettled(table);
+            }
+        }, timeoutMs);
+        return table;
+    }
+
     private static long generationOf(ResultSet resultSet) {
         return resultSet == null ? Long.MIN_VALUE : resultSet.generation();
     }
 
     private static SearchService searchService() {
+        return service(SearchService.class);
+    }
+
+    private static <T> T service(Class<T> type) {
         BundleContext context = FrameworkUtil.getBundle(SearchBarDriver.class).getBundleContext();
-        ServiceReference<SearchService> ref = context.getServiceReference(SearchService.class);
-        SearchService service = ref != null ? context.getService(ref) : null;
+        ServiceReference<T> ref = context.getServiceReference(type);
+        T service = ref != null ? context.getService(ref) : null;
         if (service == null) {
-            throw new AssertionError("SearchService must be registered by iped.rcp.core");
+            throw new AssertionError(type.getSimpleName() + " must be registered by iped.rcp.core");
         }
         return service;
     }
