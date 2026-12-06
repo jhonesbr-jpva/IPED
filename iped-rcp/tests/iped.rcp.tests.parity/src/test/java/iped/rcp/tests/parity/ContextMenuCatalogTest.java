@@ -3,6 +3,8 @@ package iped.rcp.tests.parity;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
@@ -36,6 +38,10 @@ import org.junit.jupiter.api.Test;
  * keys {@code RcpKey.Ctrl} and {@code RcpKey.Alt}; the legacy texts of the new
  * items render, formatted as the legacy formats them, without a doubled
  * apostrophe or a placeholder ({@code d''origine} of the Italian catalog).
+ * The same holds for the texts of the items of the second step (filters,
+ * columns, keywords, history, layout, viewer image, parent and chat) and of
+ * their dialogs and messages, but for a key the French catalog lacks by a
+ * defect of its own ({@link #LEGACY_GAPS}).
  */
 class ContextMenuCatalogTest {
 
@@ -80,16 +86,41 @@ class ContextMenuCatalogTest {
             "MenuListener.TableAndOthers", "MenuClass.CopyViewerImage", "MenuClass.GoToParent",
             "MenuClass.GoToChat", "MenuListener.ChatNotFound");
 
+    /**
+     * Keys that a legacy catalog lacks by a defect of the catalog itself, by
+     * locale, each with the key whose value swallows it. Both UIs show them
+     * alike: the parent chain of the bundle gives the English text. In the
+     * French catalog, the line of {@code KeywordListImporter.Msg.2} ends with a
+     * backslash, which continues the value on the next line, so the key
+     * {@code KeywordListImporter.SyntaxError} becomes the end of that value
+     * (finding of T153; the catalog line is upstream, FR-028). The test fails
+     * when the catalog is fixed, so that the entry is dropped.
+     */
+    private static final Map<String, Map<String, String>> LEGACY_GAPS = Map.of("fr_FR",
+            Map.of("KeywordListImporter.SyntaxError", "KeywordListImporter.Msg.2"));
+
     @Test
     void advancedCheckKeysAndBookmarkFileTextsInAllCatalogs() throws IOException {
         Path dir = findLocalizationDir();
         assumeTrue(dir != null, "localization folder not found from " + System.getProperty("user.dir"));
+        Properties english = load(dir.resolve(BUNDLE + ".properties"));
         for (String locale : List.of("en", "pt_BR", "de_DE", "es_AR", "fr_FR", "it_IT")) {
             Properties catalog = load(dir.resolve(BUNDLE + ("en".equals(locale) ? "" : "_" + locale) + ".properties"));
             assertEquals(CTRL.get(locale), catalog.getProperty("RcpKey.Ctrl"), "the Swing name of Ctrl in " + locale);
             assertEquals("Alt", catalog.getProperty("RcpKey.Alt"), "the Swing name of Alt in " + locale);
+            Map<String, String> gaps = LEGACY_GAPS.getOrDefault(locale, Map.of());
             for (String key : T153_KEYS) {
-                checkFormat(locale, key, catalog.getProperty(key));
+                String swallowedBy = gaps.get(key);
+                if (swallowedBy == null) {
+                    checkFormat(locale, key, catalog.getProperty(key));
+                    continue;
+                }
+                assertNull(catalog.getProperty(key),
+                        "the catalog of " + locale + " has " + key + " now: drop it from LEGACY_GAPS");
+                assertTrue(catalog.getProperty(swallowedBy).contains(key + "="),
+                        locale + ": " + swallowedBy + " = " + catalog.getProperty(swallowedBy));
+                // the text both UIs show, from the root catalog
+                checkFormat("en", key, english.getProperty(key));
             }
         }
     }
