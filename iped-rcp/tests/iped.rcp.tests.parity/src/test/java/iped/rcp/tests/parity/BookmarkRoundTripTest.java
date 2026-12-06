@@ -213,6 +213,13 @@ class BookmarkRoundTripTest {
         assertEquals(secondHalf.size(), Integer.parseInt(findLine(dump, CONC_NAME_B).split("\\|")[2]));
     }
 
+    /**
+     * Multicase leg (T158, inventory IB-06): a bookmark written through the
+     * RCP stack over items of both cases of a multicase session is read by the
+     * plain engine over the same case set with the same members, and each case
+     * keeps its own share in its own bookmark file, read by the plain engine
+     * opening that case alone.
+     */
     @Test
     @Order(4)
     void multicaseRoundTrip() throws Exception {
@@ -225,16 +232,34 @@ class BookmarkRoundTripTest {
             BookmarkService multiBookmarks = new BookmarkService(multiManager);
             SearchService multiSearch = new SearchService(multiManager);
             String name = PREFIX + "multicase";
-            List<ItemId> members = multiSearch.search("*", 0, 300);
-            assertTrue(members.stream().mapToInt(ItemId::sourceId).distinct().count() >= 1);
+            // 150 items of each case: the first ones of the listing are all of the first case
+            int perCase = 150;
+            List<ItemId> members = new ArrayList<>();
+            int[] taken = new int[2];
+            for (ItemId item : multiSearch.search("*", 0, Integer.MAX_VALUE)) {
+                if (taken[item.sourceId()] < perCase) {
+                    taken[item.sourceId()]++;
+                    members.add(item);
+                }
+            }
+            assertEquals(perCase, taken[0], "items of the first case");
+            assertEquals(perCase, taken[1], "items of the second case");
             try {
                 multiBookmarks.createBookmark(name);
                 multiBookmarks.addToBookmark(name, members);
                 multiSession.getSource().getMultiBookmarks().saveState(true);
 
                 List<String> dump = runChild("dump", name, caseDir, caseDir2);
-                assertEquals(members.size(), Integer.parseInt(findLine(dump, name).split("\\|")[2]),
+                String[] line = findLine(dump, name).split("\\|");
+                assertEquals(members.size(), Integer.parseInt(line[2]),
                         "multicase bookmark must be readable by the plain engine over the same case set");
+                assertEquals(Long.toString(BookmarkStateDump.membershipCrc(asResult(members))), line[6],
+                        "the plain engine must read the same members, in both cases");
+
+                assertEquals(perCase, Integer.parseInt(findLine(runChild("dump", name, caseDir), name).split("\\|")[2]),
+                        "the share of the first case must be in its own bookmark file");
+                assertEquals(perCase, Integer.parseInt(findLine(runChild("dump", name, caseDir2), name).split("\\|")[2]),
+                        "the share of the second case must be in its own bookmark file");
             } finally {
                 multiBookmarks.deleteBookmark(name);
                 multiSession.getSource().getMultiBookmarks().saveState(true);
@@ -242,6 +267,15 @@ class BookmarkRoundTripTest {
         } finally {
             multiManager.close();
         }
+    }
+
+    /** The items as an engine result, for {@link BookmarkStateDump#membershipCrc}. */
+    private static IMultiSearchResult asResult(List<ItemId> items) {
+        IItemId[] ids = new IItemId[items.size()];
+        for (int i = 0; i < ids.length; i++) {
+            ids[i] = new iped.engine.data.ItemId(items.get(i).sourceId(), items.get(i).id());
+        }
+        return new MultiSearchResult(ids, new float[ids.length]);
     }
 
     private static Thread writer(CountDownLatch start, List<Throwable> failures, String name, List<ItemId> items) {

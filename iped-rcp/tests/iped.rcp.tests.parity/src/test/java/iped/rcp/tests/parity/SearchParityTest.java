@@ -152,6 +152,13 @@ class SearchParityTest {
         assertNotNull(error.getMessage());
     }
 
+    /**
+     * T158 (FR-002, inventory BU-05): on a session over two cases, opened like
+     * {@code iped-ui -multicases} opens them, the count of every query of the
+     * frozen set equals the engine path of the current UI over the same
+     * {@code IPEDMultiSource} and the sum of the counts of each case opened
+     * alone, and the match-all listing holds exactly the items of each case.
+     */
     @Test
     void multicaseCountsMatchSumOfSingles() throws Exception {
         String caseDir2 = System.getProperty("case.dir2");
@@ -159,12 +166,12 @@ class SearchParityTest {
 
         // single-case baselines, opened separately (current UI behavior for
         // each case alone)
-        long single1 = baselineCount(session, "*");
+        long[] single1 = baselineCounts(session);
         ICaseSessionManager manager2 = new CaseSessionService();
         CaseSession session2 = manager2.open(List.of(Path.of(caseDir2)));
-        long single2;
+        long[] single2;
         try {
-            single2 = baselineCount(session2, "*");
+            single2 = baselineCounts(session2);
         } finally {
             manager2.close();
         }
@@ -176,12 +183,35 @@ class SearchParityTest {
         try {
             assertEquals(2, multiSession.getCasePaths().size());
             SearchService multiSearch = new SearchService(multiManager);
-            assertEquals(single1 + single2, multiSearch.count("*"),
-                    "multicase count must equal the sum of the single-case counts");
-            assertEquals(baselineCount(multiSession, "a"), multiSearch.count("a"));
+            for (int i = 0; i < PARITY_QUERIES.length; i++) {
+                String query = PARITY_QUERIES[i];
+                long count = multiSearch.count(query);
+                assertEquals(baselineCount(multiSession, query), count,
+                        "multicase count diverged from the engine baseline for query: " + query);
+                assertEquals(single1[i] + single2[i], count,
+                        "multicase count must equal the sum of the single-case counts for query: " + query);
+            }
+
+            // PARITY_QUERIES[0] is the match-all listing: every item belongs to
+            // one of the two cases, as many as each case alone lists
+            List<ItemId> all = multiSearch.search(PARITY_QUERIES[0], 0, Integer.MAX_VALUE);
+            long first = all.stream().filter(item -> item.sourceId() == 0).count();
+            long second = all.stream().filter(item -> item.sourceId() == 1).count();
+            assertEquals(single1[0], first, "items of the first case in the multicase listing");
+            assertEquals(single2[0], second, "items of the second case in the multicase listing");
+            assertEquals(all.size(), first + second, "the multicase listing has items of other sources");
         } finally {
             multiManager.close();
         }
+    }
+
+    /** {@link #baselineCount} of every query of {@link #PARITY_QUERIES}, in order. */
+    private static long[] baselineCounts(CaseSession caseSession) throws Exception {
+        long[] counts = new long[PARITY_QUERIES.length];
+        for (int i = 0; i < counts.length; i++) {
+            counts[i] = baselineCount(caseSession, PARITY_QUERIES[i]);
+        }
+        return counts;
     }
 
     /**
