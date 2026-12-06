@@ -341,7 +341,7 @@ public class ViewerPipelineTest {
         waitPreviewShows(item);
         for (String partId : List.of(TEXT_PART_ID, METADATA_PART_ID, HEX_PART_ID)) {
             showPart(partId);
-            waitBridgedShows(partId, item);
+            waitShows(partId, item);
         }
         showPart(HITS_PART_ID);
         SWTBotTable hits = bot.tableWithId(HitsViewerPart.TABLE_WIDGET_ID);
@@ -367,7 +367,7 @@ public class ViewerPipelineTest {
         waitPreviewEmpty();
         for (String partId : List.of(TEXT_PART_ID, METADATA_PART_ID, HEX_PART_ID)) {
             showPart(partId);
-            waitBridgedShows(partId, null);
+            waitShows(partId, null);
         }
         showPart(HITS_PART_ID);
         waitRows(bot.tableWithId(HitsViewerPart.TABLE_WIDGET_ID), false);
@@ -962,6 +962,32 @@ public class ViewerPipelineTest {
             }
         }, LOAD_TIMEOUT_MS);
         return found.get();
+    }
+
+    /**
+     * Waits until viewer part {@code partId} shows {@code item} ({@code null}:
+     * nothing): an SWT viewer part (T126 base) through its multi-viewer, a
+     * part still bridged through its legacy viewer.
+     */
+    private void waitShows(String partId, ItemId item) {
+        Object object = part(partId, Object.class);
+        if (object instanceof AbstractViewerPart swt) {
+            bot.waitUntil(new DefaultCondition() {
+                @Override
+                public boolean test() {
+                    ViewerInput shown = UIThreadRunnable
+                            .syncExec((Result<ViewerInput>) () -> swt.multiViewer().shownInput());
+                    return shown != null && Objects.equals(item, shown.itemId()) && coordinator.isCurrent(shown);
+                }
+
+                @Override
+                public String getFailureMessage() {
+                    return partId + " does not show " + item;
+                }
+            }, LOAD_TIMEOUT_MS);
+        } else {
+            waitBridgedShows(partId, item);
+        }
     }
 
     private void waitBridgedShows(String partId, ItemId item) {

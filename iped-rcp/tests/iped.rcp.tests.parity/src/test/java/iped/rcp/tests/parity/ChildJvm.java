@@ -60,6 +60,10 @@ final class ChildJvm {
                 "--add-opens=java.base/java.nio=ALL-UNNAMED",
                 "--add-opens=java.base/java.text=ALL-UNNAMED",
                 "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+                // the patched PNG reader of the engine reads PNG icons of the
+                // legacy Swing panels (FacetPanelParityTest, task T109)
+                "--add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED",
+                "--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED",
                 mainClass.getName()));
         command.addAll(List.of(args));
 

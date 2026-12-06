@@ -11,19 +11,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.data.IItem;
-import iped.engine.search.IPEDSearcher;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.core.items.EvidenceOpening;
 import iped.rcp.core.items.ItemAccessService;
-import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.ResultHighlight;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.viewers.spi.ViewerInput;
 
 /**
  * Resolves one selection into a {@link ViewerInput} off the UI thread (task
  * T126): the engine item (a stored-document read), its media type, the
- * highlight terms and the highlight query of the active search — what the
+ * highlight terms and the highlight query of the active result set
+ * ({@link SearchService#getHighlight()}: the query and, since task T096, the
+ * values of a facet of literal values) — what the
  * legacy {@code FileProcessor} gathered before calling the viewers
  * ({@code FileProcessor.java:145-185}). A selection whose item cannot be
  * resolved (session closed, unknown id) resolves to an empty input, so the
@@ -130,26 +131,18 @@ public final class ViewerResolveJob extends Job {
                 return null;
             }
             String mediaType = item.getMediaType() == null ? null : item.getMediaType().toString();
-            // the query terms are those of the whole result set (legacy
-            // App.getHighlightTerms()); parsing the query reads the index
-            Set<String> terms = searchService == null ? Set.of() : searchService.getHighlightTerms();
-            return new ViewerInput(stamp, itemId, item, item, item, mediaType, mediaType, terms, highlightQuery(),
-                    null, origin, item.getName());
+            // the highlight of the whole result set (legacy App.getHighlightTerms()
+            // and App.getQuery()): the query and the values of a facet of
+            // literal values (task T096); parsing the query reads the index
+            ResultHighlight highlight = searchService == null ? ResultHighlight.NONE : searchService.getHighlight();
+            Set<String> terms = highlight.terms();
+            Query query = highlight.query();
+            return new ViewerInput(stamp, itemId, item, item, item, mediaType, mediaType, terms, query, null, origin,
+                    item.getName());
         } catch (RuntimeException e) {
             // the session closed or was swapped while resolving: show nothing
             LOGGER.debug("Could not resolve item {} for the viewers: {}", itemId, e.toString());
             return ViewerInput.empty(stamp, origin);
         }
-    }
-
-    /**
-     * Query of the searcher that produced the active result set (legacy
-     * {@code UICaseSearchFilterListener.saveHighlightTerms}, without the facet
-     * terms that task T096 adds), or {@code null}.
-     */
-    private Query highlightQuery() {
-        ResultSet resultSet = searchService == null ? null : searchService.getCurrent();
-        IPEDSearcher searcher = resultSet == null ? null : resultSet.result().getIpedSearcher();
-        return searcher == null ? null : searcher.getQuery();
     }
 }

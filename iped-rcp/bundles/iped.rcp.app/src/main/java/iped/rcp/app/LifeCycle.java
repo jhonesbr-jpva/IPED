@@ -19,10 +19,13 @@ import org.eclipse.e4.ui.model.application.ui.menu.MDynamicMenuContribution;
 import org.eclipse.e4.ui.model.application.ui.menu.MMenu;
 import org.eclipse.e4.ui.model.application.ui.menu.MMenuElement;
 import org.eclipse.e4.ui.model.application.ui.menu.MToolItem;
+import org.eclipse.e4.ui.workbench.UIEvents;
 import org.eclipse.e4.ui.workbench.lifecycle.PostContextCreate;
 import org.eclipse.e4.ui.workbench.lifecycle.PreSave;
 import org.eclipse.e4.ui.workbench.lifecycle.ProcessAdditions;
 import org.eclipse.e4.ui.workbench.modeling.EModelService;
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
+import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.equinox.app.IApplicationContext;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Image;
@@ -69,6 +72,9 @@ public class LifeCycle {
      * menu contribution; its items are generated each time it opens.
      */
     private static final String RECENT_CASES_MENU_ID = "iped.rcp.app.menu.recentcases";
+
+    /** The Hits part, created at startup (task T129). */
+    private static final String HITS_PART_ID = "iped.rcp.viewers.part.hits";
 
     /**
      * Window/taskbar icon sizes (the analysis UI reuses the legacy
@@ -208,6 +214,7 @@ public class LifeCycle {
         localizeModelLabels(application, modelService);
         ThemeManager.syncMenuSelection(application, modelService);
         applyWindowIcons(application);
+        createHitsPartAtStartup(application, eventBroker);
 
         ICaseSessionManager sessionManager = application.getContext().get(ICaseSessionManager.class);
         if (sessionManager == null) {
@@ -242,6 +249,37 @@ public class LifeCycle {
         }
         titleBroker = eventBroker;
         titleHandler = handler;
+    }
+
+    /**
+     * Creates the Hits part once the workbench is up, without showing it (task
+     * T129, inventory VW-01): e4 creates the parts of a stack only when they
+     * are first shown, while the legacy Hits dock existed from the start and
+     * showed the number of hits of the selected item in its title even behind
+     * another tab. Created, the part follows the selection as the dock did.
+     */
+    private static void createHitsPartAtStartup(MApplication application, IEventBroker eventBroker) {
+        if (eventBroker == null) {
+            return;
+        }
+        eventBroker.subscribe(UIEvents.UILifeCycle.APP_STARTUP_COMPLETE, new EventHandler() {
+            @Override
+            public void handleEvent(org.osgi.service.event.Event event) {
+                eventBroker.unsubscribe(this);
+                for (MWindow window : application.getChildren()) {
+                    IEclipseContext windowContext = window.getContext();
+                    EPartService parts = windowContext == null ? null : windowContext.get(EPartService.class);
+                    if (parts == null || parts.findPart(HITS_PART_ID) == null) {
+                        continue;
+                    }
+                    try {
+                        parts.showPart(HITS_PART_ID, PartState.CREATE);
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("Could not create the Hits part at startup", e);
+                    }
+                }
+            }
+        });
     }
 
     private static void updateWindowTitle(MApplication application, ICaseSessionManager sessionManager) {

@@ -246,23 +246,6 @@ public final class ResultSorter {
             }
         }
 
-        private static int[] localizedCategoryOrds(SortedSetDocValues ssdv) throws IOException {
-            int[] localizedOrds = new int[(int) ssdv.getValueCount()];
-            ArrayList<String> localizedVals = new ArrayList<>();
-            for (int i = 0; i < localizedOrds.length; i++) {
-                localizedVals.add(CategoryLocalization.getInstance()
-                        .getLocalizedCategory(ssdv.lookupOrd(i).utf8ToString()));
-            }
-            ArrayList<String> sorted = new ArrayList<>(localizedVals);
-            Collator collator = Collator.getInstance();
-            collator.setStrength(Collator.PRIMARY);
-            sorted.sort(collator);
-            for (int i = 0; i < localizedOrds.length; i++) {
-                localizedOrds[i] = sorted.indexOf(localizedVals.get(i));
-            }
-            return localizedOrds;
-        }
-
         @Override
         public int compare(Integer rowA, Integer rowB) {
             if (Thread.currentThread().isInterrupted()) {
@@ -340,5 +323,34 @@ public final class ResultSorter {
                 return 0;
             }
         }
+    }
+
+    /**
+     * Position of each category of the case in the order of the localized
+     * category names (port of the legacy
+     * {@code RowComparator.getLocalizedCategoryOrd}): element {@code i} is the
+     * rank of the name of ordinal {@code i} of {@code ssdv}, sorted by a
+     * {@link Collator} of the default locale with primary strength. Sorts the
+     * category column of the results table and the categories of the facet
+     * panel in alphanumeric order (task T109).
+     *
+     * @param ssdv the sorted set doc values of {@link BasicProps#CATEGORY};
+     *             not thread-safe, so the caller owns it while this runs
+     */
+    public static int[] localizedCategoryOrds(SortedSetDocValues ssdv) throws IOException {
+        int[] localizedOrds = new int[(int) ssdv.getValueCount()];
+        ArrayList<String> localizedVals = new ArrayList<>();
+        for (int i = 0; i < localizedOrds.length; i++) {
+            localizedVals.add(CategoryLocalization.getInstance()
+                    .getLocalizedCategory(ssdv.lookupOrd(i).utf8ToString()));
+        }
+        ArrayList<String> sorted = new ArrayList<>(localizedVals);
+        Collator collator = Collator.getInstance();
+        collator.setStrength(Collator.PRIMARY);
+        sorted.sort(collator);
+        for (int i = 0; i < localizedOrds.length; i++) {
+            localizedOrds[i] = sorted.indexOf(localizedVals.get(i));
+        }
+        return localizedOrds;
     }
 }

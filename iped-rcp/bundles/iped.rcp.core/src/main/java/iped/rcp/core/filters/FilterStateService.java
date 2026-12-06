@@ -22,6 +22,8 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
+import iped.rcp.core.metadata.FacetHighlight;
+import iped.rcp.core.metadata.ValueCountFilter;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IQueryFilter;
@@ -199,6 +201,20 @@ public class FilterStateService {
             }
         }
         return result;
+    }
+
+    /**
+     * What the facet filter of the metadata panel adds to the highlight of the
+     * content viewers (task T096): the {@link FacetHighlight} of the
+     * {@link ValueCountFilter} in the {@link #METADATA} slot, or {@code null}
+     * when that slot is empty. The highlight follows the filter: set with it,
+     * gone when the slot is cleared, also when the case session closes.
+     */
+    public FacetHighlight facetHighlight() {
+        synchronized (lock) {
+            Entry<IResultSetFilter> entry = resultSetFilters.get(METADATA);
+            return entry != null && entry.value() instanceof ValueCountFilter facet ? facet.highlight() : null;
+        }
     }
 
     /** Subscribes to filter mutations; returns the unsubscriber. */

@@ -3,8 +3,6 @@ package iped.rcp.views;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.TreeSet;
 
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.osgi.service.prefs.BackingStoreException;
@@ -12,7 +10,6 @@ import org.osgi.service.prefs.Preferences;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.engine.task.index.IndexItem;
 import iped.rcp.core.metadata.AutoManagedColumns;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.ResultSorter;
@@ -126,19 +123,6 @@ public final class ResultColumns {
     /** Localized column header of a field (legacy header parity). */
     public static String labelOf(String field) {
         return FieldGroups.labelOf(field);
-    }
-
-    /**
-     * Flat field list of the facet panel ({@code MetadataPanelPart}):
-     * pseudo-columns, legacy defaults and every metadata field type known to
-     * the engine, alphabetically after the defaults. The columns dialog lists
-     * the legacy groups instead ({@link FieldGroups}, T097); the facet panel
-     * moves to the same groups in T109.
-     */
-    public static List<String> availableFields() {
-        Set<String> fields = new LinkedHashSet<>(DEFAULT_FIELDS);
-        fields.addAll(new TreeSet<>(IndexItem.getMetadataTypes().keySet()));
-        return new ArrayList<>(fields);
     }
 
     private void load() {

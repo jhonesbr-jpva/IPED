@@ -2,206 +2,472 @@ package iped.rcp.viewers.part;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntConsumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
-import org.eclipse.e4.core.di.annotations.Optional;
-import org.eclipse.e4.ui.di.UISynchronize;
-import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
+import org.eclipse.jface.viewers.ColumnLabelProvider;
+import org.eclipse.jface.viewers.ILazyContentProvider;
+import org.eclipse.jface.viewers.StyledCellLabelProvider;
+import org.eclipse.jface.viewers.TableViewer;
+import org.eclipse.jface.viewers.TableViewerColumn;
+import org.eclipse.jface.viewers.Viewer;
+import org.eclipse.jface.viewers.ViewerCell;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.StyleRange;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
-import org.eclipse.swt.widgets.TableColumn;
-import org.eclipse.swt.widgets.TableItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.data.IItem;
-import iped.engine.data.IPEDMultiSource;
-import iped.engine.data.IPEDSource;
-import iped.rcp.api.ItemId;
-import iped.rcp.api.SelectionContext;
-import iped.rcp.api.UiEventTopics;
-import iped.rcp.core.items.ItemAccessService;
-import iped.rcp.core.search.SearchService;
-import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
+import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.viewers.text.TextDocument;
+import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
-import jakarta.inject.Named;
 
 /**
- * Hits list part (legacy "Ocorrências" / {@code App.Hits} dock): a native SWT
- * table of every occurrence of the current query terms in the <b>extracted
- * text</b> of the selected item (number + snippet), clickable to bring the Text
- * viewer forward and navigate to that occurrence (FR-011, parity VW-01).
+ * Hits part (legacy "Ocorrências" dock, {@code App.Hits}; task T129, inventory
+ * VW-01, VW-36): the hits of the query in the text of the selected item, one
+ * row per hit with its fragment and the terms of the query highlighted, in a
+ * virtual {@link TableViewer}, and the number of hits in the label of the part.
  *
- * <p>
- * It extracts/matches independently of the Text viewer (so it works regardless
- * of which viewer tab is active), but shares {@link TextExtraction} and
- * {@link TextHitFinder} with {@link RcpTextViewer} so the match offsets are
- * identical. Navigation is a one-way command on the application context
- * ({@link TextHitGoto}) consumed by {@link TextViewerPart}; there is no hit list
- * without an active search (the table stays empty until a query is run).
+ * <ul>
+ * <li>the hits are those of the {@link TextDocument} the Text part shows for
+ * the same stamp of the viewer coordinator (one parse for both parts,
+ * {@link TextDocumentLoader}); this part loads it for every input with
+ * highlight terms, whichever tab is visible, as the legacy hits list filled
+ * while the Text dock was hidden ({@code ViewerController.java:303});</li>
+ * <li>the label is the legacy dock title: "No hits" for a new item
+ * ({@code ResultTableListener.java:138}, key {@code AppListener.NoHits}), then
+ * "N hits" ({@code TextParser.java:166}, key {@code TextParserListener.hits},
+ * here with the space the legacy title lost);</li>
+ * <li>the current hit of the document is the selected row: the first one after
+ * the parse (legacy auto-selection, {@code TextParserListener.java:57-62}),
+ * then the one chosen here or with previous/next in the Text part;</li>
+ * <li>choosing a row brings the Text part forward and scrolls it to the hit
+ * ({@link TextHitGoto}; legacy {@code HitsTableListener} and
+ * {@code ViewerController.changeToViewer}), without taking the focus from the
+ * list, so the arrow keys keep moving through the hits.</li>
+ * </ul>
  */
 public class HitsViewerPart {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HitsViewerPart.class);
 
+    /** e4 id of this part. */
+    public static final String PART_ID = "iped.rcp.viewers.part.hits"; //$NON-NLS-1$
+
     /** SWTBot widget id of the hits table (task T126). */
     public static final String TABLE_WIDGET_ID = "iped.rcp.viewers.hits.table"; //$NON-NLS-1$
 
-    private static final int SNIPPET_MAX_LEN = 300;
-    private static final String TEXT_PART_ID = "iped.rcp.viewers.part.text"; //$NON-NLS-1$
+    /** e4 id of the Text part. */
+    static final String TEXT_PART_ID = "iped.rcp.viewers.part.text"; //$NON-NLS-1$
+
+    /** Most characters of a fragment a row shows. */
+    static final int MAX_ROW_CHARS = 1_000;
+
+    /** Characters a row shows before the first highlighted term of a fragment longer than a row. */
+    private static final int ROW_CONTEXT_CHARS = 100;
+
+    private static final String VIEWER_BUNDLE = "iped-viewer-messages"; //$NON-NLS-1$
 
     @Inject
-    private ICaseSessionManager sessionManager;
+    private MPart part;
 
     @Inject
-    private ItemAccessService itemAccess;
-
-    @Inject
-    private SearchService searchService;
-
-    @Inject
-    private MApplication application;
+    private MWindow window;
 
     @Inject
     private EPartService partService;
 
     @Inject
-    private UISynchronize uiSync;
+    private ICaseSessionManager sessions;
 
+    private Display display;
+    private TableViewer viewer;
     private Table table;
-    /**
-     * Latest selection, kept before the table exists: the e4 injector delivers
-     * the selection before {@code @PostConstruct}, so a part created after an
-     * item was selected (the tab is opened later) replays it (task T126).
-     */
-    private SelectionContext pendingSelection;
-    private final AtomicLong stamp = new AtomicLong();
-    /** Match offsets parallel to the table rows, for navigation. */
-    private final List<Integer> hitOffsets = new ArrayList<>();
+    private ViewerLoadCoordinator coordinator;
+    private final ViewerLoadCoordinator.Listener coordinatorListener = new CoordinatorListener();
+    private final IntConsumer hitListener = this::currentHitChanged;
+
+    /** UI thread. */
+    private Job loadJob;
+    private long loadStamp = -1;
+    /** The listed document (with a reference) and its stamp. */
+    private TextDocument document;
+    private long documentStamp = -1;
     private long gotoNonce;
+    private boolean disposed;
 
     @PostConstruct
     public void createComposite(Composite parent) {
+        display = parent.getDisplay();
         parent.setLayout(new FillLayout());
-        table = new Table(parent, SWT.BORDER | SWT.FULL_SELECTION);
+        viewer = new TableViewer(parent,
+                SWT.BORDER | SWT.FULL_SELECTION | SWT.SINGLE | SWT.VIRTUAL | SWT.H_SCROLL | SWT.V_SCROLL);
+        table = viewer.getTable();
         table.setData(AbstractViewerPart.SWTBOT_KEY, TABLE_WIDGET_ID);
+        // legacy: no header (HitsTable), the number and the fragment
         table.setHeaderVisible(false);
-        TableColumn seq = new TableColumn(table, SWT.RIGHT);
-        seq.setWidth(50);
-        TableColumn content = new TableColumn(table, SWT.LEFT);
-        content.setWidth(2000);
-        table.addListener(SWT.Selection, e -> onHitActivated());
-        if (pendingSelection != null) {
-            onSelectionChanged(pendingSelection);
-        }
+        viewer.setUseHashlookup(false);
+        viewer.setContentProvider(new LazyHits());
+
+        TableViewerColumn number = new TableViewerColumn(viewer, SWT.RIGHT);
+        number.getColumn().setWidth(50);
+        number.setLabelProvider(new ColumnLabelProvider() {
+            @Override
+            public String getText(Object element) {
+                return Integer.toString((Integer) element + 1);
+            }
+        });
+        TableViewerColumn content = new TableViewerColumn(viewer, SWT.LEFT);
+        content.getColumn().setWidth(2_000);
+        content.getColumn().setText(Messages.getString(VIEWER_BUNDLE, "HitsTableModel.ContentHits")); //$NON-NLS-1$
+        content.setLabelProvider(new FragmentLabels());
+        viewer.setItemCount(0);
+
+        table.addListener(SWT.Selection, event -> rowChosen());
+
+        coordinator = ViewerLoadCoordinator.forWindow(window);
+        // replays the current state: the selection may predate this part
+        coordinator.addListener(coordinatorListener);
     }
 
-    /** Selection sync: rebuild the hits list for the new active item. */
-    @Inject
-    @Optional
-    public void onSelectionChanged(
-            @Named(UiEventTopics.SELECTION_KEY) @Optional SelectionContext selection) {
-        pendingSelection = selection;
-        if (table == null || table.isDisposed()) {
+    // ------------------------------------------------------------------
+    // inputs
+
+    private void inputPending() {
+        cancelLoad();
+        showDocument(null, -1);
+    }
+
+    private void inputChanged(ViewerInput input) {
+        if (disposed) {
             return;
         }
-        long current = stamp.incrementAndGet();
-        ItemId active = selection == null ? null : selection.activeItem();
-        Set<String> terms = active == null ? Set.of() : safeTerms();
-        if (active == null || terms.isEmpty()) {
-            show(current, List.of(), List.of());
+        if ((document != null && documentStamp == input.stamp()) || (loadJob != null && loadStamp == input.stamp())) {
+            return; // already listed or being loaded
+        }
+        cancelLoad();
+        showDocument(null, -1);
+        if (input.isEmpty() || input.item() == null || !input.hasHits()) {
             return;
         }
-        Job job = Job.create("hits-list-refresh", (IProgressMonitor monitor) -> {
-            try {
-                refresh(current, active, terms);
-            } catch (Exception e) {
-                LOGGER.warn("Hits list refresh failed", e);
-                show(current, List.of(), List.of());
-            }
-            return Status.OK_STATUS;
-        });
+        loadStamp = input.stamp();
+        ViewerLoadCoordinator owner = coordinator;
+        Job job = Job.create("Load the hits of the text viewer", //$NON-NLS-1$
+                (IProgressMonitor monitor) -> load(owner, input, monitor));
         job.setSystem(true);
+        job.setPriority(Job.INTERACTIVE);
+        loadJob = job;
         job.schedule();
     }
 
-    private void refresh(long current, ItemId active, Set<String> terms) throws Exception {
-        IItem item = itemAccess.resolve(active);
-        if (item == null || current != stamp.get()) {
-            return;
+    private IStatus load(ViewerLoadCoordinator owner, ViewerInput input, IProgressMonitor monitor) {
+        TextDocument loaded;
+        try {
+            loaded = TextDocumentLoader.acquire(owner, input, sessions, display, this::progressParent, monitor);
+        } catch (OperationCanceledException e) {
+            return Status.CANCEL_STATUS;
+        } catch (Exception | LinkageError e) {
+            if (!monitor.isCanceled()) {
+                LOGGER.warn("Could not list the hits of '{}'", input.name(), e);
+            }
+            return Status.CANCEL_STATUS;
         }
-        IPEDSource source = resolveSource(active.sourceId());
-        String text = TextExtraction.extract(item, source, TextExtraction.MAX_CHARS);
-        if (current != stamp.get()) {
-            return;
+        if (loaded == null) {
+            return Status.CANCEL_STATUS;
         }
-        List<int[]> matches = TextHitFinder.findMatches(text, terms, TextHitFinder.MAX_MATCHES,
-                TextHitFinder.MIN_TERM_LEN);
-        List<String> snippets = new ArrayList<>(matches.size());
-        List<Integer> offsets = new ArrayList<>(matches.size());
-        for (int[] m : matches) {
-            snippets.add(TextHitFinder.snippet(text, m[0], m[1], SNIPPET_MAX_LEN));
-            offsets.add(m[0]);
+        boolean posted = false;
+        if (!monitor.isCanceled() && !display.isDisposed()) {
+            try {
+                display.asyncExec(() -> loaded(input, loaded));
+                posted = true;
+            } catch (RuntimeException e) {
+                // the display is being disposed
+            }
         }
-        show(current, snippets, offsets);
+        if (!posted) {
+            loaded.release();
+        }
+        return Status.OK_STATUS;
     }
 
-    private void show(long current, List<String> snippets, List<Integer> offsets) {
-        uiSync.asyncExec(() -> {
-            if (table.isDisposed() || current != stamp.get()) {
-                return;
-            }
-            table.setRedraw(false);
-            table.removeAll();
-            hitOffsets.clear();
-            for (int i = 0; i < snippets.size(); i++) {
-                TableItem item = new TableItem(table, SWT.NONE);
-                item.setText(0, Integer.toString(i + 1));
-                item.setText(1, snippets.get(i));
-                hitOffsets.add(offsets.get(i));
-            }
-            table.setRedraw(true);
-        });
-    }
-
-    /** Brings the Text viewer forward and navigates it to the clicked hit. */
-    private void onHitActivated() {
-        int index = table.getSelectionIndex();
-        if (index < 0 || index >= hitOffsets.size()) {
+    /** UI thread. */
+    private void loaded(ViewerInput input, TextDocument loaded) {
+        if (disposed || table.isDisposed() || input.stamp() != loadStamp || !coordinator.isCurrent(input)
+                || (document != null && documentStamp == input.stamp())) {
+            loaded.release();
             return;
         }
-        int offset = hitOffsets.get(index);
+        loadJob = null;
+        showDocument(loaded, input.stamp());
+    }
+
+    private void cancelLoad() {
+        Job job = loadJob;
+        loadJob = null;
+        loadStamp = -1;
+        if (job != null) {
+            job.cancel();
+        }
+    }
+
+    /** Shell of the parse progress. UI thread. */
+    private Shell progressParent() {
+        return table == null || table.isDisposed() ? null : table.getShell();
+    }
+
+    // ------------------------------------------------------------------
+    // list
+
+    /** Lists the hits of {@code shown} (taking over its reference), or nothing. UI thread. */
+    private void showDocument(TextDocument shown, long stamp) {
+        TextDocument old = document;
+        if (old == null && shown == null && part != null && table.getItemCount() == 0) {
+            updateLabel();
+            return;
+        }
+        if (old != null) {
+            old.removeHitListener(hitListener);
+        }
+        document = shown;
+        documentStamp = shown == null ? -1 : stamp;
+        if (!table.isDisposed()) {
+            table.deselectAll();
+            viewer.setInput(shown);
+            viewer.setItemCount(shown == null ? 0 : shown.hitCount());
+            table.clearAll();
+            if (shown != null) {
+                shown.addHitListener(hitListener);
+                selectRow(shown.currentHit());
+            }
+        }
+        if (old != null) {
+            old.release();
+        }
+        updateLabel();
+    }
+
+    /** Legacy dock title: "No hits" for a new item, then the number of hits. */
+    private void updateLabel() {
+        if (part == null) {
+            return;
+        }
+        TextDocument shown = document;
+        String text = shown == null ? AbstractViewerPart.label("AppListener.NoHits") //$NON-NLS-1$
+                : LocalizedFormat.format(shown.hitCount()) + " " //$NON-NLS-1$
+                        + AbstractViewerPart.label("TextParserListener.hits"); //$NON-NLS-1$
+        if (!text.equals(part.getLabel())) {
+            part.setLabel(text);
+        }
+    }
+
+    private void selectRow(int hit) {
+        if (hit < 0 || hit >= table.getItemCount()) {
+            table.deselectAll();
+            return;
+        }
+        if (table.getSelectionIndex() != hit) {
+            table.setSelection(hit);
+        }
+        table.showSelection();
+    }
+
+    /** The current hit of the document changed (here or in the Text part). UI thread. */
+    private void currentHitChanged(int hit) {
+        if (!disposed && !table.isDisposed()) {
+            selectRow(hit);
+        }
+    }
+
+    /** The user chose a row: it becomes the current hit, shown in the Text part brought forward. */
+    private void rowChosen() {
+        TextDocument shown = document;
+        int hit = table.getSelectionIndex();
+        if (shown == null || hit < 0 || hit >= shown.hitCount()) {
+            return;
+        }
+        shown.setCurrentHit(hit);
+        if (window.getContext() != null) {
+            window.getContext().set(TextHitGoto.KEY, new TextHitGoto(documentStamp, hit, ++gotoNonce));
+        }
         MPart textPart = partService.findPart(TEXT_PART_ID);
         if (textPart != null) {
-            partService.activate(textPart);
-        }
-        application.getContext().set(TextHitGoto.KEY, new TextHitGoto(offset, ++gotoNonce));
-    }
-
-    private Set<String> safeTerms() {
-        try {
-            return searchService == null ? Set.of() : searchService.getHighlightTerms();
-        } catch (RuntimeException e) {
-            return Set.of();
+            try {
+                // legacy changeToViewer(textViewer): the Text dock to the front, the focus stays here
+                partService.bringToTop(textPart);
+            } catch (RuntimeException e) {
+                LOGGER.debug("Could not bring the Text part forward: {}", e.toString());
+            }
         }
     }
 
-    private IPEDSource resolveSource(int sourceId) {
-        CaseSession session = sessionManager == null ? null : sessionManager.getSession();
-        if (session == null) {
-            return null;
+    // ------------------------------------------------------------------
+
+    @PreDestroy
+    public void dispose() {
+        disposed = true;
+        if (coordinator != null) {
+            coordinator.removeListener(coordinatorListener);
         }
-        IPEDMultiSource source = session.getSource();
-        return source == null ? null : source.getAtomicSourceBySourceId(sourceId);
+        cancelLoad();
+        TextDocument old = document;
+        document = null;
+        documentStamp = -1;
+        if (old != null) {
+            old.removeHitListener(hitListener);
+            old.release();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // probes (SWTBot) — UI thread
+
+    /** The listed document, or {@code null}. */
+    public TextDocument shownDocument() {
+        return document;
+    }
+
+    /** The stamp of the listed document, -1 without one. */
+    public long shownStamp() {
+        return documentStamp;
+    }
+
+    /** The table of the hits. */
+    public Table table() {
+        return table;
+    }
+
+    /**
+     * The text and the highlighted ranges a row shows for hit {@code hit}: the
+     * fragment with its blanks and line breaks collapsed into single spaces, as
+     * the legacy HTML rows showed it, cut at {@link #MAX_ROW_CHARS} characters
+     * (from a little before the first highlighted term when the fragment is
+     * longer than that).
+     */
+    public static Row row(TextDocument document, int hit) {
+        int start = document.hitStart(hit);
+        int end = document.hitEnd(hit);
+        int firstMatch = document.firstMatchEndingAfter(start);
+        int from = start;
+        if (end - start > MAX_ROW_CHARS && firstMatch < document.matchCount()) {
+            int matchStart = document.matchStart(firstMatch);
+            if (matchStart < end && matchStart - start > MAX_ROW_CHARS - 2 * ROW_CONTEXT_CHARS) {
+                from = Math.max(start, matchStart - ROW_CONTEXT_CHARS);
+            }
+        }
+        int to = Math.min(end, from + MAX_ROW_CHARS);
+        String raw = document.text(from, to - from);
+
+        // collapse the blanks, keeping where each character went
+        StringBuilder text = new StringBuilder(raw.length());
+        int[] position = new int[raw.length() + 1];
+        boolean blank = true; // drops the blanks at the start
+        for (int i = 0; i < raw.length(); i++) {
+            position[i] = text.length();
+            char c = raw.charAt(i);
+            if (Character.isWhitespace(c) || Character.isISOControl(c) || Character.isSpaceChar(c)) {
+                if (!blank) {
+                    text.append(' ');
+                    blank = true;
+                }
+            } else {
+                text.append(c);
+                blank = false;
+            }
+        }
+        position[raw.length()] = text.length();
+        while (text.length() > 0 && text.charAt(text.length() - 1) == ' ') {
+            text.setLength(text.length() - 1);
+        }
+
+        List<int[]> highlights = new ArrayList<>();
+        for (int m = firstMatch; m < document.matchCount() && document.matchStart(m) < to; m++) {
+            int matchFrom = Math.max(document.matchStart(m), from) - from;
+            int matchTo = Math.min(document.matchEnd(m), to) - from;
+            int rowFrom = Math.min(position[matchFrom], text.length());
+            int rowTo = Math.min(position[matchTo], text.length());
+            if (rowTo > rowFrom) {
+                highlights.add(new int[] { rowFrom, rowTo - rowFrom });
+            }
+        }
+        return new Row(text.toString(), highlights);
+    }
+
+    /**
+     * What a row shows.
+     *
+     * @param text       the text of the row
+     * @param highlights the highlighted ranges, {@code {start, length}} in
+     *                   {@code text}, ascending
+     */
+    public record Row(String text, List<int[]> highlights) {
+    }
+
+    // ------------------------------------------------------------------
+
+    /** Rows of a virtual table: the elements are the hit indexes. */
+    private final class LazyHits implements ILazyContentProvider {
+        @Override
+        public void updateElement(int index) {
+            viewer.replace(Integer.valueOf(index), index);
+        }
+
+        @Override
+        public void inputChanged(Viewer changed, Object oldInput, Object newInput) {
+            // the rows are counted by showDocument
+        }
+    }
+
+    /** The fragment of a hit with the terms highlighted (legacy yellow highlight). */
+    private final class FragmentLabels extends StyledCellLabelProvider {
+        @Override
+        public void update(ViewerCell cell) {
+            TextDocument shown = document;
+            int hit = (Integer) cell.getElement();
+            if (shown == null || hit < 0 || hit >= shown.hitCount()) {
+                cell.setText(""); //$NON-NLS-1$
+                cell.setStyleRanges(null);
+                super.update(cell);
+                return;
+            }
+            Row row = row(shown, hit);
+            StyleRange[] styles = new StyleRange[row.highlights().size()];
+            for (int i = 0; i < styles.length; i++) {
+                int[] range = row.highlights().get(i);
+                styles[i] = new StyleRange(range[0], range[1], TextViewerPart.SwtTextViewer.HIT_FOREGROUND,
+                        TextViewerPart.SwtTextViewer.HIT_BACKGROUND);
+            }
+            cell.setText(row.text());
+            cell.setStyleRanges(styles);
+            super.update(cell);
+        }
+    }
+
+    private final class CoordinatorListener implements ViewerLoadCoordinator.Listener {
+        @Override
+        public void inputChanged(ViewerInput input) {
+            HitsViewerPart.this.inputChanged(input);
+        }
+
+        @Override
+        public void inputPending(long stamp, String originPartId) {
+            HitsViewerPart.this.inputPending();
+        }
     }
 }
