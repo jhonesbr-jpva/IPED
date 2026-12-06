@@ -117,7 +117,7 @@ Camadas:
 | Bridge `SWT_AWT` (`SwtAwtBridgeHost`, `UiThreads`, `AbstractBridgedViewerPart`, `AbstractBridgedPart`, `LegacyUiBridge`, `MirrorResultsModel`, `RcpLegacyProviders`, `LegacyApp`) | removido | — | estampas de seleção, gating por visibilidade, construção no READY, deduplicação por geração, `resolveRows` → bases SWT | T126, T143 |
 | `MultiViewer` + `ViewerController` + `FileProcessor` | `SwtMultiViewer` (`StackLayout`, ordem legada, último compatível) + `ViewerLoadCoordinator` | `MediaTypes`, `IndexItem.getItem(doc, case, true)` | `MultiViewer.getSupportedViewer`, subida de tipo pai do `AbstractViewer`, `ViewerController.loadInViewer/updateViewer`, efeitos do `FileProcessor` | T126, T127 |
 | `TextViewer`/`ATextViewer`/`TextParser`/`TextHighlighter` e o `RcpTextViewer` (Swing) | `StyledText` com `StyledTextContent` em arquivo temporário; Ocorrências em `TableViewer` virtual | `ParsingTask`, `ParsingReader`, `StandardParser`, `Highlighter`/`QueryScorer` do Lucene | paginação de 1M do `TextParser`, fragmentos de 100 caracteres e teto de 10.000 do `TextHighlighter` | T129 |
-| `HexViewerPlus` (DeltaHex Swing) + `RcpHexSearcher` | `Canvas` SWT próprio (ou `bined-swt`, spike S5) + diálogos JFace | — | `ByteArraySeekData`, KMP do `HexSearcherImpl`, semântica das configurações | T130 |
+| `HexViewerPlus` (DeltaHex Swing) + `RcpHexSearcher` | `Canvas` SWT próprio (`iped.rcp.viewers.hex.HexCanvas`; o spike S5 descartou o `bined-swt`, ver **Hex** no R17) + diálogos JFace | — | `ByteArraySeekData`, KMP e laço de buffer deslizante do `HexSearcherImpl`, semântica das configurações, formatos do `CodeAreaUtils` do DeltaHex | T130 |
 | `MetadataViewer` (JavaFX `TabPane` + 3 `HtmlViewer`) | `Browser` com o HTML gerado (DS-10(a)) ou tabelas JFace (DS-10(b)) | `LocalizedProperties`, `DateUtil`, `EmojiUtil` | `MetadataViewer.generatePreview` e `fill*` | T131 |
 | `ImageViewer`/`TiffViewer`/`ImageViewPanel` | `Canvas` SWT + decodificação pela fronteira | `ImageUtil`, `ExternalImageConverter`, `ImageMetadataUtil`, `SimilarFacesSearch.getMatchLocations` | zoom/pan, filtros, sobreposição de faces, mosaico de vídeo, páginas TIFF | T132 |
 | `HtmlViewer` (JavaFX WebView) | `Browser` + entrega local + CSP | HTML que os parsers gravaram no caso | realce e rolagem (JS), página > 10 MB | T128, T133 |
@@ -840,6 +840,12 @@ paginados só leitura, seleção, clipboard, pintura de ocorrências; e, com as 
 que o `bined-swt` e o `bined-core` não referenciam AWT/Swing). Adotado, o `bined-swt` entra
 no mesmo PR do T130 com wrapping como bundle (não está no p2), entrada no `ThirdParty.txt` e
 texto em `licenses/`. `javahexeditor` (GPLv2) e `hexeditswt` (CPL) são incompatíveis.
+**Resultado do S5 (2026-12-05, T130)**: `Canvas` virtual próprio (`iped.rcp.viewers.hex`). O
+`bined-swt` não é publicado como artefato (nem no Maven Central nem num repositório p2: só
+fontes) e as fontes do módulo SWT referenciam `java.awt.Toolkit`, `java.awt.datatransfer`,
+`java.awt.BasicStroke` e `javax.swing.DefaultBoundedRangeModel`, que as regras do T121
+negam; adotá-lo exigiria um fork. Nenhuma dependência nova entrou (sem `ThirdParty.txt` nem
+`licenses/`).
 
 **Imagem** (T132): `Canvas` com buffer duplo e decodificação pela fronteira
 `iped.rcp.core.awt` (cadeia do `ImageViewer`: subamostragem, ImageMagick, miniatura EXIF,
