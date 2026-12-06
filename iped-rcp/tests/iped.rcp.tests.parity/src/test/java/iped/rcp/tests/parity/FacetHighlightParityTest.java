@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -113,8 +114,9 @@ import iped.rcp.core.session.ICaseSessionManager;
  * step, also sorted and in the timeline view, its query
  * ({@link SearchService#getHighlightQuery}) is the legacy query, which holds a
  * clause the query of the search lacks whenever the facet adds terms, and the
- * names of the first {@value #MAX_NAMES} rows are marked as the legacy
- * {@code ResultTableModel} marked them.
+ * names of the first {@value #MAX_NAMES} rows, and of the rows whose names hold
+ * a selected value, are marked as the legacy {@code ResultTableModel} marked
+ * them.
  *
  * <p>
  * Item content is read in a child JVM whose only case is the copy
@@ -143,7 +145,7 @@ class FacetHighlightParityTest {
     /** Longest text of a compared item (bounds the run). */
     static final long MAX_TEXT = 300_000;
 
-    /** Results of a step looked at to find items with text. */
+    /** Results of a step looked at to find items with text, or names with a selected value. */
     static final int MAX_SCANNED = 5_000;
 
     /** Fields of a kind tried until the first values of one are hits in the text of their items. */
@@ -157,6 +159,9 @@ class FacetHighlightParityTest {
 
     /** {@code ATextViewer.HIGHLIGHT_END_TAG}. */
     static final String MARK_END = "</font>";
+
+    /** The stored field a name comparison reads. */
+    private static final Set<String> NAME_ONLY = Set.of(BasicProps.NAME);
 
     /** Regex fields tried first: their values are words of the text. */
     static final List<String> PREFERRED_REGEX_FIELDS = List.of(RegexTask.REGEX_PREFIX + "EMAIL",
@@ -229,10 +234,19 @@ class FacetHighlightParityTest {
     }
 
     /**
-     * The name leg of a step: names compared with the legacy table, names
-     * marked, names marked by the facet values only.
+     * The name leg of a step: names of the first rows compared with the legacy
+     * table, names marked, names marked by the facet values only; then names
+     * holding a selected value compared, and those marked by the facet values
+     * only.
      */
-    private record NameLeg(int compared, int marked, int facetOnly) {
+    private record NameLeg(int compared, int marked, int facetOnly, int withValue, int withValueFacetOnly) {
+    }
+
+    /** Names compared with the legacy table, marked, and marked by the facet values only. */
+    private static final class NameCount {
+        private int compared;
+        private int marked;
+        private int facetOnly;
     }
 
     private static final class Script {
@@ -398,12 +412,14 @@ class FacetHighlightParityTest {
                 assertNotEquals(searchQuery, tableQuery,
                         name + ": the facet values must reach the query of the results table");
             }
-            NameLeg names = compareNames(name, resultSet, tableQuery, legacyQuery, searchQuery);
+            NameLeg names = compareNames(name, resultSet, facetTerms, tableQuery, legacyQuery, searchQuery);
             report.add(String.format(Locale.ROOT,
                     "%s (%s, query '%s', %d values, %d items): %d terms; names: %d like the legacy table, "
-                            + "%d marked, %d by the facet values only",
+                            + "%d marked, %d by the facet values only; %d names with a selected value like the "
+                            + "legacy table, %d marked by the facet values only",
                     name, field == null ? "no facet" : field, queryText, selected.size(), resultSet.size(),
-                    legacyTerms.size(), names.compared(), names.marked(), names.facetOnly()));
+                    legacyTerms.size(), names.compared(), names.marked(), names.facetOnly(), names.withValue(),
+                    names.withValueFacetOnly()));
             return new Step(name, queryText, field, aggregator, selected, resultSet, highlight, facetTerms);
         }
 
@@ -415,33 +431,63 @@ class FacetHighlightParityTest {
          * {@code getHighlightedFrags(false, name, NAME, 0)} under
          * {@code App.getQuery()}, the plain name when the fragment score is 0).
          * Counts the names with marks and those the query of the search alone
-         * leaves unmarked: marked by the facet values only.
+         * leaves unmarked: marked by the facet values only. The first rows
+         * seldom hold a selected value in their names, so the same comparison
+         * then runs on the rows, among the first {@value #MAX_SCANNED}, whose
+         * names hold a selected value the legacy query looks for in the names
+         * (one word once its illegal characters are gone; the other values
+         * become phrases of the content), up to {@value #MAX_NAMES} of them.
          */
-        private NameLeg compareNames(String step, ResultSet resultSet, Query tableQuery, Query legacyQuery,
-                Query searchQuery) throws Exception {
+        private NameLeg compareNames(String step, ResultSet resultSet, Set<String> facetTerms, Query tableQuery,
+                Query legacyQuery, Query searchQuery) throws Exception {
             Analyzer analyzer = source.getAnalyzer();
             MultiSearchResult result = resultSet.result();
-            int compared = 0;
-            int marked = 0;
-            int facetOnly = 0;
+            NameCount first = new NameCount();
             for (int i = 0; i < Math.min(result.getLength(), MAX_NAMES); i++) {
-                Document doc = source.getReader().document(source.getLuceneId(result.getItem(i)));
-                String itemName = doc.get(BasicProps.NAME);
-                if (itemName == null || itemName.isEmpty()) {
-                    continue;
-                }
-                List<Span> spans = QueryHighlights.spans(tableQuery, analyzer, BasicProps.NAME, itemName);
-                assertEquals(legacyMarkedName(legacyQuery, analyzer, itemName), marked(spans, itemName),
-                        step + ": marks of the name " + itemName);
-                compared++;
-                if (!spans.isEmpty()) {
-                    marked++;
-                    if (QueryHighlights.spans(searchQuery, analyzer, BasicProps.NAME, itemName).isEmpty()) {
-                        facetOnly++;
-                    }
+                compareName(step, nameOf(result, i), tableQuery, legacyQuery, searchQuery, analyzer, first);
+            }
+            List<String> words = new ArrayList<>();
+            for (String term : facetTerms) {
+                String word = legacyRemoveIllegalChars(term).trim().toLowerCase(Locale.ROOT);
+                if (!word.isEmpty() && !word.contains(" ")) {
+                    words.add(word);
                 }
             }
-            return new NameLeg(compared, marked, facetOnly);
+            NameCount withValue = new NameCount();
+            for (int i = 0; !words.isEmpty() && i < Math.min(result.getLength(), MAX_SCANNED)
+                    && withValue.compared < MAX_NAMES; i++) {
+                String itemName = nameOf(result, i);
+                String lowerCase = itemName == null ? "" : itemName.toLowerCase(Locale.ROOT);
+                if (words.stream().anyMatch(lowerCase::contains)) {
+                    compareName(step, itemName, tableQuery, legacyQuery, searchQuery, analyzer, withValue);
+                }
+            }
+            return new NameLeg(first.compared, first.marked, first.facetOnly, withValue.compared,
+                    withValue.facetOnly);
+        }
+
+        /** Compares the marks of one name with the legacy table and counts it. */
+        private static void compareName(String step, String itemName, Query tableQuery, Query legacyQuery,
+                Query searchQuery, Analyzer analyzer, NameCount count) throws Exception {
+            if (itemName == null || itemName.isEmpty()) {
+                return;
+            }
+            List<Span> spans = QueryHighlights.spans(tableQuery, analyzer, BasicProps.NAME, itemName);
+            assertEquals(legacyMarkedName(legacyQuery, analyzer, itemName), marked(spans, itemName),
+                    step + ": marks of the name " + itemName);
+            count.compared++;
+            if (!spans.isEmpty()) {
+                count.marked++;
+                if (QueryHighlights.spans(searchQuery, analyzer, BasicProps.NAME, itemName).isEmpty()) {
+                    count.facetOnly++;
+                }
+            }
+        }
+
+        /** The stored name of a row, read alone. */
+        private String nameOf(MultiSearchResult result, int row) throws IOException {
+            return source.getReader().document(source.getLuceneId(result.getItem(row)), NAME_ONLY)
+                    .get(BasicProps.NAME);
         }
 
         /**
