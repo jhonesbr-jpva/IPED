@@ -102,9 +102,9 @@ public final class SimilarityActions {
      */
     public static void searchSimilarImagesExternal(Shell shell, Path file, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
-        runWithSource(Messages.getString("SearchBar.Searching"), sessionManager, (source, monitor) -> {
+        runWithSource(Messages.getString("SearchBar.Searching"), sessionManager, (session, monitor) -> {
             IItem reference = ExternalReferences.similarImage(file);
-            if (monitor.isCanceled()) {
+            if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
                 return Status.CANCEL_STATUS;
             }
             if (reference == null) {
@@ -113,7 +113,7 @@ public final class SimilarityActions {
                         legacy("ImageSimilarity.ExternalError"));
                 return Status.OK_STATUS;
             }
-            SimilarityFilters.setSimilarImages(filterState, source, reference);
+            SimilarityFilters.setSimilarImages(filterState, session.getSource(), reference);
             refreshByScore(searchService);
             return Status.OK_STATUS;
         });
@@ -165,11 +165,13 @@ public final class SimilarityActions {
     public static void searchSimilarFacesExternal(Shell shell, Path file, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
         String title = legacy("FaceSimilarity.ExternalTitle");
-        runWithSource(legacy("FaceSimilarity.LoadingFace"), sessionManager, (source, monitor) -> {
+        runWithSource(legacy("FaceSimilarity.LoadingFace"), sessionManager, (session, monitor) -> {
             IItem reference;
             try {
-                reference = ExternalReferences.similarFaces(file, new PythonFaceEncoder(moduleDir(source)),
-                        monitor::isCanceled);
+                // closing the case cancels the recognition, as the cancel button does
+                reference = ExternalReferences.similarFaces(file,
+                        new PythonFaceEncoder(moduleDir(session.getSource())),
+                        () -> monitor.isCanceled() || !isOpen(sessionManager, session));
             } catch (CancellationException e) {
                 return Status.CANCEL_STATUS;
             } catch (FaceRecognitionUnavailableException e) {
@@ -191,10 +193,10 @@ public final class SimilarityActions {
                         e.getMessage() != null ? e.getMessage() : e.toString());
                 return Status.OK_STATUS;
             }
-            if (monitor.isCanceled()) {
+            if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
                 return Status.CANCEL_STATUS;
             }
-            SimilarityFilters.setSimilarFaces(filterState, source, reference);
+            SimilarityFilters.setSimilarFaces(filterState, session.getSource(), reference);
             refreshByScore(searchService);
             return Status.OK_STATUS;
         });
@@ -293,7 +295,18 @@ public final class SimilarityActions {
     }
 
     private interface SourceAction {
-        IStatus run(IPEDMultiSource source, IProgressMonitor monitor) throws Exception;
+        IStatus run(CaseSession session, IProgressMonitor monitor) throws Exception;
+    }
+
+    /**
+     * Whether {@code session} is still the open one. The reference of an
+     * external search may take seconds (ImageMagick, the first face
+     * recognition): a filter bound to the source of a case closed meanwhile
+     * must not reach the case opened after it, so the external searches set
+     * their filter only while this holds, and cancel otherwise.
+     */
+    private static boolean isOpen(ICaseSessionManager sessionManager, CaseSession session) {
+        return sessionManager.getSession() == session;
     }
 
     /** Item resolution + engine search run in a Job (Principle V). */
@@ -325,7 +338,10 @@ public final class SimilarityActions {
         job.schedule();
     }
 
-    /** An external search over the source of the open session, in a Job (Principle V). */
+    /**
+     * An external search over the open session, in a Job (Principle V); the
+     * action checks {@link #isOpen} before it sets its filter.
+     */
     private static void runWithSource(String name, ICaseSessionManager sessionManager, SourceAction action) {
         Job job = Job.create(name, (IProgressMonitor monitor) -> {
             try {
@@ -333,7 +349,7 @@ public final class SimilarityActions {
                 if (session == null) {
                     return Status.OK_STATUS;
                 }
-                return action.run(session.getSource(), monitor);
+                return action.run(session, monitor);
             } catch (Exception e) {
                 LOGGER.error("Similarity search failed", e);
                 return Status.error(e.getMessage(), e);
