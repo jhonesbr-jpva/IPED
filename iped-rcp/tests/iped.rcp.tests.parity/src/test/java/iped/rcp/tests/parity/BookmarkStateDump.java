@@ -35,6 +35,16 @@ import iped.search.IMultiSearchResult;
  * creates the bookmark over the first {@code nItems} items (index order),
  * sets color and comment, checks the first 10 members and saves
  * synchronously.</li>
+ * <li>{@code load-dump <file> <prefix> <caseDir> [caseDir2...]} - loads the
+ * bookmark file as "Load bookmarks" of the Swing UI does
+ * ({@code IMultiBookmarks.loadState(File)}, {@code BookmarksController.askAndLoadState};
+ * task T153, inventory BM-06) and prints the dump of {@code dump}; the case
+ * files are not written.</li>
+ * <li>{@code save-file <file> <name> <rgb> <comment> <nItems> <caseDir> [caseDir2...]}
+ * - as {@code write}, but saves the bookmarks to the file as "Save
+ * bookmarks" of the Swing UI does ({@code IMultiBookmarks.saveState(File)},
+ * {@code BookmarksController.askAndSaveState}; task T153) instead of to the
+ * case, and prints {@code SAVE_FILE_OK}.</li>
  * </ul>
  */
 public final class BookmarkStateDump {
@@ -52,8 +62,20 @@ public final class BookmarkStateDump {
         } else if ("write".equals(mode)) {
             try (CaseHandle handle = open(slice(args, 5))) {
                 write(handle.source, args[1], Integer.parseInt(args[2]), args[3], Integer.parseInt(args[4]));
+                handle.source.getMultiBookmarks().saveState(true);
             }
             out.println("WRITE_OK");
+        } else if ("load-dump".equals(mode)) {
+            try (CaseHandle handle = open(slice(args, 3))) {
+                handle.source.getMultiBookmarks().loadState(new File(args[1]));
+                dump(out, handle.source, args[2]);
+            }
+        } else if ("save-file".equals(mode)) {
+            try (CaseHandle handle = open(slice(args, 6))) {
+                write(handle.source, args[2], Integer.parseInt(args[3]), args[4], Integer.parseInt(args[5]));
+                handle.source.getMultiBookmarks().saveState(new File(args[1]));
+            }
+            out.println("SAVE_FILE_OK");
         } else {
             throw new IllegalArgumentException("Unknown mode: " + mode);
         }
@@ -119,7 +141,6 @@ public final class BookmarkStateDump {
             }
             bookmarks.setChecked(true, item);
         }
-        bookmarks.saveState(true);
     }
 
     /**
