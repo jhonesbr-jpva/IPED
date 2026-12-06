@@ -44,7 +44,7 @@ public abstract class AbstractViewer {
 **Ciclo de vida**:
 1. Construtor (UI mínima).
 2. `init()` em background — pode carregar libs pesadas (LibreOffice daemon, JAI).
-3. `loadFile()` — **sem thread garantida**: o `iped-app` chama de dentro do `FileProcessor.doInBackground()` (`CancelableWorker`, **fora** da EDT); a GUI RCP chama **na** EDT (§4.1). O viewer faz o I/O onde for chamado e marshala a UI (`SwingUtilities.invokeLater` / `Platform.runLater`).
+3. `loadFile()` — **sem thread garantida**: o `iped-app` chama de dentro do `FileProcessor.doInBackground()` (`CancelableWorker`, **fora** da EDT); na GUI RCP, o `LegacyPreviewFallbackViewer` (HTML, e-mail e PDF) chama no Job do pipeline, também fora da EDT, e a `MetadataViewerPart`, bridgeada até o T131, **na** EDT (§4.1). O viewer faz o I/O onde for chamado e marshala a UI (`SwingUtilities.invokeLater` / `Platform.runLater`).
 4. `scrollToNextHit()` na EDT.
 5. `dispose()` na EDT — liberar recursos nativos.
 
@@ -103,8 +103,8 @@ User seleciona item → FileProcessor (CancelableWorker; doInBackground, fora da
 ### 4.1 Hospedagem na nova GUI RCP (`iped-rcp`)
 
 O bundle [`iped.rcp.viewers`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers) hospeda estes viewers **sem reescrevê-los** (FR-028):
-- [`bridge/SwtAwtBridgeHost`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers/bridge/SwtAwtBridgeHost.java): **um** `Composite` `SWT_AWT` por part, criado uma vez e nunca reparentado (`Frame > Panel > JRootPane`). A base [`part/AbstractBridgedViewerPart`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers/part/AbstractBridgedViewerPart.java) cria o viewer na EDT, roda `init()` numa thread própria e só chama `loadFile` — **na EDT** — quando o part é a aba visível (render lazy por visibilidade), sempre com o próprio item e seu MIME (sem o `viewItem`/tipo Tika do `ViewerController`).
-- Quatro parts de topo, como os docks do `ViewerController`: `PreviewViewerPart` — `MultiViewer` com **só** `ImageViewer`, `TiffViewer`, `HtmlViewer`, `EmailViewer` (`RcpAttachmentSearcher`) e `IcePDFViewer` (CAD, Msg, HtmlLink, Audio, ReferencedFile e LibreOffice ainda não registrados); `TextViewerPart` — desde o T129 em SWT puro (`StyledText` sobre o texto parseado, com a part Ocorrências), sem classe deste módulo: o `TextParser` e o `TextHighlighter` do iped-app foram portados para o pacote `iped.rcp.viewers.text` (ver [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §8); `MetadataViewerPart` — `MetadataViewer` (`isNumeric` via `IndexItem`); a `HexViewerPart` não hospeda mais o `HexViewerPlus` desde o T130 (hex SWT próprio, `iped.rcp.viewers.hex`).
+- [`bridge/SwtAwtBridgeHost`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers/bridge/SwtAwtBridgeHost.java): **um** `Composite` `SWT_AWT` por part, criado uma vez e nunca reparentado (`Frame > Panel > JRootPane`). A base [`part/AbstractBridgedViewerPart`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers/part/AbstractBridgedViewerPart.java), hoje só da `MetadataViewerPart` (até o T131), cria o viewer na EDT, roda `init()` numa thread própria e só chama `loadFile` — **na EDT** — quando o part é a aba visível (render lazy por visibilidade), sempre com o próprio item e seu MIME. O [`part/LegacyPreviewFallbackViewer`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java/iped/rcp/viewers/part/LegacyPreviewFallbackViewer.java) da Pré-visualização chama o `MultiViewer.loadFile` no Job do pipeline, com o `viewItem` e o tipo Tika que o `ItemAccessService.resolveForViewers`/`viewType` dão, como o `ViewerController` (T094).
+- Quatro parts de topo, como os docks do `ViewerController`: `PreviewViewerPart` — base SWT desde o T126; os viewers deste módulo que ela ainda usa ficam no `LegacyPreviewFallbackViewer`, um `MultiViewer` com **só** `HtmlViewer`, `EmailViewer` (`RcpAttachmentSearcher`) e `IcePDFViewer` (imagem e TIFF são viewers SWT desde o T132; CAD, Msg, HtmlLink, Audio, ReferencedFile e LibreOffice ainda não registrados); `TextViewerPart` — desde o T129 em SWT puro (`StyledText` sobre o texto parseado, com a part Ocorrências), sem classe deste módulo: o `TextParser` e o `TextHighlighter` do iped-app foram portados para o pacote `iped.rcp.viewers.text` (ver [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §8); `MetadataViewerPart` — `MetadataViewer` (`isNumeric` via `IndexItem`); a `HexViewerPart` não hospeda mais o `HexViewerPlus` desde o T130 (hex SWT próprio, `iped.rcp.viewers.hex`).
 - Outros usos da API na RCP: filtros (`IFilter`/`IQueryFilter`/`IResultSetFilter` em `iped.rcp.core.filters` e `FiltersPanelPart`), `iped.viewers.util.ImageMetadataUtil` (só na fronteira headless `iped.rcp.core.awt.AwtImages` desde o T122; a galeria a usa por ela) e, no bundle `iped.rcp.specialized`, `GUIProvider`/`IMultiSearchResultProvider`/`IColumnsManager`/`IBookmarksController` (ver [iped-geo/CLAUDE.md](../iped-geo/CLAUDE.md) §4.1).
 - ⚠️ A RCP só enxerga este módulo pelo wrapper `iped.rcp.libs` (embute o `iped-engine` e sua árvore, que inclui `iped-viewers-*`; `Export-Package: iped.*;x-internal:=true` + `org.exbin.deltahex.*`, que aparecia na assinatura de `HexViewerPlus.HexSearcher`, usada pela RCP até o T130; o export sai no T143). Mudança de assinatura pública aqui quebra o build RCP → rode também `mvn -f iped-rcp/pom.xml clean verify`. Ver [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4 e §8.
 
@@ -112,7 +112,7 @@ O bundle [`iped.rcp.viewers`](../iped-rcp/bundles/iped.rcp.viewers/src/main/java
 
 - **EDT do Swing**: toda manipulação de componente Swing deve estar lá.
 - `init()`: **fora** da EDT (o `ViewerController` usa uma thread própria). `dispose`, `scrollToNextHit`: **na** EDT.
-- `loadFile`: **thread do chamador** — o `iped-app` chama fora da EDT, a GUI RCP na EDT. O viewer faz o I/O ali e marshala a UI: `ImageViewer.updatePanel` → `SwingUtilities.invokeLater`; `HtmlViewer`/`MetadataViewer`/`AudioViewer` → `Platform.runLater`; `IcePDFViewer` abre o documento numa thread própria; o `MultiViewer` troca o card via `invokeLater`.
+- `loadFile`: **thread do chamador** — o `iped-app` chama fora da EDT; a GUI RCP, no Job do pipeline (Pré-visualização) ou na EDT (`MetadataViewerPart`, até o T131). O viewer faz o I/O ali e marshala a UI: `ImageViewer.updatePanel` → `SwingUtilities.invokeLater`; `HtmlViewer`/`MetadataViewer`/`AudioViewer` → `Platform.runLater`; `IcePDFViewer` abre o documento numa thread própria; o `MultiViewer` troca o card via `invokeLater`.
 - O chamador legado é o `FileProcessor extends CancelableWorker<Void, Void>` (iped-app):
   ```java
   protected Void doInBackground() {   // fora da EDT
@@ -208,7 +208,7 @@ public class MyCustomViewer extends AbstractViewer {
 }
 ```
 
-Registro: no construtor do `ViewerController` (iped-app) e, na GUI RCP, em `PreviewViewerPart.buildViewer` — lembre que o **último** registrado que aceita o tipo vence (§4):
+Registro: no construtor do `ViewerController` (iped-app) e, na GUI RCP, em `LegacyPreviewFallbackViewer.build` (só HTML, e-mail e PDF; um viewer novo da RCP é um viewer SWT do pipeline, [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §8) — lembre que o **último** registrado que aceita o tipo vence (§4):
 ```java
 multiViewer.addViewer(new MyCustomViewer());
 ```

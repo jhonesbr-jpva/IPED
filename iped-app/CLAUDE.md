@@ -496,7 +496,7 @@ Em Linux, várias dessas ferramentas vêm de pacotes `apt` (vide [`.github/workf
 ## 13. Checklist de PR
 
 - [ ] Mudanças na UI testadas com `App` rodando contra caso real, em pelo menos um locale (PT-BR e EN).
-- [ ] Se tocou `graph/`, `timelinegraph/` ou `processing/ui/`: testado também na GUI RCP (`-P rcp`), que hospeda essas classes (§5.1); se mudou o formato do `~/.iped/UiScale.txt` (`ui/utils/UiScale`), mudou também o `UiScaleSettings` da RCP.
+- [ ] Se tocou `graph/` ou `timelinegraph/` (hospedadas pela GUI RCP, §5.1) ou `processing/ui/` (carrega a janela SWT de progresso do reactor RCP, de `ui/progress/`, §3.3): testado também com `-P rcp`; se mudou o formato do `~/.iped/UiScale.txt` (`ui/utils/UiScale`), mudou também o `UiScaleSettings` da RCP.
 - [ ] Layout dock IDs estáveis (não renomeei sem migração).
 - [ ] Strings novas adicionadas em **todos** os bundles (`localization/*.properties`).
 - [ ] Não bloqueei a EDT — operações longas em `SwingWorker`/`Platform.runLater`.
