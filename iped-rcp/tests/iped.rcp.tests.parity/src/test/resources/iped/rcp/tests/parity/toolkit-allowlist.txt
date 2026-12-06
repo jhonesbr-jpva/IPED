@@ -67,8 +67,6 @@ iped/rcp/core/awt/AwtBookmarkValues -> java/awt/event/KeyEvent ; virtual key con
 iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host and the EDT and JavaFX thread marshalling of the bridged viewers ; migration:T143
 iped/rcp/viewers/part/AbstractBridgedViewerPart -> * ; base of the bridged viewer parts with Swing content on the EDT ; migration:T143
 iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer with the HTML, e-mail and PDF viewers in an SWT_AWT bridge, loaded off the UI threads by the SWT pipeline (T126) ; migration:T143
-iped/rcp/viewers/part/HexViewerPart -> * ; bridged legacy HexViewerPlus over DeltaHex Swing ; migration:T130
-iped/rcp/viewers/part/RcpHexSearcher -> * ; hex search over the DeltaHex Swing code area ; migration:T130
 iped/rcp/viewers/part/MetadataViewerPart -> * ; bridged legacy MetadataViewer ; migration:T131
 iped/rcp/specialized/bridge/* -> * ; legacy App binding, ResultSetViewer providers and hidden JTable mirror of the bridged map, graph and timeline ; migration:T143
 iped/rcp/specialized/parts/AbstractBridgedPart -> * ; base of the bridged specialized parts with Swing content on the EDT ; migration:T143

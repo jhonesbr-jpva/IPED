@@ -25,6 +25,7 @@ Import-Package: jakarta.annotation,
  org.osgi.service.event
 Export-Package: iped.rcp.viewers;x-internal:=true,
  iped.rcp.viewers.bridge;x-internal:=true,
+ iped.rcp.viewers.hex;x-internal:=true,
  iped.rcp.viewers.image;x-internal:=true,
  iped.rcp.viewers.part;x-internal:=true,
  iped.rcp.viewers.pipeline;x-internal:=true,

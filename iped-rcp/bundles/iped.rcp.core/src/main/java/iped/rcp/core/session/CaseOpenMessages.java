@@ -2,15 +2,19 @@ package iped.rcp.core.session;
 
 import java.nio.file.Path;
 
+import iped.rcp.core.i18n.ErrorSummary;
 import iped.rcp.core.i18n.Messages;
 
 /**
  * Explains a failed case open to the user (feature 005, US2, SC-007). The Open
- * Case and Recent Cases dialogs show this text, never the exception message,
- * which stays technical English for the log. A {@link CaseOpenException} is
- * described by its {@link CaseOpenException.Reason reason} and path in the UI
- * language; any other failure gets a localized generic text with the technical
- * cause appended. Toolkit-free, so the parity harness checks it headlessly.
+ * Case and Recent Cases dialogs and the error dialog of a case given at startup
+ * (T147) show this text, never the exception message, which stays technical
+ * English for the log. A {@link CaseOpenException} is described by its
+ * {@link CaseOpenException.Reason reason} and path in the UI language; any
+ * other failure gets a localized generic text followed by the summary of the
+ * underlying failure ({@link ErrorSummary}: its most specific message, without
+ * exception class names), unless the text already says it. Toolkit-free, so
+ * the parity harness checks it headlessly.
  */
 public final class CaseOpenMessages {
 
@@ -26,7 +30,16 @@ public final class CaseOpenMessages {
     /** @return the localized text explaining why the open failed */
     public static String describe(Throwable error) {
         String text = error instanceof CaseOpenException failure ? specificText(failure) : null;
-        return text != null ? text : withCause(Messages.getString("OpenCase.error.failed"), error);
+        return text != null ? text : withCause(Messages.getString("OpenCase.error.failed"), underlying(error));
+    }
+
+    /**
+     * The failure behind {@code error}: the cause of a
+     * {@link CaseOpenException}, whose own message is the session service's
+     * technical English for the log, or {@code error} itself.
+     */
+    private static Throwable underlying(Throwable error) {
+        return error instanceof CaseOpenException ? error.getCause() : error;
     }
 
     /** The dedicated text of a known failure, or null when it has none. */
@@ -41,8 +54,7 @@ public final class CaseOpenMessages {
             case INVALID_CASE_FOLDER -> shown == null ? null
                     : Messages.getString("OpenCase.error.invalidCaseFolder", (Object) shown);
             case UNREADABLE_CASE_LIST -> shown == null ? null
-                    : withCause(Messages.getString("OpenCase.error.unreadableList", (Object) shown),
-                            cause != null ? cause : failure);
+                    : withCause(Messages.getString("OpenCase.error.unreadableList", (Object) shown), cause);
             case EVIDENCE_NOT_FOUND -> evidenceNotFound(path, cause);
             case LOAD_FAILED -> null;
         };
@@ -66,22 +78,18 @@ public final class CaseOpenMessages {
         return isBlank(detail) ? null : Messages.getString("OpenCase.error.evidenceNotFound", (Object) detail);
     }
 
-    /** {@code text}, then the technical cause of {@code error}. */
-    private static String withCause(String text, Throwable error) {
-        return Messages.getString("OpenCase.error.cause", text, technical(error));
-    }
-
     /**
-     * The technical description of {@code error}: the session service's own
-     * message (it already says what failed), or the exception type and message.
+     * {@code text}, then the summary of {@code cause} (T147: no exception
+     * class names, which only the log keeps). The text alone when there is no
+     * cause, when the cause has no message, or when the text already says it
+     * (an I/O failure whose message is only the path the text names).
      */
-    private static String technical(Throwable error) {
-        String message = error.getMessage();
-        String type = error.getClass().getSimpleName();
-        if (isBlank(message)) {
-            return type;
+    private static String withCause(String text, Throwable cause) {
+        String summary = ErrorSummary.of(cause);
+        if (summary.isEmpty() || text.contains(summary)) {
+            return text;
         }
-        return error instanceof CaseOpenException ? message : type + ": " + message;
+        return Messages.getString("OpenCase.error.cause", text, summary);
     }
 
     private static boolean isBlank(String text) {

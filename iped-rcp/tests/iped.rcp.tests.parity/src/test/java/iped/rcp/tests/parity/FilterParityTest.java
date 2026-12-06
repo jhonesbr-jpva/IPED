@@ -24,6 +24,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestInstance.Lifecycle;
 
 import iped.data.IItem;
 import iped.data.IItemId;
@@ -65,22 +67,37 @@ import iped.viewers.api.IQueryFilter;
  * Requires {@code -Dcase.dir=<reference-case>} (skipped without it).
  * Similarity legs depend on optional processing features and are skipped via
  * assumptions when the reference case lacks the indexed fields.
+ *
+ * <p>
+ * One test instance per class: the session is opened over
+ * {@link #caseDirs()}, which {@link MulticaseFilterLegs} overrides to run every
+ * leg again on a multicase session (task T158, FR-002).
  */
+@TestInstance(Lifecycle.PER_CLASS)
 class FilterParityTest {
 
-    private static ICaseSessionManager manager;
-    private static CaseSession session;
-    private static IPEDMultiSource source;
-    private static FilterStateService filterState;
-    private static SearchService searchService;
-    private static long total;
+    private ICaseSessionManager manager;
+    CaseSession session;
+    IPEDMultiSource source;
+    FilterStateService filterState;
+    SearchService searchService;
+    long total;
 
-    @BeforeAll
-    static void openCase() throws Exception {
+    /**
+     * The case folders the legs run on: {@code -Dcase.dir}, or an aborted
+     * class (JUnit assumption) when it is not set.
+     */
+    List<Path> caseDirs() {
         String caseDir = System.getProperty("case.dir");
         assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping filter parity tests");
+        return List.of(Path.of(caseDir));
+    }
+
+    @BeforeAll
+    void openCase() throws Exception {
+        List<Path> caseDirs = caseDirs();
         manager = new CaseSessionService();
-        session = manager.open(List.of(Path.of(caseDir)));
+        session = manager.open(caseDirs);
         source = session.getSource();
         filterState = new FilterStateService(manager);
         searchService = new SearchService(manager, filterState);
@@ -95,7 +112,7 @@ class FilterParityTest {
     }
 
     @AfterAll
-    static void closeCase() {
+    void closeCase() {
         if (manager != null) {
             manager.close();
         }
@@ -415,14 +432,14 @@ class FilterParityTest {
     }
 
     /** Legacy CaseSearcherFilter composition: parsed text MUST filter query. */
-    private static MultiSearchResult composedBaseline(String queryText, Query filterQuery) throws Exception {
+    private MultiSearchResult composedBaseline(String queryText, Query filterQuery) throws Exception {
         BooleanQuery.Builder builder = new BooleanQuery.Builder();
         builder.add(filterQuery, Occur.MUST);
         builder.add(new QueryBuilder(source).getQuery(queryText), Occur.MUST);
         return new IPEDSearcher(source, builder.build()).multiSearch();
     }
 
-    private static long baselineCount(MultiSearchResult result) {
+    static long baselineCount(MultiSearchResult result) {
         return result.getLength();
     }
 
@@ -435,7 +452,7 @@ class FilterParityTest {
         };
     }
 
-    private static Set<String> itemKeys(IMultiSearchResult result) {
+    static Set<String> itemKeys(IMultiSearchResult result) {
         Set<String> keys = new HashSet<>();
         for (IItemId item : result.getIterator()) {
             keys.add(item.getSourceId() + ":" + item.getId());
@@ -444,7 +461,7 @@ class FilterParityTest {
     }
 
     /** Leaf categories with items, ordered by the tree order (legacy). */
-    private static List<Category> leafCategoriesWithItems(int max) {
+    private List<Category> leafCategoriesWithItems(int max) {
         List<Category> result = new ArrayList<>();
         collectLeaves(source.getCategoryTree(), result, max);
         return result;
@@ -464,7 +481,7 @@ class FilterParityTest {
     }
 
     /** Scans the first items of the case for one carrying an extra attribute. */
-    private static IItem findItemWithExtraAttribute(String attribute, int maxScan) throws Exception {
+    private IItem findItemWithExtraAttribute(String attribute, int maxScan) throws Exception {
         MultiSearchResult all = new IPEDSearcher(source, "").multiSearch();
         int limit = Math.min(maxScan, all.getLength());
         for (int i = 0; i < limit; i++) {

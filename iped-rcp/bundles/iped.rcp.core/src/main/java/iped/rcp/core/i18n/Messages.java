@@ -254,8 +254,25 @@ public final class Messages {
         return file.isDirectory() ? file : null;
     }
 
-    /** Reads {@code .properties} as UTF-8 (same behavior as the legacy resolver). */
+    /**
+     * Reads {@code .properties} as UTF-8 (same behavior as the legacy resolver)
+     * and never falls back to the catalog of the JVM default locale.
+     */
     private static class Utf8Control extends ResourceBundle.Control {
+
+        /**
+         * No fallback locale: a UI locale without a catalog of its own resolves to
+         * the root (English) catalog. English itself has no {@code _en} file, so
+         * with the default fallback (the JVM default locale) {@code iped-locale=en}
+         * on a Brazilian machine showed the Portuguese catalog (T147). The legacy
+         * UI shows English there because the engine's {@code LocaleConfig} sets the
+         * JVM default locale to English when the configuration loads; the RCP reads
+         * its catalogs before any case, and so before that configuration, loads.
+         */
+        @Override
+        public Locale getFallbackLocale(String baseName, Locale loc) {
+            return null;
+        }
 
         @Override
         public ResourceBundle newBundle(String baseName, Locale loc, String format, ClassLoader loader, boolean reload)

@@ -49,9 +49,10 @@
 | Atalho | UI atual | UI RCP | Status |
 |---|---|---|---|
 | `Ctrl+C` (Texto) | Copia as linhas inteiras selecionadas do texto extraído, separadas por CRLF (`ATextViewer.java:256-275`) | — | pendente (viewer de texto SWT, T129: porte — linhas inteiras, não a seleção por caractere do `StyledText`; VW-01) |
-| `Ctrl+C` (Hex) | Copia a seleção: como código na área hex, como texto na área de texto (`HexViewerPlus.java:276-283`) | — | pendente (viewer hex SWT, T130; VW-02) |
-| `Ctrl+F` (Hex) | Abre a busca hex/texto (`HexViewerPlus.java:285-288`) | — | pendente (T130) |
-| `Ctrl+G` (Hex) | Abre "ir para posição" (`HexViewerPlus.java:289-292`) | — | pendente (T130) |
+| `Ctrl+C` (Hex) | Copia a seleção: como código na área hex, como texto na área de texto (`HexViewerPlus.java:276-283`) | `HexViewer.shortcut`, no `HexCanvas` (T130): os códigos separados por espaço na área de código (`copyAsCode`), os bytes como texto UTF-8 na de texto (`copy` do DeltaHex); `M1` sem Shift nem Alt (o legado aceitava modificadores a mais) | preservado (SWTBot `HexViewerTest`; VW-02) |
+| `Ctrl+F` (Hex) | Abre a busca hex/texto (`HexViewerPlus.java:285-288`) | `HexViewer.shortcut` → `HexSearchDialog` (T130) | preservado (SWTBot `HexViewerTest`) |
+| `Ctrl+G` (Hex) | Abre "ir para posição" (`HexViewerPlus.java:289-292`) | `HexViewer.shortcut` → `HexGoToDialog` (T130) | preservado (SWTBot `HexViewerTest`) |
+| `Ctrl+A`, setas, `PgUp`/`PgDn`, `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, `Shift`+movimento e `Tab` (Hex) | Selecionar tudo, navegação, seleção e troca entre as áreas de código e de texto, do próprio `CodeArea` do DeltaHex (`setHandleClipboard(true)`) | `HexViewer.shortcut` (Ctrl+A) e `HexCanvas.keyDown`/`traverse` (T130) | preservado (SWTBot `HexViewerTest`: Ctrl+A, Ctrl+End, PgUp e Ctrl+Home) |
 
 > Com o foco num `Browser` (pré-visualização HTML/e-mail/chat, mapa, PDF), as
 > teclas vão primeiro para o motor web, e o Edge não entrega eventos de teclado ao

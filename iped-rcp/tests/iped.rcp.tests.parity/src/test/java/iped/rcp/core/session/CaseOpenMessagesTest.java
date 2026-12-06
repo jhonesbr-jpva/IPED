@@ -7,11 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
+import java.util.Properties;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -20,14 +24,19 @@ import org.junit.jupiter.api.io.TempDir;
 import iped.exception.IPEDException;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.session.CaseOpenException.Reason;
+import iped.rcp.tests.parity.UiLocale;
 
 /**
  * Feature 005 (US2, SC-007): the Open Case and Recent Cases dialogs explain a
  * failed open in the UI language ({@link CaseOpenMessages}). Each known failure
  * of the session service maps to its own catalog text naming the path; any
- * other failure gets the generic text with the technical cause appended; the
- * technical English message is never the whole text. Expectations are built
- * with {@link Messages} itself, so the test holds in any JVM locale.
+ * other failure gets the generic text followed by the summary of the
+ * underlying failure. Since T147 (PG-15) the same text is the error dialog of
+ * a case given at startup, and no text carries an exception class name or the
+ * technical English message of the session service: both stay in the log.
+ * Expectations are built with {@link Messages} itself, so the test holds in
+ * any JVM locale, except the startup test, which runs in pt-BR and in English
+ * and reads each catalog itself.
  */
 class CaseOpenMessagesTest {
 
@@ -61,11 +70,21 @@ class CaseOpenMessagesTest {
     @Test
     void failuresWithADedicatedTextAndACause() {
         Path list = Path.of("cases.txt").toAbsolutePath();
-        CaseOpenException unreadable = new CaseOpenException(Reason.UNREADABLE_CASE_LIST, list,
+        String unreadableText = Messages.getString("OpenCase.error.unreadableList", (Object) list.toString());
+        // the cause adds nothing the text does not say: its message is the path,
+        // its class (the only hint of the reason) stays in the log (T147)
+        CaseOpenException denied = new CaseOpenException(Reason.UNREADABLE_CASE_LIST, list,
                 "Error reading multicase list: " + list, new AccessDeniedException(list.toString()));
-        assertDescribed(Messages.getString("OpenCase.error.cause",
-                Messages.getString("OpenCase.error.unreadableList", (Object) list.toString()),
-                "AccessDeniedException: " + list), unreadable);
+        assertDescribed(unreadableText, denied);
+        // a cause with a reason of its own is summarized after the text
+        CaseOpenException locked = new CaseOpenException(Reason.UNREADABLE_CASE_LIST, list,
+                "Error reading multicase list: " + list,
+                new FileSystemException(list.toString(), null, "The file is in use by another process"));
+        assertDescribed(Messages.getString("OpenCase.error.cause", unreadableText,
+                list + ": The file is in use by another process"), locked);
+        // without a cause, the text alone (never the technical message)
+        assertDescribed(unreadableText, new CaseOpenException(Reason.UNREADABLE_CASE_LIST, list,
+                "Error reading multicase list: " + list));
 
         // the engine's message is already localized and names the image
         String engineMessage = "Image Not Found: " + Path.of("evidence.E01").toAbsolutePath();
@@ -105,31 +124,83 @@ class CaseOpenMessagesTest {
         assertNull(CaseSessionService.missingImage(new RuntimeException(CaseSessionService.ENGINE_IMAGE_NOT_FOUND)));
     }
 
+    /**
+     * Any other failure: the generic text, then the summary of the underlying
+     * failure (T147: its most specific message, without class names; before
+     * it, the technical message of the session service or the exception type
+     * and message), or the generic text alone when there is nothing to add.
+     */
     @Test
-    void otherFailuresGetTheGenericTextWithTheTechnicalCause() {
+    void otherFailuresGetTheGenericTextWithTheSummaryOfTheirCause() {
         String generic = Messages.getString("OpenCase.error.failed");
 
         CaseOpenException loadFailed = new CaseOpenException("Error opening case: Index not found",
                 new IllegalStateException("Index not found"));
-        assertDescribed(Messages.getString("OpenCase.error.cause", generic, "Error opening case: Index not found"),
-                loadFailed);
+        assertDescribed(Messages.getString("OpenCase.error.cause", generic, "Index not found"), loadFailed);
+
+        // the engine wraps the I/O failure: Error opening case: java.lang.RuntimeException: java.io.IOException: ...
+        CaseOpenException wrapped = CaseSessionService
+                .openFailure(new RuntimeException(new IOException("read past EOF: segments_3")));
+        assertDescribed(Messages.getString("OpenCase.error.cause", generic, "read past EOF: segments_3"), wrapped);
 
         IllegalStateException unexpected = new IllegalStateException("A case session is already OPENING");
-        assertDescribed(Messages.getString("OpenCase.error.cause", generic,
-                "IllegalStateException: A case session is already OPENING"), unexpected);
+        assertDescribed(Messages.getString("OpenCase.error.cause", generic, "A case session is already OPENING"),
+                unexpected);
+
+        // nothing to summarize: an interruption, a cause without a message
+        assertDescribed(generic, new CaseOpenException("Case opening interrupted", new InterruptedException()));
+        assertDescribed(generic, CaseSessionService.openFailure(new NullPointerException()));
 
         // a known kind without the path its text needs falls back to the generic text
         NotACaseException pathless = new NotACaseException("No case folders found under: somewhere");
-        assertDescribed(Messages.getString("OpenCase.error.cause", generic, pathless.getMessage()), pathless);
+        assertDescribed(generic, pathless);
+    }
+
+    /**
+     * T147 (PG-15): the error dialog of a case given at startup
+     * ({@code LifeCycle}) shows {@link CaseOpenMessages#describe} in the UI
+     * language, in pt-BR and in English: catalog text, no raw key, no class
+     * name, no technical message. The failures of the startup shapes: a
+     * {@code -multicases} path that does not exist (a bare folder argument
+     * that does not exist is ignored at startup), a folder without a case and
+     * a case the engine cannot load.
+     */
+    @Test
+    void startupFailuresAreExplainedInTheUiLanguage(@TempDir Path tmp) throws Throwable {
+        ICaseSessionManager sessions = new CaseSessionService();
+        Path missing = tmp.resolve("unplugged-drive").resolve("case");
+        Path emptyFolder = Files.createDirectories(tmp.resolve("empty-mount-point"));
+        CaseOpenException notFound = assertThrows(CaseOpenException.class,
+                () -> sessions.resolveCaseFolders(List.of(missing)));
+        CaseOpenException notACase = assertThrows(NotACaseException.class,
+                () -> sessions.resolveCaseFolders(List.of(emptyFolder)));
+        CaseOpenException loadFailed = CaseSessionService
+                .openFailure(new RuntimeException(new IOException("read past EOF: segments_3")));
+
+        for (Locale locale : List.of(Locale.forLanguageTag("pt-BR"), Locale.ENGLISH)) {
+            UiLocale.run(locale, () -> {
+                Properties catalog = UiLocale.catalog(Messages.DESKTOP_BUNDLE, locale);
+                assertDescribed(UiLocale.format(catalog, "OpenCase.recent.unavailable", missing.toString()), notFound);
+                assertDescribed(UiLocale.format(catalog, "OpenCase.error.notACase", emptyFolder.toString()),
+                        notACase);
+                assertDescribed(UiLocale.format(catalog, "OpenCase.error.cause",
+                        catalog.getProperty("OpenCase.error.failed"), "read past EOF: segments_3"), loadFailed);
+                assertFalse(Messages.getString("AppLifeCycle.openError.title").startsWith("!"), "dialog title");
+                assertEquals(catalog.getProperty("AppLifeCycle.openError.title"),
+                        Messages.getString("AppLifeCycle.openError.title"));
+            });
+        }
     }
 
     private static void assertDescribed(String expected, Throwable error) {
         String text = CaseOpenMessages.describe(error);
         assertEquals(expected, text, "text shown for " + error);
         assertFalse(text.startsWith("!"), "raw catalog key: " + text);
-        if (error instanceof CaseOpenException failure && failure.getReason() != Reason.LOAD_FAILED
-                && failure.getPath() != null) {
-            assertFalse(text.contains(error.getMessage()), "technical message shown instead of the text: " + text);
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            assertFalse(text.contains(t.getClass().getSimpleName()), "exception class name shown: " + text);
+        }
+        if (error instanceof CaseOpenException) {
+            assertFalse(text.contains(error.getMessage()), "technical message shown: " + text);
         }
     }
 }

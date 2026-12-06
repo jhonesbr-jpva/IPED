@@ -44,6 +44,7 @@ import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.processing.RecentCasesStore;
 import iped.rcp.core.session.CaseOpenException;
+import iped.rcp.core.session.CaseOpenMessages;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.utils.ExternalImageConverter;
@@ -154,8 +155,10 @@ public class LifeCycle {
                 CaseSession session = sessionManager.open(casePaths);
                 recordRecentCase(casePaths, session);
             } catch (CaseOpenException e) {
+                // the exception (technical English) goes to the log only; the
+                // dialog explains the failure in the UI language (T147)
                 LOGGER.error("Could not open case session", e);
-                showError(display, e.getMessage());
+                showError(display, CaseOpenMessages.describe(e));
                 System.exit(1);
             }
         }
