@@ -254,7 +254,8 @@ public class ResultsTableTest {
             return shared != null && List.of(three.get(0)).equals(shared.selectedItems())
                     && lead.equals(shared.activeItem());
         }, WAIT_MS);
-        assertEquals("the viewers keep the item of the lead cell", lead, shownInViewers());
+        // the viewers resolve the item of a selection in a job
+        waitUntil("the viewers must show the item of the lead cell", () -> lead.equals(shownInViewers()), WAIT_MS);
         bot.cTabItem(RESULTS_TAB).activate();
         LOGGER.info("T151 TB-02: rows 2-4 reached the shared selection with {} active, the viewers and the gallery;"
                 + " after the Ctrl+click on row 4, and on cell 4 of the gallery, the viewers kept it", lead);
