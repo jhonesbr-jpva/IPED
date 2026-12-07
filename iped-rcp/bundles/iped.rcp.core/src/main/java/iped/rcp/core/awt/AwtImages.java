@@ -171,6 +171,21 @@ public final class AwtImages {
     }
 
     /**
+     * {@link #subsampled(InputStream, int, String)} of an image file, read
+     * through a file image stream ({@code ImageUtil.getSubSampledImage(File,
+     * int, String)}), as the legacy similar faces options dialog reads the
+     * view file of the reference item (task T174).
+     *
+     * @param mimeType
+     *            media type of the item, or null
+     * @return the image, or null when no reader decodes the file (decoding
+     *         errors also yield null, as in the engine)
+     */
+    public static ArgbImage subsampled(Path file, int targetSize, String mimeType) {
+        return pixels(decoded(ImageUtil.getSubSampledImage(file.toFile(), targetSize, mimeType)));
+    }
+
+    /**
      * The dimensions of an encoded image as its ImageIO reader reports them,
      * without decoding the pixels ({@code ImageUtil.getImageFileDimension}).
      *
@@ -178,6 +193,18 @@ public final class AwtImages {
      */
     public static ImageSize dimension(InputStream in) {
         Dimension dimension = ImageUtil.getImageFileDimension(in);
+        return dimension == null ? null : new ImageSize(dimension.width, dimension.height);
+    }
+
+    /**
+     * {@link #dimension(InputStream)} of an image file, read through a file
+     * image stream, as the legacy similar faces options dialog measures the
+     * view file of the reference item (task T174).
+     *
+     * @return the dimensions, or null when no reader recognizes the file
+     */
+    public static ImageSize dimension(Path file) {
+        Dimension dimension = ImageUtil.getImageFileDimension(file.toFile());
         return dimension == null ? null : new ImageSize(dimension.width, dimension.height);
     }
 

@@ -3,7 +3,10 @@ package iped.rcp.core.filters;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.SortedDocValues;
@@ -37,8 +40,10 @@ import iped.viewers.api.IResultSetFilter;
  * the exact engine search classes the current UI uses, shaped as
  * {@code IQueryFilter}/{@code IResultSetFilter} for the
  * {@link FilterStateService} slots. The similar faces filter also gives the
- * viewers the faces to highlight (task T094). A reference may be an item of
- * the case or an image file outside it ({@link ExternalReferences}, task T107).
+ * viewers the faces to highlight (task T094), and its search runs with the
+ * options of its options dialog ({@link FaceOptions}, task T174). A reference
+ * may be an item of the case or an image file outside it
+ * ({@link ExternalReferences}, task T107).
  */
 public final class SimilarityFilters {
 
@@ -95,12 +100,120 @@ public final class SimilarityFilters {
     /**
      * Sets the similar faces search of {@code reference} — an item of the case
      * or an external image — in the {@link FilterStateService#SIMILAR_FACES}
-     * slot, labeled as in the legacy UI. The caller refreshes the results and
-     * sorts them by score.
+     * slot, labeled as in the legacy UI, with the options of the engine as
+     * they are. The caller refreshes the results and sorts them by score.
+     *
+     * @see #setSimilarFaces(FilterStateService, IPEDMultiSource, IItem,
+     *      FaceOptions)
      */
     public static void setSimilarFaces(FilterStateService filterState, IPEDMultiSource source, IItem reference) {
         filterState.setResultSetFilter(FilterStateService.SIMILAR_FACES, similarFaces(source, reference),
                 Messages.getString("FilterValue.SimilarFace") + " " + reference.getName());
+    }
+
+    /**
+     * Sets the similar faces search of {@code reference} with the options the
+     * options dialog chose (task T174, inventory SI-05): the options go to the
+     * engine first ({@link #applyFaceOptions}), as the legacy OK of the dialog
+     * does before it sets the filter ({@code SimilarFacesFilterActions.java:
+     * 169-184}), then the filter, as
+     * {@link #setSimilarFaces(FilterStateService, IPEDMultiSource, IItem)}.
+     */
+    public static void setSimilarFaces(FilterStateService filterState, IPEDMultiSource source, IItem reference,
+            FaceOptions options) {
+        applyFaceOptions(options);
+        setSimilarFaces(filterState, source, reference);
+    }
+
+    // ------------------------------------------------------------------
+    // Options of the similar faces search (task T174, inventory SI-05)
+
+    /**
+     * The options of a similar faces search that its options dialog chooses
+     * (legacy {@code SimilarFacesOptionsDialog}): the minimum score, the mode
+     * by which more than one reference face counts, and the reference faces
+     * searched. The engine keeps them in statics of
+     * {@link SimilarFacesSearch}, shared by the process: the search reads the
+     * faces when its filter is created and the score and the mode whenever it
+     * filters, and the viewers read the score and the faces to highlight the
+     * faces that match ({@link #similarFaceLocations}).
+     *
+     * @param minScore
+     *            minimum score of a match, clamped to {@value #MIN_SCORE} ..
+     *            {@value #MAX_SCORE}
+     * @param mode
+     *            {@link #OR}: at least one of the faces; {@link #AND}: all of
+     *            them
+     * @param faces
+     *            positions of the searched faces among the faces of the
+     *            reference; empty searches all of them, as the engine reads an
+     *            empty set
+     */
+    public record FaceOptions(int minScore, int mode, Set<Integer> faces) {
+
+        /** Lowest minimum score of the dialog. */
+        public static final int MIN_SCORE = 1;
+        /** Highest minimum score of the dialog. */
+        public static final int MAX_SCORE = 100;
+        /** Step of the score spinner of the dialog. */
+        public static final int SCORE_STEP = 5;
+        /** Minimum score of the first search of the process (legacy {@code SimilarFacesFilterActions.minScore}). */
+        public static final int DEFAULT_MIN_SCORE = 50;
+        /** At least one of the reference faces (legacy mode 0, the default). */
+        public static final int OR = 0;
+        /** All the reference faces (legacy mode 1). */
+        public static final int AND = 1;
+
+        public FaceOptions {
+            if (mode != OR && mode != AND) {
+                throw new IllegalArgumentException("Unknown similar faces mode " + mode);
+            }
+            minScore = Math.max(MIN_SCORE, Math.min(MAX_SCORE, minScore));
+            faces = faces == null ? Set.of() : Collections.unmodifiableSet(new TreeSet<>(faces));
+        }
+    }
+
+    /** Minimum score of the last search of the process (legacy static {@code minScore}). */
+    private static int lastMinScore = FaceOptions.DEFAULT_MIN_SCORE;
+    /** Mode of the last search of the process (legacy static {@code mode}). */
+    private static int lastMode = FaceOptions.OR;
+
+    /**
+     * The options the next options dialog opens with: the minimum score and
+     * the mode of the last search of the process — 50 and {@link FaceOptions#OR}
+     * before the first one — and no face, which the dialog replaces by all the
+     * faces of its reference (legacy {@code SimilarFacesFilterActions.java:62-63,170}).
+     */
+    public static synchronized FaceOptions faceOptions() {
+        return new FaceOptions(lastMinScore, lastMode, Set.of());
+    }
+
+    /**
+     * Gives the options to the engine through the public setters of
+     * {@link SimilarFacesSearch} (FR-028: no engine change) and remembers the
+     * score and the mode for the next dialog, as the legacy OK does
+     * ({@code SimilarFacesFilterActions.java:172-175}).
+     */
+    public static synchronized void applyFaceOptions(FaceOptions options) {
+        SimilarFacesSearch.setMinScore(options.minScore());
+        SimilarFacesSearch.setMode(options.mode());
+        SimilarFacesSearch.setSelectedIdxs(options.faces());
+        lastMinScore = options.minScore();
+        lastMode = options.mode();
+    }
+
+    /**
+     * The options of a new process, in the engine and for the next dialog: a
+     * minimum score of 50 (the default distance of the engine), the mode
+     * {@link FaceOptions#OR} and all the faces. For the tests, which share the
+     * process (the options are process-wide, like those of the legacy).
+     */
+    public static synchronized void resetFaceOptions() {
+        SimilarFacesSearch.setMinScore(FaceOptions.DEFAULT_MIN_SCORE);
+        SimilarFacesSearch.setMode(FaceOptions.OR);
+        SimilarFacesSearch.setSelectedIdxs(null);
+        lastMinScore = FaceOptions.DEFAULT_MIN_SCORE;
+        lastMode = FaceOptions.OR;
     }
 
     /**

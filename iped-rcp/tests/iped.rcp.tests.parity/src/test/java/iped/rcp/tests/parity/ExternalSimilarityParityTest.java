@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.apache.lucene.index.LeafReader;
@@ -57,12 +58,15 @@ import iped.engine.search.SimilarImagesSearch;
 import iped.engine.task.index.IndexItem;
 import iped.engine.task.index.IndexItem.KnnVector;
 import iped.engine.task.similarity.ImageSimilarityTask;
+import iped.rcp.core.awt.LegacyFaceDialog;
 import iped.rcp.core.filters.ExternalReferences;
 import iped.rcp.core.filters.ExternalReferences.FaceRecognitionUnavailableException;
 import iped.rcp.core.filters.ExternalReferences.NoFaceFoundException;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.PythonFaceEncoder;
+import iped.rcp.core.filters.ReferenceFaces;
 import iped.rcp.core.filters.SimilarityFilters;
+import iped.rcp.core.filters.SimilarityFilters.FaceOptions;
 import iped.rcp.core.processing.ProcessingLaunchService;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.ResultSorter;
@@ -108,7 +112,10 @@ import iped.utils.FileInputStreamFactory;
  * case has face encodings); the face recognition is a stub that returns the
  * encodings of a face of the case (the legacy and the RCP run the same Python
  * script), so the leg compares the conversion, the search, the sort and the
- * faces highlighted in the results (VW-12);</li>
+ * faces highlighted in the results (VW-12); then (task T174, SI-05) the image
+ * and the faces the options dialog shows for that item and for the external
+ * reference, against the legacy dialog, and the results of options chosen in
+ * it (score, mode, faces), against the legacy setters of the engine;</li>
  * <li>{@code -Diped.install.dir}: a case processed from generated pictures
  * with the {@value #PROFILE} profile (it enables the image similarity task),
  * searched with the generated external images, which must find the picture
@@ -532,9 +539,65 @@ class ExternalSimilarityParityTest {
             highlighted += shown.size();
         }
         filterState.clearAll();
-        return List.of(RESULT_LINE + "external face (" + stored.size() + " faces of item " + caseFaceId.getId()
-                + "): " + comparison + "; " + highlighted + " faces highlighted in the first "
+        List<String> lines = new ArrayList<>();
+        lines.add(RESULT_LINE + "external face (" + stored.size() + " faces of item " + caseFaceId.getId() + "): "
+                + comparison + "; " + highlighted + " faces highlighted in the first "
                 + Math.min(MAX_HIGHLIGHT_ITEMS, rcp.size()) + " items" + names(source, rcp, 3));
+        lines.addAll(faceOptions(session, source, filterState, searchService, caseFace, reference, legacyReference,
+                stored.size()));
+        return lines;
+    }
+
+    /**
+     * T174 (SI-05): the options dialog of the similar faces shows the image and
+     * the faces that the legacy {@code SimilarFacesOptionsDialog} shows
+     * ({@link LegacyFaceDialog}), for the item of the case and for the external
+     * reference, and the options chosen in it give the result of the legacy:
+     * the legacy OK sets the statics of the engine
+     * ({@code SimilarFacesFilterActions.java:172-175}) before the filter, the
+     * RCP sets them through {@link SimilarityFilters#setSimilarFaces(FilterStateService,
+     * IPEDMultiSource, IItem, FaceOptions)}.
+     */
+    private static List<String> faceOptions(CaseSession session, IPEDMultiSource source,
+            FilterStateService filterState, SearchService searchService, IItem caseFace, IItem reference,
+            Item legacyReference, int faces) throws Exception {
+        List<String> lines = new ArrayList<>();
+        try {
+            String shownForItem = LegacyFaceDialog.compare(LegacyFaceDialog.read(caseFace),
+                    ReferenceFaces.of(caseFace), "options dialog of the item of the case");
+            String shownForFile = LegacyFaceDialog.compare(LegacyFaceDialog.read(reference),
+                    ReferenceFaces.of(reference), "options dialog of the external face");
+            lines.add(RESULT_LINE + "T174 options dialog: the item of the case shows " + shownForItem
+                    + "; the external face shows " + shownForFile + ", as the legacy");
+
+            Set<Integer> all = IntStream.range(0, faces).boxed().collect(Collectors.toSet());
+            List<FaceOptions> choices = new ArrayList<>(List.of(
+                    new FaceOptions(FaceOptions.DEFAULT_MIN_SCORE, FaceOptions.OR, all),
+                    new FaceOptions(65, FaceOptions.AND, all), new FaceOptions(35, FaceOptions.OR, Set.of(0))));
+            if (faces > 1) {
+                choices.add(new FaceOptions(50, FaceOptions.AND, Set.of(0, faces - 1)));
+            }
+            for (FaceOptions options : choices) {
+                String what = "options " + options.minScore() + "/" + (options.mode() == FaceOptions.AND ? "AND" : "OR")
+                        + "/faces " + options.faces();
+                // legacy: the OK of the dialog sets the statics, then the filter scores the listing
+                SimilarFacesSearch.setMinScore(options.minScore());
+                SimilarFacesSearch.setMode(options.mode());
+                SimilarFacesSearch.setSelectedIdxs(new HashSet<>(options.faces()));
+                MultiSearchResult listed = legacySearch(source, null);
+                listed.setIPEDSource(source);
+                List<Row> legacy = legacyOrder(new SimilarFacesSearch(source, legacyReference).filter(listed));
+
+                filterState.clearAll();
+                SimilarityFilters.setSimilarFaces(filterState, source, reference, options);
+                List<Row> rcp = rcpOrder(searchService, session, FilterStateService.SIMILAR_FACES);
+                lines.add(RESULT_LINE + "T174 " + what + ": " + compareOrders(what, legacy, rcp));
+            }
+        } finally {
+            filterState.clearAll();
+            SimilarityFilters.resetFaceOptions();
+        }
+        return lines;
     }
 
     // ------------------------------------------------------------------

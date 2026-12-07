@@ -1,21 +1,25 @@
 package iped.rcp.tests.swtbot;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +38,7 @@ import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobChangeListener;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
+import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.SWT;
@@ -41,6 +46,7 @@ import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageLoader;
 import org.eclipse.swt.graphics.PaletteData;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -56,11 +62,17 @@ import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.StringResult;
+import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotCTabItem;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotCanvas;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotLabel;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotRadio;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotSpinner;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
 import org.junit.Before;
@@ -87,18 +99,27 @@ import iped.engine.search.QueryBuilder;
 import iped.engine.search.SimilarFacesSearch;
 import iped.engine.search.SimilarImagesSearch;
 import iped.engine.task.ImageThumbTask;
+import iped.engine.task.index.IndexItem.KnnVector;
 import iped.engine.task.similarity.ImageSimilarityTask;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
 import iped.rcp.core.filters.ExternalReferences;
+import iped.rcp.core.filters.ExternalReferences.FaceEncoder;
 import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.filters.ReferenceFaces;
+import iped.rcp.core.filters.SimilarityFilters;
+import iped.rcp.core.filters.SimilarityFilters.FaceOptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.ResultSorter;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.filters.FiltersPanelPart;
+import iped.rcp.views.similarity.FaceSelection;
+import iped.rcp.views.similarity.SimilarFacesOptionsDialog;
+import iped.rcp.views.similarity.SimilarityActions;
 
 /**
  * SWTBot flow of the similarity searches from an image file outside the case
@@ -125,7 +146,16 @@ import iped.rcp.views.filters.FiltersPanelPart;
  * of an external image and, on a case processed with the face recognition
  * (skipped on the copies of the reference case, which have no
  * {@code face_encodings}), with the similar faces of the highlighted
- * item.</li>
+ * item;</li>
+ * <li>(task T174, inventory SI-05) a similar faces search asks its options
+ * first, in the legacy dialog: the score, the mode and the faces of the
+ * picture, chosen with clicks, "All" and "None", with the legacy enablement;
+ * OK searches with the options chosen and the next dialog opens with its
+ * score and mode, Cancel searches nothing. The faces come from a stub of the
+ * face recognition over a generated picture, through the test hook of
+ * {@code SimilarityActions}; the dialog of the highlighted item needs a case
+ * with {@code face_encodings} and is skipped on the copies of the reference
+ * case.</li>
  * </ul>
  * The reference copy of the case was processed without the image similarity
  * and the face recognition, so the test switches them on in memory for the
@@ -155,6 +185,31 @@ public class ExternalSimilarityTest {
 
     private static final String FILTERS_TAB = Messages.getString("App.appliedFilters");
 
+    /** Title of the options dialog of the similar faces, the legacy one (T174). */
+    private static final String FACES_DIALOG = legacy("MenuClass.FindSimilarFaces");
+
+    /**
+     * A query that lists no item (T174): the similar faces filter scores every
+     * listed item with the {@code face_encodings} of the case, which the
+     * copies of the reference case do not have.
+     */
+    private static final String NOTHING = BasicProps.NAME + ":zzt174nothingzz";
+
+    /** Size of the picture of {@link #writePng}. */
+    private static final int PICTURE_WIDTH = 320;
+    private static final int PICTURE_HEIGHT = 240;
+
+    /**
+     * The faces of the picture that the stub of the face recognition finds
+     * ({@link #stubFaces}), as {@code FaceRecognitionTask.py} stores them:
+     * {@code [top, right, bottom, left]} (T174).
+     */
+    private static final List<List<Long>> PICTURE_FACES = List.of(List.of(30L, 100L, 110L, 20L),
+            List.of(30L, 200L, 110L, 120L), List.of(130L, 300L, 220L, 220L));
+
+    /** Length of the face encodings of the face recognition. */
+    private static final int FACE_ENCODING_SIZE = 128;
+
     /** Attributes an external reference sets, recorded by the engine in its shared set. */
     private static final List<String> REFERENCE_ATTRIBUTES = List.of(ImageSimilarityTask.IMAGE_FEATURES,
             ImageThumbTask.HAS_THUMB, SimilarFacesSearch.FACE_FEATURES, SimilarFacesSearch.FACE_LOCATIONS);
@@ -179,6 +234,8 @@ public class ExternalSimilarityTest {
         main = mainWindow();
         filterState = service(FilterStateService.class);
         searchService = service(SearchService.class);
+        // the options of the similar faces are process-wide: each test starts from those of a new process (T174)
+        SimilarityFilters.resetFaceOptions();
         synchronized (Item.getAllExtraAttributes()) {
             attributeNames = new HashSet<>(Item.getAllExtraAttributes());
         }
@@ -188,6 +245,8 @@ public class ExternalSimilarityTest {
 
     @After
     public void restoreTheWorkbench() throws IOException {
+        // an options dialog a failed test left open would block the workbench (T174)
+        closeFacesDialogs();
         System.clearProperty(EXTERNAL_FILE_PROP);
         enabledBefore.forEach(ExternalSimilarityTest::setTaskEnabled);
         enabledBefore.clear();
@@ -216,6 +275,7 @@ public class ExternalSimilarityTest {
         if (work != null) {
             deleteRecursively(work);
         }
+        SimilarityFilters.resetFaceOptions();
     }
 
     // ------------------------------------------------------------------
@@ -489,6 +549,242 @@ public class ExternalSimilarityTest {
     }
 
     // ------------------------------------------------------------------
+    // SI-05: the options of the similar faces (T174)
+
+    /**
+     * T174 (SI-05): once the faces of the picture are known, the external
+     * similar faces search asks its options in the legacy dialog: the minimum
+     * score 50 (1 to 100 in steps of 5), the modes with OR chosen, the count
+     * of the selected faces, the hint, "All" and "None", and the picture with
+     * its three faces where the legacy panel places them. A click on a face
+     * leaves it out; "None" turns OK and the modes off; a click selects a face
+     * again (OK on, the modes still off with one face); a click beside the
+     * faces does nothing; "All" selects them all. Cancel searches nothing: no
+     * filter, no new listing, the options of the engine as they were.
+     */
+    @Test
+    public void theOptionsDialogShowsTheFacesAndCancelSearchesNothing() throws Exception {
+        Path picture = writePng(work.resolve("faces.png"));
+        long before = generation();
+        String selectedFaces = legacy("FaceSimilarity.SelectedFaces");
+
+        try (JobWatch search = searchExternalFaces(picture, PICTURE_FACES)) {
+            SWTBotShell dialog = waitForShell(FACES_DIALOG);
+            SWTBot window = dialog.bot();
+            SWTBotSpinner score = window.spinnerWithId(SimilarFacesOptionsDialog.SCORE_WIDGET_ID);
+            assertEquals("the score of the first search of the process", 50, score.getSelection());
+            assertEquals(1, score.getMinimum());
+            assertEquals(100, score.getMaximum());
+            assertEquals(5, score.getIncrement());
+            SWTBotRadio or = window.radioWithId(SimilarFacesOptionsDialog.OR_WIDGET_ID);
+            SWTBotRadio and = window.radioWithId(SimilarFacesOptionsDialog.AND_WIDGET_ID);
+            assertEquals(legacy("FaceSimilarity.ModeOR"), or.getText());
+            assertEquals(legacy("FaceSimilarity.ModeAND"), and.getText());
+            assertTrue("OR is the mode of the first search", or.isSelected());
+            assertFalse(and.isSelected());
+            assertTrue("the modes with three faces selected", or.isEnabled() && and.isEnabled());
+            SWTBotLabel count = window.labelWithId(SimilarFacesOptionsDialog.COUNT_WIDGET_ID);
+            assertEquals(selectedFaces + ": 3 / 3", count.getText());
+            assertEquals("(" + legacy("FaceSimilarity.ClickToSelect") + ")",
+                    window.labelWithId(SimilarFacesOptionsDialog.HINT_WIDGET_ID).getText());
+            assertEquals(legacy("FaceSimilarity.All"),
+                    window.buttonWithId(SimilarFacesOptionsDialog.ALL_WIDGET_ID).getText());
+            assertEquals(legacy("FaceSimilarity.None"),
+                    window.buttonWithId(SimilarFacesOptionsDialog.NONE_WIDGET_ID).getText());
+            SWTBotButton ok = window.button(legacy("Ok"));
+            assertTrue(ok.isEnabled());
+
+            SWTBotCanvas canvas = window.canvasWithId(SimilarFacesOptionsDialog.PICTURE_WIDGET_ID);
+            double[][] faces = screenFaces(canvas, PICTURE_FACES);
+            assertArrayEquals("every face starts selected", new int[] { 0, 1, 2 }, selectedOf(canvas));
+
+            clickFace(canvas, faces[1]);
+            assertArrayEquals("a click leaves the face out", new int[] { 0, 2 }, selectedOf(canvas));
+            assertEquals(selectedFaces + ": 2 / 3", count.getText());
+            assertTrue(or.isEnabled() && and.isEnabled());
+
+            window.buttonWithId(SimilarFacesOptionsDialog.NONE_WIDGET_ID).click();
+            assertArrayEquals(new int[0], selectedOf(canvas));
+            assertEquals(selectedFaces + ": 0 / 3", count.getText());
+            assertFalse("OK needs a selected face", ok.isEnabled());
+            assertFalse("the modes need two selected faces", or.isEnabled() || and.isEnabled());
+
+            clickFace(canvas, faces[0]);
+            assertArrayEquals("a click selects the face again", new int[] { 0 }, selectedOf(canvas));
+            assertEquals(selectedFaces + ": 1 / 3", count.getText());
+            assertTrue(ok.isEnabled());
+            assertFalse(or.isEnabled() || and.isEnabled());
+
+            canvas.click(1, 1);
+            assertArrayEquals("a click beside the faces", new int[] { 0 }, selectedOf(canvas));
+
+            window.buttonWithId(SimilarFacesOptionsDialog.ALL_WIDGET_ID).click();
+            assertArrayEquals(new int[] { 0, 1, 2 }, selectedOf(canvas));
+            assertEquals(selectedFaces + ": 3 / 3", count.getText());
+            assertTrue(or.isEnabled() && and.isEnabled());
+
+            window.button(legacy("Cancel")).click();
+            bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+            assertEquals("Cancel ends the search canceled", IStatus.CANCEL, search.await().getSeverity());
+        }
+        assertNull("Cancel sets no filter", filterState.getResultSetFilter(FilterStateService.SIMILAR_FACES));
+        assertFalse(filterState.getActiveFilters().containsKey(FilterStateService.SIMILAR_FACES));
+        assertEquals("Cancel lists nothing", before, generation());
+        assertEquals("the options of the next dialog", new FaceOptions(50, FaceOptions.OR, null),
+                SimilarityFilters.faceOptions());
+        assertEquals("the options of the engine as they were", 50, SimilarFacesSearch.getMinScore());
+        assertEquals(0, engineStatic("mode"));
+        assertNull(engineStatic("selectedIdxs"));
+    }
+
+    /**
+     * T174 (SI-05): OK searches with the options chosen — score 65, mode AND,
+     * the second face left out — given to the engine as the legacy OK gives
+     * them ({@code SimilarFacesSearch.setMinScore}, {@code setMode},
+     * {@code setSelectedIdxs}), with the filter of the picture, listed by
+     * score; the next search opens with the score and the mode of this one
+     * and every face selected, and its Cancel leaves the search of before as
+     * it is. The listing is empty ({@link #NOTHING}).
+     */
+    @Test
+    public void theChosenOptionsSearchAndTheNextDialogOpensWithThem() throws Exception {
+        SearchBarDriver.runSearch(main.bot(), NOTHING, SEARCH_TIMEOUT_MS);
+        String label = Messages.getString("FilterValue.SimilarFace") + " faces.png";
+        long before = generation();
+
+        try (JobWatch search = searchExternalFaces(writePng(work.resolve("faces.png")), PICTURE_FACES)) {
+            SWTBotShell dialog = waitForShell(FACES_DIALOG);
+            SWTBot window = dialog.bot();
+            window.spinnerWithId(SimilarFacesOptionsDialog.SCORE_WIDGET_ID).setSelection(65);
+            window.radioWithId(SimilarFacesOptionsDialog.AND_WIDGET_ID).click();
+            SWTBotCanvas canvas = window.canvasWithId(SimilarFacesOptionsDialog.PICTURE_WIDGET_ID);
+            clickFace(canvas, screenFaces(canvas, PICTURE_FACES)[1]);
+            assertArrayEquals(new int[] { 0, 2 }, selectedOf(canvas));
+            window.button(legacy("Ok")).click();
+            bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+            assertEquals("OK ends the search", IStatus.OK, search.await().getSeverity());
+        }
+        ResultSet byScore = waitForSortedResult(before);
+        assertEquals("the query of before the search", NOTHING, byScore.queryText());
+        assertEquals(0, byScore.size());
+        assertEquals("the filter is labeled as the legacy", label,
+                filterState.getActiveFilters().get(FilterStateService.SIMILAR_FACES));
+        IItem reference = SimilarityFilters.similarFacesReference(filterState);
+        assertNotNull("the reference of the filter", reference);
+        assertEquals("faces.png", reference.getName());
+        assertOptions(65, FaceOptions.AND, Set.of(0, 2));
+
+        long afterTheSearch = generation();
+        try (JobWatch again = searchExternalFaces(writePng(work.resolve("again.png")), PICTURE_FACES)) {
+            SWTBotShell dialog = waitForShell(FACES_DIALOG);
+            SWTBot window = dialog.bot();
+            assertEquals("the score of the last search", 65,
+                    window.spinnerWithId(SimilarFacesOptionsDialog.SCORE_WIDGET_ID).getSelection());
+            assertTrue("the mode of the last search",
+                    window.radioWithId(SimilarFacesOptionsDialog.AND_WIDGET_ID).isSelected());
+            assertFalse(window.radioWithId(SimilarFacesOptionsDialog.OR_WIDGET_ID).isSelected());
+            assertEquals("every face of the new picture", legacy("FaceSimilarity.SelectedFaces") + ": 3 / 3",
+                    window.labelWithId(SimilarFacesOptionsDialog.COUNT_WIDGET_ID).getText());
+            window.button(legacy("Cancel")).click();
+            bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+            assertEquals(IStatus.CANCEL, again.await().getSeverity());
+        }
+        assertSame("Cancel keeps the search of before", reference, SimilarityFilters.similarFacesReference(filterState));
+        assertEquals(label, filterState.getActiveFilters().get(FilterStateService.SIMILAR_FACES));
+        assertEquals("Cancel lists nothing", afterTheSearch, generation());
+        assertOptions(65, FaceOptions.AND, Set.of(0, 2));
+    }
+
+    /**
+     * T174 (SI-05): with one face there is nothing to choose, as in the legacy
+     * dialog — no modes, no count, no hint, no "All" or "None", and a click on
+     * the face changes nothing — and OK is enabled; a reference whose picture
+     * does not decode shows no picture.
+     */
+    @Test
+    public void withOneFaceOrWithoutPictureThereIsNothingToChoose() throws Exception {
+        List<String> choosing = List.of(SimilarFacesOptionsDialog.OR_WIDGET_ID,
+                SimilarFacesOptionsDialog.AND_WIDGET_ID, SimilarFacesOptionsDialog.COUNT_WIDGET_ID,
+                SimilarFacesOptionsDialog.HINT_WIDGET_ID, SimilarFacesOptionsDialog.ALL_WIDGET_ID,
+                SimilarFacesOptionsDialog.NONE_WIDGET_ID);
+        List<List<Long>> oneFace = PICTURE_FACES.subList(0, 1);
+        try (JobWatch search = searchExternalFaces(writePng(work.resolve("one.png")), oneFace)) {
+            SWTBotShell dialog = waitForShell(FACES_DIALOG);
+            Set<String> ids = widgetIds(dialog);
+            assertTrue("the score and the picture: " + ids, ids.contains(SimilarFacesOptionsDialog.SCORE_WIDGET_ID)
+                    && ids.contains(SimilarFacesOptionsDialog.PICTURE_WIDGET_ID));
+            for (String id : choosing) {
+                assertFalse(id + " with one face", ids.contains(id));
+            }
+            SWTBotCanvas canvas = dialog.bot().canvasWithId(SimilarFacesOptionsDialog.PICTURE_WIDGET_ID);
+            clickFace(canvas, screenFaces(canvas, oneFace)[0]);
+            assertArrayEquals("a click changes nothing with one face", new int[] { 0 }, selectedOf(canvas));
+            assertTrue(dialog.bot().button(legacy("Ok")).isEnabled());
+            dialog.bot().button(legacy("Cancel")).click();
+            bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+            assertEquals(IStatus.CANCEL, search.await().getSeverity());
+        }
+
+        Path text = work.resolve("notimage.png");
+        Files.writeString(text, "not an image\n", StandardCharsets.UTF_8);
+        try (JobWatch search = searchExternalFaces(text, PICTURE_FACES)) {
+            SWTBotShell dialog = waitForShell(FACES_DIALOG);
+            Set<String> ids = widgetIds(dialog);
+            assertTrue("the score: " + ids, ids.contains(SimilarFacesOptionsDialog.SCORE_WIDGET_ID));
+            assertFalse("no picture: " + ids, ids.contains(SimilarFacesOptionsDialog.PICTURE_WIDGET_ID));
+            for (String id : choosing) {
+                assertFalse(id + " without picture", ids.contains(id));
+            }
+            assertTrue(dialog.bot().button(legacy("Ok")).isEnabled());
+            dialog.bot().button(legacy("Cancel")).click();
+            bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+            assertEquals(IStatus.CANCEL, search.await().getSeverity());
+        }
+        assertNull("Cancel sets no filter", filterState.getResultSetFilter(FilterStateService.SIMILAR_FACES));
+    }
+
+    /**
+     * T174 (SI-05): "Highlighted item" asks the options too, over the faces of
+     * the item, and its Cancel sets no filter. Needs a case processed with the
+     * face recognition: skipped on the copies of the reference case.
+     */
+    @Test
+    public void theHighlightedItemAsksTheOptionsOverItsFaces() throws Exception {
+        assumeTrue("the case has no item with faces (processed without the face recognition, as the copies of the"
+                + " reference case): the dialog of an item needs a case with face_encodings", countOf(WITH_FACES) > 0);
+        enableTask(FaceRecognitionConfig.enableParam, true);
+        SWTBotTable table = SearchBarDriver.runSearch(main.bot(), WITH_FACES, SEARCH_TIMEOUT_MS);
+        assumeTrue("no item with faces listed", table.rowCount() > 0);
+        long before = generation();
+        try (JobWatch search = new JobWatch(Messages.getString("SearchBar.Searching"))) {
+            table.select(0);
+            table.contextMenu().menu(Messages.getString("MenuClass.FindSimilarFaces"))
+                    .menu(Messages.getString("MenuClass.FindSimilarFaces.Current")).click();
+            SWTBotShell dialog = waitForShell(FACES_DIALOG);
+            Set<String> ids = widgetIds(dialog);
+            assertTrue(ids.contains(SimilarFacesOptionsDialog.SCORE_WIDGET_ID));
+            int faces = 0;
+            if (ids.contains(SimilarFacesOptionsDialog.PICTURE_WIDGET_ID)) {
+                SWTBotCanvas canvas = dialog.bot().canvasWithId(SimilarFacesOptionsDialog.PICTURE_WIDGET_ID);
+                faces = publishedFaces(canvas).length;
+                assertEquals("every face starts selected", faces, selectedOf(canvas).length);
+            }
+            assertEquals("the modes and the count with more than one face: " + ids, faces > 1,
+                    ids.contains(SimilarFacesOptionsDialog.COUNT_WIDGET_ID));
+            if (faces > 1) {
+                assertEquals(legacy("FaceSimilarity.SelectedFaces") + ": " + faces + " / " + faces,
+                        dialog.bot().labelWithId(SimilarFacesOptionsDialog.COUNT_WIDGET_ID).getText());
+            }
+            LOGGER.info("T174 options dialog of the highlighted item: {} faces, widgets {}", faces, ids);
+            dialog.bot().button(legacy("Cancel")).click();
+            bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+            assertEquals(IStatus.CANCEL, search.await().getSeverity());
+        }
+        assertNull("Cancel sets no filter", filterState.getResultSetFilter(FilterStateService.SIMILAR_FACES));
+        assertEquals("Cancel lists nothing", before, generation());
+    }
+
+    // ------------------------------------------------------------------
     // helpers
 
     /**
@@ -518,13 +814,220 @@ public class ExternalSimilarityTest {
         return listedByScore(waitForSortedResult(before), table);
     }
 
-    /** The similar faces search of the item of the first row, listed by score, best first (T173). */
+    /**
+     * The similar faces search of the item of the first row, with the options
+     * its dialog opens with (T174), listed by score, best first (T173).
+     */
     private ResultSet searchSimilarFacesOfTheFirstRow(SWTBotTable table) {
         long before = generation();
         table.select(0);
         table.contextMenu().menu(Messages.getString("MenuClass.FindSimilarFaces"))
                 .menu(Messages.getString("MenuClass.FindSimilarFaces.Current")).click();
+        SWTBotShell options = waitForShell(FACES_DIALOG);
+        options.bot().button(legacy("Ok")).click();
+        bot.waitUntil(Conditions.shellCloses(options), UI_TIMEOUT_MS);
         return listedByScore(waitForSortedResult(before), table);
+    }
+
+    /**
+     * Starts the external similar faces search of {@code picture} through the
+     * test hook of {@link SimilarityActions}, with the stub of the face
+     * recognition that finds the faces at {@code locations} (T174), as the
+     * menu item starts it: on the UI thread, in the window of the workbench.
+     *
+     * @return the watch of the Job of the search
+     */
+    private JobWatch searchExternalFaces(Path picture, List<List<Long>> locations) {
+        JobWatch search = new JobWatch(legacy("FaceSimilarity.LoadingFace"));
+        Shell shell = main.widget;
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            UISynchronize uiSync = ((MWindow) shell.getData("modelElement")).getContext().get(UISynchronize.class);
+            SimilarityActions.searchSimilarFacesExternal(shell, picture, stubFaces(locations), sessions, filterState,
+                    searchService, uiSync);
+        });
+        return search;
+    }
+
+    /**
+     * The stub of the face recognition (T174): it stores the faces at
+     * {@code locations} as {@code FaceRecognitionTask.py} does — the locations
+     * as lists of numbers and a distinct encoding of {@value #FACE_ENCODING_SIZE}
+     * doubles per face.
+     */
+    private static FaceEncoder stubFaces(List<List<Long>> locations) {
+        return (item, canceled) -> {
+            List<KnnVector> encodings = new ArrayList<>();
+            for (int face = 0; face < locations.size(); face++) {
+                double[] encoding = new double[FACE_ENCODING_SIZE];
+                for (int i = 0; i < encoding.length; i++) {
+                    encoding[i] = Math.sin(face * FACE_ENCODING_SIZE + i) / 10;
+                }
+                encodings.add(new KnnVector(encoding));
+            }
+            item.setExtraAttribute(SimilarFacesSearch.FACE_FEATURES, encodings);
+            item.setExtraAttribute(SimilarFacesSearch.FACE_LOCATIONS, new ArrayList<>(locations));
+        };
+    }
+
+    /**
+     * The end of the first Job named {@code name} that ends once the watch is
+     * created (T174).
+     */
+    private static final class JobWatch implements AutoCloseable {
+
+        private final String name;
+        private final AtomicReference<IStatus> result = new AtomicReference<>();
+        private final CountDownLatch ended = new CountDownLatch(1);
+        private final IJobChangeListener listener = new JobChangeAdapter() {
+            @Override
+            public void done(IJobChangeEvent event) {
+                if (name.equals(event.getJob().getName()) && result.compareAndSet(null, event.getResult())) {
+                    ended.countDown();
+                }
+            }
+        };
+
+        JobWatch(String name) {
+            this.name = name;
+            Job.getJobManager().addJobChangeListener(listener);
+        }
+
+        /** The status the Job ended with. */
+        IStatus await() throws InterruptedException {
+            assertTrue("the Job '" + name + "' did not end", ended.await(SEARCH_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            return result.get();
+        }
+
+        /**
+         * Waits for the end of the Job, closing the options dialogs a failed
+         * test left open, which the Job waits for; then stops watching.
+         */
+        @Override
+        public void close() {
+            long deadline = System.currentTimeMillis() + SEARCH_TIMEOUT_MS;
+            try {
+                while (!ended.await(200, TimeUnit.MILLISECONDS) && System.currentTimeMillis() < deadline) {
+                    closeFacesDialogs();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                Job.getJobManager().removeJobChangeListener(listener);
+            }
+        }
+    }
+
+    /** Closes the options dialogs of the similar faces that are open, as their close box does (T174). */
+    private static void closeFacesDialogs() {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && FACES_DIALOG.equals(shell.getText())) {
+                    shell.close();
+                }
+            }
+        });
+    }
+
+    /**
+     * Where the options dialog placed the faces on its picture, checked
+     * against the placement of the legacy panel of the faces at
+     * {@code locations} on the picture of {@link #writePng} (T174): the image
+     * fitted to the picture ({@link FaceSelection#fit}) and each face
+     * {@code [top, right, bottom, left]} on it.
+     *
+     * @return the x, y, width and height of each face on the picture
+     */
+    private double[][] screenFaces(SWTBotCanvas canvas, List<List<Long>> locations) {
+        double[][] shown = publishedFaces(canvas);
+        Rectangle area = UIThreadRunnable.syncExec((Result<Rectangle>) () -> canvas.widget.getClientArea());
+        List<ReferenceFaces.Face> faces = new ArrayList<>();
+        for (List<Long> location : locations) {
+            long top = location.get(0);
+            long right = location.get(1);
+            long bottom = location.get(2);
+            long left = location.get(3);
+            faces.add(new ReferenceFaces.Face(left, top, right - left, bottom - top));
+        }
+        List<FaceSelection.ScreenFace> expected = FaceSelection
+                .screenFaces(FaceSelection.fit(area.width, area.height, PICTURE_WIDTH, PICTURE_HEIGHT), faces);
+        assertEquals("faces on the picture", expected.size(), shown.length);
+        for (int i = 0; i < shown.length; i++) {
+            FaceSelection.ScreenFace face = expected.get(i);
+            assertArrayEquals("face " + i + " on a picture of " + area.width + "x" + area.height,
+                    new double[] { face.x(), face.y(), face.width(), face.height() }, shown[i], 1e-9);
+        }
+        return shown;
+    }
+
+    /** Where the options dialog placed the faces on its picture, once it laid them out (T174). */
+    private double[][] publishedFaces(SWTBotCanvas canvas) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return UIThreadRunnable.syncExec((Result<Object>) () -> canvas.widget
+                        .getData(SimilarFacesOptionsDialog.SCREEN_FACES_KEY)) != null;
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the options dialog did not lay out the faces of its picture";
+            }
+        }, UI_TIMEOUT_MS);
+        return UIThreadRunnable.syncExec(
+                (Result<double[][]>) () -> (double[][]) canvas.widget.getData(SimilarFacesOptionsDialog.SCREEN_FACES_KEY));
+    }
+
+    /** The faces selected in the options dialog (T174). */
+    private static int[] selectedOf(SWTBotCanvas canvas) {
+        return UIThreadRunnable
+                .syncExec((Result<int[]>) () -> (int[]) canvas.widget.getData(SimilarFacesOptionsDialog.SELECTED_KEY));
+    }
+
+    /** Clicks the middle of a face of the picture: button 1 down and up there (T174). */
+    private static void clickFace(SWTBotCanvas canvas, double[] face) {
+        canvas.click((int) Math.round(face[0] + face[2] / 2), (int) Math.round(face[1] + face[3] / 2));
+    }
+
+    /** The SWTBot ids of the controls of a dialog (T174). */
+    private static Set<String> widgetIds(SWTBotShell shell) {
+        return UIThreadRunnable.syncExec((Result<Set<String>>) () -> {
+            Set<String> ids = new HashSet<>();
+            collectIds(shell.widget, ids);
+            return ids;
+        });
+    }
+
+    private static void collectIds(Control control, Set<String> ids) {
+        if (control.getData(SearchBarPart.SWTBOT_KEY) instanceof String id) {
+            ids.add(id);
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                collectIds(child, ids);
+            }
+        }
+    }
+
+    /**
+     * The options of a search with this score, mode and faces (T174): in the
+     * engine, as the legacy setters store them, and for the next dialog, the
+     * score and the mode.
+     */
+    private static void assertOptions(int minScore, int mode, Set<Integer> faces) throws ReflectiveOperationException {
+        assertEquals("the options of the next dialog", new FaceOptions(minScore, mode, null),
+                SimilarityFilters.faceOptions());
+        float distance = 1 - ((float) minScore / 100);
+        assertEquals("the distance SimilarFacesSearch.setMinScore stores", distance * distance,
+                (Float) engineStatic("minDistSquared"), 0f);
+        assertEquals("the mode of the engine", mode, engineStatic("mode"));
+        assertEquals("the faces of the engine", faces, engineStatic("selectedIdxs"));
+    }
+
+    /** A static option of {@link SimilarFacesSearch}, which has no getter but for the score (T174). */
+    private static Object engineStatic(String name) throws ReflectiveOperationException {
+        Field field = SimilarFacesSearch.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(null);
     }
 
     /**
@@ -739,7 +1242,7 @@ public class ExternalSimilarityTest {
 
     /** A 320x240 PNG of gradients, written by SWT. */
     private static Path writePng(Path file) {
-        ImageData data = new ImageData(320, 240, 24, new PaletteData(0xFF0000, 0x00FF00, 0x0000FF));
+        ImageData data = new ImageData(PICTURE_WIDTH, PICTURE_HEIGHT, 24, new PaletteData(0xFF0000, 0x00FF00, 0x0000FF));
         for (int y = 0; y < data.height; y++) {
             for (int x = 0; x < data.width; x++) {
                 data.setPixel(x, y, (x * 255 / data.width) << 16 | (y * 255 / data.height) << 8 | 0x60);

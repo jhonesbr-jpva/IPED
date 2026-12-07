@@ -4,6 +4,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import org.apache.lucene.search.Query;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -25,11 +27,14 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.SimilarFacesSearch;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.filters.ExternalReferences;
+import iped.rcp.core.filters.ExternalReferences.FaceEncoder;
 import iped.rcp.core.filters.ExternalReferences.FaceRecognitionUnavailableException;
 import iped.rcp.core.filters.ExternalReferences.NoFaceFoundException;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.PythonFaceEncoder;
+import iped.rcp.core.filters.ReferenceFaces;
 import iped.rcp.core.filters.SimilarityFilters;
+import iped.rcp.core.filters.SimilarityFilters.FaceOptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -62,9 +67,19 @@ import iped.rcp.core.session.SessionClosedException;
  * by score, as the legacy actions do.
  *
  * <p>
- * Test hook: {@code -Diped.rcp.similarity.external.file} bypasses the native
+ * Both similar faces searches ask their options first (task T174, inventory
+ * SI-05): once the faces of the reference are known, the
+ * {@link SimilarFacesOptionsDialog} shows them with the minimum score and the
+ * mode, and the search runs with the options chosen
+ * ({@link SimilarityFilters#setSimilarFaces(FilterStateService, IPEDMultiSource, IItem, FaceOptions)});
+ * Cancel searches nothing and leaves the filters as they were.
+ *
+ * <p>
+ * Test hooks: {@code -Diped.rcp.similarity.external.file} bypasses the native
  * file dialog of the external searches (native dialogs cannot be driven by
- * SWTBot - T014).
+ * SWTBot - T014), and
+ * {@link #searchSimilarFacesExternal(Shell, Path, FaceEncoder, ICaseSessionManager, FilterStateService, SearchService, UISynchronize)}
+ * takes the face recognition to run.
  */
 public final class SimilarityActions {
 
@@ -86,7 +101,7 @@ public final class SimilarityActions {
      */
     public static void searchSimilarImages(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
-        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item) -> {
+        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item, monitor) -> {
             if (!SimilarityFilters.setSimilarImages(filterState, source, item)) {
                 LOGGER.info("Item {} has no image similarity features, filter not applied", item.getName());
                 return Status.OK_STATUS;
@@ -146,23 +161,18 @@ public final class SimilarityActions {
 
     /**
      * Similar faces from the highlighted item (legacy "Current item"): no-op
-     * when the item has no face encodings, then the results by score
-     * ({@link SearchService#refreshByScore}), as the legacy
+     * when the item has no face encodings, then the options dialog and the
+     * results by score ({@link #searchFacesOf}), as the legacy
      * {@code SimilarFacesFilterActions} does for both of its sources.
      */
     public static void searchSimilarFaces(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
-        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item) -> {
+        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item, monitor) -> {
             if (item.getExtraAttribute(SimilarFacesSearch.FACE_FEATURES) == null) {
                 LOGGER.info("Item {} has no face features, filter not applied", item.getName());
                 return Status.OK_STATUS;
             }
-            SimilarityFilters.setSimilarFaces(filterState, source, item);
-            if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_FACES)) {
-                return Status.CANCEL_STATUS;
-            }
-            searchService.refreshByScore(session, FilterStateService.SIMILAR_FACES);
-            return Status.OK_STATUS;
+            return searchFacesOf(shell, session, item, monitor, sessionManager, filterState, searchService, uiSync);
         });
     }
 
@@ -185,23 +195,42 @@ public final class SimilarityActions {
      * Similar faces from the image {@code file}, in a Job named as the legacy
      * wait dialog ("Loading Face..."): the face recognition of IPED over the
      * file ({@link ExternalReferences#similarFaces} with the
-     * {@link PythonFaceEncoder} of the case), the same filter as for an item
-     * of the case — whose faces the image viewer then highlights in the shown
-     * item (VW-12) — and the results by score
-     * ({@link SearchService#refreshByScore}). When the face recognition
-     * cannot run in this installation (no Python, no JEP, missing modules) a
-     * warning says so instead of searching (task T107); no face found and an
-     * unreadable file are the legacy errors.
+     * {@link PythonFaceEncoder} of the case), then the options dialog, the
+     * same filter as for an item of the case — whose faces the image viewer
+     * then highlights in the shown item (VW-12) — and the results by score
+     * ({@link #searchFacesOf}). When the face recognition cannot run in this
+     * installation (no Python, no JEP, missing modules) a warning says so
+     * instead of searching (task T107); no face found and an unreadable file
+     * are the legacy errors.
      */
     public static void searchSimilarFacesExternal(Shell shell, Path file, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
+        searchExternalFaces(shell, file, session -> new PythonFaceEncoder(moduleDir(session.getSource())),
+                sessionManager, filterState, searchService, uiSync);
+    }
+
+    /**
+     * {@link #searchSimilarFacesExternal(Shell, Path, ICaseSessionManager, FilterStateService, SearchService, UISynchronize)}
+     * with the face recognition {@code encoder} in place of the one of the
+     * case: the test hook of the options dialog (task T174), whose tests
+     * give the faces of a picture without the Python of IPED.
+     */
+    public static void searchSimilarFacesExternal(Shell shell, Path file, FaceEncoder encoder,
+            ICaseSessionManager sessionManager, FilterStateService filterState, SearchService searchService,
+            UISynchronize uiSync) {
+        searchExternalFaces(shell, file, session -> encoder, sessionManager, filterState, searchService, uiSync);
+    }
+
+    /** The external face search with the face recognition {@code encoder} gives for the session of the search. */
+    private static void searchExternalFaces(Shell shell, Path file, Function<CaseSession, FaceEncoder> encoder,
+            ICaseSessionManager sessionManager, FilterStateService filterState, SearchService searchService,
+            UISynchronize uiSync) {
         String title = legacy("FaceSimilarity.ExternalTitle");
         runWithSource(legacy("FaceSimilarity.LoadingFace"), sessionManager, (session, monitor) -> {
             IItem reference;
             try {
                 // closing the case cancels the recognition, as the cancel button does
-                reference = ExternalReferences.similarFaces(file,
-                        new PythonFaceEncoder(moduleDir(session.getSource())),
+                reference = ExternalReferences.similarFaces(file, encoder.apply(session),
                         () -> monitor.isCanceled() || !isOpen(sessionManager, session));
             } catch (CancellationException e) {
                 return Status.CANCEL_STATUS;
@@ -232,13 +261,69 @@ public final class SimilarityActions {
             if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
                 return Status.CANCEL_STATUS;
             }
-            SimilarityFilters.setSimilarFaces(filterState, session.getSource(), reference);
-            if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_FACES)) {
-                return Status.CANCEL_STATUS;
-            }
-            searchService.refreshByScore(session, FilterStateService.SIMILAR_FACES);
-            return Status.OK_STATUS;
+            return searchFacesOf(shell, session, reference, monitor, sessionManager, filterState, searchService,
+                    uiSync);
         });
+    }
+
+    /**
+     * The similar faces search of {@code reference} — an item of the case or
+     * an external face — once its faces are known, in the Job of the search
+     * (task T174, inventory SI-05; legacy
+     * {@code SimilarFacesFilterActions.java:169-197}): the image and the faces
+     * of the reference ({@link ReferenceFaces}), the options dialog over them
+     * with the score and the mode of the last search, then, on OK, the filter
+     * with the chosen options and the results by score
+     * ({@link SearchService#refreshByScore}). Cancel searches nothing: the
+     * filters and the options stay as they were. The options are asked only
+     * while the session of the search is the open one, and the filter is set
+     * only while it still is (task T156).
+     */
+    private static IStatus searchFacesOf(Shell shell, CaseSession session, IItem reference, IProgressMonitor monitor,
+            ICaseSessionManager sessionManager, FilterStateService filterState, SearchService searchService,
+            UISynchronize uiSync) {
+        ReferenceFaces faces = ReferenceFaces.of(reference);
+        if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
+            return Status.CANCEL_STATUS;
+        }
+        FaceOptions options = chooseFaceOptions(shell, faces, sessionManager, session, uiSync);
+        if (options == null) {
+            LOGGER.debug("Similar faces search of {} canceled in its options dialog", reference.getName());
+            return Status.CANCEL_STATUS;
+        }
+        if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
+            return Status.CANCEL_STATUS;
+        }
+        SimilarityFilters.setSimilarFaces(filterState, session.getSource(), reference, options);
+        if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_FACES)) {
+            return Status.CANCEL_STATUS;
+        }
+        searchService.refreshByScore(session, FilterStateService.SIMILAR_FACES);
+        return Status.OK_STATUS;
+    }
+
+    /**
+     * Opens the options dialog of a similar faces search over {@code shell}
+     * and waits for it, from the Job of the search: the dialog opens on the UI
+     * thread unless the window is gone or {@code session} is no longer the
+     * open one.
+     *
+     * @return the options chosen on OK, or null
+     */
+    private static FaceOptions chooseFaceOptions(Shell shell, ReferenceFaces faces,
+            ICaseSessionManager sessionManager, CaseSession session, UISynchronize uiSync) {
+        AtomicReference<FaceOptions> choice = new AtomicReference<>();
+        uiSync.syncExec(() -> {
+            if (shell.isDisposed() || !isOpen(sessionManager, session)) {
+                return;
+            }
+            SimilarFacesOptionsDialog dialog = new SimilarFacesOptionsDialog(shell, faces,
+                    SimilarityFilters.faceOptions());
+            if (dialog.open() == Window.OK) {
+                choice.set(dialog.getChoice());
+            }
+        });
+        return choice.get();
     }
 
     /**
@@ -261,7 +346,7 @@ public final class SimilarityActions {
             return;
         }
         int percent = Integer.parseInt(dialog.getValue().trim());
-        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item) -> {
+        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item, monitor) -> {
             Query query = SimilarityFilters
                     .similarDocument(source, new iped.engine.data.ItemId(reference.sourceId(), reference.id()),
                             percent)
@@ -326,7 +411,8 @@ public final class SimilarityActions {
 
     private interface ItemAction {
         /** The search from {@code item} of the case of {@code session}; the status of the Job. */
-        IStatus run(CaseSession session, IPEDMultiSource source, IItem item) throws Exception;
+        IStatus run(CaseSession session, IPEDMultiSource source, IItem item, IProgressMonitor monitor)
+                throws Exception;
     }
 
     private interface SourceAction {
@@ -403,7 +489,7 @@ public final class SimilarityActions {
                 if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
                     return Status.CANCEL_STATUS;
                 }
-                return action.run(session, source, item);
+                return action.run(session, source, item, monitor);
             } catch (Exception e) {
                 return failed(e, sessionManager, session);
             }
