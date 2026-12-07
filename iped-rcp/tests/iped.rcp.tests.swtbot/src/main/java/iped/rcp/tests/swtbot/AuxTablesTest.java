@@ -2,6 +2,7 @@ package iped.rcp.tests.swtbot;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -16,6 +17,7 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 import org.apache.lucene.document.Document;
+import org.apache.lucene.document.StoredField;
 import org.apache.lucene.index.MultiTerms;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.index.Terms;
@@ -64,7 +66,13 @@ import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.task.HashTask;
+import iped.engine.task.jumplist.JumpListTask;
+import iped.parsers.ares.AresParser;
+import iped.parsers.emule.KnownMetParser;
+import iped.parsers.shareaza.ShareazaLibraryDatParser;
 import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
@@ -72,6 +80,7 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.rcp.views.RelatedItemsQueries;
 import iped.utils.LocalizedFormat;
 
 /**
@@ -99,7 +108,9 @@ import iped.utils.LocalizedFormat;
  * <p>
  * Task T151 (inventory TA-01..TA-04): each tab lists the rows of its legacy
  * table, in the legacy order, with the legacy row counter and tab title
- * ({@link LegacyRelatedQueries}).
+ * ({@link LegacyRelatedQueries}); the queries of the references, which the
+ * case does not have, are the legacy ones for a document with every kind of
+ * reference.
  */
 public class AuxTablesTest {
 
@@ -364,6 +375,76 @@ public class AuxTablesTest {
         highlight(table, row);
         int[] counts = assertTheTabsListTheLegacyRows(source, item);
         assertTrue("the item must have duplicates", counts[DUPLICATES_TAB] > 0);
+    }
+
+    /**
+     * TA-04 and KB-05 (task T151): the case has no references, so there the
+     * tabs of the references and the check keys Ctrl/Alt+F and Ctrl/Alt+D list
+     * and check nothing, as the legacy ones. The queries they share
+     * ({@code RelatedItemsQueries.referencing} and {@code referencedBy}) are
+     * the legacy ones ({@code ReferencingTableModel.createQuery} and
+     * {@code ReferencedByTableModel.createQuery}, copied in
+     * {@link LegacyRelatedQueries}) for a document with every kind of
+     * reference, under each media type that picks the field of its shared
+     * hashes. For a document without references the RCP has no query, and the
+     * legacy one (its clause "not the item itself" alone) lists nothing.
+     */
+    @Test
+    public void theReferenceQueriesAreTheLegacyOnesForEveryKindOfReference() throws Exception {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        String[] mediaTypes = { KnownMetParser.EMULE_KNOWN_MET_MIME_TYPE,
+                KnownMetParser.EMULE_KNOWN_MET_LEGACY_MIME_TYPE, AresParser.ARES_MIME_TYPE,
+                ShareazaLibraryDatParser.LIBRARY_DAT_MIME_TYPE, "text/plain" };
+        for (String mediaType : mediaTypes) {
+            Document doc = aDocumentWithEveryReference(mediaType);
+            Query legacyReferencing = LegacyRelatedQueries.referencing(source, doc);
+            assertEquals("the references of a document of " + mediaType, legacyReferencing,
+                    RelatedItemsQueries.referencing(source, doc));
+            Query legacyReferencedBy = LegacyRelatedQueries.referencedBy(source, doc);
+            assertEquals("the items that reference a document of " + mediaType, legacyReferencedBy,
+                    RelatedItemsQueries.referencedBy(source, doc));
+            LOGGER.info("T151 reference queries of a document of {}: {} and {}, as the legacy models", mediaType,
+                    legacyReferencing, legacyReferencedBy);
+        }
+
+        Document plain = new Document();
+        plain.add(new StoredField(BasicProps.ID, "1"));
+        assertNull("no references: no query", RelatedItemsQueries.referencing(source, plain));
+        assertNull("no items that reference it: no query", RelatedItemsQueries.referencedBy(source, plain));
+        assertTrue("no references: the legacy table lists nothing", LegacyRelatedQueries
+                .list(source, LegacyRelatedQueries.referencing(source, plain), BasicProps.NAME).isEmpty());
+        assertTrue("no items that reference it: the legacy table lists nothing", LegacyRelatedQueries
+                .list(source, LegacyRelatedQueries.referencedBy(source, plain), BasicProps.NAME).isEmpty());
+    }
+
+    /**
+     * A document of {@code mediaType} with every field the queries of the
+     * references read: linked items, shared hashes (one of them blank), jump
+     * targets and the file id of an UFED item, its hashes, its track id, the
+     * application ids of a jump list and its UFED id.
+     */
+    private static Document aDocumentWithEveryReference(String mediaType) {
+        Document doc = new Document();
+        doc.add(new StoredField(BasicProps.ID, "1"));
+        doc.add(new StoredField(BasicProps.CONTENTTYPE, mediaType));
+        doc.add(new StoredField(ExtraProperties.LINKED_ITEMS, BasicProps.HASH + ":0123456789abcdef0123456789abcdef"));
+        doc.add(new StoredField(ExtraProperties.LINKED_ITEMS, BasicProps.NAME + ":\"t151 linked\""));
+        doc.add(new StoredField(ExtraProperties.SHARED_HASHES, "fedcba9876543210fedcba9876543210"));
+        doc.add(new StoredField(ExtraProperties.SHARED_HASHES, " "));
+        doc.add(new StoredField(ExtraProperties.SHARED_HASHES, "00112233445566778899aabbccddeeff"));
+        doc.add(new StoredField(ExtraProperties.UFED_JUMP_TARGETS, "t151-target-1"));
+        doc.add(new StoredField(ExtraProperties.UFED_JUMP_TARGETS, "t151-target-2"));
+        doc.add(new StoredField(ExtraProperties.UFED_FILE_ID, "t151-file"));
+        doc.add(new StoredField(HashTask.HASH.MD5.toString(), "0123456789abcdef0123456789abcdef"));
+        doc.add(new StoredField(HashTask.HASH.SHA1.toString(), "0123456789abcdef0123456789abcdef01234567"));
+        doc.add(new StoredField(HashTask.HASH.SHA256.toString(),
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+        doc.add(new StoredField(HashTask.HASH.EDONKEY.toString(), "fedcba9876543210fedcba9876543210"));
+        doc.add(new StoredField(BasicProps.TRACK_ID, "t151track"));
+        doc.add(new StoredField(JumpListTask.JUMPLIST_PROGRAM_APP_IDS, "t151app1"));
+        doc.add(new StoredField(JumpListTask.JUMPLIST_PROGRAM_APP_IDS, "t151app2"));
+        doc.add(new StoredField(ExtraProperties.UFED_ID, "t151-ufed"));
+        return doc;
     }
 
     /**
