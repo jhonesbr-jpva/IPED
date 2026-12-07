@@ -189,6 +189,15 @@ public class GalleryPart {
     private int anchorRow = -1;
     /** Row acted on last (legacy {@code GalleryTable.lead}); -1: none. */
     private int leadRow = -1;
+    /**
+     * Row of the cell a Ctrl+click is on, from the mouse-up filter until the
+     * selection event the widget sends for it in the same dispatch; -1
+     * otherwise. The widget reports a cell a Ctrl+click unselects as the last
+     * cell still selected (the item of its event), and the clicked cell is
+     * the lead and the anchor, as in the legacy {@code GalleryTable} and the
+     * results table (task T151; review of the wave 3 integration).
+     */
+    private int ctrlClickRow = -1;
     private Listener navigationFilter;
     private Listener mouseUpFilter;
 
@@ -522,10 +531,13 @@ public class GalleryPart {
     /**
      * A selection made by the widget (a click on a cell not selected, a
      * Ctrl+click, a click outside the cells): the cell clicked becomes the
-     * anchor and the lead.
+     * anchor and the lead, also the cell a Ctrl+click unselects, which the
+     * widget does not report.
      */
     private void onSelection(Event event) {
-        leadRow = anchorRow = rowOf(event.item instanceof GalleryItem item ? item : null);
+        int clicked = ctrlClickRow;
+        ctrlClickRow = -1;
+        leadRow = anchorRow = clicked >= 0 ? clicked : rowOf(event.item instanceof GalleryItem item ? item : null);
         publishSelection(leadRow);
     }
 
@@ -744,11 +756,17 @@ public class GalleryPart {
      * the widget's range from the cell it selected last, and a click on one of
      * several selected cells selects that cell alone with a selection event,
      * which the widget leaves out when it selected that cell last. Ctrl+click
-     * stays with the widget.
+     * stays with the widget, which toggles the cell; the cell is kept for the
+     * selection event that follows ({@link #ctrlClickRow}).
      */
     private void beforeMouseUp(Event event) {
-        if (event.widget != gallery || gallery.isDisposed() || event.button != 1
-                || (event.stateMask & SWT.MOD1) != 0) {
+        if (event.widget != gallery || gallery.isDisposed() || event.button != 1) {
+            return;
+        }
+        if ((event.stateMask & SWT.MOD1) != 0) {
+            ctrlClickRow = rowOf(gallery.getItem(new Point(event.x, event.y)));
+            // only for the selection event of this mouse up
+            gallery.getDisplay().asyncExec(() -> ctrlClickRow = -1);
             return;
         }
         GalleryItem group = group();
