@@ -156,11 +156,11 @@ public class BookmarkManagerTest {
     }
 
     /**
-     * BM-01 (lane B gap (ii) of wave 2): "New" saves the trimmed comment with
-     * the new bookmark, which gets the initial color of its name and the
-     * highlighted items; the name of that bookmark in another case adds the
-     * highlighted items to it and creates nothing; a blank name only clears
-     * the selection.
+     * BM-01 (gap (ii) found by lane B of wave 3, note of T153): "New" saves
+     * the trimmed comment with the new bookmark, which gets the initial color
+     * of its name and the highlighted items; the name of that bookmark in
+     * another case adds the highlighted items to it and creates nothing; a
+     * blank name only clears the selection.
      */
     @Test
     public void newSavesTheCommentAndAddsTheHighlightedItemsToTheBookmarkOfTheNameWhateverItsCase()
