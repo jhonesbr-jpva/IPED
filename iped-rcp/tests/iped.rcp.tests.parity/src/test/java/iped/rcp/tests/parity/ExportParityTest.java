@@ -86,8 +86,9 @@ import iped.rcp.core.session.ICaseSessionManager;
  * {@link #rcpExportsOfTheFixedSetAreConsistent} needs only {@code -Dcase.dir}:
  * it runs the same exports and checks that the item files, the item ZIP and
  * the four file tree exports hold the same contents where they hold the same
- * items, that every item was exported and that each ZIP has the MD5 the export
- * gives.
+ * items, that every item was exported, that each ZIP has the MD5 the export
+ * gives, and that the golden comparison finds no difference between two such
+ * exports made at different times.
  *
  * <p>
  * The exports read item content, so they run in a child JVM whose only case is
@@ -198,16 +199,7 @@ class ExportParityTest {
         Path rcp = temp.resolve("rcp");
         Produced produced = produce(caseDir, rcp, locale, legs);
 
-        ExportGoldenDiff diff = new ExportGoldenDiff();
-        for (Leg leg : legs) {
-            Path expected = golden.resolve(leg.output);
-            Path actual = rcp.resolve(leg.output);
-            switch (leg.kind) {
-                case FOLDER -> diff.compareFolders(leg.output, expected, actual);
-                case ZIP -> diff.compareZips(leg.output, expected, actual);
-                case TEXT -> diff.compareBytes(leg.output, expected, actual);
-            }
-        }
+        ExportGoldenDiff diff = compare(legs, golden, rcp);
         List<String> missing = new ArrayList<>();
         for (Leg leg : EnumSet.complementOf(legs)) {
             missing.add(leg.output);
@@ -242,7 +234,11 @@ class ExportParityTest {
      * contents; the checked tree under {@code tree.checked.node.path} holds
      * the contents of the checked items under it, in its folder and in its
      * ZIP; every item of every export was written; each ZIP has the MD5 its
-     * export gave.
+     * export gave. And the comparison of the golden legs, run on two RCP
+     * exports of the fixed set made at different times, finds no difference:
+     * what differs between two exports of the same items (the write time of
+     * an undated item, the DOS time of a ZIP entry) is not taken for a
+     * difference, so a difference with the golden is one of the outputs.
      */
     @Test
     void rcpExportsOfTheFixedSetAreConsistent(@TempDir Path temp) throws Exception {
@@ -289,7 +285,30 @@ class ExportParityTest {
         }
         assertTrue(Files.isDirectory(rcp.resolve(Leg.TREE_NODE.output).resolve(produced.name("tree.node"))),
                 "the node is the folder at the top of its file tree");
-        System.out.println("T152 export consistency: sets " + produced.sets() + ", legs " + produced.legs());
+
+        // the comparison of the golden legs, the first export in place of the golden
+        Path again = temp.resolve("rcp-again");
+        produce(caseDir, again, DEFAULT_LOCALE, legs);
+        ExportGoldenDiff diff = compare(legs, rcp, again);
+        assertTrue(diff.differences().isEmpty(), () -> "two RCP exports of the fixed set differ (the first one in"
+                + " place of the Swing golden):\n" + String.join("\n", diff.differences()));
+        System.out.println("T152 export consistency: sets " + produced.sets() + ", legs " + produced.legs()
+                + "; a second export matches the first one in the golden comparison");
+    }
+
+    /** Compares the outputs of {@code legs} in {@code golden} and in {@code rcp}. */
+    private static ExportGoldenDiff compare(Set<Leg> legs, Path golden, Path rcp) throws IOException {
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        for (Leg leg : legs) {
+            Path expected = golden.resolve(leg.output);
+            Path actual = rcp.resolve(leg.output);
+            switch (leg.kind) {
+                case FOLDER -> diff.compareFolders(leg.output, expected, actual);
+                case ZIP -> diff.compareZips(leg.output, expected, actual);
+                case TEXT -> diff.compareBytes(leg.output, expected, actual);
+            }
+        }
+        return diff;
     }
 
     // ------------------------------------------------------------------
