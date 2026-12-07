@@ -6,13 +6,25 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
+import org.apache.lucene.document.Document;
+import org.apache.lucene.index.MultiTerms;
+import org.apache.lucene.index.Term;
+import org.apache.lucene.index.Terms;
+import org.apache.lucene.index.TermsEnum;
+import org.apache.lucene.search.Query;
+import org.apache.lucene.search.ScoreDoc;
+import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.search.TopDocs;
+import org.apache.lucene.util.BytesRef;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
@@ -60,6 +72,7 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.utils.LocalizedFormat;
 
 /**
  * The check column of the related items (task T172, inventory TA-07; legacy
@@ -83,6 +96,10 @@ import iped.rcp.core.session.SessionState;
  * states the test changed are put back, then the bookmark files byte for byte
  * ({@link CaseBookmarkFiles}), and the related items show again the tab and
  * the part they showed before.
+ * <p>
+ * Task T151 (inventory TA-01..TA-04): each tab lists the rows of its legacy
+ * table, in the legacy order, with the legacy row counter and tab title
+ * ({@link LegacyRelatedQueries}).
  */
 public class AuxTablesTest {
 
@@ -104,6 +121,17 @@ public class AuxTablesTest {
     /** Tabs of the related items ({@code AuxTablesPart}): the subitems, then the parent. */
     private static final int SUBITEMS_TAB = 0;
     private static final int PARENT_TAB = 1;
+    private static final int DUPLICATES_TAB = 2;
+
+    /** Each tab of the related items: the catalog key of its title and the field its legacy table sorts by. */
+    private static final String[] TAB_TITLES = { "SubitemTableModel.Subitens", "ParentTableModel.ParentCount",
+            "DuplicatesTableModel.Duplicates", "ReferencesTab.Title", "ReferencedByTab.Title" };
+    private static final String[] TAB_SORTS = { BasicProps.NAME, BasicProps.NAME, BasicProps.PATH, BasicProps.NAME,
+            BasicProps.NAME };
+    /** Rows a tab of the related items lists at most (DV-03). */
+    private static final int MAX_AUX_ROWS = 1000;
+    /** Hashes shared by several documents tried at most for an item with duplicates. */
+    private static final int HASHES_TRIED = 50;
 
     /** Rows of the results table searched for an item with a parent, and the parents tried at most. */
     private static final int ROWS_SEARCHED = 5_000;
@@ -295,6 +323,137 @@ public class AuxTablesTest {
     }
 
     /**
+     * TA-01, TA-02 and TA-04 (task T151): with a parent highlighted, then one
+     * of its subitems, each tab of the related items lists the rows of its
+     * legacy table ({@link #assertTheTabsListTheLegacyRows}). The case has no
+     * references: the two reference tabs stay empty, as the legacy queries
+     * find them.
+     */
+    @Test
+    public void eachTabListsTheRowsOfItsLegacyTableForAParentAndItsSubitem() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        IPEDMultiSource source = sessions.getSession().getSource();
+
+        // the parent is highlighted
+        assertTheTabsListTheLegacyRows(source, relation.parent());
+        highlight(table, relation.childRow());
+        assertTheTabsListTheLegacyRows(source, relation.child());
+    }
+
+    /**
+     * TA-03 (task T151): with an item that has duplicates highlighted, the
+     * duplicates tab lists them sorted by path, as the legacy table, and the
+     * other tabs list the rows of their legacy tables.
+     */
+    @Test
+    public void theDuplicatesTabListsTheRowsOfTheLegacyTableByPath() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        IPEDMultiSource source = sessions.getSession().getSource();
+        ResultSet current = searchService.getCurrent();
+        int row = aRowWithDuplicates(current, source);
+        assumeTrue("the case needs a listed item with duplicates", row >= 0);
+        IItemId itemId = current.result().getItem(row);
+        ItemId item = new ItemId(itemId.getSourceId(), itemId.getId());
+        assertNotNull("the related items part must show its tables", auxTable(DUPLICATES_TAB));
+
+        highlight(table, row);
+        int[] counts = assertTheTabsListTheLegacyRows(source, item);
+        assertTrue("the item must have duplicates", counts[DUPLICATES_TAB] > 0);
+    }
+
+    /**
+     * Waits until each tab of the related items lists, for the highlighted
+     * {@code item}, the rows of its legacy table model
+     * ({@link LegacyRelatedQueries}) in the order of the legacy table
+     * ({@code BaseTableModel.listItems}: sorted by name, the duplicates by
+     * path, the query not rewritten), the first {@value #MAX_AUX_ROWS} of
+     * them (DV-03), counted by the legacy row counter, under the title the
+     * legacy model writes ({@code onListItemsResultsComplete}, only when
+     * there are rows).
+     *
+     * @return the rows of the legacy table of each tab
+     */
+    private int[] assertTheTabsListTheLegacyRows(IPEDMultiSource source, ItemId item) throws IOException {
+        Document doc = source.getReader()
+                .document(source.getLuceneId(new iped.engine.data.ItemId(item.sourceId(), item.id())));
+        Query[] queries = { LegacyRelatedQueries.subitems(doc), LegacyRelatedQueries.parent(doc),
+                LegacyRelatedQueries.duplicates(doc), LegacyRelatedQueries.referencing(source, doc),
+                LegacyRelatedQueries.referencedBy(source, doc) };
+        int[] counts = new int[TAB_TITLES.length];
+        for (int tab = 0; tab < TAB_TITLES.length; tab++) {
+            List<IItemId> legacy = LegacyRelatedQueries.list(source, queries[tab], TAB_SORTS[tab]);
+            List<ItemId> expected = legacy.stream().limit(MAX_AUX_ROWS)
+                    .map(id -> new ItemId(id.getSourceId(), id.getId())).toList();
+            String title = legacyTitle(tab, legacy.size());
+            Table aux = auxTable(tab);
+            assertNotNull("the related items part must show the tab " + title, aux);
+            int shown = tab;
+            waitUntil("the tab " + title + " of " + item + " must list the " + expected.size()
+                    + " rows of the legacy table, in its order",
+                    () -> expected.equals(auxItems(aux)) && title.equals(auxTitle(shown)), WAIT_MS);
+            assertEquals("the legacy row counter of the tab " + title, counter(expected.size()), auxCounter(aux));
+            counts[tab] = legacy.size();
+        }
+        LOGGER.info("T151 related items of {}: subitems, parent, duplicates, referencing and referenced-by list {}"
+                + " rows, as the legacy tables, in their order and under their titles", item, Arrays.toString(counts));
+        return counts;
+    }
+
+    /**
+     * The title the legacy model of {@code tab} writes for {@code total} rows;
+     * without rows the title the legacy table listener writes when an item is
+     * highlighted, shown without the leading space of the catalog.
+     */
+    private static String legacyTitle(int tab, int total) {
+        String base = Messages.getString(TAB_TITLES[tab]);
+        if (total == 0 || tab == PARENT_TAB) {
+            return base.trim();
+        }
+        return switch (tab) {
+            case SUBITEMS_TAB -> LocalizedFormat.format(total) + base;
+            case DUPLICATES_TAB -> total + base;
+            default -> base + " " + total;
+        };
+    }
+
+    /**
+     * A row of {@code current} whose item has duplicates, or -1: the items of
+     * the hashes several documents share, in the order of the terms, the
+     * first {@value #HASHES_TRIED} hashes tried.
+     */
+    private static int aRowWithDuplicates(ResultSet current, IPEDMultiSource source) throws IOException {
+        Terms terms = MultiTerms.getTerms(source.getReader(), BasicProps.HASH);
+        if (terms == null) {
+            return -1;
+        }
+        TermsEnum hashes = terms.iterator();
+        int tried = 0;
+        for (BytesRef hash = hashes.next(); hash != null && tried < HASHES_TRIED; hash = hashes.next()) {
+            if (hashes.docFreq() < 2) {
+                continue;
+            }
+            tried++;
+            TopDocs docs = source.getSearcher()
+                    .search(new TermQuery(new Term(BasicProps.HASH, BytesRef.deepCopyOf(hash))), 2);
+            for (ScoreDoc doc : docs.scoreDocs) {
+                IItemId itemId = source.getItemId(doc.doc);
+                int row = rowOf(current, new ItemId(itemId.getSourceId(), itemId.getId()));
+                Query duplicates = row < 0 ? null
+                        : LegacyRelatedQueries.duplicates(source.getReader().document(doc.doc));
+                if (!LegacyRelatedQueries.checkedWith(source, duplicates).isEmpty()) {
+                    return row;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /**
      * An item of the results table whose parent is a row of it too, with the
      * parent highlighted and the item listed in the subitems tab. The rows are
      * in the engine order, so the item is the first child of its parent there.
@@ -409,6 +568,45 @@ public class AuxTablesTest {
             return true;
         });
         assertTrue("the related items must list " + item, clicked);
+    }
+
+    /** The items a table of the related items lists, in order. */
+    private static List<ItemId> auxItems(Table table) {
+        return UIThreadRunnable.syncExec((Result<List<ItemId>>) () -> {
+            List<ItemId> items = new ArrayList<>();
+            if (!table.isDisposed()) {
+                for (TableItem row : table.getItems()) {
+                    items.add(row.getData() instanceof ItemId item ? item : null);
+                }
+            }
+            return items;
+        });
+    }
+
+    /** The texts of the row counter of a table of the related items. */
+    private static List<String> auxCounter(Table table) {
+        return UIThreadRunnable.syncExec((Result<List<String>>) () -> {
+            List<String> texts = new ArrayList<>();
+            for (TableItem row : table.getItems()) {
+                texts.add(row.getText(0));
+            }
+            return texts;
+        });
+    }
+
+    /** The legacy row counter of {@code rows} rows: "1", "2", ... without separators. */
+    private static List<String> counter(int rows) {
+        List<String> texts = new ArrayList<>(rows);
+        for (int i = 1; i <= rows; i++) {
+            texts.add(String.valueOf(i));
+        }
+        return texts;
+    }
+
+    /** The title of a tab of the related items. */
+    private String auxTitle(int tab) {
+        return UIThreadRunnable.syncExec((Result<String>) () -> auxFolder == null || auxFolder.isDisposed() ? null
+                : auxFolder.getItem(tab).getText());
     }
 
     // ------------------------------------------------------------------

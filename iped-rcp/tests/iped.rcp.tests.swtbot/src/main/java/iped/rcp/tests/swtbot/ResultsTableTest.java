@@ -1,0 +1,883 @@
+package iped.rcp.tests.swtbot;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+
+import org.apache.lucene.document.Document;
+import org.apache.lucene.search.Query;
+import org.eclipse.core.runtime.preferences.IEclipsePreferences;
+import org.eclipse.core.runtime.preferences.InstanceScope;
+import org.eclipse.e4.core.contexts.IEclipseContext;
+import org.eclipse.e4.ui.model.application.MApplication;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.nebula.widgets.gallery.AbstractGridGroupRenderer;
+import org.eclipse.nebula.widgets.gallery.Gallery;
+import org.eclipse.nebula.widgets.gallery.GalleryItem;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.dnd.Clipboard;
+import org.eclipse.swt.dnd.TextTransfer;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.TableColumn;
+import org.eclipse.swt.widgets.TableItem;
+import org.eclipse.swt.widgets.ToolBar;
+import org.eclipse.swt.widgets.ToolItem;
+import org.eclipse.swtbot.swt.finder.SWTBot;
+import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.results.BoolResult;
+import org.eclipse.swtbot.swt.finder.results.IntResult;
+import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.results.VoidResult;
+import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.ServiceReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.data.IItemId;
+import iped.engine.data.IPEDMultiSource;
+import iped.properties.BasicProps;
+import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionState;
+import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
+import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.views.ResultColumns;
+
+/**
+ * Evidence of the results views (task T151) for the rows the inventory listed
+ * as implemented without a test of their own:
+ * <ul>
+ * <li>TB-02: a multiple selection (a Shift+click) reaches the shared selection,
+ * the viewers and the gallery, with the item of the lead row as the active
+ * item, as the legacy table shows its lead row
+ * ({@code ResultTableListener.processSelectedFile}), also after a Ctrl+click
+ * that takes the lead row out;</li>
+ * <li>TB-03: the check box of a row checks its item (legacy
+ * {@code ResultTableModel.setValueAt}, column 1);</li>
+ * <li>TB-04: the field columns move by their headers, the row numbers with
+ * the check boxes stay first, and "Save layout" keeps the order and the
+ * widths, which a new table starts with; the move alone is not saved, as in
+ * the legacy UI (DV-02, DV-69);</li>
+ * <li>KB-03: Space sets every highlighted row to the opposite of the state of
+ * the first one ({@code ResultTableListener.itemSelectionToggle});</li>
+ * <li>KB-05: Ctrl and Alt with R, P, F and D check and uncheck the
+ * highlighted item with its subitems, parent, references and referenced-by
+ * items, the items of the queries of the legacy table models
+ * ({@link LegacyRelatedQueries}); Ctrl+C copies the highlighted rows (DV-13);</li>
+ * <li>GA-03: the zoom buttons of the gallery change the size of its cells
+ * step by step, within its bounds (DV-68).</li>
+ * </ul>
+ * The workbench is shared by every UI test class: each test starts from its
+ * own search, the checked states the test changed are put back and then the
+ * bookmark files byte for byte ({@link CaseBookmarkFiles}), and the columns,
+ * their saved layout and the cell size of the gallery are put back.
+ */
+public class ResultsTableTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ResultsTableTest.class);
+
+    private static final long OPEN_TIMEOUT_MS = 300_000;
+    private static final long SEARCH_TIMEOUT_MS = 120_000;
+    private static final long WAIT_MS = 60_000;
+
+    private static final String RESULTS_TAB = Messages.getString("App.Table");
+    private static final String GALLERY_TAB = Messages.getString("App.Gallery");
+    private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
+    /** Data key of a gallery cell with its row ({@code ResultGallery.ROW_KEY}). */
+    private static final String ROW_KEY = "iped.rcp.views.gallery.row";
+
+    /** The preferences of the columns ({@code ResultColumns}). */
+    private static final String PREFS_NODE = "iped.rcp.views";
+    private static final String LAYOUT_PREF = "results.columnLayout";
+
+    /** Rows searched for an item whose parent is listed too. */
+    private static final int ROWS_SEARCHED = 5_000;
+    /** Most subitems of the parent of the check keys: each one is checked and unchecked. */
+    private static final int MAX_SUBITEMS = 2_000;
+
+    /** The zoom of the gallery ({@code GalleryPart}): the step and the smallest cell. */
+    private static final int ZOOM_STEP = 32;
+    private static final int MIN_CELL = 64;
+
+    private final SWTBot bot = new SWTBot();
+
+    private ICaseSessionManager sessions;
+    private SearchService searchService;
+    private BookmarkService bookmarks;
+    private CaseBookmarkFiles files;
+
+    /** The checked state, before the test, of every item the test may change. */
+    private final Map<ItemId, Boolean> checkedBefore = new LinkedHashMap<>();
+
+    /** The columns before the test (TB-04): the saved layout, the saved columns and the live ones. */
+    private String layoutPrefBefore;
+    private List<String> savedColumnsBefore;
+    private ResultColumns.Layout liveColumnsBefore;
+
+    /** The cell size of the gallery before the zoom test (GA-03), or -1. */
+    private int cellBefore = -1;
+
+    @Before
+    public void caseOpenWithoutASort() throws Exception {
+        String caseDir = System.getProperty(OpenRecentCasesTest.CASE_DIR_PROP);
+        assumeTrue("set -Dcase.dir=<reference case> to run the results table test",
+                caseDir != null && !caseDir.isBlank());
+        sessions = service(ICaseSessionManager.class);
+        waitUntil("the case session must be ready", () -> sessions.getState() == SessionState.READY,
+                OPEN_TIMEOUT_MS);
+        searchService = service(SearchService.class);
+        bookmarks = service(BookmarkService.class);
+        ResultSet current = searchService.getCurrent();
+        if (current != null && current.sortField() != null) {
+            // a sort left by an earlier test: the tests below find their rows in the engine order
+            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+        }
+        files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        layoutPrefBefore = prefs().get(LAYOUT_PREF, null);
+        savedColumnsBefore = ui(() -> new ResultColumns().getVisibleFields());
+        bot.cTabItem(RESULTS_TAB).activate();
+    }
+
+    @After
+    public void leaveTheCaseAsFound() throws Exception {
+        List<Throwable> failures = new ArrayList<>();
+        attempt(failures, this::putTheChecksBack);
+        attempt(failures, () -> {
+            if (files != null) {
+                files.restore();
+            }
+        });
+        if (liveColumnsBefore != null) {
+            attempt(failures, this::putTheColumnsBack);
+            attempt(failures, () -> {
+                IEclipsePreferences prefs = prefs();
+                if (layoutPrefBefore == null) {
+                    prefs.remove(LAYOUT_PREF);
+                } else {
+                    prefs.put(LAYOUT_PREF, layoutPrefBefore);
+                }
+                prefs.flush();
+                ui(() -> new ResultColumns().setVisibleFields(savedColumnsBefore));
+            });
+        }
+        if (cellBefore > 0) {
+            attempt(failures, this::putTheZoomBack);
+        }
+        attempt(failures, () -> bot.cTabItem(RESULTS_TAB).activate());
+        if (!failures.isEmpty()) {
+            AssertionError error = new AssertionError("the test could not put the workbench back");
+            failures.forEach(error::addSuppressed);
+            throw error;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // TB-02
+
+    /**
+     * TB-02: rows 2 to 4 highlighted by a Shift+click on row 4 reach the
+     * shared selection, with the item of row 4 active, the viewers show it and
+     * the gallery highlights the same rows; a Ctrl+click on row 4 then takes
+     * it out of the highlighted rows while the viewers keep showing it, as the
+     * legacy table keeps showing its lead row.
+     */
+    @Test
+    public void aMultipleSelectionReachesTheViewersAndTheGalleryWithTheLeadItemActive() {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs at least 6 items", table.rowCount() >= 6);
+        ResultSet listed = searchService.getCurrent();
+        ItemId lead = itemOf(listed, 4);
+        List<ItemId> three = List.of(itemOf(listed, 2), itemOf(listed, 3), lead);
+
+        select(table, new int[] { 2, 3, 4 }, 4);
+        waitUntil("the shared selection must have rows 2 to 4, with row 4 active", () -> {
+            SelectionContext shared = sharedSelection();
+            return shared != null && three.equals(shared.selectedItems()) && lead.equals(shared.activeItem());
+        }, WAIT_MS);
+        waitUntil("the viewers must show the item of the lead row", () -> lead.equals(shownInViewers()), WAIT_MS);
+        Gallery gallery = showGallery(table.rowCount());
+        waitUntil("the gallery must highlight the rows of the table",
+                () -> Arrays.equals(new int[] { 2, 3, 4 }, selectedCells(gallery)), WAIT_MS);
+        bot.cTabItem(RESULTS_TAB).activate();
+
+        // a Ctrl+click on the lead row takes it out of the highlighted rows
+        select(table, new int[] { 2, 3 }, 4);
+        waitUntil("the shared selection must have rows 2 and 3, the lead item still active", () -> {
+            SelectionContext shared = sharedSelection();
+            return shared != null && three.subList(0, 2).equals(shared.selectedItems())
+                    && lead.equals(shared.activeItem());
+        }, WAIT_MS);
+        assertEquals("the viewers keep the item of the lead row", lead, shownInViewers());
+        LOGGER.info("T151 TB-02: rows 2-4 reached the shared selection with {} active, the viewers and the gallery;"
+                + " after the Ctrl+click on row 4 the viewers kept it", lead);
+    }
+
+    // ------------------------------------------------------------------
+    // TB-03
+
+    /** TB-03: a click on the check box of a row checks its item; a second click puts it back. */
+    @Test
+    public void theCheckBoxOfARowChecksItsItem() {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 1);
+        ItemId item = itemOf(searchService.getCurrent(), 1);
+        boolean before = remember(item);
+        int total = bookmarks.getTotalChecked();
+
+        clickCheckBox(table, 1);
+        waitUntil("the check box must set " + item, () -> bookmarks.isChecked(item) == !before, WAIT_MS);
+        assertEquals("the count of checked items must follow", total + (before ? -1 : 1),
+                bookmarks.getTotalChecked());
+        waitUntil("the row must show the state it set", () -> tableChecked(table, 1) == !before, WAIT_MS);
+
+        clickCheckBox(table, 1);
+        waitUntil("a second click must put the state back", () -> bookmarks.isChecked(item) == before, WAIT_MS);
+        assertEquals("the count of checked items must go back", total, bookmarks.getTotalChecked());
+        waitUntil("the row must show the state put back", () -> tableChecked(table, 1) == before, WAIT_MS);
+    }
+
+    // ------------------------------------------------------------------
+    // KB-03
+
+    /**
+     * KB-03: Space with rows 3 (unchecked) and 5 (checked) highlighted checks
+     * both, the opposite of the first highlighted row; Space again unchecks
+     * both. The key does not reach the table (the native Space checks only
+     * the focused row).
+     */
+    @Test
+    public void spaceSetsTheHighlightedRowsToTheOppositeOfTheFirstOne() {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs at least 6 items", table.rowCount() >= 6);
+        ResultSet listed = searchService.getCurrent();
+        ItemId first = itemOf(listed, 3);
+        ItemId second = itemOf(listed, 5);
+        remember(first);
+        remember(second);
+        bookmarks.setChecked(first, false);
+        bookmarks.setChecked(second, true);
+
+        select(table, new int[] { 3, 5 }, 5);
+        assertFalse("Space must not reach the table", pressKey(table, ' ', ' ', 0));
+        waitUntil("Space must check both rows, the first one being unchecked",
+                () -> bookmarks.isChecked(first) && bookmarks.isChecked(second), WAIT_MS);
+        assertFalse("Space must not reach the table", pressKey(table, ' ', ' ', 0));
+        waitUntil("Space must uncheck both rows, the first one being checked",
+                () -> !bookmarks.isChecked(first) && !bookmarks.isChecked(second), WAIT_MS);
+        waitUntil("the rows must show the state", () -> !tableChecked(table, 3) && !tableChecked(table, 5), WAIT_MS);
+    }
+
+    // ------------------------------------------------------------------
+    // KB-05
+
+    /**
+     * KB-05: Ctrl+P on an item checks it and its parent, Ctrl+R on the
+     * parent checks it and its subitems, Ctrl+F on the item checks it and its
+     * references, Ctrl+D the item and the items that reference it; Alt with
+     * the same letter unchecks them. Each key changes exactly the items of the
+     * query of the legacy table model of the same tab (the case has no
+     * references: Ctrl/Alt+F and D change only the highlighted item there).
+     */
+    @Test
+    public void theCheckKeysActOnTheItemsOfTheLegacyQueries() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        ResultSet listed = searchService.getCurrent();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        int[] pair = aChildWithItsParentListed(listed, source);
+        assumeTrue("the case needs an item listed with its parent", pair != null);
+        int childRow = pair[0];
+        int parentRow = pair[1];
+        Document child = document(source, listed, childRow);
+        Document parent = document(source, listed, parentRow);
+
+        assertCheckKey(table, listed, childRow, 'p', LegacyRelatedQueries.parent(child));
+        assertCheckKey(table, listed, parentRow, 'r', LegacyRelatedQueries.subitems(parent));
+        assertCheckKey(table, listed, childRow, 'f', LegacyRelatedQueries.referencing(source, child));
+        assertCheckKey(table, listed, childRow, 'd', LegacyRelatedQueries.referencedBy(source, child));
+    }
+
+    /**
+     * KB-05, DV-13: Ctrl+C with rows 1 and 2 highlighted copies both rows, the
+     * texts of their columns separated by tabs (the legacy table copies the
+     * selected cell; the full-row selection of the SWT table has no cell).
+     */
+    @Test
+    public void ctrlCCopiesTheHighlightedRows() {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs at least 3 items", table.rowCount() >= 3);
+        select(table, new int[] { 1, 2 }, 2);
+        String expected = UIThreadRunnable.syncExec((Result<String>) () -> {
+            StringBuilder text = new StringBuilder();
+            for (int row : new int[] { 1, 2 }) {
+                if (text.length() > 0) {
+                    text.append(System.lineSeparator());
+                }
+                TableItem item = table.widget.getItem(row);
+                for (int col = 1; col < table.widget.getColumnCount(); col++) {
+                    if (col > 1) {
+                        text.append('\t');
+                    }
+                    text.append(item.getText(col));
+                }
+            }
+            return text.toString();
+        });
+        assertFalse("Ctrl+C must not reach the table", pressKey(table, (char) 3, 'c', SWT.MOD1));
+        String copied = UIThreadRunnable.syncExec((Result<String>) () -> {
+            Clipboard clipboard = new Clipboard(table.widget.getDisplay());
+            try {
+                return (String) clipboard.getContents(TextTransfer.getInstance());
+            } finally {
+                clipboard.dispose();
+            }
+        });
+        assertEquals("Ctrl+C must copy the two rows", expected, copied);
+    }
+
+    // ------------------------------------------------------------------
+    // TB-04
+
+    /**
+     * TB-04: the second field column dragged before the first one shows the
+     * fields in the new order (the move is not saved: a new table starts with
+     * the columns the columns dialog saved); a column dropped before the row
+     * numbers sends them back to the front; "Save layout" then keeps the new
+     * order with a new width, which a new table starts with.
+     */
+    @Test
+    public void theColumnsMoveByTheirHeadersAndSaveLayoutKeepsOrderAndWidths() {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        ResultColumns.Layout live = liveColumns(table);
+        assumeTrue("the table needs three field columns", live.fields().size() >= 3);
+        liveColumnsBefore = live;
+
+        List<String> moved = new ArrayList<>(live.fields());
+        moved.set(0, live.fields().get(1));
+        moved.set(1, live.fields().get(0));
+        int columns = live.fields().size() + 1;
+        int[] order = naturalOrder(columns);
+        order[1] = 2;
+        order[2] = 1;
+        setColumnOrder(table, order);
+        waitUntil("the columns must show the fields in the new order",
+                () -> liveColumns(table).fields().equals(moved) && naturalOrder(table), WAIT_MS);
+        assertEquals("the move alone is not saved", savedColumnsBefore,
+                ui(() -> new ResultColumns().getVisibleFields()));
+
+        // a column dropped before the row numbers, which hold the check boxes
+        int[] beforeRows = naturalOrder(columns);
+        beforeRows[0] = 1;
+        beforeRows[1] = 0;
+        setColumnOrder(table, beforeRows);
+        waitUntil("the row numbers must go back to the front",
+                () -> naturalOrder(table) && liveColumns(table).fields().equals(moved), WAIT_MS);
+
+        String field = moved.get(0);
+        int width = liveColumns(table).widths().get(0) + 37;
+        UIThreadRunnable.syncExec((VoidResult) () -> column(table, field).setWidth(width));
+        table.contextMenu().menu(legacy("MenuClass.ManageColumns")).menu(legacy("MenuClass.SaveColLayout")).click();
+        ResultColumns.Layout saved = liveColumns(table);
+        assertEquals("'Save layout' keeps the order and the widths", Optional.of(saved),
+                ui(ResultColumns::savedLayout));
+        assertEquals("the saved order", moved, saved.fields());
+        // the table may round a width at a scale other than 100%
+        assertTrue("the saved width " + saved.widths().get(0), Math.abs(saved.widths().get(0) - width) <= 1);
+        assertEquals("a new table starts with the saved width", saved.widths().get(0),
+                ui(() -> new ResultColumns().widthOf(field)));
+        LOGGER.info("T151 TB-04: {} moved before {}, saved with the width {}", field, moved.get(1), width);
+    }
+
+    // ------------------------------------------------------------------
+    // GA-03
+
+    /**
+     * GA-03: each click on the zoom-in button of the gallery makes the cells
+     * a step bigger up to the largest size, where the button disables; the
+     * zoom-out button makes them smaller down to the smallest size.
+     */
+    @Test
+    public void theZoomOfTheGalleryChangesTheCellSizeStepByStep() {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        Gallery gallery = showGallery(table.rowCount());
+        ToolItem zoomIn = toolItem(gallery, Messages.getString("RcpGallery.ZoomIn"));
+        ToolItem zoomOut = toolItem(gallery, Messages.getString("RcpGallery.ZoomOut"));
+        assertNotNull("the gallery must have its zoom-in button", zoomIn);
+        assertNotNull("the gallery must have its zoom-out button", zoomOut);
+        cellBefore = cellSize(gallery);
+
+        List<Integer> sizes = new ArrayList<>(List.of(cellBefore));
+        while (enabled(zoomIn)) {
+            click(zoomIn);
+            int size = cellSize(gallery);
+            assertEquals("a step of zoom in", sizes.get(sizes.size() - 1) + ZOOM_STEP, size, ZOOM_STEP - 1);
+            assertTrue("zoom in must grow the cells", size > sizes.get(sizes.size() - 1));
+            sizes.add(size);
+            assertTrue("the zoom must stop", sizes.size() < 100);
+        }
+        int largest = sizes.get(sizes.size() - 1);
+        assertTrue("the largest cell is bigger than the start", largest > cellBefore);
+        while (enabled(zoomOut)) {
+            int previous = cellSize(gallery);
+            click(zoomOut);
+            int size = cellSize(gallery);
+            assertEquals("a step of zoom out", Math.max(MIN_CELL, previous - ZOOM_STEP), size);
+        }
+        assertEquals("the smallest cell", MIN_CELL, cellSize(gallery));
+        assertTrue("zoom in is enabled again", enabled(zoomIn));
+        LOGGER.info("T151 GA-03: the cells went from {} up to {} and down to {}", cellBefore, largest, MIN_CELL);
+    }
+
+    // ------------------------------------------------------------------
+    // the check keys
+
+    /**
+     * Ctrl+{@code key} on {@code row} must check its item and the items of
+     * {@code query} (the query of the legacy table model) and nothing else;
+     * Alt+{@code key} must uncheck them. The items start unchecked.
+     */
+    private void assertCheckKey(SWTBotTable table, ResultSet listed, int row, char key, Query query)
+            throws IOException {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        Set<IItemId> related = new LinkedHashSet<>();
+        related.add(listed.result().getItem(row));
+        related.addAll(LegacyRelatedQueries.checkedWith(source, query));
+        for (IItemId item : related) {
+            remember(apiId(item));
+        }
+        bookmarks.setCheckedEngine(related, false);
+        int total = bookmarks.getTotalChecked();
+
+        highlight(table, row);
+        assertFalse("Ctrl+" + key + " must not reach the table",
+                pressKey(table, (char) (key - 'a' + 1), key, SWT.MOD1));
+        waitUntil("Ctrl+" + key + " must check the " + related.size() + " items of the legacy query",
+                () -> related.stream().allMatch(item -> bookmarks.isChecked(apiId(item))), WAIT_MS);
+        assertEquals("Ctrl+" + key + " must check only the items of the legacy query", total + related.size(),
+                bookmarks.getTotalChecked());
+        assertFalse("Alt+" + key + " must not reach the table", pressKey(table, (char) 0, key, SWT.ALT));
+        waitUntil("Alt+" + key + " must uncheck the items of the legacy query",
+                () -> related.stream().noneMatch(item -> bookmarks.isChecked(apiId(item))), WAIT_MS);
+        assertEquals("Alt+" + key + " must uncheck only the items of the legacy query", total,
+                bookmarks.getTotalChecked());
+        LOGGER.info("T151 KB-05: Ctrl/Alt+{} on row {} checked and unchecked {} items", key, row, related.size());
+    }
+
+    /**
+     * Rows of an item and of its parent, both listed, the parent with at most
+     * {@value #MAX_SUBITEMS} subitems; {@code null} without one.
+     */
+    private static int[] aChildWithItsParentListed(ResultSet listed, IPEDMultiSource source) throws IOException {
+        int rows = Math.min(listed.size(), ROWS_SEARCHED);
+        Set<ItemId> tried = new HashSet<>();
+        for (int row = 0; row < rows; row++) {
+            IItemId itemId = listed.result().getItem(row);
+            String parentId = source.getReader().document(source.getLuceneId(itemId), Set.of(BasicProps.PARENTID))
+                    .get(BasicProps.PARENTID);
+            if (parentId == null) {
+                continue;
+            }
+            ItemId parent = new ItemId(itemId.getSourceId(), Integer.parseInt(parentId));
+            if (!tried.add(parent)) {
+                continue;
+            }
+            int parentRow = rowOf(listed, parent);
+            if (parentRow < 0) {
+                continue;
+            }
+            Query subitems = LegacyRelatedQueries.subitems(document(source, listed, parentRow));
+            if (LegacyRelatedQueries.checkedWith(source, subitems).size() <= MAX_SUBITEMS) {
+                return new int[] { row, parentRow };
+            }
+        }
+        return null;
+    }
+
+    private static Document document(IPEDMultiSource source, ResultSet listed, int row) throws IOException {
+        return source.getReader().document(source.getLuceneId(listed.result().getItem(row)));
+    }
+
+    /** Records the checked state of an item the test may change, to put it back after the test. */
+    private boolean remember(ItemId item) {
+        boolean checked = bookmarks.isChecked(item);
+        checkedBefore.putIfAbsent(item, checked);
+        return checked;
+    }
+
+    /** Puts back the checked state of every item the test changed, in two bulk writes. */
+    private void putTheChecksBack() {
+        List<IItemId> checked = new ArrayList<>();
+        List<IItemId> unchecked = new ArrayList<>();
+        for (Map.Entry<ItemId, Boolean> entry : checkedBefore.entrySet()) {
+            if (bookmarks.isChecked(entry.getKey()) != entry.getValue()) {
+                IItemId engineId = new iped.engine.data.ItemId(entry.getKey().sourceId(), entry.getKey().id());
+                (entry.getValue() ? checked : unchecked).add(engineId);
+            }
+        }
+        if (!checked.isEmpty()) {
+            bookmarks.setCheckedEngine(checked, true);
+        }
+        if (!unchecked.isEmpty()) {
+            bookmarks.setCheckedEngine(unchecked, false);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // the table
+
+    /**
+     * Highlights {@code rows} as a click with Shift or Ctrl does: the rows
+     * selected, then one selection event for the row clicked ({@code lead}).
+     */
+    private static void select(SWTBotTable table, int[] rows, int lead) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            table.widget.deselectAll();
+            table.widget.select(rows);
+            Event event = new Event();
+            event.item = table.widget.getItem(lead);
+            table.widget.notifyListeners(SWT.Selection, event);
+        });
+    }
+
+    /** Highlights one row as a click does. */
+    private static void highlight(SWTBotTable table, int row) {
+        select(table, new int[] { row }, row);
+    }
+
+    /**
+     * Sends a key to the table as the platform does.
+     *
+     * @return whether the key still goes to the table ({@code doit})
+     */
+    private static boolean pressKey(SWTBotTable table, char character, int keyCode, int stateMask) {
+        return UIThreadRunnable.syncExec((BoolResult) () -> {
+            Event event = new Event();
+            event.character = character;
+            event.keyCode = keyCode;
+            event.stateMask = stateMask;
+            event.doit = true;
+            table.widget.notifyListeners(SWT.KeyDown, event);
+            return event.doit;
+        });
+    }
+
+    /** A click on the check box of a row: the box flips, then the selection event of the check. */
+    private static void clickCheckBox(SWTBotTable table, int row) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            TableItem item = table.widget.getItem(row);
+            item.getText(0); // fills a row the table cleared (virtual table)
+            item.setChecked(!item.getChecked());
+            Event event = new Event();
+            event.item = item;
+            event.detail = SWT.CHECK;
+            table.widget.notifyListeners(SWT.Selection, event);
+        });
+    }
+
+    /** The check box of a row, the row filled when read (virtual table). */
+    private static boolean tableChecked(SWTBotTable table, int row) {
+        return UIThreadRunnable.syncExec((BoolResult) () -> {
+            TableItem item = table.widget.getItem(row);
+            item.getText(0);
+            return item.getChecked();
+        });
+    }
+
+    /** The field columns of the table, in order, with their widths. */
+    private static ResultColumns.Layout liveColumns(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<ResultColumns.Layout>) () -> {
+            List<String> fields = new ArrayList<>();
+            List<Integer> widths = new ArrayList<>();
+            int[] order = table.widget.getColumnOrder();
+            for (int index : order) {
+                TableColumn column = table.widget.getColumn(index);
+                if (column.getData() instanceof String field) {
+                    fields.add(field);
+                    widths.add(column.getWidth());
+                }
+            }
+            return new ResultColumns.Layout(fields, widths);
+        });
+    }
+
+    /** UI thread: the column of {@code field}. */
+    private static TableColumn column(SWTBotTable table, String field) {
+        for (TableColumn column : table.widget.getColumns()) {
+            if (field.equals(column.getData())) {
+                return column;
+            }
+        }
+        throw new AssertionError("the table has no column of " + field);
+    }
+
+    /** Moves the columns as a drag of a header does: the new order, then the move of each column. */
+    private static void setColumnOrder(SWTBotTable table, int[] order) {
+        UIThreadRunnable.syncExec((VoidResult) () -> table.widget.setColumnOrder(order));
+    }
+
+    /** Whether the columns show in the order they were made. */
+    private static boolean naturalOrder(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((BoolResult) () -> Arrays.equals(table.widget.getColumnOrder(),
+                naturalOrder(table.widget.getColumnCount())));
+    }
+
+    private static int[] naturalOrder(int columns) {
+        int[] order = new int[columns];
+        for (int i = 0; i < columns; i++) {
+            order[i] = i;
+        }
+        return order;
+    }
+
+    /** Puts the columns of the table back through "Load last layout" over the layout they had. */
+    private void putTheColumnsBack() {
+        SWTBotTable table = mainBot().tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+        if (liveColumns(table).equals(liveColumnsBefore)) {
+            return;
+        }
+        ui(() -> ResultColumns.saveLayout(liveColumnsBefore));
+        table.contextMenu().menu(legacy("MenuClass.ManageColumns")).menu(legacy("MenuClass.LoadLastColLayout"))
+                .click();
+    }
+
+    // ------------------------------------------------------------------
+    // the gallery
+
+    /** Shows the gallery tab and waits until it lists {@code rows} cells. */
+    private Gallery showGallery(int rows) {
+        bot.cTabItem(GALLERY_TAB).activate();
+        Gallery gallery = UIThreadRunnable.syncExec((Result<Gallery>) () -> findGallery(mainShell()));
+        assertNotNull("the gallery part must publish its widget id", gallery);
+        waitUntil("the gallery must list the " + rows + " rows of the table", () -> galleryRows(gallery) == rows,
+                SEARCH_TIMEOUT_MS);
+        return gallery;
+    }
+
+    private static int galleryRows(Gallery gallery) {
+        return UIThreadRunnable.syncExec((IntResult) () -> gallery.isDisposed() || gallery.getItemCount() == 0 ? -1
+                : gallery.getItem(0).getItemCount());
+    }
+
+    private static int[] selectedCells(Gallery gallery) {
+        return UIThreadRunnable.syncExec((Result<int[]>) () -> {
+            GalleryItem[] selection = gallery.getSelection();
+            return Arrays.stream(selection).map(item -> item.getData(ROW_KEY)).filter(Integer.class::isInstance)
+                    .mapToInt(Integer.class::cast).sorted().toArray();
+        });
+    }
+
+    /** The width of the cells of the gallery. */
+    private static int cellSize(Gallery gallery) {
+        return UIThreadRunnable.syncExec(
+                (IntResult) () -> ((AbstractGridGroupRenderer) gallery.getGroupRenderer()).getItemWidth());
+    }
+
+    /** The tool item of the gallery part with the tooltip {@code tip}. */
+    private static ToolItem toolItem(Gallery gallery, String tip) {
+        return UIThreadRunnable.syncExec((Result<ToolItem>) () -> {
+            for (Control sibling : gallery.getParent().getChildren()) {
+                if (sibling instanceof ToolBar toolBar) {
+                    for (ToolItem item : toolBar.getItems()) {
+                        if (tip.equals(item.getToolTipText())) {
+                            return item;
+                        }
+                    }
+                }
+            }
+            return null;
+        });
+    }
+
+    private static boolean enabled(ToolItem item) {
+        return UIThreadRunnable.syncExec((BoolResult) item::getEnabled);
+    }
+
+    /** A click on a tool item: its selection event. */
+    private static void click(ToolItem item) {
+        UIThreadRunnable.syncExec((VoidResult) () -> item.notifyListeners(SWT.Selection, new Event()));
+    }
+
+    /** Clicks the zoom buttons until the cells have the size they had before the test, as near as the steps go. */
+    private void putTheZoomBack() {
+        Gallery gallery = UIThreadRunnable.syncExec((Result<Gallery>) () -> findGallery(mainShell()));
+        if (gallery == null) {
+            return;
+        }
+        ToolItem zoomIn = toolItem(gallery, Messages.getString("RcpGallery.ZoomIn"));
+        ToolItem zoomOut = toolItem(gallery, Messages.getString("RcpGallery.ZoomOut"));
+        for (int i = 0; i < 100 && cellSize(gallery) < cellBefore && enabled(zoomIn); i++) {
+            click(zoomIn);
+        }
+        for (int i = 0; i < 100 && cellSize(gallery) > cellBefore && enabled(zoomOut); i++) {
+            click(zoomOut);
+        }
+        if (cellSize(gallery) != cellBefore) {
+            LOGGER.warn("The gallery cells are {} instead of the {} they had before the test", cellSize(gallery),
+                    cellBefore);
+        }
+    }
+
+    private static Gallery findGallery(Composite parent) {
+        if (parent == null) {
+            return null;
+        }
+        for (Control child : parent.getChildren()) {
+            if (child instanceof Gallery gallery && FiltersGalleryTest.GALLERY_ID.equals(child.getData(SWTBOT_KEY))) {
+                return gallery;
+            }
+            if (child instanceof Composite composite) {
+                Gallery nested = findGallery(composite);
+                if (nested != null) {
+                    return nested;
+                }
+            }
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // the selection
+
+    /** The shared selection of the application context. */
+    private static SelectionContext sharedSelection() {
+        return UIThreadRunnable.syncExec((Result<SelectionContext>) () -> {
+            MWindow window = mainWindowModel();
+            IEclipseContext application = window.getContext().get(MApplication.class).getContext();
+            return application.get(UiEventTopics.SELECTION_KEY) instanceof SelectionContext selection ? selection
+                    : null;
+        });
+    }
+
+    /** The item the viewers show, or {@code null}. */
+    private static ItemId shownInViewers() {
+        return UIThreadRunnable.syncExec((Result<ItemId>) () -> {
+            ViewerInput input = ViewerLoadCoordinator.forWindow(mainWindowModel()).currentInput();
+            return input == null || input.isEmpty() ? null : input.itemId();
+        });
+    }
+
+    private static ItemId apiId(IItemId itemId) {
+        return new ItemId(itemId.getSourceId(), itemId.getId());
+    }
+
+    private static ItemId itemOf(ResultSet resultSet, int row) {
+        return apiId(resultSet.result().getItem(row));
+    }
+
+    private static int rowOf(ResultSet resultSet, ItemId item) {
+        for (int row = 0; row < resultSet.size(); row++) {
+            IItemId itemId = resultSet.result().getItem(row);
+            if (itemId.getSourceId() == item.sourceId() && itemId.getId() == item.id()) {
+                return row;
+            }
+        }
+        return -1;
+    }
+
+    // ------------------------------------------------------------------
+    // workbench
+
+    /** A legacy text of the desktop catalog, formatted as the legacy formats it. */
+    private static String legacy(String key) {
+        return Messages.getString(key, new Object[0]);
+    }
+
+    private static IEclipsePreferences prefs() {
+        return InstanceScope.INSTANCE.getNode(PREFS_NODE);
+    }
+
+    private static Shell mainShell() {
+        for (Shell candidate : Display.getDefault().getShells()) {
+            if (candidate.getData("modelElement") instanceof MWindow) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /** UI thread. */
+    private static MWindow mainWindowModel() {
+        Shell shell = mainShell();
+        return shell == null ? null : (MWindow) shell.getData("modelElement");
+    }
+
+    private static SWTBot mainBot() {
+        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) ResultsTableTest::mainShell);
+        assertNotNull("main workbench window not found", shell);
+        return new SWTBotShell(shell).bot();
+    }
+
+    private static <T> T ui(java.util.function.Supplier<T> supplier) {
+        return UIThreadRunnable.syncExec((Result<T>) supplier::get);
+    }
+
+    private static void ui(Runnable runnable) {
+        UIThreadRunnable.syncExec((VoidResult) runnable::run);
+    }
+
+    private interface Step {
+        void run() throws Exception;
+    }
+
+    private static void attempt(List<Throwable> failures, Step step) {
+        try {
+            step.run();
+        } catch (Throwable e) {
+            LOGGER.warn("Could not put the workbench back after the test", e);
+            failures.add(e);
+        }
+    }
+
+    private void waitUntil(String failureMessage, BooleanSupplier check, long timeoutMs) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return check.getAsBoolean();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return failureMessage;
+            }
+        }, timeoutMs);
+    }
+
+    private static <T> T service(Class<T> type) {
+        BundleContext context = FrameworkUtil.getBundle(ResultsTableTest.class).getBundleContext();
+        ServiceReference<T> ref = context.getServiceReference(type);
+        T service = ref != null ? context.getService(ref) : null;
+        assertNotNull(type.getSimpleName() + " must be registered", service);
+        return service;
+    }
+}
