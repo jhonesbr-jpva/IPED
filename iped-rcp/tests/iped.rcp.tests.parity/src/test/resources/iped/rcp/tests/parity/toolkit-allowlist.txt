@@ -61,6 +61,7 @@ iped/rcp/core/awt/AwtPagedImage -> java/awt/image/ColorModel ; alpha channel of 
 iped/rcp/core/awt/AwtBookmarkValues -> java/awt/Color ; bookmark colors of the engine bookmark API (IMultiBookmarks) and of the legacy color memory (read, and since T153 written), converted from and to RGB ints ; boundary
 iped/rcp/core/awt/AwtBookmarkValues -> javax/swing/KeyStroke ; bookmark keys of the engine bookmark API (IMultiBookmarks), a value converted to SWT accelerators ; boundary
 iped/rcp/core/awt/AwtBookmarkValues -> java/awt/event/KeyEvent ; virtual key constants (VK_*) of the SWT to KeyStroke key mapping, inlined by javac, which records the class without loading it (the modifier masks are mirrored literals) ; boundary
+iped/rcp/core/awt/AwtImageIoPlugins -> javax/imageio/spi/IIORegistry ; registry of ImageIO where the service providers of the engine plugins are registered (T119), as the class path of the legacy UI JVM registered them ; boundary
 
 # --- migration seeds: references that exist today, removed by the cited task -------------
 

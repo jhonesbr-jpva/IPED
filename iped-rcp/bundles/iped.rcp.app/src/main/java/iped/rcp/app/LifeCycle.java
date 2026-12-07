@@ -44,9 +44,11 @@ import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.layout.LayoutReset;
 import iped.rcp.core.processing.RecentCasesStore;
+import iped.rcp.core.session.AnalysisApplication;
 import iped.rcp.core.session.CaseOpenException;
 import iped.rcp.core.session.CaseOpenMessages;
 import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.EnginePlugins;
 import iped.rcp.core.session.EngineTempFolder;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.utils.ExternalImageConverter;
@@ -97,6 +99,10 @@ public class LifeCycle {
         // T148: the early activator ran before the logging and kept what it
         // could not apply; the UI log configuration (T149) goes before this
         reportEarlyStartupProblem();
+
+        // T119: the analysis application marker of the legacy AppMain, read by
+        // the parsers that log a missing engine plugin
+        AnalysisApplication.mark();
 
         Display display = Display.getDefault();
 
@@ -457,6 +463,8 @@ public class LifeCycle {
         if (sessionManager != null) {
             sessionManager.close();
         }
+        // the fragment of the engine plugins is not kept for the next start (T119)
+        EnginePlugins.detach();
         // the engine temporary folder of this JVM (iped-temp<n>) goes once the
         // process ends, as the legacy Bootstrap deleted the one of its child (T156)
         EngineTempFolder.deleteAfterExit();
@@ -481,6 +489,7 @@ public class LifeCycle {
      */
     private static void failStartup(Display display, String message) {
         showError(display, message);
+        EnginePlugins.detach();
         // a case load that failed may have loaded the engine configuration (T156)
         EngineTempFolder.deleteAfterExit();
         System.exit(1);

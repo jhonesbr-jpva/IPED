@@ -121,6 +121,9 @@ public class CaseSessionService implements ICaseSessionManager {
         IPEDMultiSource source = null;
         boolean ready = false;
         try {
+            // the parsers Tika creates below log a missing plugin at the level
+            // of the analysis application (T119)
+            AnalysisApplication.mark();
             loadIpedRootQuietly();
 
             List<File> caseDirs = resolveCaseDirs(casePaths);
@@ -152,6 +155,9 @@ public class CaseSessionService implements ICaseSessionManager {
                 throw new CaseOpenException("Evidence image check failed: " + e.getMessage(), e);
             }
             configurePreviewRepositories(source);
+            // the plugin folder is known once the configuration is loaded, and
+            // the parsers look for their plugins when Tika creates them (T119)
+            EnginePlugins.attachConfiguredFolder();
             // hash flags first: the WhatsApp parser reads them when Tika creates it
             initializeHashTask();
             initializeTika();

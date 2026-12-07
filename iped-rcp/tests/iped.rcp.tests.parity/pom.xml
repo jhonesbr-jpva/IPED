@@ -208,15 +208,95 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- T119: EnginePluginsFrameworkTest installs the iped.rcp.libs
+             wrapper of this reactor in an Equinox framework and adds to it the
+             plugins the release puts in its plugin folder (the versions of
+             java.dbx.version and telegram.version of the root pom, and the
+             JPEG 2000 plugin named by PDFTextParser). They are files for that
+             test, not part of the flat class path of this harness, which has
+             no plugin, as a release without them (classpathDependencyExcludes
+             below); the properties goal of the dependency plugin gives their
+             paths. -->
+        <dependency>
+            <groupId>iped.rcp</groupId>
+            <artifactId>iped.rcp.libs</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>net.sf</groupId>
+            <artifactId>java-dbx</artifactId>
+            <version>1.1-p6</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.github.sepinf-inc.telegram-decoder</groupId>
+            <artifactId>telegram-decoder-impl</artifactId>
+            <version>1.0.16</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.github.jai-imageio</groupId>
+            <artifactId>jai-imageio-jpeg2000</artifactId>
+            <version>1.4.0</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
     </dependencies>
 
     <build>
         <plugins>
             <plugin>
+                <!-- T119: the paths of the wrapper and plugin jars above, as
+                     the properties groupId:artifactId:type -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.8.1</version>
+                <executions>
+                    <execution>
+                        <id>engine-plugin-paths</id>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
                 <configuration>
+                    <!-- T119: files of EnginePluginsFrameworkTest, not classes
+                         of this harness -->
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>iped.rcp:iped.rcp.libs</classpathDependencyExclude>
+                        <classpathDependencyExclude>net.sf:java-dbx</classpathDependencyExclude>
+                        <classpathDependencyExclude>com.github.sepinf-inc.telegram-decoder:telegram-decoder-impl</classpathDependencyExclude>
+                        <classpathDependencyExclude>com.github.jai-imageio:jai-imageio-jpeg2000</classpathDependencyExclude>
+                    </classpathDependencyExcludes>
                     <!-- Same JVM contract as the legacy launchers (003
                          migration) + product .ini: engine module opens and
                          the SecurityManager opt-in used by
@@ -256,6 +336,13 @@
                         <iped.rcp.toolkit.strict>${iped.rcp.toolkit.strict}</iped.rcp.toolkit.strict>
                         <iped.rcp.test.export.golden>${iped.rcp.test.export.golden}</iped.rcp.test.export.golden>
                         <iped.rcp.test.export.report>${iped.rcp.test.export.report}</iped.rcp.test.export.report>
+                        <!-- T119: EnginePluginsFrameworkTest (the parser
+                             fixtures are the ones of the parser tests) -->
+                        <iped.rcp.test.libs.jar>${iped.rcp:iped.rcp.libs:jar}</iped.rcp.test.libs.jar>
+                        <iped.rcp.test.plugin.dbx>${net.sf:java-dbx:jar}</iped.rcp.test.plugin.dbx>
+                        <iped.rcp.test.plugin.telegram>${com.github.sepinf-inc.telegram-decoder:telegram-decoder-impl:jar}</iped.rcp.test.plugin.telegram>
+                        <iped.rcp.test.plugin.jpeg2000>${com.github.jai-imageio:jai-imageio-jpeg2000:jar}</iped.rcp.test.plugin.jpeg2000>
+                        <iped.rcp.test.parser.fixtures>${project.basedir}/../../../iped-parsers/iped-parsers-impl/src/test/resources/test-files</iped.rcp.test.parser.fixtures>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
