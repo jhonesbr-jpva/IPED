@@ -36,6 +36,7 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.task.HashTask;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
+import iped.rcp.core.export.ExportProgress;
 import iped.rcp.core.export.ItemFileExporter;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
@@ -157,9 +158,8 @@ class ItemExportCaseTest {
                 ids.add(new ItemId(item.id().getSourceId(), item.id().getId()));
             }
             Path out = tmp.resolve("export");
-            ItemFileExporter.Result result = ItemFileExporter.export(source, ids, out.toFile(),
-                    ItemFileExporter.Progress.NONE);
-            assertEquals(new ItemFileExporter.Result(sample.size(), 0, 0, false), result, "export outcome");
+            ItemFileExporter.Result result = ItemFileExporter.export(source, ids, out.toFile(), ExportProgress.NONE);
+            assertEquals(new ItemFileExporter.Result(sample.size(), null, false), result, "export outcome");
 
             List<String> exported = new ArrayList<>();
             try (Stream<Path> files = Files.list(out)) {

@@ -212,7 +212,9 @@ public class TriageFlowTest {
         String exporting = Messages.getString("ExportItems.Exporting");
         System.setProperty(EXPORT_DIR_PROP, target.toString());
         try {
-            table.contextMenu().menu(Messages.getString("MenuClass.ExportItens")).click();
+            // the legacy "Export items" submenu (T152): its "Highlighted items"
+            table.contextMenu().menu(Messages.getString("MenuClass.ExportItens", new Object[0]))
+                    .menu(Messages.getString("MenuClass.ExportHighlighted", new Object[0])).click();
             bot.waitUntil(new DefaultCondition() {
                 @Override
                 public boolean test() {

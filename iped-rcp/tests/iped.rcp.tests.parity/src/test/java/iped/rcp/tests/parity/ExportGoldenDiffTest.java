@@ -1,0 +1,194 @@
+package iped.rcp.tests.parity;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.Date;
+import java.util.List;
+
+import org.apache.commons.compress.archivers.zip.X000A_NTFS;
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The comparator of the T152 export parity ({@link ExportGoldenDiff}) on
+ * synthetic outputs: what it accepts (the same files, an undated file written
+ * at another time, ZIP entries with another DOS time, a page with other
+ * texts) and what it reports (a missing, extra or changed file, another item
+ * date, a ZIP entry with another content or date, the first different line of
+ * a text file, other links or rows of a report page), with the cap of the
+ * lines per leg.
+ */
+class ExportGoldenDiffTest {
+
+    private static final long DATED = 1_600_000_000_000L; // 2020-09-13
+
+    @TempDir
+    Path tmp;
+
+    @Test
+    void sameFoldersAndUndatedFilesWrittenAtOtherTimesMatch() throws IOException {
+        Path golden = tmp.resolve("golden");
+        Path rcp = tmp.resolve("rcp");
+        for (Path root : List.of(golden, rcp)) {
+            file(root.resolve("a/one.txt"), "one", DATED);
+            file(root.resolve("two.txt"), "two", -1);
+            Files.createDirectories(root.resolve("empty"));
+        }
+        // a later export of an undated item: another write time
+        Files.setLastModifiedTime(rcp.resolve("two.txt"), FileTime.fromMillis(System.currentTimeMillis() + 5_000));
+        Files.setAttribute(rcp.resolve("two.txt"), "basic:creationTime",
+                FileTime.fromMillis(System.currentTimeMillis() + 5_000));
+
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        diff.compareFolders("leg", golden, rcp);
+
+        assertEquals(List.of(), diff.differences());
+    }
+
+    @Test
+    void folderDifferencesAreReported() throws IOException {
+        Path golden = tmp.resolve("golden");
+        Path rcp = tmp.resolve("rcp");
+        file(golden.resolve("only-swing.txt"), "x", DATED);
+        file(rcp.resolve("only-rcp.txt"), "x", DATED);
+        file(golden.resolve("bytes.txt"), "abc", DATED);
+        file(rcp.resolve("bytes.txt"), "abd", DATED);
+        file(golden.resolve("date.txt"), "d", DATED);
+        file(rcp.resolve("date.txt"), "d", DATED + 1);
+        file(golden.resolve("undated.txt"), "u", DATED);
+        file(rcp.resolve("undated.txt"), "u", -1);
+
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        diff.compareFolders("leg", golden, rcp);
+
+        String all = String.join("\n", diff.differences());
+        assertTrue(all.contains("leg: missing in the RCP export: only-swing.txt"), all);
+        assertTrue(all.contains("leg: not in the Swing export: only-rcp.txt"), all);
+        assertTrue(all.contains("bytes.txt: other bytes (MD5)"), all);
+        assertTrue(all.contains("date.txt: modified " + DATED + " in the Swing export, " + (DATED + 1)), all);
+        assertTrue(all.contains("undated.txt: dated " + DATED + " in the Swing export, undated in the RCP one"), all);
+        assertEquals(5, diff.differences().size(), all);
+    }
+
+    @Test
+    void theLinesOfALegAreCapped() throws IOException {
+        Path golden = tmp.resolve("golden");
+        Path rcp = Files.createDirectories(tmp.resolve("rcp"));
+        for (int i = 0; i < ExportGoldenDiff.MAX_PER_LEG + 5; i++) {
+            file(golden.resolve("f" + i), "x", DATED);
+        }
+
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        diff.compareFolders("leg", golden, rcp);
+
+        assertEquals(ExportGoldenDiff.MAX_PER_LEG + 1, diff.differences().size());
+        assertEquals("leg: ... 5 more differences", diff.differences().get(ExportGoldenDiff.MAX_PER_LEG));
+    }
+
+    @Test
+    void zipEntriesAreComparedWithoutTheirDosTime() throws IOException {
+        Path golden = zip(tmp.resolve("golden.zip"), 0, "content", DATED);
+        Path same = zip(tmp.resolve("same.zip"), 86_400_000L, "content", DATED);
+        Path otherContent = zip(tmp.resolve("content.zip"), 0, "other!!", DATED);
+        Path otherDate = zip(tmp.resolve("date.zip"), 0, "content", DATED + 1);
+
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        diff.compareZips("same", golden, same);
+        assertEquals(List.of(), diff.differences());
+
+        diff.compareZips("content", golden, otherContent);
+        diff.compareZips("date", golden, otherDate);
+        String all = String.join("\n", diff.differences());
+        assertTrue(all.contains("content: entry 1: Swing 1/a.txt size=7 crc="), all);
+        assertTrue(all.contains("date: entry 1: Swing 1/a.txt"), all);
+        assertTrue(all.contains("ntfs[m=" + (DATED + 1)), all);
+        assertEquals(2, diff.differences().size(), all);
+    }
+
+    @Test
+    void textFilesAreComparedByteForByte() throws IOException {
+        Path golden = Files.writeString(tmp.resolve("golden.csv"), "\"A\";\r\n\"1\";\r\n\"2\";\r\n");
+        Path same = Files.writeString(tmp.resolve("same.csv"), "\"A\";\r\n\"1\";\r\n\"2\";\r\n");
+        Path otherLine = Files.writeString(tmp.resolve("line.csv"), "\"A\";\r\n\"1\";\r\n\"3\";\r\n");
+        Path otherBreaks = Files.writeString(tmp.resolve("breaks.csv"), "\"A\";\n\"1\";\n\"2\";\n");
+
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        diff.compareBytes("same", golden, same);
+        assertEquals(List.of(), diff.differences());
+
+        diff.compareBytes("line", golden, otherLine);
+        diff.compareBytes("breaks", golden, otherBreaks);
+        assertEquals(List.of("line: line 3: Swing '\"2\";' | RCP '\"3\";'",
+                "breaks: same lines, other bytes (line breaks or BOM): 18 bytes in the Swing file, 15 in the RCP one"),
+                diff.differences());
+    }
+
+    @Test
+    void reportsAreComparedInStructure() throws IOException {
+        Path golden = tmp.resolve("golden");
+        Path rcp = tmp.resolve("rcp");
+        Files.createDirectories(golden.resolve("files"));
+        Files.createDirectories(rcp.resolve("files"));
+        Files.writeString(golden.resolve("report.htm"),
+                "<html>made 01/01<a href=\"files/a.txt\">a</a><img src='thumbs/a.jpg'><table><tr><td>1</td></tr></table>");
+        Files.writeString(rcp.resolve("report.htm"),
+                "<html>made 02/02<A HREF=\"files/a.txt\">a</A><img src='thumbs/a.jpg'><table><tr><td>1</td></tr></table>");
+        Files.writeString(golden.resolve("files/a.txt"), "a");
+        Files.writeString(rcp.resolve("files/a.txt"), "a");
+
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        diff.compareReports("report", golden, rcp);
+        assertEquals(List.of(), diff.differences(), "other texts, same structure");
+
+        Files.writeString(rcp.resolve("report.htm"),
+                "<html><img src='thumbs/a.jpg'><a href=\"files/a.txt\">a</a><table><tr><td>1</td></tr><tr></tr></table>");
+        Files.writeString(rcp.resolve("files/a.txt"), "b");
+        Files.writeString(rcp.resolve("extra.htm"), "<html>");
+        diff.compareReports("report", golden, rcp);
+        String all = String.join("\n", diff.differences());
+        assertTrue(all.contains("report.htm: 2 links in the Swing page, 2 in the RCP one; first difference at link 0:"
+                + " Swing 'files/a.txt' | RCP 'thumbs/a.jpg'"), all);
+        assertTrue(all.contains("report.htm: 1 table rows in the Swing page, 2 in the RCP one"), all);
+        assertTrue(all.contains("files/a.txt: other bytes in the RCP report"), all);
+        assertTrue(all.contains("not in the Swing report: extra.htm"), all);
+        assertEquals(4, diff.differences().size(), all);
+    }
+
+    /** Writes a file; {@code modified} -1 leaves the time of the write (an undated item). */
+    private static void file(Path file, String content, long modified) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content, StandardCharsets.UTF_8);
+        if (modified >= 0) {
+            Files.setLastModifiedTime(file, FileTime.fromMillis(modified));
+        }
+    }
+
+    /** A ZIP like the legacy one: a folder entry, then an entry with the NTFS dates of its item. */
+    private static Path zip(Path file, long dosTimeShift, String content, long modified) throws IOException {
+        try (OutputStream out = Files.newOutputStream(file);
+                ZipArchiveOutputStream zip = new ZipArchiveOutputStream(out)) {
+            ZipArchiveEntry folder = new ZipArchiveEntry("1/");
+            folder.setTime(DATED + dosTimeShift);
+            zip.putArchiveEntry(folder);
+            zip.closeArchiveEntry();
+            ZipArchiveEntry entry = new ZipArchiveEntry("1/a.txt");
+            entry.setTime(DATED + dosTimeShift);
+            X000A_NTFS ntfs = new X000A_NTFS();
+            ntfs.setModifyJavaTime(new Date(modified));
+            entry.addExtraField(ntfs);
+            zip.putArchiveEntry(entry);
+            zip.write(content.getBytes(StandardCharsets.UTF_8));
+            zip.closeArchiveEntry();
+        }
+        return file;
+    }
+}

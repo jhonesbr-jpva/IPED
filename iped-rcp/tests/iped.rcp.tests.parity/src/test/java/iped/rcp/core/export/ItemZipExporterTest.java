@@ -79,7 +79,7 @@ class ItemZipExporterTest {
         assertFalse(result.canceled());
         assertEquals(md5(zip.toPath()), result.md5(), "the MD5 of the file, upper case");
 
-        try (ZipFile file = ZipFile.builder().setFile(zip).get()) {
+        try (ZipFile file = open(zip)) {
             List<ZipArchiveEntry> entries = Collections.list(file.getEntriesInPhysicalOrder());
             assertEquals(List.of("1/", "1/a.txt", "1/a.txt", "1/report"),
                     entries.stream().map(ZipArchiveEntry::getName).toList());
@@ -111,7 +111,7 @@ class ItemZipExporterTest {
                 ExportProgress.NONE);
 
         assertEquals(ItemZipExporter.MAX_FILES_PER_FOLDER + 1, result.exported());
-        try (ZipFile file = ZipFile.builder().setFile(result.file()).get()) {
+        try (ZipFile file = open(result.file())) {
             List<String> names = Collections.list(file.getEntriesInPhysicalOrder()).stream()
                     .map(ZipArchiveEntry::getName).toList();
             assertEquals(ItemZipExporter.MAX_FILES_PER_FOLDER + 3, names.size());
@@ -133,7 +133,7 @@ class ItemZipExporterTest {
         assertEquals(2, result.exported());
         assertNull(result.failure(), "the legacy export logs a read error");
         assertNotNull(result.md5());
-        try (ZipFile file = ZipFile.builder().setFile(result.file()).get()) {
+        try (ZipFile file = open(result.file())) {
             List<ZipArchiveEntry> entries = Collections.list(file.getEntriesInPhysicalOrder());
             assertEquals(List.of("1/", "1/broken.bin", "1/after.bin"),
                     entries.stream().map(ZipArchiveEntry::getName).toList());
@@ -167,7 +167,7 @@ class ItemZipExporterTest {
         assertTrue(result.canceled());
         assertEquals(1, result.exported());
         assertNull(result.md5(), "no MD5 for a canceled export");
-        try (ZipFile file = ZipFile.builder().setFile(result.file()).get()) {
+        try (ZipFile file = open(result.file())) {
             assertEquals(List.of("1/", "1/c0.txt"), Collections.list(file.getEntriesInPhysicalOrder()).stream()
                     .map(ZipArchiveEntry::getName).toList(), "the ZIP is closed with what was written");
         }
@@ -200,6 +200,12 @@ class ItemZipExporterTest {
         item.setInputStreamFactory(new FileInputStreamFactory(source));
         item.setIdInDataSource(id);
         return item;
+    }
+
+    /** Opens a ZIP with the constructor every commons-compress version of the class path has. */
+    @SuppressWarnings("deprecation")
+    private static ZipFile open(File zip) throws IOException {
+        return new ZipFile(zip);
     }
 
     private static byte[] read(ZipFile file, ZipArchiveEntry entry) throws IOException {

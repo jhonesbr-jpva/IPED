@@ -290,7 +290,8 @@ public class ContextMenuViewsTest {
 
     /**
      * The items, in the groups of the legacy menu, in the table and in the
-     * gallery; "Go to chat" only for a chat message.
+     * gallery (with the exports of task T152 in their legacy places); "Go to
+     * chat" only for a chat message.
      */
     @Test
     public void theMenuHasTheLegacyItemsInTheirGroups() throws Exception {
@@ -301,8 +302,13 @@ public class ContextMenuViewsTest {
                 legacy("MenuClass.ManageFilters"), legacy("MenuClass.ManageColumns"),
                 "  " + legacy("MenuClass.ManageVisibleCols"), "  " + legacy("MenuClass.PinFirstCols"),
                 "  " + legacy("MenuClass.LoadLastColLayout"), "  " + legacy("MenuClass.SaveColLayout"),
-                "  " + legacy("MenuClass.ResetColLayout"), "----", legacy("MenuClass.ImportKeywords"),
-                legacy("MenuClass.ClearSearches"), "----", legacy("MenuClass.LayoutAppearance"),
+                "  " + legacy("MenuClass.ResetColLayout"), "----", legacy("MenuClass.ExportItens"),
+                "  " + legacy("MenuClass.ExportHighlighted"), "  " + legacy("MenuClass.ExportChecked"),
+                "  " + legacy("MenuClass.ExportCheckedToZip"), "  " + legacy("MenuClass.ExportTree"),
+                "  " + legacy("MenuClass.ExportTree.Checked"), "  " + legacy("MenuClass.ExportTreeToZip.Checked"),
+                "----", legacy("MenuClass.ExportProps.Highlighed"), legacy("MenuClass.ExportProps.Checked"), "----",
+                legacy("MenuClass.ImportKeywords"), legacy("MenuClass.ClearSearches"),
+                legacy("MenuClass.ExportIndexedWords"), "----", legacy("MenuClass.LayoutAppearance"),
                 "  " + legacy("MenuClass.ResetLayout"), "  " + legacy("MenuClass.IconSize"),
                 legacy("MenuClass.CopyViewerImage"), "----", legacy("MenuClass.GoToParent"),
                 legacy("MenuClass.GoToChat"), "----");

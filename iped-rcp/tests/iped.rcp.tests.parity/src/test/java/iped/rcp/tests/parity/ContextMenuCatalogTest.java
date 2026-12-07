@@ -42,6 +42,10 @@ import org.junit.jupiter.api.Test;
  * columns, keywords, history, layout, viewer image, parent and chat) and of
  * their dialogs and messages, but for a key the French catalog lacks by a
  * defect of its own ({@link #LEGACY_GAPS}).
+ *
+ * <p>
+ * T152 (EX-01, EX-02 and EX-07..EX-09): the same for the legacy texts of the
+ * exports, which every catalog has.
  */
 class ContextMenuCatalogTest {
 
@@ -87,6 +91,26 @@ class ContextMenuCatalogTest {
             "MenuClass.GoToChat", "MenuListener.ChatNotFound");
 
     /**
+     * The legacy texts of the exports of T152 (inventory EX-01, EX-02 and
+     * EX-07..EX-09): the items of the results menu and of the evidence tree
+     * menu, the warning of the tree export, the progress notes, the error and
+     * overwrite messages, the MD5 window, the properties dialog and the CSV
+     * format (delimiter, date pattern and the bookmark column).
+     */
+    private static final List<String> T152_KEYS = List.of("MenuClass.ExportItens", "MenuClass.ExportHighlighted",
+            "MenuClass.ExportChecked", "MenuClass.ExportCheckedToZip", "MenuClass.ExportTree",
+            "MenuClass.ExportTree.Checked", "MenuClass.ExportTreeToZip.Checked", "MenuClass.ExportProps.Highlighed",
+            "MenuClass.ExportProps.Checked", "MenuClass.ExportIndexedWords", "MenuListener.ExportTree.Warn",
+            "ExportFiles.Copying", "ExportFiles.of", "ExportFilesToZip.Copying", "ExportFilesToZip.from",
+            "ExportFileTree.Copied", "ExportFileTree.from", "ExportFileTree.ExportError",
+            "ExportIndexedTerms.Exported", "ExportIndexedTerms.ofWords", "CopyProperties.Copying",
+            "CopyProperties.from", "CopyProperties.CSVDateFormat", "CopyProperties.CSVDelimiter",
+            "ExportToZIP.DefaultName", "ExportToZIP.DefaultPath", "ExportToZIP.FileAlreadyExistsMessageText",
+            "ExportToZIP.FileAlreadyExistsMessageTitle", "HashDialog.MD5Title", "ReportDialog.PropertiesDialogTitle",
+            "ColumnsManager.ShowCols", "ColumnsManager.Filter", "ColumnsManager.ToggleSelectAll",
+            "ColumnsManager.SelectVisible", "ResultTableModel.bookmark");
+
+    /**
      * Keys that a legacy catalog lacks by a defect of the catalog itself, by
      * locale, each with the key whose value swallows it. Both UIs show them
      * alike: the parent chain of the bundle gives the English text. In the
@@ -122,6 +146,28 @@ class ContextMenuCatalogTest {
                 // the text both UIs show, from the root catalog
                 checkFormat("en", key, english.getProperty(key));
             }
+        }
+    }
+
+    /**
+     * T152: the texts of the exports render in every catalog, formatted as the
+     * legacy formats them (the French and Italian catalogs escape their
+     * apostrophes, {@code l''arborescence}); the date pattern of the CSV is a
+     * valid pattern once formatted.
+     */
+    @Test
+    void exportTextsInAllCatalogs() throws IOException {
+        Path dir = findLocalizationDir();
+        assumeTrue(dir != null, "localization folder not found from " + System.getProperty("user.dir"));
+        for (String locale : List.of("en", "pt_BR", "de_DE", "es_AR", "fr_FR", "it_IT")) {
+            Properties catalog = load(dir.resolve(BUNDLE + ("en".equals(locale) ? "" : "_" + locale) + ".properties"));
+            for (String key : T152_KEYS) {
+                checkFormat(locale, key, catalog.getProperty(key));
+            }
+            String pattern = new MessageFormat(catalog.getProperty("CopyProperties.CSVDateFormat"), Locale.ROOT)
+                    .format(new Object[0]);
+            assertFalse(new java.text.SimpleDateFormat(pattern).format(new java.util.Date(0)).isBlank(),
+                    locale + ": the CSV date pattern " + pattern);
         }
     }
 

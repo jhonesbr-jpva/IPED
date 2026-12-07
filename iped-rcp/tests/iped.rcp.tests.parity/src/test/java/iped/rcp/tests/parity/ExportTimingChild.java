@@ -25,6 +25,7 @@ import iped.engine.search.MultiSearchResult;
 import iped.engine.task.carver.BaseCarveTask;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
+import iped.rcp.core.export.ExportProgress;
 import iped.rcp.core.export.ItemFileExporter;
 
 /**
@@ -106,10 +107,9 @@ public final class ExportTimingChild {
             apiIds.add(new ItemId(id.getSourceId(), id.getId()));
         }
         long start = System.nanoTime();
-        ItemFileExporter.Result result = ItemFileExporter.export(source, apiIds, target,
-                ItemFileExporter.Progress.NONE);
+        ItemFileExporter.Result result = ItemFileExporter.export(source, apiIds, target, ExportProgress.NONE);
         long elapsed = System.nanoTime() - start;
-        if (result.copied() != ids.size()) {
+        if (result.exported() != ids.size() || result.failure() != null) {
             throw new IllegalStateException("RCP export copied " + result + " of " + ids.size() + " items");
         }
         return elapsed;
