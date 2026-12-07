@@ -1,11 +1,14 @@
 package iped.rcp.core.search;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,13 +74,21 @@ public final class KeywordImport {
     /**
      * The keywords of a list file: its lines, trimmed, without the blank ones,
      * read as UTF-8 (legacy {@code Util.loadKeywords} with the default charset
-     * of the JVM, UTF-8 since Java 18).
+     * of the JVM, UTF-8 since Java 18). As in the legacy reader, bytes that are
+     * not UTF-8 (a list saved as Windows-1252, say) become the replacement
+     * character instead of failing the whole list.
      */
     public static List<String> readKeywords(Path file) throws IOException {
         List<String> keywords = new ArrayList<>();
-        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-            if (!line.trim().isEmpty()) {
-                keywords.add(line.trim());
+        // an InputStreamReader replaces malformed input, as the legacy reader
+        // does; Files.readAllLines would throw MalformedInputException instead
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.trim().isEmpty()) {
+                    keywords.add(line.trim());
+                }
             }
         }
         return keywords;
@@ -100,7 +111,20 @@ public final class KeywordImport {
      */
     public static Outcome run(IPEDMultiSource source, List<String> keywords, String prefix, String fileName,
             boolean listBookmark, boolean keywordBookmarks, Progress progress) {
-        IMultiBookmarks bookmarks = source.getMultiBookmarks();
+        return run(() -> source, keywords, prefix, fileName, listBookmark, keywordBookmarks, progress);
+    }
+
+    /**
+     * {@link #run(IPEDMultiSource, List, String, String, boolean, boolean, Progress)}
+     * over the source of the case as it is at each keyword: in near-live mode
+     * a reload replaces the source of the session while the import runs (the
+     * replaced one saves its bookmarks before the new one loads them, and is
+     * closed one reload later), so each keyword is searched in, and its hits
+     * added to the bookmarks of, the source of that moment. Item ids do not
+     * change across reloads.
+     */
+    public static Outcome run(Supplier<IPEDMultiSource> source, List<String> keywords, String prefix,
+            String fileName, boolean listBookmark, boolean keywordBookmarks, Progress progress) {
         String listBookmarkName = prefix + " " + fileName; //$NON-NLS-1$
         List<String> withHits = new ArrayList<>();
         List<String> errors = new ArrayList<>();
@@ -111,7 +135,8 @@ public final class KeywordImport {
                 break;
             }
             try {
-                MultiSearchResult hits = new IPEDSearcher(source, keyword).multiSearch();
+                IPEDMultiSource current = source.get();
+                MultiSearchResult hits = new IPEDSearcher(current, keyword).multiSearch();
                 if (hits.getLength() > 0) {
                     withHits.add(keyword);
                     if (listBookmark || keywordBookmarks) {
@@ -119,6 +144,7 @@ public final class KeywordImport {
                         for (IItemId item : hits.getIterator()) {
                             ids.add(item);
                         }
+                        IMultiBookmarks bookmarks = current.getMultiBookmarks();
                         if (listBookmark) {
                             bookmarks.addBookmark(ids, listBookmarkName);
                         }
@@ -137,7 +163,7 @@ public final class KeywordImport {
             }
         }
         if (listBookmark && !withHits.isEmpty()) {
-            bookmarks.setBookmarkComment(listBookmarkName, prefix + " " + withHits); //$NON-NLS-1$
+            source.get().getMultiBookmarks().setBookmarkComment(listBookmarkName, prefix + " " + withHits); //$NON-NLS-1$
         }
         return new Outcome(keywords, withHits, errors);
     }

@@ -297,7 +297,13 @@ public class BookmarkService implements IBookmarkService {
      * BU-06): searches each keyword in the open case and bookmarks the hits as
      * asked ({@link KeywordImport#run}), then saves the bookmarks and publishes
      * one change when they were asked for (legacy
-     * {@code KeywordListImporter.done}).
+     * {@code KeywordListImporter.done}). In near-live mode the import follows
+     * the source of the session: a reload during the import flushes the
+     * bookmarks of the replaced source ({@link #flush}) before the new source
+     * loads them, the next keywords go to the new source, and the save at the
+     * end is the one of the source of the session then, never the one of a
+     * replaced source, whose state would overwrite the bookmarks changed since
+     * the reload.
      *
      * @throws SessionClosedException
      *             when no case is open, or when the case was closed or
@@ -311,7 +317,6 @@ public class BookmarkService implements IBookmarkService {
         if (session == null) {
             throw new SessionClosedException("No case session is open");
         }
-        IPEDMultiSource source = session.getSource();
         // a case closed or replaced stops the import before the next keyword
         KeywordImport.Progress guarded = new KeywordImport.Progress() {
 
@@ -330,13 +335,13 @@ public class BookmarkService implements IBookmarkService {
                 progress.setProgress(done);
             }
         };
-        KeywordImport.Outcome outcome = KeywordImport.run(source, keywords, prefix, fileName, listBookmark,
-                keywordBookmarks, guarded);
+        KeywordImport.Outcome outcome = KeywordImport.run(session::getSource, keywords, prefix, fileName,
+                listBookmark, keywordBookmarks, guarded);
         if (sessionManager.getSession() != session) {
             throw new SessionClosedException("The case session was closed during the keyword import");
         }
         if (listBookmark || keywordBookmarks) {
-            source.getMultiBookmarks().saveState();
+            session.getSource().getMultiBookmarks().saveState();
             publish(null);
         }
         return outcome;

@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.i18n.ErrorSummary;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.KeywordImport;
 import iped.rcp.core.session.CaseSession;
@@ -88,7 +89,7 @@ final class KeywordImportUi {
             keywords = KeywordImport.readKeywords(file.toPath());
         } catch (IOException e) {
             LOGGER.error("Could not read the keyword list {}", file, e);
-            MessageDialog.openError(shell, title(), e.getMessage());
+            MessageDialog.openError(shell, title(), readError(file, e));
             return;
         }
         run(shell, bookmarks, uiSync, keywords, file.getName().trim(), dialog.listBookmark, dialog.keywordBookmarks);
@@ -140,6 +141,22 @@ final class KeywordImportUi {
 
     private static String title() {
         return legacy("MenuClass.ImportKeywords"); //$NON-NLS-1$
+    }
+
+    /**
+     * The message of a list that cannot be read (T147, Principle III): the
+     * catalog text with the path, and the summary of the failure in the UI
+     * language, without exception class names, which only the log keeps (the
+     * legacy importer only printed the stack trace and imported nothing).
+     */
+    static String readError(File file, IOException error) {
+        // the cast picks the formatting overload, not the (bundle, key) one
+        String text = Messages.getString("KeywordImport.error.unreadableList", (Object) file.getAbsolutePath()); //$NON-NLS-1$
+        String summary = ErrorSummary.of(error, text);
+        if (summary.isEmpty() || text.contains(summary)) {
+            return text;
+        }
+        return Messages.getString("OpenCase.error.cause", text, summary); //$NON-NLS-1$
     }
 
     /** A legacy text, formatted as the legacy {@code Messages.getString} formats every text. */

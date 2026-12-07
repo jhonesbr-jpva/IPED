@@ -171,6 +171,34 @@ class ContextMenuCatalogTest {
         }
     }
 
+    /**
+     * Review of T153 (BU-06): the message of a keyword list that cannot be
+     * read, a new RCP key (the legacy importer showed nothing), is translated
+     * in every catalog and renders the path it is given, without a doubled
+     * apostrophe ({@code l''elenco} of the Italian catalog) or a placeholder
+     * left over.
+     */
+    @Test
+    void keywordListReadErrorInAllCatalogs() throws IOException {
+        Path dir = findLocalizationDir();
+        assumeTrue(dir != null, "localization folder not found from " + System.getProperty("user.dir"));
+        String key = "KeywordImport.error.unreadableList";
+        String path = "C:\\lists\\keywords.txt";
+        Properties english = load(dir.resolve(BUNDLE + ".properties"));
+        for (String locale : List.of("en", "pt_BR", "de_DE", "es_AR", "fr_FR", "it_IT")) {
+            Properties catalog = load(dir.resolve(BUNDLE + ("en".equals(locale) ? "" : "_" + locale) + ".properties"));
+            String value = catalog.getProperty(key);
+            assertNotNull(value, "missing in " + locale + ": " + key);
+            String rendered = new MessageFormat(value, Locale.ROOT).format(new Object[] { path });
+            assertTrue(rendered.endsWith("\n" + path), locale + ": " + rendered);
+            assertFalse(rendered.contains("''"), locale + ": " + key + " shows a doubled apostrophe: " + rendered);
+            assertFalse(rendered.contains("{"), locale + ": " + key + " leaves a placeholder: " + rendered);
+            if (!"en".equals(locale)) {
+                assertFalse(value.equals(english.getProperty(key)), locale + " keeps the English text of " + key);
+            }
+        }
+    }
+
     @Test
     void menuKeysAreTranslatedAndFormatSafeInAllCatalogs() throws IOException {
         Path dir = findLocalizationDir();
