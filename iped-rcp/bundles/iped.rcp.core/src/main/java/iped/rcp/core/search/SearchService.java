@@ -201,6 +201,15 @@ public class SearchService implements ISearchService {
 
         MultiSearchResult search(IPEDMultiSource source, String queryText);
 
+        /**
+         * {@link #search(IPEDMultiSource, String)} without the UI filter of slot
+         * {@code excludedSlot} (task T175); a null slot leaves out nothing. The
+         * test doubles that ignore the UI filters keep this default.
+         */
+        default MultiSearchResult search(IPEDMultiSource source, String queryText, String excludedSlot) {
+            return search(source, queryText);
+        }
+
         MultiSearchResult sort(IPEDMultiSource source, MultiSearchResult result, String field, boolean ascending)
                 throws IOException;
     }
@@ -462,9 +471,17 @@ public class SearchService implements ISearchService {
      *                                 reload replaced its source
      */
     private ResultSet searchOn(SourceSnapshot basis, String queryText) {
+        return searchOn(basis, queryText, null);
+    }
+
+    /**
+     * {@link #searchOn(SourceSnapshot, String)} without the UI filter of slot
+     * {@code excludedSlot} (task T175); a null slot leaves out nothing.
+     */
+    private ResultSet searchOn(SourceSnapshot basis, String queryText, String excludedSlot) {
         String text = queryText == null ? "" : queryText;
         try {
-            MultiSearchResult rows = queryOn(basis, text);
+            MultiSearchResult rows = queryOn(basis, text, excludedSlot);
             return new ResultSet(text, rows, generation.incrementAndGet(), null, true, false, rows);
         } catch (RuntimeException e) {
             throw failureOf(basis, e, "search");
@@ -512,7 +529,16 @@ public class SearchService implements ISearchService {
 
     /** The engine result of {@code text} on the source of {@code basis}, timeline view applied, if on. */
     private MultiSearchResult queryOn(SourceSnapshot basis, String text) {
-        MultiSearchResult result = engine.search(basis.source(), text);
+        return queryOn(basis, text, null);
+    }
+
+    /**
+     * {@link #queryOn(SourceSnapshot, String)} without the UI filter of slot
+     * {@code excludedSlot} (task T175); a null slot leaves out nothing.
+     */
+    private MultiSearchResult queryOn(SourceSnapshot basis, String text, String excludedSlot) {
+        MultiSearchResult result = excludedSlot == null ? engine.search(basis.source(), text)
+                : engine.search(basis.source(), text, excludedSlot);
         return timelineView ? expandTimeline(basis, result) : result;
     }
 
@@ -567,6 +593,27 @@ public class SearchService implements ISearchService {
     public ResultSet refresh() {
         String text = lastQueryText;
         return runSearch(text == null ? "" : text);
+    }
+
+    /**
+     * {@link #refresh()} without the UI filter of slot {@code slot} (task
+     * T175): re-runs the last executed query with the filter composition
+     * minus that slot, makes the outcome the active result set and returns
+     * it. The metadata facet panel recounts over this listing, as the legacy
+     * {@code MetadataPanel.populateList} counts over the listing it starts
+     * with its own filter suspended, which the table then shows. The panel
+     * clears its slot first; the slot is left out even when it is set again
+     * while the query runs, so the count never reads the rows its own filter
+     * narrows. Match-all when no search ran yet.
+     *
+     * @throws SessionClosedException when no session is open, or when the
+     *                                session was closed or replaced before
+     *                                the search finished (nothing installed)
+     */
+    public ResultSet refreshWithout(String slot) {
+        CaseSession session = requireSession();
+        String text = lastQueryText == null ? "" : lastQueryText;
+        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text, slot));
     }
 
     /**
@@ -959,9 +1006,19 @@ public class SearchService implements ISearchService {
     }
 
     private MultiSearchResult doSearch(IPEDMultiSource source, String queryText) {
+        return doSearch(source, queryText, null);
+    }
+
+    /**
+     * The engine result of {@code queryText} through the UI filters, without
+     * the filter of slot {@code excludedSlot} (task T175; null leaves out
+     * nothing).
+     */
+    private MultiSearchResult doSearch(IPEDMultiSource source, String queryText, String excludedSlot) {
         String text = queryText == null ? "" : queryText;
         long start = System.currentTimeMillis();
-        FilterStateService filters = filterState;
+        FilterStateService filters = excludedSlot == null || filterState == null ? filterState
+                : filterState.without(excludedSlot);
         try {
             IPEDSearcher searcher;
             if (filters != null && filters.hasQueryFilters()) {
@@ -1064,6 +1121,11 @@ public class SearchService implements ISearchService {
         @Override
         public MultiSearchResult search(IPEDMultiSource source, String queryText) {
             return doSearch(source, queryText);
+        }
+
+        @Override
+        public MultiSearchResult search(IPEDMultiSource source, String queryText, String excludedSlot) {
+            return doSearch(source, queryText, excludedSlot);
         }
 
         @Override

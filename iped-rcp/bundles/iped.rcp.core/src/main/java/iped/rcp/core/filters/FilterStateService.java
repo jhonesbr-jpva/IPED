@@ -230,6 +230,27 @@ public class FilterStateService {
     }
 
     /**
+     * A detached copy of the composition without slot {@code key} (task
+     * T175): the query and result-set filters of the other slots and the
+     * combined tree, for one search that suspends the filter of that slot (the
+     * metadata facet panel recounting without its own filter, as the legacy
+     * {@code MetadataPanel.isFiltering} answers false while the panel lists
+     * the case again). The copy watches no session and notifies no listener,
+     * and later changes of this service do not reach it.
+     */
+    public FilterStateService without(String key) {
+        FilterStateService copy = new FilterStateService();
+        synchronized (lock) {
+            copy.queryFilters.putAll(queryFilters);
+            copy.resultSetFilters.putAll(resultSetFilters);
+            copy.combinedRoot = combinedRoot != null ? combinedRoot.snapshot() : null;
+        }
+        copy.queryFilters.remove(key);
+        copy.resultSetFilters.remove(key);
+        return copy;
+    }
+
+    /**
      * Subscribes to filter mutations; returns the unsubscriber. The listener
      * runs on the thread that mutated the filters (the UI thread or a Job).
      */

@@ -27,12 +27,12 @@ import org.eclipse.swt.widgets.TableItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FacetHighlight;
+import iped.rcp.core.metadata.FacetRecount;
 import iped.rcp.core.metadata.FacetScale;
 import iped.rcp.core.metadata.FacetSort;
 import iped.rcp.core.metadata.FacetValues;
@@ -41,7 +41,6 @@ import iped.rcp.core.metadata.FieldGroups.Group;
 import iped.rcp.core.metadata.MetadataAggregator;
 import iped.rcp.core.metadata.ValueCount;
 import iped.rcp.core.metadata.ValueCountFilter;
-import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -71,6 +70,17 @@ import jakarta.inject.Inject;
  * properties of the group, with the property counted last chosen when the
  * group lists it (else the first one, or none before the first count). Counts
  * run in a Job, and only the latest one shows its values.
+ *
+ * <p>
+ * A count reads the result of the search with the other filters, without the
+ * facet filter of the panel, as the legacy panel recounts with its own filter
+ * suspended (task T175, inventory MD-07, {@link FacetRecount}): a count
+ * started with the facet filter applied removes it and lists the case again
+ * without it, and the table shows that listing. After the count, "Update"
+ * leaves the values unchosen; another property, and another scale unless the
+ * last action of the panel was "Update", choose again the values equal to
+ * the chosen ones, compared as the legacy panel compares them (by their
+ * {@code ord}), without filtering until "Filter" (DV-46, DV-64).
  *
  * <p>
  * "Filter" applies the chosen values. Filtering by values of a field of
@@ -139,6 +149,9 @@ public class MetadataPanelPart {
     private final AtomicLong countRequests = new AtomicLong();
     private Job countJob;
 
+    /** The last action of the panel and the suspension of its facet filter (task T175). */
+    private final FacetRecount recount = new FacetRecount();
+
     @PostConstruct
     public void createComposite(Composite parent) {
         Composite area = new Composite(parent, SWT.NONE);
@@ -151,7 +164,7 @@ public class MetadataPanelPart {
         groupCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         groupCombo.setVisibleItemCount(GROUP_ROWS);
         groupCombo.setData(SearchBarPart.SWTBOT_KEY, GROUP_WIDGET_ID);
-        groupCombo.addListener(SWT.Selection, event -> listProperties());
+        groupCombo.addListener(SWT.Selection, event -> chooseGroup());
 
         Label propertyLabel = new Label(area, SWT.NONE);
         propertyLabel.setText(Messages.getString("MetadataPanel.Property"));
@@ -160,12 +173,12 @@ public class MetadataPanelPart {
         fieldCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         fieldCombo.setVisibleItemCount(PROPERTY_ROWS);
         fieldCombo.setData(SearchBarPart.SWTBOT_KEY, FIELD_WIDGET_ID);
-        fieldCombo.addListener(SWT.Selection, event -> countValues());
+        fieldCombo.addListener(SWT.Selection, event -> countValues(FacetRecount.Trigger.PROPERTY));
 
         updateButton = new Button(area, SWT.PUSH);
         updateButton.setText(Messages.getString("MetadataPanel.Update"));
         updateButton.setData(SearchBarPart.SWTBOT_KEY, UPDATE_WIDGET_ID);
-        updateButton.addListener(SWT.Selection, event -> countValues());
+        updateButton.addListener(SWT.Selection, event -> countValues(FacetRecount.Trigger.UPDATE));
 
         // sort and scale, right-aligned under the combos as in the legacy panel
         Composite options = new Composite(area, SWT.NONE);
@@ -234,6 +247,16 @@ public class MetadataPanelPart {
     }
 
     /**
+     * Another group: lists its properties without counting. As every action
+     * of the legacy panel other than "Update", it makes the next count choose
+     * again the values equal to the chosen ones (task T175).
+     */
+    private void chooseGroup() {
+        recount.otherAction();
+        listProperties();
+    }
+
+    /**
      * Lists the properties of the chosen group (legacy
      * {@code MetadataPanel.updateProps}) without counting: the property
      * counted last stays chosen when the group lists it, else the first
@@ -253,13 +276,15 @@ public class MetadataPanelPart {
     }
 
     /**
-     * Counts the values of the chosen property over the active result in a
-     * Job, with the chosen scale and sort (legacy
-     * {@code MetadataPanel.populateList}/{@code countValues}); the scale is
-     * enabled only for numeric fields. Without a property the panel shows no
-     * value.
+     * Counts the values of the chosen property in a Job, with the chosen scale
+     * and sort (legacy {@code MetadataPanel.populateList}/{@code countValues});
+     * the scale is enabled only for numeric fields. The count reads the result
+     * of the search without the facet filter of the panel: a facet filter
+     * applied is removed and the case listed again without it, as the legacy
+     * panel lists it with its own filter suspended (task T175,
+     * {@link FacetRecount}). Without a property the panel shows no value.
      */
-    private void countValues() {
+    private void countValues(FacetRecount.Trigger trigger) {
         CaseSession session = sessionManager.getSession();
         if (session == null) {
             return;
@@ -270,35 +295,37 @@ public class MetadataPanelPart {
         }
         FacetScale countScale = currentScale();
         scale = countScale;
+        FacetRecount.Request rows = recount.start(trigger, filterState);
         String label = fieldCombo.getText();
-        if (label.isBlank()) {
+        String field = null;
+        if (!label.isBlank()) {
+            lastProperty = label;
+            setScaleEnabled(FacetScale.appliesTo(label));
+            // the filter and its label take the index field, as the legacy filter
+            // does; the fields of literal values that highlight have no localized
+            // name, so the highlight sees the label the legacy panel checks
+            field = FieldGroups.fieldOf(label);
+        } else if (!rows.relist()) {
             showValues(request, null, null, FacetValues.EMPTY);
             return;
         }
-        lastProperty = label;
-        setScaleEnabled(FacetScale.appliesTo(label));
-        // the filter and its label take the index field, as the legacy filter
-        // does; the fields of literal values that highlight have no localized
-        // name, so the highlight sees the label the legacy panel checks
-        String field = FieldGroups.fieldOf(label);
+        String countedField = field;
         FacetSort sort = currentSort();
         updateButton.setEnabled(false);
         Job job = Job.create(Messages.getString("MetadataPanel.Update"), (IProgressMonitor monitor) -> {
             try {
+                MultiSearchResult result = recount.rows(rows, searchService, session.getSource());
+                if (countedField == null) {
+                    // no property: the case listed without the facet filter, and no value
+                    uiSync.asyncExec(() -> showValues(request, null, null, FacetValues.EMPTY));
+                    return Status.OK_STATUS;
+                }
                 MetadataAggregator newAggregator = new MetadataAggregator(session.getSource());
                 countScale.applyTo(newAggregator);
-                ResultSet active = searchService.getCurrent();
-                // the rows in the order the engine listed them: the legacy panel
-                // counted App.ipedResult, which a sort of the table never
-                // reorders, and the aggregator reads the doc values forward, so
-                // rows sorted by a column (kept for every new result set since
-                // task T164) would make it fail
-                MultiSearchResult result = active != null ? active.engineOrder()
-                        : new IPEDSearcher(session.getSource(), "").multiSearch();
-                List<ValueCount> counts = newAggregator.countValues(field, result);
+                List<ValueCount> counts = newAggregator.countValues(countedField, result);
                 // the category names are read here, by the thread that counted
                 FacetValues counted = FacetValues.counted(counts, newAggregator).sortedBy(sort);
-                uiSync.asyncExec(() -> showValues(request, newAggregator, field, counted));
+                uiSync.asyncExec(() -> showValues(request, newAggregator, countedField, counted));
                 return Status.OK_STATUS;
             } catch (Exception e) {
                 uiSync.asyncExec(() -> countEnded(request));
@@ -317,11 +344,19 @@ public class MetadataPanelPart {
         job.schedule();
     }
 
-    /** Shows the values of count {@code request}, unless a later request superseded it. */
+    /**
+     * Shows the values of count {@code request}, unless a later request
+     * superseded it. As the legacy {@code updateList} (task T175): the values
+     * replace the listed ones, which leaves none chosen, and unless the last
+     * action of the panel was "Update" the values equal to the ones chosen
+     * before are chosen again ({@link FacetRecount#restoredRows}), without
+     * filtering.
+     */
     private void showValues(long request, MetadataAggregator newAggregator, String field, FacetValues counted) {
         if (request != countRequests.get() || valuesTable == null || valuesTable.isDisposed()) {
             return;
         }
+        List<ValueCount> chosen = chosenValues();
         aggregator = newAggregator;
         aggregatedField = field;
         // the sort may have changed while the values were counted
@@ -329,7 +364,29 @@ public class MetadataPanelPart {
         valuesTable.deselectAll();
         valuesTable.setItemCount(values.size());
         valuesTable.clearAll();
+        if (recount.keepsSelection()) {
+            valuesTable.select(FacetRecount.restoredRows(chosen, values.shown()));
+        }
         updateButton.setEnabled(true);
+    }
+
+    /**
+     * The values of the selected rows, in the order the table lists them
+     * (legacy {@code getSelectedValuesList}). They come from the model by row
+     * index: the rows of the virtual table that were never painted hold no
+     * data, so a selection made with Shift+click or Ctrl+A reaches them too.
+     */
+    private List<ValueCount> chosenValues() {
+        int[] rows = valuesTable.getSelectionIndices();
+        Arrays.sort(rows);
+        List<ValueCount> shown = values.shown();
+        List<ValueCount> chosen = new ArrayList<>(rows.length);
+        for (int row : rows) {
+            if (row < shown.size()) {
+                chosen.add(shown.get(row));
+            }
+        }
+        return chosen;
     }
 
     /** Count {@code request} ended without values: "Update" is available again if it was the latest. */
@@ -349,15 +406,9 @@ public class MetadataPanelPart {
         if (sorted == values) {
             return;
         }
-        Set<ValueCount> chosen = new HashSet<>();
-        List<ValueCount> shown = values.shown();
-        for (int row : valuesTable.getSelectionIndices()) {
-            if (row < shown.size()) {
-                chosen.add(shown.get(row));
-            }
-        }
+        Set<ValueCount> chosen = new HashSet<>(chosenValues());
         values = sorted;
-        shown = values.shown();
+        List<ValueCount> shown = values.shown();
         valuesTable.setItemCount(shown.size());
         valuesTable.clearAll();
         int[] rows = new int[chosen.size()];
@@ -370,10 +421,14 @@ public class MetadataPanelPart {
         valuesTable.setSelection(Arrays.copyOf(rows, count));
     }
 
-    /** Another scale counts the values again (legacy {@code MetadataPanel.stateChanged} of the scale slider). */
+    /**
+     * Another scale counts the values again (legacy
+     * {@code MetadataPanel.stateChanged} of the scale slider), choosing them
+     * again as the last action of the panel says (task T175).
+     */
     private void changeScale() {
         if (currentScale() != scale) {
-            countValues();
+            countValues(FacetRecount.Trigger.SCALE);
         }
     }
 
@@ -404,10 +459,8 @@ public class MetadataPanelPart {
     }
 
     /**
-     * "Filter": keeps the items with the selected values. The values come
-     * from the model by row index, in the order the table lists them: the
-     * rows of the virtual table that were never painted hold no data, so a
-     * selection made with Shift+click or Ctrl+A reaches them too. The values
+     * "Filter": keeps the items with the selected values
+     * ({@link #chosenValues()}, in the order the table lists them). The values
      * of a facet of literal values also join the highlight of the content
      * viewers (task T096, {@link FacetHighlight}).
      */
@@ -415,15 +468,7 @@ public class MetadataPanelPart {
         if (aggregator == null || aggregatedField == null) {
             return;
         }
-        int[] rows = valuesTable.getSelectionIndices();
-        Arrays.sort(rows);
-        List<ValueCount> shown = values.shown();
-        List<ValueCount> selected = new ArrayList<>(rows.length);
-        for (int row : rows) {
-            if (row < shown.size()) {
-                selected.add(shown.get(row));
-            }
-        }
+        List<ValueCount> selected = chosenValues();
         if (selected.isEmpty()) {
             clearFilter();
             return;
@@ -469,7 +514,9 @@ public class MetadataPanelPart {
      * The panel as the legacy {@code MetadataPanel.resetPanel} leaves it: no
      * group, property or value, sort by count and linear scale; a count in
      * progress no longer shows its values. The scale stays disabled until a
-     * numeric field is counted.
+     * numeric field is counted. As the action event of the legacy reset
+     * button, it makes the next count choose the chosen values again (task
+     * T175).
      */
     private void resetPanel() {
         countRequests.incrementAndGet();
@@ -477,6 +524,7 @@ public class MetadataPanelPart {
             countJob.cancel();
             countJob = null;
         }
+        recount.reset();
         aggregator = null;
         aggregatedField = null;
         values = FacetValues.EMPTY;
