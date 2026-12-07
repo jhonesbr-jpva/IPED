@@ -18,7 +18,6 @@ import java.util.function.BooleanSupplier;
 import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
-import org.eclipse.swtbot.swt.finder.results.BoolResult;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotCTabItem;
@@ -39,6 +38,7 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
+import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.ComboFilters;
@@ -58,7 +58,8 @@ import iped.search.IMultiSearchResult;
  * {@code CheckedFilter} and {@code ChatsSelMessagesFilter}): the list of saved
  * filters starts with {@code [Checked]} and
  * {@code [Chats with Selected Messages]}, with the legacy labels and no
- * expression; "Update" with an entry lists what the engine filter of the entry
+ * expression (typing one unselects the entry); "Update" with an entry lists
+ * what the engine filter of the entry
  * ({@code filterChecked}, {@code filterChatsWithSelectedMessages}) lists over
  * the whole case; an entry and a saved filter replace each other, as the one
  * selection of the combo; "Clear" (the legacy {@code [No filter]}) lists the
@@ -164,7 +165,8 @@ public class FiltersPanelTest {
 
     /**
      * The list starts with the two special entries of the combo, with the
-     * legacy labels, and an entry has no expression to show or edit.
+     * legacy labels; an entry has no expression, and an expression typed with
+     * an entry chosen unselects it, to be applied as an expression of its own.
      */
     @Test
     public void theSpecialEntriesOfTheComboOpenTheList() {
@@ -179,10 +181,17 @@ public class FiltersPanelTest {
         SWTBotText expression = bot.textWithId(FiltersPanelPart.EXPRESSION_WIDGET_ID);
         list.select(1);
         assertEquals("an entry has no expression", "", expression.getText());
-        assertFalse("the expression of an entry must not be editable", editable(expression));
+        expression.setText(BasicProps.ISDIR + ":true");
+        assertEquals("an expression typed with an entry chosen must unselect it", 0, list.selectionCount());
+        expression.setText("");
         if (list.itemCount() > 2) {
             list.select(2);
-            assertTrue("the expression of a saved filter must be editable", editable(expression));
+            String first = new SavedFiltersStore(sessions.getSession().getSource()).getAll().values().iterator()
+                    .next();
+            assertEquals("a saved filter shows its expression", first, expression.getText());
+            list.select(0);
+            assertEquals("choosing an entry empties the expression", "", expression.getText());
+            assertEquals("the entry stays chosen", 1, list.selectionCount());
         }
     }
 
@@ -318,10 +327,6 @@ public class FiltersPanelTest {
             }
         }
         return -1;
-    }
-
-    private static boolean editable(SWTBotText text) {
-        return UIThreadRunnable.syncExec((BoolResult) () -> text.widget.getEditable());
     }
 
     private static ItemId toItemId(IItemId item) {

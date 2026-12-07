@@ -57,9 +57,10 @@ import jakarta.inject.Inject;
  * The list of saved filters stands for the legacy filter combo: it starts
  * with the special entries of the combo, {@code [Checked]} and
  * {@code [Chats with Selected Messages]} (task T112, inventory FI-08 and
- * FI-05; {@link ComboFilters}), which have no expression. "Update" applies
- * the selected entry or the expression, and an entry and a saved filter
- * replace each other, as the one selection of the combo; the legacy
+ * FI-05; {@link ComboFilters}), which have no expression: choosing one
+ * empties the expression, and typing an expression unselects it. "Update"
+ * applies the selected entry or the expression, and an entry and a saved
+ * filter replace each other, as the one selection of the combo; the legacy
  * {@code [No filter]} is "Clear".
  */
 public class FiltersPanelPart {
@@ -124,6 +125,12 @@ public class FiltersPanelPart {
         expressionText.setLayoutData(expressionData);
         expressionText.setToolTipText(Messages.getString("FilterManager.Expression.Tip"));
         expressionText.setData(SearchBarPart.SWTBOT_KEY, EXPRESSION_WIDGET_ID);
+        // an expression typed with a special entry chosen is an expression of its own
+        expressionText.addListener(SWT.Modify, event -> {
+            if (!expressionText.getText().isEmpty() && selectedEntry() instanceof ComboFilters.Entry) {
+                savedList.deselectAll();
+            }
+        });
 
         Button applyButton = new Button(savedGroup, SWT.PUSH);
         applyButton.setText(Messages.getString("App.Update"));
@@ -219,7 +226,6 @@ public class FiltersPanelPart {
     private void reloadSavedList() {
         savedList.removeAll();
         listEntries.clear();
-        expressionText.setEditable(true);
         if (store == null) {
             return;
         }
@@ -260,12 +266,10 @@ public class FiltersPanelPart {
     private void showSelectedExpression() {
         Object selected = selectedEntry();
         if (selected instanceof ComboFilters.Entry) {
-            // a special entry of the combo has no expression to show or edit
+            // a special entry of the combo has no expression
             expressionText.setText("");
-            expressionText.setEditable(false);
             return;
         }
-        expressionText.setEditable(true);
         if (selected instanceof String raw && store != null) {
             String expression = store.getExpression(raw);
             expressionText.setText(expression != null ? expression : "");
@@ -468,7 +472,6 @@ public class FiltersPanelPart {
                 savedList.removeAll();
                 listEntries.clear();
                 expressionText.setText("");
-                expressionText.setEditable(true);
                 duplicatesToggle.setSelection(false);
                 combinedRoot = FilterTreeNode.group(FilterTreeNode.Operand.OR);
                 combinedViewer.setInput(new Object[] { combinedRoot });
