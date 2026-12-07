@@ -2,8 +2,10 @@ package iped.rcp.core.search;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -95,6 +97,13 @@ import iped.rcp.core.session.SourceSnapshot;
  * closing it drops them. A result set says where it comes from
  * ({@link ResultSet#fromSort()}): the columns that follow each search (task
  * T162) skip only the sorts.
+ *
+ * <p>
+ * A similarity search lists its results by score through
+ * {@link #refreshByScore} (task T173, inventory SI-04), which keeps the sort
+ * keys the score replaced for the slot of its filter, and clearing that slot
+ * gives them back while the session is still sorted by score, as the legacy
+ * {@code SimilarImagesFilterActions} and {@code SimilarFacesFilterActions} do.
  */
 @Component(service = { ISearchService.class, SearchService.class })
 public class SearchService implements ISearchService {
@@ -130,9 +139,9 @@ public class SearchService implements ISearchService {
     private final AtomicLong requests = new AtomicLong();
 
     /**
-     * Guards {@link #active}, {@link #lastQueryText} and {@link #sortKeys}
-     * against a concurrent session close, and the reads of the near-live
-     * refresh against a concurrent install.
+     * Guards {@link #active}, {@link #lastQueryText}, {@link #sortKeys} and
+     * {@link #keysBeforeScore} against a concurrent session close, and the
+     * reads of the near-live refresh against a concurrent install.
      */
     private final Object installLock = new Object();
     private volatile Active active;
@@ -140,10 +149,22 @@ public class SearchService implements ISearchService {
 
     /**
      * The sort keys of the session (task T164): those of the last result set
-     * installed in a sorted order, or null while no sort was chosen. Written
-     * under {@link #installLock}.
+     * installed in a sorted order, or null while no sort was chosen; also the
+     * score a similarity search sorts by, and the keys clearing its filter
+     * gives back (task T173). Written under {@link #installLock}.
      */
     private volatile SortKeys sortKeys;
+
+    /** The sort key of a similarity search: the score, best first (task T173). */
+    private static final SortKeys BY_SCORE = new SortKeys(ResultSorter.FIELD_SCORE, false);
+
+    /**
+     * The sort keys a similarity search replaced by the score, by the slot of
+     * its filter (task T173; legacy {@code App.similarImagesPrevSortKeys} and
+     * {@code App.similarFacesPrevSortKeys}). A slot without entry kept
+     * nothing. Guarded by {@link #installLock}.
+     */
+    private final Map<String, KeptKeys> keysBeforeScore = new HashMap<>();
 
     /** {@link #MAX_RESORTED_ROWS}; smaller in the headless tests. */
     private final int maxResortedRows;
@@ -160,6 +181,18 @@ public class SearchService implements ISearchService {
      * sort (task T164).
      */
     private record SortKeys(String field, boolean ascending) {
+
+        /** Whether these keys sort by score, in either direction (legacy column 2). */
+        boolean byScore() {
+            return ResultSorter.FIELD_SCORE.equals(field);
+        }
+    }
+
+    /**
+     * The sort keys of the session before a similarity search sorted it by
+     * score (task T173): {@code keys} null is the engine order.
+     */
+    private record KeptKeys(SortKeys keys) {
     }
 
     /** How {@link #install} treats the result set the session already lists. */
@@ -292,6 +325,7 @@ public class SearchService implements ISearchService {
 
     private Runnable reloadUnsubscriber;
     private Runnable sessionUnsubscriber;
+    private Runnable slotUnsubscriber;
 
     /**
      * Near-live integration (T063, FR-029): when the commit monitor swaps the
@@ -353,9 +387,23 @@ public class SearchService implements ISearchService {
      */
     SearchService(ICaseSessionManager sessionManager, ResultEngine engine, int maxResortedRows,
             IUiEventPublisher eventPublisher) {
+        this(sessionManager, null, engine, maxResortedRows, eventPublisher);
+    }
+
+    /**
+     * Headless test constructor: {@code engine} stands in for the index (task
+     * T163), the sort keys of the session are put back on results below
+     * {@code maxResortedRows} rows, {@code eventPublisher} receives the events
+     * (task T164) and clearing a slot of {@code filterState} gives back the
+     * sort keys a similarity search replaced by the score (task T173). The
+     * engine double decides whether the filters narrow its results.
+     */
+    SearchService(ICaseSessionManager sessionManager, FilterStateService filterState, ResultEngine engine,
+            int maxResortedRows, IUiEventPublisher eventPublisher) {
         this.engine = engine;
         this.maxResortedRows = maxResortedRows;
         this.sessionManager = sessionManager;
+        this.filterState = filterState;
         this.eventPublisher = eventPublisher;
         activate();
     }
@@ -372,6 +420,9 @@ public class SearchService implements ISearchService {
                 }
             });
         }
+        if (filterState != null) {
+            slotUnsubscriber = filterState.addSlotClearedListener(this::slotCleared);
+        }
     }
 
     @Deactivate
@@ -383,6 +434,10 @@ public class SearchService implements ISearchService {
         if (sessionUnsubscriber != null) {
             sessionUnsubscriber.run();
             sessionUnsubscriber = null;
+        }
+        if (slotUnsubscriber != null) {
+            slotUnsubscriber.run();
+            slotUnsubscriber = null;
         }
     }
 
@@ -695,6 +750,79 @@ public class SearchService implements ISearchService {
     }
 
     /**
+     * The refresh of a similarity search (task T173, inventory SI-04): lists
+     * the last query again, through the filter the search has just set in slot
+     * {@code slot} ({@link FilterStateService#SIMILAR_IMAGES},
+     * {@link FilterStateService#SIMILAR_FACES}), sorted by score, as the
+     * legacy {@code SimilarImagesFilterActions} and
+     * {@code SimilarFacesFilterActions} do
+     * ({@code SimilarImagesFilterActions.java:131-140},
+     * {@code SimilarFacesFilterActions.java:182-193}):
+     * <ul>
+     * <li>a session not sorted by score gets the score as its sort key,
+     * descending (best first), and its keys of before (none: the engine
+     * order) are kept for {@code slot}, in place of any kept before;</li>
+     * <li>a session already sorted by score keeps that sort, in its
+     * direction, and {@code slot} keeps what it kept, if anything;</li>
+     * <li>when the slot is cleared, the kept keys are the sort keys of the
+     * session again if it is still sorted by score, in either direction, and
+     * a sort chosen meanwhile stays; the slot forgets them either way
+     * ({@code SimilarImagesFilterActions.java:39-51},
+     * {@code SimilarFacesFilterActions.java:69-82}). The caller of the clear
+     * lists the results again, as the legacy {@code updateFileListing}.</li>
+     * </ul>
+     * One result set is installed, already sorted, with a single
+     * {@code results/CHANGED}. When the slot was cleared before this call (the
+     * filter it refreshes is gone), the sort keys stay as they are.
+     *
+     * @param session the session the search ran in
+     * @param slot    the slot of the filter of the search
+     * @return the installed result set
+     * @throws SessionClosedException when {@code session} is no longer the
+     *                                open one, or was closed or replaced
+     *                                before the refresh finished (nothing
+     *                                installed)
+     */
+    public ResultSet refreshByScore(CaseSession session, String slot) {
+        String text;
+        synchronized (installLock) {
+            if (!isCurrentSession(session)) {
+                throw new SessionClosedException(
+                        "The case session was closed before the similarity search listed its results");
+            }
+            FilterStateService filters = filterState;
+            boolean filtered = filters == null || filters.getActiveFilters().containsKey(slot);
+            SortKeys keys = sortKeys;
+            if (filtered && (keys == null || !keys.byScore())) {
+                keysBeforeScore.put(slot, new KeptKeys(keys));
+                sortKeys = BY_SCORE;
+            }
+            text = lastQueryText == null ? "" : lastQueryText;
+        }
+        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text), null);
+    }
+
+    /**
+     * Slot {@code slot} of the filters lost its filter (task T173): the sort
+     * keys {@link #refreshByScore} kept for it are the sort keys of the session
+     * again if the session is still sorted by score, in either direction, and
+     * the slot forgets them. Runs on the thread that cleared the slot, before
+     * the refresh its caller runs, and installs nothing: the next result set of
+     * a query is arranged by the keys given back. A close of the session drops
+     * the keys anyway ({@link #clear()}).
+     */
+    private void slotCleared(String slot) {
+        synchronized (installLock) {
+            KeptKeys kept = keysBeforeScore.remove(slot);
+            SortKeys keys = sortKeys;
+            if (kept != null && keys != null && keys.byScore()) {
+                sortKeys = kept.keys();
+                LOGGER.debug("Filter {} cleared: sort keys {} given back in place of {}", slot, kept.keys(), keys);
+            }
+        }
+    }
+
+    /**
      * Reorders the active result set by an indexed field (or a special
      * {@link ResultSorter} key), engine-side. No-op returning the current set
      * when no search ran yet. Like a search, a sort that a near-live reload
@@ -813,13 +941,15 @@ public class SearchService implements ISearchService {
 
     /**
      * Clears the active result set, the last query, the sort keys (task T164)
-     * and the timeline view mode. Runs when the case session closes.
+     * with the ones kept by the similarity searches (task T173) and the
+     * timeline view mode. Runs when the case session closes.
      */
     public void clear() {
         synchronized (installLock) {
             active = null;
             lastQueryText = null;
             sortKeys = null;
+            keysBeforeScore.clear();
             timelineView = false;
             // the cached highlight holds the result set, and through its
             // searcher the source, of the closed case (task T096)

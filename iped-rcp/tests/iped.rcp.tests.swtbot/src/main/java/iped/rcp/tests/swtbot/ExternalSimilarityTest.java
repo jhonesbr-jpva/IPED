@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
@@ -36,6 +37,7 @@ import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageLoader;
 import org.eclipse.swt.graphics.PaletteData;
@@ -48,6 +50,7 @@ import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
+import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
@@ -56,6 +59,7 @@ import org.eclipse.swtbot.swt.finder.results.StringResult;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotCTabItem;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
@@ -69,6 +73,7 @@ import org.slf4j.LoggerFactory;
 
 import iped.configuration.IConfigurationDirectory;
 import iped.data.IItem;
+import iped.data.IItemId;
 import iped.engine.config.ConfigurationManager;
 import iped.engine.config.EnableTaskProperty;
 import iped.engine.config.FaceRecognitionConfig;
@@ -83,6 +88,8 @@ import iped.engine.search.SimilarFacesSearch;
 import iped.engine.search.SimilarImagesSearch;
 import iped.engine.task.ImageThumbTask;
 import iped.engine.task.similarity.ImageSimilarityTask;
+import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.core.filters.ExternalReferences;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
@@ -91,6 +98,7 @@ import iped.rcp.core.search.ResultSorter;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.filters.FiltersPanelPart;
 
 /**
  * SWTBot flow of the similarity searches from an image file outside the case
@@ -110,7 +118,14 @@ import iped.rcp.core.session.ICaseSessionManager;
  * <li>"External face..." without the Python of IPED shows the warning of the
  * RCP and sets no filter (on Windows the Python is the one of the installation
  * root; the test points {@code iped.root} to a missing folder, so no Python is
- * loaded into the workbench).</li>
+ * loaded into the workbench);</li>
+ * <li>(task T173, inventory SI-04) sorted by name, a similarity search lists
+ * by score and "Clear" of the filters panel lists by name again, while a sort
+ * chosen during the filter stays when it is cleared: with the similar images
+ * of an external image and, on a case processed with the face recognition
+ * (skipped on the copies of the reference case, which have no
+ * {@code face_encodings}), with the similar faces of the highlighted
+ * item.</li>
  * </ul>
  * The reference copy of the case was processed without the image similarity
  * and the face recognition, so the test switches them on in memory for the
@@ -118,7 +133,8 @@ import iped.rcp.core.session.ICaseSessionManager;
  * comparison of the results with the legacy flow on a case with features is
  * {@code ExternalSimilarityParityTest}. The native file dialog is bypassed by
  * the test hook of {@code SimilarityActions}. The test leaves no filter set
- * and the whole case listed.
+ * and the whole case listed; a test that sorted reopens the case at the end,
+ * so the tests after it list their results in the engine order.
  */
 public class ExternalSimilarityTest {
 
@@ -129,6 +145,16 @@ public class ExternalSimilarityTest {
 
     private static final long UI_TIMEOUT_MS = 30_000;
     private static final long SEARCH_TIMEOUT_MS = 180_000;
+    private static final long OPEN_TIMEOUT_MS = 300_000;
+
+    /** Names starting with "a": a listing to sort, neither empty nor the whole case (T173). */
+    private static final String NAMES_WITH_A = BasicProps.NAME + ":a*";
+
+    /** Items in which the face recognition of the processing found a face (T173). */
+    private static final String WITH_FACES = ExtraProperties.FACE_COUNT + ":[1 TO *]";
+
+    private static final String FILTERS_TAB = Messages.getString("App.appliedFilters");
+
     /** Attributes an external reference sets, recorded by the engine in its shared set. */
     private static final List<String> REFERENCE_ATTRIBUTES = List.of(ImageSimilarityTask.IMAGE_FEATURES,
             ImageThumbTask.HAS_THUMB, SimilarFacesSearch.FACE_FEATURES, SimilarFacesSearch.FACE_LOCATIONS);
@@ -141,6 +167,9 @@ public class ExternalSimilarityTest {
     private final Map<String, Boolean> enabledBefore = new LinkedHashMap<>();
     private Set<String> attributeNames;
     private Path work;
+
+    /** Whether the test chose a sort that the session still keeps (T173). */
+    private boolean sorted;
 
     @Before
     public void listTheCase() throws IOException {
@@ -174,8 +203,15 @@ public class ExternalSimilarityTest {
             }
         }
         if (main != null) {
-            // the next tests start from the whole case, in index order
-            SearchBarDriver.runSearch(main.bot(), "", SEARCH_TIMEOUT_MS);
+            if (sorted) {
+                // the sort keys belong to the session (T164): reopening the case drops them
+                sorted = false;
+                SearchBarDriver.reopenCase(main.bot(), OPEN_TIMEOUT_MS);
+            } else {
+                // the next tests start from the whole case, in index order (clearing the
+                // similar images filter gave back the sort of before the search, T173)
+                SearchBarDriver.runSearch(main.bot(), "", SEARCH_TIMEOUT_MS);
+            }
         }
         if (work != null) {
             deleteRecursively(work);
@@ -392,7 +428,219 @@ public class ExternalSimilarityTest {
     }
 
     // ------------------------------------------------------------------
+    // SI-04: clearing the filter gives back the sort of before (T173)
+
+    /**
+     * T173 (SI-04): sorted by name, the external similar images search lists
+     * its result by score, best first, and "Clear" of the filters panel lists
+     * the query again sorted by name, with the indicator on the name column,
+     * as the legacy {@code SimilarImagesFilterActions.clear} gives back the
+     * sort keys of before the search while the table is still sorted by score.
+     */
+    @Test
+    public void clearingTheSimilarImagesGivesBackTheSortOfBefore() throws Exception {
+        enableTask(ImageSimilarityTask.enableParam, true);
+        SWTBotTable table = listSortedByName(NAMES_WITH_A);
+
+        searchSimilarImagesOf(writePng(work.resolve("sorted-by-name.png")), table);
+
+        assertListedBy(clearTheFilters(table), NAMES_WITH_A, BasicProps.NAME, true, table);
+    }
+
+    /**
+     * T173 (SI-04): a sort chosen while the similar images filter is on stays
+     * when the filter is cleared: the legacy clear gives back the sort of
+     * before the search only while the table is still sorted by score.
+     */
+    @Test
+    public void aSortChosenDuringTheSimilarImagesStaysWhenTheyAreCleared() throws Exception {
+        enableTask(ImageSimilarityTask.enableParam, true);
+        SWTBotTable table = listSortedByName(NAMES_WITH_A);
+
+        searchSimilarImagesOf(writePng(work.resolve("sorted-by-size.png")), table);
+        SearchBarDriver.sortByHeader(main.bot(), table, BasicProps.LENGTH, SEARCH_TIMEOUT_MS);
+        assertEquals(BasicProps.LENGTH + " UP", indicatorOf(table));
+
+        assertListedBy(clearTheFilters(table), NAMES_WITH_A, BasicProps.LENGTH, true, table);
+    }
+
+    /**
+     * T173 (SI-04), the two sequences with the similar faces of the
+     * highlighted item ("Find Similar Faces" > "Highlighted item"): sorted by
+     * name, the search and "Clear" give the name sort back; a sort by size
+     * chosen during the filter stays. Needs a case processed with the face
+     * recognition (items with {@code face_encodings}); the copies of the
+     * reference case have none, so the test is skipped there.
+     */
+    @Test
+    public void clearingTheSimilarFacesGivesBackTheSortOfBefore() throws Exception {
+        assumeTrue("the case has no item with faces (processed without the face recognition, as the copies of the"
+                + " reference case): the faces sequences need a case with face_encodings", countOf(WITH_FACES) > 0);
+        enableTask(FaceRecognitionConfig.enableParam, true);
+        SWTBotTable table = listSortedByName(WITH_FACES);
+
+        searchSimilarFacesOfTheFirstRow(table);
+        assertListedBy(clearTheFilters(table), WITH_FACES, BasicProps.NAME, true, table);
+
+        searchSimilarFacesOfTheFirstRow(table);
+        SearchBarDriver.sortByHeader(main.bot(), table, BasicProps.LENGTH, SEARCH_TIMEOUT_MS);
+        assertEquals(BasicProps.LENGTH + " UP", indicatorOf(table));
+        assertListedBy(clearTheFilters(table), WITH_FACES, BasicProps.LENGTH, true, table);
+    }
+
+    // ------------------------------------------------------------------
     // helpers
+
+    /**
+     * Lists {@code query} without filters and sorts it by name with a click
+     * on the name header (T173). A sort or a filter an earlier test left goes
+     * first, with the session (the sort keys and the filters belong to it).
+     */
+    private SWTBotTable listSortedByName(String query) {
+        SWTBot window = main.bot();
+        ResultSet current = searchService.getCurrent();
+        if (filterState.hasFilters() || current != null && current.sortField() != null) {
+            SearchBarDriver.reopenCase(window, OPEN_TIMEOUT_MS);
+        }
+        SWTBotTable table = SearchBarDriver.runSearch(window, query, SEARCH_TIMEOUT_MS);
+        assumeTrue("the case must list more than one item for '" + query + "'", table.rowCount() > 1);
+        sorted = true;
+        ResultSet byName = SearchBarDriver.sortByHeader(window, table, BasicProps.NAME, SEARCH_TIMEOUT_MS);
+        assertTrue(byName.sortAscending());
+        assertEquals(BasicProps.NAME + " UP", indicatorOf(table));
+        return table;
+    }
+
+    /** The external similar images search of {@code image}, listed by score, best first (T173). */
+    private ResultSet searchSimilarImagesOf(Path image, SWTBotTable table) {
+        long before = generation();
+        clickExternal("MenuClass.FindSimilarImages", "MenuClass.FindSimilarImages.External", image);
+        return listedByScore(waitForSortedResult(before), table);
+    }
+
+    /** The similar faces search of the item of the first row, listed by score, best first (T173). */
+    private ResultSet searchSimilarFacesOfTheFirstRow(SWTBotTable table) {
+        long before = generation();
+        table.select(0);
+        table.contextMenu().menu(Messages.getString("MenuClass.FindSimilarFaces"))
+                .menu(Messages.getString("MenuClass.FindSimilarFaces.Current")).click();
+        return listedByScore(waitForSortedResult(before), table);
+    }
+
+    /**
+     * The result of a similarity search: one result set of the query, sorted
+     * by score, best first, that the table lists with the indicator on the
+     * score column.
+     */
+    private ResultSet listedByScore(ResultSet byScore, SWTBotTable table) {
+        assertFalse("one result set of the query, sorted before it is listed", byScore.fromSort());
+        assertTrue("a similarity filter is on: " + filterState.getActiveFilters(), filterState.hasFilters());
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return table.rowCount() == byScore.size()
+                        && SearchBarDriver.columnsSettled(table) >= byScore.generation();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the table did not list the result sorted by score (" + byScore.size() + " items, generation "
+                        + byScore.generation() + "): " + table.rowCount() + " rows, columns settled for generation "
+                        + SearchBarDriver.columnsSettled(table);
+            }
+        }, UI_TIMEOUT_MS);
+        assertEquals(ResultSorter.FIELD_SCORE + " DOWN", indicatorOf(table));
+        return byScore;
+    }
+
+    /**
+     * Clicks "Clear" of the filters panel, as the user clears a similarity
+     * filter in the RCP, and waits until the table lists the new result; the
+     * tab the filters stack showed is selected again (T173).
+     */
+    private ResultSet clearTheFilters(SWTBotTable table) {
+        SWTBotCTabItem filtersTab = bot.cTabItem(FILTERS_TAB);
+        CTabItem previous = UIThreadRunnable.syncExec((Result<CTabItem>) () -> filtersTab.widget.getParent()
+                .getSelection());
+        long before = generation();
+        filtersTab.activate();
+        try {
+            bot.buttonWithId(FiltersPanelPart.CLEAR_ALL_WIDGET_ID).click();
+        } finally {
+            if (previous != null && previous != filtersTab.widget) {
+                new SWTBotCTabItem(previous).activate();
+            }
+        }
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                ResultSet current = searchService.getCurrent();
+                return current != null && current.generation() > before && table.rowCount() == current.size()
+                        && SearchBarDriver.columnsSettled(table) >= current.generation();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                ResultSet current = searchService.getCurrent();
+                return "'Clear' did not list a new result: active "
+                        + (current == null ? "none" : "generation " + current.generation() + " (before " + before + ")")
+                        + ", table rows=" + table.rowCount() + ", columns settled for generation "
+                        + SearchBarDriver.columnsSettled(table);
+            }
+        }, SEARCH_TIMEOUT_MS);
+        assertFalse("'Clear' leaves no filter: " + filterState.getActiveFilters(), filterState.hasFilters());
+        return searchService.getCurrent();
+    }
+
+    /**
+     * {@code listed}, the result set "Clear" listed, is the result of
+     * {@code query} sorted by {@code field} in the order of
+     * {@link ResultSorter} over its engine order (stable; descending is the
+     * exact reverse, DV-01), with the indicator on the column of the field.
+     */
+    private void assertListedBy(ResultSet listed, String query, String field, boolean ascending, SWTBotTable table)
+            throws IOException {
+        assertEquals("the query of before the search is listed again", query, listed.queryText());
+        assertFalse("a result set of a query is not a sort", listed.fromSort());
+        assertEquals("the sort after the clear", field, listed.sortField());
+        assertEquals("the sort direction after the clear", ascending, listed.sortAscending());
+        MultiSearchResult reference = ResultSorter.sort(sessions.getSession().getSource(), listed.engineOrder(), field,
+                ascending);
+        assertEquals("rows of '" + query + "'", reference.getLength(), listed.size());
+        for (int i = 0; i < reference.getLength(); i++) {
+            IItemId expected = reference.getItem(i);
+            IItemId actual = listed.result().getItem(i);
+            if (!expected.equals(actual)) {
+                fail("'" + query + "' sorted by " + field + ": row " + i + " holds " + actual.getSourceId() + "/"
+                        + actual.getId() + ", expected " + expected.getSourceId() + "/" + expected.getId());
+            }
+        }
+        assertEquals("the indicator after the clear", field + (ascending ? " UP" : " DOWN"), indicatorOf(table));
+        LOGGER.info("T173: 'Clear' listed '{}' by {} {} ({} items)", query, field,
+                ascending ? "ascending" : "descending", listed.size());
+    }
+
+    /** The sort indicator of the table: "field UP|DOWN", or "none". */
+    private static String indicatorOf(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((StringResult) () -> {
+            TableColumn column = table.widget.getSortColumn();
+            int direction = table.widget.getSortDirection();
+            if (column == null) {
+                return direction == SWT.NONE ? "none" : "no column, direction " + direction;
+            }
+            return column.getData() + (direction == SWT.UP ? " UP" : direction == SWT.DOWN ? " DOWN" : " NONE");
+        });
+    }
+
+    /** Items of the engine search of {@code query} in the open case, 0 when it fails (T173 guard). */
+    private int countOf(String query) {
+        try {
+            return new IPEDSearcher(sessions.getSession().getSource(), query).multiSearch().getLength();
+        } catch (Exception e) {
+            LOGGER.info("T173: the search '{}' failed in this case: {}", query, e.toString());
+            return 0;
+        }
+    }
 
     /** Clicks an external search of a similarity submenu with {@code file} as the chosen file. */
     private void clickExternal(String submenuKey, String itemKey, Path file) {

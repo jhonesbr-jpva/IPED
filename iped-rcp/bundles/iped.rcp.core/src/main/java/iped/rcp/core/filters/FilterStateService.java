@@ -3,10 +3,14 @@ package iped.rcp.core.filters;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
@@ -55,6 +59,13 @@ import iped.viewers.api.IResultSetFilter;
  * panel) is rebuilt over the new source, with the same selection, when the
  * reload swaps it in — before the search service runs the active query again
  * — and, failing that, the first time a run on the new source applies it.
+ *
+ * <p>
+ * A slot that loses its last filter — {@link #clear}, {@link #clearAll}, also
+ * when the case session closes, or a {@code null} filter — is announced to the
+ * {@link #addSlotClearedListener slot-cleared listeners} before the change
+ * listeners (task T173): the search service gives back then the sort a
+ * similarity search replaced by the score (inventory SI-04).
  */
 @Component(service = FilterStateService.class)
 public class FilterStateService {
@@ -98,6 +109,9 @@ public class FilterStateService {
     private FilterTreeNode combinedRoot;
 
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+
+    /** Listeners of the slots that lost their last filter (task T173). */
+    private final List<Consumer<String>> slotClearedListeners = new CopyOnWriteArrayList<>();
 
     private record Entry<T>(T value, String label) {
     }
@@ -210,26 +224,40 @@ public class FilterStateService {
     // mutation (UI thread / harness)
     // ------------------------------------------------------------------
 
-    /** Sets/replaces a query filter slot; {@code null} query clears it. */
+    /**
+     * Sets/replaces a query filter slot; {@code null} query clears its query
+     * leg (the slot is cleared when it has no result-set leg either).
+     */
     public void setQueryFilter(String key, Query query, String label) {
+        boolean emptied = false;
         synchronized (lock) {
             if (query == null) {
-                queryFilters.remove(key);
+                emptied = queryFilters.remove(key) != null && !resultSetFilters.containsKey(key);
             } else {
                 queryFilters.put(key, new Entry<>(query, label));
             }
         }
+        if (emptied) {
+            fireSlotsCleared(List.of(key));
+        }
         fireChanged();
     }
 
-    /** Sets/replaces a result-set filter slot; {@code null} filter clears it. */
+    /**
+     * Sets/replaces a result-set filter slot; {@code null} filter clears its
+     * result-set leg (the slot is cleared when it has no query leg either).
+     */
     public void setResultSetFilter(String key, IResultSetFilter filter, String label) {
+        boolean emptied = false;
         synchronized (lock) {
             if (filter == null) {
-                resultSetFilters.remove(key);
+                emptied = resultSetFilters.remove(key) != null && !queryFilters.containsKey(key);
             } else {
                 resultSetFilters.put(key, new Entry<>(filter, label));
             }
+        }
+        if (emptied) {
+            fireSlotsCleared(List.of(key));
         }
         fireChanged();
     }
@@ -256,16 +284,29 @@ public class FilterStateService {
             changed |= resultSetFilters.remove(key) != null;
         }
         if (changed) {
+            fireSlotsCleared(List.of(key));
             fireChanged();
         }
     }
 
+    /**
+     * Clears every slot and the combined tree. The slots are announced as
+     * cleared in the order of the legacy "clear all filters" button, which
+     * clears the filterers in the order they were registered, the query ones
+     * before the result-set ones ({@code App.java:840-861}; so the similar
+     * images before the similar faces): the slots with a query leg first, then
+     * the other ones, each group in the order its filters were set.
+     */
     public void clearAll() {
+        Set<String> cleared = new LinkedHashSet<>();
         synchronized (lock) {
+            cleared.addAll(queryFilters.keySet());
+            cleared.addAll(resultSetFilters.keySet());
             queryFilters.clear();
             resultSetFilters.clear();
             combinedRoot = null;
         }
+        fireSlotsCleared(cleared);
         fireChanged();
     }
 
@@ -352,6 +393,31 @@ public class FilterStateService {
     public Runnable addChangeListener(Runnable listener) {
         listeners.add(listener);
         return () -> listeners.remove(listener);
+    }
+
+    /**
+     * Subscribes to the slots that lose their last filter (task T173): the
+     * listener gets the key of each slot that held a filter, on either leg,
+     * and holds none any more — after {@link #clear}, {@link #clearAll} (also
+     * when the case session closes) or a {@code null} filter — once per slot,
+     * before the change listeners, on the thread that cleared it, outside the
+     * lock of this service. Returns the unsubscriber.
+     */
+    public Runnable addSlotClearedListener(Consumer<String> listener) {
+        slotClearedListeners.add(listener);
+        return () -> slotClearedListeners.remove(listener);
+    }
+
+    private void fireSlotsCleared(Collection<String> keys) {
+        for (String key : keys) {
+            for (Consumer<String> listener : slotClearedListeners) {
+                try {
+                    listener.accept(key);
+                } catch (RuntimeException e) {
+                    LOGGER.error("Slot cleared listener failed for slot {}", key, e);
+                }
+            }
+        }
     }
 
     private void fireChanged() {

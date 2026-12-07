@@ -333,11 +333,11 @@ class ExternalSimilarityParityTest {
             SearchService searchService = new SearchService(manager, filterState);
             List<String> lines = new ArrayList<>();
             if (legs.contains(IMAGES)) {
-                lines.addAll(images(source, filterState, searchService, externalsDir, legs.contains(CASE_THUMB),
-                        legs.contains(EVIDENCE)));
+                lines.addAll(images(session, source, filterState, searchService, externalsDir,
+                        legs.contains(CASE_THUMB), legs.contains(EVIDENCE)));
             }
             if (legs.contains(FACES)) {
-                lines.addAll(faces(source, filterState, searchService, externalsDir));
+                lines.addAll(faces(session, source, filterState, searchService, externalsDir));
             }
             if (legs.contains(PROBE) && lines.stream().noneMatch(line -> line.startsWith(SKIP_LINE))) {
                 lines.add(probe(source, externalsDir, installRoot));
@@ -351,7 +351,7 @@ class ExternalSimilarityParityTest {
     // ------------------------------------------------------------------
     // SI-01: external images
 
-    private static List<String> images(IPEDMultiSource source, FilterStateService filterState,
+    private static List<String> images(CaseSession session, IPEDMultiSource source, FilterStateService filterState,
             SearchService searchService, Path externalsDir, boolean caseThumb, boolean evidence) throws Exception {
         LeafReader reader = source.getLeafReader();
         Bits live = reader.getLiveDocs();
@@ -392,7 +392,7 @@ class ExternalSimilarityParityTest {
 
             filterState.clearAll();
             assertTrue(SimilarityFilters.setSimilarImages(filterState, source, reference));
-            List<Row> rcp = rcpOrder(searchService);
+            List<Row> rcp = rcpOrder(searchService, session, FilterStateService.SIMILAR_IMAGES);
 
             String comparison = compareOrders(name, legacy, rcp);
             lines.add(RESULT_LINE + name + ": " + comparison + names(source, rcp, 3));
@@ -455,7 +455,7 @@ class ExternalSimilarityParityTest {
     // ------------------------------------------------------------------
     // SI-02 and VW-12: external face
 
-    private static List<String> faces(IPEDMultiSource source, FilterStateService filterState,
+    private static List<String> faces(CaseSession session, IPEDMultiSource source, FilterStateService filterState,
             SearchService searchService, Path externalsDir) throws Exception {
         LeafReader reader = source.getLeafReader();
         int doc = firstDoc(reader.getSortedSetDocValues(SimilarFacesSearch.FACE_FEATURES), reader.getLiveDocs());
@@ -516,7 +516,7 @@ class ExternalSimilarityParityTest {
 
         filterState.clearAll();
         SimilarityFilters.setSimilarFaces(filterState, source, reference);
-        List<Row> rcp = rcpOrder(searchService);
+        List<Row> rcp = rcpOrder(searchService, session, FilterStateService.SIMILAR_FACES);
         String comparison = compareOrders(file.getFileName().toString(), legacy, rcp);
         assertTrue(rcp.stream().anyMatch(row -> row.key().equals(key(caseFaceId))),
                 "the item whose faces are searched must be found: " + caseFaceId);
@@ -623,11 +623,14 @@ class ExternalSimilarityParityTest {
         return indexes.stream().map(rows::get).collect(Collectors.toList());
     }
 
-    /** The RCP: the refresh of {@code SimilarityActions} and its score-descending sort. */
-    private static List<Row> rcpOrder(SearchService searchService) {
-        searchService.refresh();
-        ResultSet sorted = searchService.sortBy(ResultSorter.FIELD_SCORE, false);
-        assertNotNull(sorted, "the RCP sorted nothing");
+    /**
+     * The RCP: the refresh of {@code SimilarityActions}, sorted by score, best
+     * first ({@link SearchService#refreshByScore}, task T173; each search
+     * starts after a clear of the filters, which gives back the engine order).
+     */
+    private static List<Row> rcpOrder(SearchService searchService, CaseSession session, String slot) {
+        ResultSet sorted = searchService.refreshByScore(session, slot);
+        assertNotNull(sorted, "the RCP listed nothing");
         assertEquals(ResultSorter.FIELD_SCORE, sorted.sortField());
         assertFalse(sorted.sortAscending(), "best score first");
         return rows(sorted.result());

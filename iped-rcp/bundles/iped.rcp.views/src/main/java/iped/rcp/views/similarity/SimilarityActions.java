@@ -31,7 +31,6 @@ import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.PythonFaceEncoder;
 import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.i18n.Messages;
-import iped.rcp.core.search.ResultSorter;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -56,6 +55,13 @@ import iped.rcp.core.session.SessionClosedException;
  * never gets a filter bound to the source of the case that is gone.
  *
  * <p>
+ * The similar images and faces searches list their results through
+ * {@link SearchService#refreshByScore} (task T173, inventory SI-04): sorted by
+ * score, best first, unless already sorted by score, and clearing the filter
+ * gives back the sort of before the search while the table is still sorted
+ * by score, as the legacy actions do.
+ *
+ * <p>
  * Test hook: {@code -Diped.rcp.similarity.external.file} bypasses the native
  * file dialog of the external searches (native dialogs cannot be driven by
  * SWTBot - T014).
@@ -74,8 +80,9 @@ public final class SimilarityActions {
 
     /**
      * Similar images from the highlighted item (legacy "Current item"): no-op
-     * when the item has no similarity features, then score-descending sort —
-     * both legacy {@code SimilarImagesFilterActions} behaviors.
+     * when the item has no similarity features, then the results by score
+     * ({@link SearchService#refreshByScore}) — both legacy
+     * {@code SimilarImagesFilterActions} behaviors.
      */
     public static void searchSimilarImages(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
@@ -87,7 +94,7 @@ public final class SimilarityActions {
             if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_IMAGES)) {
                 return Status.CANCEL_STATUS;
             }
-            refreshByScore(searchService);
+            searchService.refreshByScore(session, FilterStateService.SIMILAR_IMAGES);
             return Status.OK_STATUS;
         });
     }
@@ -111,8 +118,9 @@ public final class SimilarityActions {
      * Similar images from the image {@code file}, in a Job: the reference
      * features of the legacy external search
      * ({@link ExternalReferences#similarImage}), the same filters as for an
-     * item of the case and the score-descending sort; the legacy error dialog
-     * when the file is not an image that can be read.
+     * item of the case and the results by score
+     * ({@link SearchService#refreshByScore}); the legacy error dialog when the
+     * file is not an image that can be read.
      */
     public static void searchSimilarImagesExternal(Shell shell, Path file, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
@@ -131,15 +139,16 @@ public final class SimilarityActions {
             if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_IMAGES)) {
                 return Status.CANCEL_STATUS;
             }
-            refreshByScore(searchService);
+            searchService.refreshByScore(session, FilterStateService.SIMILAR_IMAGES);
             return Status.OK_STATUS;
         });
     }
 
     /**
      * Similar faces from the highlighted item (legacy "Current item"): no-op
-     * when the item has no face encodings, then score-descending sort, as the
-     * legacy {@code SimilarFacesFilterActions} does for both of its sources.
+     * when the item has no face encodings, then the results by score
+     * ({@link SearchService#refreshByScore}), as the legacy
+     * {@code SimilarFacesFilterActions} does for both of its sources.
      */
     public static void searchSimilarFaces(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
@@ -152,7 +161,7 @@ public final class SimilarityActions {
             if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_FACES)) {
                 return Status.CANCEL_STATUS;
             }
-            refreshByScore(searchService);
+            searchService.refreshByScore(session, FilterStateService.SIMILAR_FACES);
             return Status.OK_STATUS;
         });
     }
@@ -178,7 +187,8 @@ public final class SimilarityActions {
      * file ({@link ExternalReferences#similarFaces} with the
      * {@link PythonFaceEncoder} of the case), the same filter as for an item
      * of the case — whose faces the image viewer then highlights in the shown
-     * item (VW-12) — and the score-descending sort. When the face recognition
+     * item (VW-12) — and the results by score
+     * ({@link SearchService#refreshByScore}). When the face recognition
      * cannot run in this installation (no Python, no JEP, missing modules) a
      * warning says so instead of searching (task T107); no face found and an
      * unreadable file are the legacy errors.
@@ -226,7 +236,7 @@ public final class SimilarityActions {
             if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_FACES)) {
                 return Status.CANCEL_STATUS;
             }
-            refreshByScore(searchService);
+            searchService.refreshByScore(session, FilterStateService.SIMILAR_FACES);
             return Status.OK_STATUS;
         });
     }
@@ -268,15 +278,6 @@ public final class SimilarityActions {
             searchService.refresh();
             return Status.OK_STATUS;
         });
-    }
-
-    /**
-     * The results of the new similarity filter, sorted by score, best first —
-     * the legacy searches sort the table by the score column, descending.
-     */
-    private static void refreshByScore(SearchService searchService) {
-        searchService.refresh();
-        searchService.sortBy(ResultSorter.FIELD_SCORE, false);
     }
 
     /**
