@@ -3,6 +3,7 @@ package iped.rcp.tests.swtbot;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributeView;
@@ -15,6 +16,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +24,9 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.data.IBookmarks;
 import iped.engine.data.BitmapBookmarks;
@@ -38,11 +43,30 @@ import iped.engine.util.SaveStateThread;
  * {@link SaveStateThread#BKP_INTERVAL}.
  *
  * <p>
+ * The same goes for the engine's bookmark cookie of each case
+ * ({@link #cookieOf(Path)}). When {@code iped/bookmarks.iped} cannot be opened
+ * for writing at the moment of a save (on Windows, the antivirus or another
+ * writer holding the file just written is enough),
+ * {@link BitmapBookmarks#saveState()} writes the state to that cookie in the
+ * system temporary folder instead, through the same saver (its temporary file
+ * and the backups rotated into a {@code bkp/} folder next to it included), and
+ * {@link BitmapBookmarks#loadState()} prefers the cookie whenever it is newer
+ * than the state file. Its name only depends on the modification time of the
+ * case's index, which every copy of a case keeps: a cookie left behind leaks
+ * the test's bookmarks into the next load of any copy, the read-only reference
+ * case included.
+ *
+ * <p>
  * {@link #snapshot(Collection)} records the content and the timestamps of
- * those files. {@link #restore()} first waits until the saves queued in this
- * JVM are written, then writes each recorded file back with its timestamps
- * (the engine picks the backup to replace by modification time) and deletes
- * the files that did not exist.
+ * those files, the cookie side included. {@link #restore()} first waits until
+ * the saves queued in this JVM are written, then writes each recorded file
+ * back with its timestamps (the engine picks the backup to replace by
+ * modification time) and deletes the files that did not exist. It goes over
+ * the cookie side right after that wait and again after writing the case's
+ * files back, so that a save falling back to the cookie while the state file
+ * is rewritten cannot leave one. A cookie that already exists at snapshot time
+ * is the trace of an earlier run killed before its restore: it is kept as
+ * found, byte for byte, and a warning names it.
  *
  * <p>
  * Copy of {@code iped.rcp.tests.parity.CaseBookmarkFiles}: this OSGi test
@@ -52,8 +76,16 @@ import iped.engine.util.SaveStateThread;
  */
 final class CaseBookmarkFiles {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(CaseBookmarkFiles.class);
+
     /** Backup folder of the engine ({@code SaveStateThread.BKP_DIR}, private there). */
     private static final String BKP_DIR = "bkp";
+
+    /** Name suffix of the backups the engine's saver rotates into {@link #BKP_DIR}. */
+    private static final String BKP_SUFFIX = ".bkp.iped";
+
+    /** Suffix of the temporary file the engine's saver writes and then renames. */
+    private static final String TMP_SUFFIX = ".tmp";
 
     /** How long the queued asynchronous saves may take to be written. */
     private static final Duration SAVE_TIMEOUT = Duration.ofMinutes(2);
@@ -71,15 +103,42 @@ final class CaseBookmarkFiles {
     /** Backup folders that existed. */
     private final Set<Path> existingFolders = new HashSet<>();
 
-    /** Every file that existed, by absolute path. */
+    /** Every file of the cases that existed, by absolute path. */
     private final Map<Path, FileState> recorded = new LinkedHashMap<>();
+
+    /**
+     * Cookie of each case and its temporary file, recorded whether they exist or
+     * not. Copies of one case share a cookie.
+     */
+    private final Set<Path> cookieFiles = new LinkedHashSet<>();
+
+    /**
+     * Name of each cookie without its extension, which the saver uses to name
+     * the cookie's backups ({@code indexer<time>.<n>.bkp.iped}).
+     */
+    private final Set<String> cookieBaseNames = new LinkedHashSet<>();
+
+    /** Backup folder next to each cookie, recorded whether it exists or not. */
+    private final Set<Path> cookieBackupFolders = new LinkedHashSet<>();
+
+    /** Backup folders next to the cookies that existed. */
+    private final Set<Path> existingCookieFolders = new HashSet<>();
+
+    /**
+     * Every cookie file and every backup in a folder next to a cookie that
+     * existed, by absolute path. That folder is shared by the cookies of every
+     * case, so it may hold backups of other cases; the saver replaces the oldest
+     * of them once the folder holds {@link SaveStateThread#MAX_BACKUPS}.
+     */
+    private final Map<Path, FileState> recordedCookies = new LinkedHashMap<>();
 
     private CaseBookmarkFiles() {
     }
 
     /**
-     * Records the bookmark files of the given cases. Saves already queued are
-     * written first, so the snapshot holds what earlier code meant to save.
+     * Records the bookmark files of the given cases, their cookies included.
+     * Saves already queued are written first, so the snapshot holds what
+     * earlier code meant to save.
      *
      * @param caseDirs case folders (the folders holding {@code iped/})
      * @return the guard to {@link #restore()} once the test is done
@@ -97,19 +156,48 @@ final class CaseBookmarkFiles {
             Path module = caseDir.toAbsolutePath().normalize().resolve(IPEDSource.MODULE_DIR);
             Path state = module.resolve(BitmapBookmarks.STATEFILENAME);
             guard.stateFiles.add(state);
-            guard.stateFiles.add(state.resolveSibling(state.getFileName() + ".tmp"));
+            guard.stateFiles.add(state.resolveSibling(state.getFileName() + TMP_SUFFIX));
             guard.backupFolders.add(module.resolve(BKP_DIR));
+
+            Path cookie = cookieOf(caseDir);
+            String name = cookie.getFileName().toString();
+            guard.cookieFiles.add(cookie);
+            guard.cookieFiles.add(cookie.resolveSibling(name + TMP_SUFFIX));
+            guard.cookieBaseNames.add(name.substring(0, name.lastIndexOf('.')));
+            guard.cookieBackupFolders.add(cookie.resolveSibling(BKP_DIR));
         }
         for (Path file : guard.stateFiles) {
             if (Files.isRegularFile(file)) {
-                guard.record(file);
+                record(file, guard.recorded);
             }
         }
         for (Path folder : guard.backupFolders) {
             if (Files.isDirectory(folder)) {
                 guard.existingFolders.add(folder);
                 for (Path file : filesUnder(folder)) {
-                    guard.record(file);
+                    record(file, guard.recorded);
+                }
+            }
+        }
+        for (Path file : guard.cookieFiles) {
+            if (Files.isRegularFile(file)) {
+                if (file.getFileName().toString().endsWith(TMP_SUFFIX)) {
+                    LOGGER.warn("The temporary file {} of the engine's bookmark cookie already exists, the trace of an "
+                            + "earlier run killed before its restore; it is kept as found", file);
+                } else {
+                    LOGGER.warn("The engine's bookmark cookie {} already exists, the trace of an earlier run killed "
+                            + "before its restore. It is kept as found, but while it is newer than "
+                            + "iped/bookmarks.iped the engine loads it in place of the bookmarks of every copy of "
+                            + "the case, the reference case included: move it away", file);
+                }
+                record(file, guard.recordedCookies);
+            }
+        }
+        for (Path folder : guard.cookieBackupFolders) {
+            if (Files.isDirectory(folder)) {
+                guard.existingCookieFolders.add(folder);
+                for (Path file : backupsIn(folder)) {
+                    record(file, guard.recordedCookies);
                 }
             }
         }
@@ -117,9 +205,31 @@ final class CaseBookmarkFiles {
     }
 
     /**
+     * The engine's bookmark cookie of a case, computed as
+     * {@code BitmapBookmarks.updateCookie()} computes it, from the system
+     * properties of this JVM: {@code indexer<last modification of iped/index, in
+     * milliseconds>.iped} in {@code java.io.basetmpdir}, else in
+     * {@code java.io.tmpdir}. The engine sets {@code java.io.basetmpdir} to the
+     * original {@code java.io.tmpdir} when it loads the first case of the JVM,
+     * before it points {@code java.io.tmpdir} to its own temporary folder.
+     *
+     * @param caseDir case folder (the folder holding {@code iped/})
+     * @return the absolute path of the cookie, which may not exist
+     */
+    static Path cookieOf(Path caseDir) {
+        long date = new File(caseDir.toFile(), IPEDSource.MODULE_DIR + "/" + IPEDSource.INDEX_DIR).lastModified();
+        String tempdir = System.getProperty("java.io.basetmpdir");
+        if (tempdir == null) {
+            tempdir = System.getProperty("java.io.tmpdir");
+        }
+        return new File(tempdir, "indexer" + date + BitmapBookmarks.EXT).toPath().toAbsolutePath().normalize();
+    }
+
+    /**
      * Waits for the saves queued in this JVM, then puts every recorded file
      * back as it was and deletes the files and the backup folders that did not
-     * exist. Tries every file even when one fails.
+     * exist, the cookies of the cases included. Tries every file even when one
+     * fails.
      *
      * @throws IOException          listing every file that could not be put
      *                              back, or when the queued saves were not
@@ -130,6 +240,10 @@ final class CaseBookmarkFiles {
      */
     void restore() throws IOException, InterruptedException {
         boolean written = awaitQueuedSaves();
+        // the sooner a cookie of the test is gone, the shorter the time in which
+        // a load (a near-live reload) prefers it; the second pass below reports
+        // what still fails
+        restoreCookies(new ArrayList<>());
         List<String> failures = new ArrayList<>();
         for (Path folder : backupFolders) {
             if (Files.isDirectory(folder)) {
@@ -157,6 +271,8 @@ final class CaseBookmarkFiles {
                 deleteTree(folder, failures);
             }
         }
+        // a save that fell back to the cookie while the state file was written back
+        restoreCookies(failures);
         if (!written) {
             failures.add("the engine's bookmark saver did not write its queued saves within " + SAVE_TIMEOUT
                     + ", so a late save may still change the files");
@@ -166,9 +282,62 @@ final class CaseBookmarkFiles {
         }
     }
 
-    private void record(Path file) throws IOException {
+    /**
+     * Puts the cookie side back as recorded: deletes the cookies, their
+     * temporary files and the cookie backups that did not exist, puts back
+     * every recorded one and removes a backup folder that did not exist once it
+     * is empty. Backups of other cookies that appeared meanwhile are left alone.
+     */
+    private void restoreCookies(List<String> failures) {
+        for (Path folder : cookieBackupFolders) {
+            if (Files.isDirectory(folder)) {
+                try {
+                    for (Path file : backupsIn(folder)) {
+                        if (!recordedCookies.containsKey(file) && isBackupOfACookie(file)) {
+                            delete(file, failures);
+                        }
+                    }
+                } catch (IOException e) {
+                    failures.add(folder + ": " + e);
+                }
+            }
+        }
+        for (Path file : cookieFiles) {
+            if (!recordedCookies.containsKey(file) && Files.exists(file)) {
+                LOGGER.info("Deleting {}: a bookmark save fell back to the engine's cookie during the test "
+                        + "(iped/bookmarks.iped could not be opened for writing at that moment)", file);
+                delete(file, failures);
+            }
+        }
+        for (Map.Entry<Path, FileState> file : recordedCookies.entrySet()) {
+            try {
+                putBack(file.getKey(), file.getValue());
+            } catch (IOException e) {
+                failures.add(file.getKey() + ": " + e);
+            }
+        }
+        for (Path folder : cookieBackupFolders) {
+            if (!existingCookieFolders.contains(folder) && Files.isDirectory(folder)) {
+                try {
+                    Files.delete(folder);
+                } catch (DirectoryNotEmptyException e) {
+                    // something else put files there meanwhile: not the test's to remove
+                } catch (IOException e) {
+                    failures.add(folder + ": " + e);
+                }
+            }
+        }
+    }
+
+    /** Whether the saver named a backup after one of the recorded cookies. */
+    private boolean isBackupOfACookie(Path file) {
+        String name = file.getFileName().toString();
+        return cookieBaseNames.stream().anyMatch(base -> name.startsWith(base + "."));
+    }
+
+    private static void record(Path file, Map<Path, FileState> into) throws IOException {
         BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
-        recorded.put(file, new FileState(Files.readAllBytes(file), attributes.lastModifiedTime(),
+        into.put(file, new FileState(Files.readAllBytes(file), attributes.lastModifiedTime(),
                 attributes.creationTime()));
     }
 
@@ -218,6 +387,17 @@ final class CaseBookmarkFiles {
     private static List<Path> filesUnder(Path folder) throws IOException {
         try (Stream<Path> walk = Files.walk(folder)) {
             return walk.filter(Files::isRegularFile).map(p -> p.toAbsolutePath().normalize()).toList();
+        }
+    }
+
+    /**
+     * The backups directly in {@code folder}, the files the engine's saver
+     * counts and replaces there ({@code SaveStateThread.backupAndDelete}).
+     */
+    private static List<Path> backupsIn(Path folder) throws IOException {
+        try (Stream<Path> list = Files.list(folder)) {
+            return list.filter(p -> p.getFileName().toString().endsWith(BKP_SUFFIX)).filter(Files::isRegularFile)
+                    .map(p -> p.toAbsolutePath().normalize()).toList();
         }
     }
 
