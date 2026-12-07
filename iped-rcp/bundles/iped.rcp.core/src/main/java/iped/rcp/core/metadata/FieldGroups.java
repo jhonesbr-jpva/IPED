@@ -179,6 +179,28 @@ public final class FieldGroups {
         }
 
         /**
+         * The {@link #facetLabels()} that pass the property filter of the
+         * metadata facet panel (task T176, parity inventory MD-08), as the
+         * legacy {@code MetadataPanel.updateProps()} lists them: the labels
+         * whose lower case contains the lower case of {@code filterText}, taken
+         * as typed (not trimmed); every label for an empty text.
+         */
+        public List<String> facetLabels(String filterText) {
+            List<String> labels = facetLabels();
+            String filter = filterText == null ? "" : filterText.toLowerCase(); //$NON-NLS-1$
+            if (filter.isEmpty()) {
+                return labels;
+            }
+            List<String> matching = new ArrayList<>();
+            for (String label : labels) {
+                if (label.toLowerCase().contains(filter)) {
+                    matching.add(label);
+                }
+            }
+            return matching;
+        }
+
+        /**
          * {@link #displayOrder()} with only the fields that pass the name filter
          * of the columns dialog ({@link FieldGroups#matchesNameFilter}; task
          * T162, parity inventory TB-12); every field for an empty filter.
@@ -212,6 +234,22 @@ public final class FieldGroups {
     /** The legacy normalization of the typed filter: trimmed, lower case. */
     private static String normalizedFilter(String filterText) {
         return filterText == null ? "" : filterText.trim().toLowerCase();
+    }
+
+    /**
+     * Index of the property the metadata facet panel shows chosen among the
+     * {@code labels} it lists for a group (tasks T109 and T176): as the legacy
+     * {@code MetadataPanel.updateProps()}, whose combo chooses the first
+     * property it lists and then {@code setSelectedItem(lastPropSel)}, the
+     * property counted last when listed, else the first one; none (-1) before
+     * the first count ({@code lastCounted} null) or when no property is
+     * listed. Listing the properties counts nothing.
+     */
+    public static int chosenFacetIndex(List<String> labels, String lastCounted) {
+        if (lastCounted == null || labels.isEmpty()) {
+            return -1;
+        }
+        return Math.max(0, labels.indexOf(lastCounted));
     }
 
     /**

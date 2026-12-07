@@ -149,8 +149,9 @@ public final class FacetRecount {
 
     /**
      * Another action of the panel that does not count the values (another
-     * group): the values counted next are chosen again, as every action event
-     * other than "Update" clears the legacy flag.
+     * group, the value filter, the copy; task T176): the values counted next
+     * are chosen again, as every action event other than "Update" clears the
+     * legacy flag.
      */
     public synchronized void otherAction() {
         updateAction = false;

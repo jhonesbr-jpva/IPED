@@ -14,16 +14,27 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTException;
+import org.eclipse.swt.dnd.Clipboard;
+import org.eclipse.swt.dnd.TextTransfer;
+import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableItem;
+import org.eclipse.swt.widgets.Text;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
@@ -75,7 +86,13 @@ import iped.rcp.core.session.ICaseSessionManager;
  * <li>with values chosen and filtered, "Update", another property and another
  * scale count over the listing without the facet filter, which the table
  * lists again, and choose the values again as the legacy panel does (task
- * T175).</li>
+ * T175);</li>
+ * <li>the property filter lists, on each change of its text, the properties
+ * of the group that contain it, ignoring case, without counting; the value
+ * filter keeps, on Enter, the counted values that contain its text, with
+ * their counts, and a count applies its text; the copy button puts the listed
+ * values on the clipboard, one per line, in the order of the list; "Clear"
+ * empties both fields (task T176).</li>
  * </ul>
  * The parity of the groups, the scales and the orders with the legacy panel
  * is {@code FacetPanelParityTest} of the parity harness.
@@ -97,6 +114,15 @@ public class FacetPanelTest {
     static final String VALUES_ID = FacetHighlightViewerTest.VALUES_ID;
     static final String FILTER_ID = FacetHighlightViewerTest.FILTER_ID;
     static final String CLEAR_ID = FacetHighlightViewerTest.CLEAR_ID;
+    static final String PROPERTY_FILTER_ID = "iped.rcp.views.metadata.propertyFilter";
+    static final String VALUE_FILTER_ID = "iped.rcp.views.metadata.valueFilter";
+    static final String COPY_ID = "iped.rcp.views.metadata.copy";
+
+    /** A text no property and no value of the case contains. */
+    private static final String NO_MATCH = "t176-no-such-text";
+
+    /** What the test puts on the clipboard before a copy, to see the copy change it. */
+    private static final String SENTINEL = "t176-clipboard-sentinel";
 
     private static final long TIMEOUT_MS = 120_000;
 
@@ -334,6 +360,14 @@ public class FacetPanelTest {
         bot.comboBoxWithId(SCALE_ID).setSelection(FacetScale.LOG.label());
         waitValues(size + ", log scale", () -> expected(size, FacetScale.LOG, FacetSort.COUNT));
         bot.comboBoxWithId(SORT_ID).setSelection(FacetSort.ALPHANUMERIC.label());
+        // texts in both filter fields (task T176); the value filter without its Enter
+        Text propertyFilter = textWidget(PROPERTY_FILTER_ID);
+        Text valueFilter = textWidget(VALUE_FILTER_ID);
+        sync(() -> {
+            propertyFilter.setText(size);
+            valueFilter.setText(NO_MATCH);
+            return null;
+        });
 
         clear();
         SWTBotCombo group = bot.comboBoxWithId(GROUP_ID);
@@ -345,11 +379,189 @@ public class FacetPanelTest {
         assertEquals("sort after Clear", FacetSort.COUNT.label(), bot.comboBoxWithId(SORT_ID).getText());
         assertEquals("scale after Clear", FacetScale.LINEAR.label(), scale.getText());
         assertFalse("the scale is enabled after Clear", scale.isEnabled());
+        assertEquals("text of the property filter after Clear", "", sync(propertyFilter::getText));
+        assertEquals("text of the value filter after Clear", "", sync(valueFilter::getText));
 
-        // the next group chosen shows no property and counts nothing
+        // the next group chosen lists every property, shows none chosen and counts nothing
         group.setSelection(Messages.getString(FieldGroups.ALL_GROUP));
+        List<Group> groups = FieldGroups.of(service(ICaseSessionManager.class).getSession().getSource());
+        assertEquals("properties listed with the group after Clear",
+                groups.get(FieldGroups.GROUP_KEYS.indexOf(FieldGroups.ALL_GROUP)).facetLabels(),
+                Arrays.asList(property.items()));
         assertEquals("property chosen with the group after Clear", -1, property.selectionIndex());
         assertEquals("values listed with the group after Clear", 0, bot.tableWithId(VALUES_ID).rowCount());
+
+        // a count after Clear lists every value: the value filter is empty
+        property.setSelection(size);
+        waitValues(size + " after Clear", () -> expected(size, FacetScale.LINEAR, FacetSort.COUNT));
+    }
+
+    /**
+     * T176 (inventory MD-08..MD-10): the two filter fields and the copy
+     * button, with the hints and the labels of the legacy panel.
+     * <ul>
+     * <li>the property filter lists, on each change of its text (each key
+     * typed), the properties of the group whose label contains it, ignoring
+     * case ({@link Group#facetLabels(String)}), in every group; before the
+     * first count no property is chosen, after it the property counted last
+     * when listed, else the first one ({@link FieldGroups#chosenFacetIndex});
+     * it counts nothing;</li>
+     * <li>the value filter keeps, on Enter, the counted values whose text
+     * contains its text, ignoring case, with the counts of the count, by
+     * count and alphanumerically; an empty text lists every value again; a
+     * count applies the text in the field;</li>
+     * <li>the copy button puts the text of the listed values on the
+     * clipboard, one per line, in the order of the list
+     * ({@link FacetValues#clipboardText()}); with nothing listed the clipboard
+     * keeps what it had (DV-65);</li>
+     * <li>with values chosen and filtered, the Enter chooses again the values
+     * equal to the chosen ones that it lists (the legacy {@code updateList},
+     * {@link #legacyRows}), lists nothing again and keeps the facet filter
+     * "Filter" applied (DV-65).</li>
+     * </ul>
+     * The comparison with the legacy panel itself is
+     * {@code FacetPanelParityTest.filtersAndCopiesAsTheLegacyPanel}.
+     */
+    @Test
+    public void filtersThePropertiesAndTheValuesAndCopiesTheListedValues() throws Exception {
+        List<Group> groups = FieldGroups.of(service(ICaseSessionManager.class).getSession().getSource());
+        int allIndex = FieldGroups.GROUP_KEYS.indexOf(FieldGroups.ALL_GROUP);
+        Group all = groups.get(allIndex);
+        String ext = FieldGroups.labelOf(BasicProps.EXT);
+        String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+        showPart(FACETS_PART_ID);
+        SWTBotCombo group = bot.comboBoxWithId(GROUP_ID);
+        SWTBotCombo property = bot.comboBoxWithId(FIELD_ID);
+        Text propertyFilter = textWidget(PROPERTY_FILTER_ID);
+        Text valueFilter = textWidget(VALUE_FILTER_ID);
+
+        // the hints and the labels of the legacy panel; the Filter button has its own
+        assertEquals("hint of the property filter", "[" + Messages.getString("MetadataPanel.FilterProps") + "] \u2191",
+                sync(propertyFilter::getMessage));
+        assertEquals("hint of the value filter", "[" + Messages.getString("MetadataPanel.FilterValues") + "] \u2193",
+                sync(valueFilter::getMessage));
+        assertEquals("label of the copy button", Messages.getString("MetadataPanel.CopyClipboard"),
+                bot.buttonWithId(COPY_ID).getText());
+        assertEquals("label of the Filter button", Messages.getString("RcpMetadata.Filter"),
+                bot.buttonWithId(FILTER_ID).getText());
+
+        // MD-08 before the first count: each key typed lists the properties again, none chosen
+        group.setSelection(allIndex);
+        String fragment = ext.substring(0, Math.min(3, ext.length())).toUpperCase(Locale.ROOT);
+        for (int length = 1; length <= fragment.length(); length++) {
+            String typed = fragment.substring(0, length);
+            setText(propertyFilter, typed);
+            assertEquals("properties listed for '" + typed + "'", all.facetLabels(typed),
+                    Arrays.asList(property.items()));
+            assertEquals("a property is chosen for '" + typed + "' before the first count", -1,
+                    property.selectionIndex());
+        }
+        assertTrue("'" + fragment + "' lists " + ext, all.facetLabels(fragment).contains(ext));
+        assertTrue("'" + fragment + "' lists every property", all.facetLabels(fragment).size() < all.facetLabels().size());
+        assertEquals("the property filter counted values", 0, bot.tableWithId(VALUES_ID).rowCount());
+
+        // the extensions counted from the filtered list
+        property.setSelection(ext);
+        FacetValues extensions = expected(ext, FacetScale.LINEAR, FacetSort.COUNT);
+        waitValues(ext, () -> extensions);
+        assumeTrue("the case has fewer than 2 extensions", extensions.size() >= 2);
+
+        // MD-08 after the count: every group, the property counted last when listed, no count
+        List<String> counted = rowTexts();
+        int keeping = 0;
+        for (int i = 0; i < groups.size(); i++) {
+            group.setSelection(i);
+            List<String> labels = groups.get(i).facetLabels(fragment);
+            assertEquals("properties listed for '" + fragment + "' in '" + groups.get(i).label() + "'", labels,
+                    Arrays.asList(property.items()));
+            int chosen = FieldGroups.chosenFacetIndex(labels, ext);
+            assertEquals("property shown for '" + fragment + "' in '" + groups.get(i).label() + "'",
+                    chosen < 0 ? "" : labels.get(chosen), property.getText());
+            keeping += labels.contains(ext) ? 1 : 0;
+        }
+        group.setSelection(allIndex);
+        setText(propertyFilter, NO_MATCH);
+        assertEquals("properties listed for a text no property contains", 0, property.itemCount());
+        assertEquals("property shown without properties listed", "", property.getText());
+        setText(propertyFilter, "");
+        assertEquals("properties listed with the filter emptied", all.facetLabels(), Arrays.asList(property.items()));
+        assertEquals("property shown with the filter emptied", ext, property.getText());
+        assertTrue("the property filter started a count", bot.buttonWithId(UPDATE_ID).isEnabled());
+        assertEquals("the property filter changed the values", counted, rowTexts());
+
+        // MD-09: the value filter on Enter, with the counts of the count, in both orders
+        String valueText = firstText(extensions, 2).toUpperCase(Locale.ROOT);
+        FacetValues filtered = extensions.filteredBy(valueText).sortedBy(FacetSort.COUNT);
+        assertTrue("'" + valueText + "' keeps every extension", filtered.size() < extensions.size());
+        enterValueFilter(valueFilter, valueText);
+        waitValues(ext + " filtered by '" + valueText + "'", () -> filtered);
+        bot.comboBoxWithId(SORT_ID).setSelection(FacetSort.ALPHANUMERIC.label());
+        assertShows(ext + " filtered by '" + valueText + "', alphanumeric order",
+                filtered.sortedBy(FacetSort.ALPHANUMERIC));
+
+        // MD-10: the copy, in the order of the list
+        String saved = sync(() -> clipboard(c -> (String) c.getContents(TextTransfer.getInstance())));
+        assumeTrue("the system clipboard is not writable in this session", trySetClipboardText(SENTINEL));
+        try {
+            bot.buttonWithId(COPY_ID).click();
+            assertEquals("text copied from the values filtered by '" + valueText + "', alphanumeric order",
+                    filtered.sortedBy(FacetSort.ALPHANUMERIC).clipboardText(), waitClipboardChange());
+            bot.comboBoxWithId(SORT_ID).setSelection(FacetSort.COUNT.label());
+            assertShows(ext + " filtered by '" + valueText + "', by count", filtered);
+            assumeTrue(trySetClipboardText(SENTINEL));
+            bot.buttonWithId(COPY_ID).click();
+            assertEquals("text copied from the values filtered by '" + valueText + "', by count",
+                    filtered.clipboardText(), waitClipboardChange());
+
+            // nothing listed: nothing copied (DV-65)
+            enterValueFilter(valueFilter, NO_MATCH);
+            waitValues(ext + " filtered by a text no value contains", () -> extensions.filteredBy(NO_MATCH)
+                    .sortedBy(FacetSort.COUNT));
+            assumeTrue(trySetClipboardText(SENTINEL));
+            bot.buttonWithId(COPY_ID).click();
+            waitJobs(Messages.getString("MetadataPanel.CopyClipboard"));
+            assertEquals("the copy of no value changed the clipboard", SENTINEL,
+                    sync(() -> clipboard(c -> (String) c.getContents(TextTransfer.getInstance()))));
+        } finally {
+            if (saved != null) {
+                trySetClipboardText(saved);
+            }
+        }
+
+        // an empty text lists every value again
+        enterValueFilter(valueFilter, "");
+        waitValues(ext + " unfiltered", () -> extensions);
+
+        // a count applies the text in the field, without its Enter
+        FacetValues categories = expected(category, FacetScale.LINEAR, FacetSort.COUNT);
+        assumeTrue("the case has fewer than 3 categories", categories.size() >= 3);
+        String categoryText = firstText(categories, 3).substring(0, 3).toUpperCase(Locale.ROOT);
+        FacetValues someCategories = categories.filteredBy(categoryText).sortedBy(FacetSort.COUNT);
+        assertTrue("'" + categoryText + "' keeps every category", someCategories.size() < categories.size());
+        setText(valueFilter, categoryText);
+        property.setSelection(category);
+        waitValues(category + " counted with '" + categoryText + "' in the value filter", () -> someCategories);
+
+        // values chosen and filtered, then the Enter: the rows chosen again, nothing listed again
+        enterValueFilter(valueFilter, "");
+        waitValues(category + " unfiltered", () -> categories);
+        FilterStateService filters = service(FilterStateService.class);
+        long filteredGeneration = filterBy(filters, 0, 1);
+        Object facetFilter = filters.getResultSetFilter(FilterStateService.METADATA);
+        List<ValueCount> chosen = valuesOf(categories, 0, 1);
+        String chosenText = chosen.get(1).getVal().toLowerCase(Locale.ROOT);
+        FacetValues kept = categories.filteredBy(chosenText).sortedBy(FacetSort.COUNT);
+        enterValueFilter(valueFilter, chosenText);
+        waitValues(category + " filtered by '" + chosenText + "' with two values chosen", () -> kept);
+        assertEquals("rows chosen again by the value filter", legacyRows(chosen, kept.shown()), selectedRows());
+        assertSame("the value filter changed the facet filter", facetFilter,
+                filters.getResultSetFilter(FilterStateService.METADATA));
+        assertEquals("the value filter listed the case again", filteredGeneration,
+                generation(service(SearchService.class)));
+        LOGGER.info("T176: '{}' lists {} of {} properties ({} groups keep {}); '{}' keeps {} of {} extensions; "
+                + "'{}' {} of {} categories; rows {} chosen again with '{}'", fragment, all.facetLabels(fragment).size(),
+                all.facetLabels().size(), keeping, ext, valueText, filtered.size(), extensions.size(), categoryText,
+                someCategories.size(), categories.size(), selectedRows(), chosenText);
     }
 
     // ------------------------------------------------------------------
@@ -573,6 +785,110 @@ public class FacetPanelTest {
             }
             return texts;
         });
+    }
+
+    // ------------------------------------------------------------------
+    // helpers: the filter fields and the clipboard (task T176)
+
+    private Text textWidget(String id) {
+        return (Text) bot.textWithId(id).widget;
+    }
+
+    /** {@code value} in {@code text}, as typed: its listeners see the change. */
+    private static void setText(Text text, String value) {
+        sync(() -> {
+            text.setText(value);
+            return null;
+        });
+    }
+
+    /** {@code value} in the value filter, then its Enter. */
+    private static void enterValueFilter(Text text, String value) {
+        sync(() -> {
+            text.setText(value);
+            text.notifyListeners(SWT.DefaultSelection, new Event());
+            return null;
+        });
+    }
+
+    /** The text of the first of {@code values} with at least {@code length} characters. */
+    private static String firstText(FacetValues values, int length) {
+        for (ValueCount value : values.shown()) {
+            String val = value.getVal();
+            if (val != null && val.length() >= length) {
+                return val;
+            }
+        }
+        assumeTrue("no value with " + length + " characters or more", false);
+        return null;
+    }
+
+    /**
+     * Waits until no job named {@code name} is waiting or running, then until
+     * the UI thread ran what such a job left for it.
+     */
+    private void waitJobs(String name) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                for (Job job : Job.getJobManager().find(null)) {
+                    if (name.equals(job.getName())) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the job '" + name + "' did not end";
+            }
+        }, TIMEOUT_MS);
+        sync(() -> null);
+    }
+
+    private static <T> T clipboard(Function<Clipboard, T> action) {
+        Clipboard clipboard = new Clipboard(Display.getDefault());
+        try {
+            return action.apply(clipboard);
+        } finally {
+            clipboard.dispose();
+        }
+    }
+
+    /** Puts {@code text} on the clipboard, retrying while another process holds it. */
+    private static boolean trySetClipboardText(String text) throws InterruptedException {
+        for (int attempt = 0; attempt < 12; attempt++) {
+            try {
+                sync(() -> clipboard(c -> {
+                    c.setContents(new Object[] { text }, new Transfer[] { TextTransfer.getInstance() });
+                    return null;
+                }));
+                return true;
+            } catch (SWTException e) {
+                Thread.sleep(250);
+            }
+        }
+        return false;
+    }
+
+    /** The text the panel copied: the clipboard once it no longer holds {@link #SENTINEL}. */
+    private String waitClipboardChange() {
+        AtomicReference<String> text = new AtomicReference<>();
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                String now = sync(() -> clipboard(c -> (String) c.getContents(TextTransfer.getInstance())));
+                text.set(now);
+                return now != null && !now.equals(SENTINEL);
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "nothing was copied";
+            }
+        }, TIMEOUT_MS);
+        return text.get();
     }
 
     /** "Clear", and the refreshed result. */

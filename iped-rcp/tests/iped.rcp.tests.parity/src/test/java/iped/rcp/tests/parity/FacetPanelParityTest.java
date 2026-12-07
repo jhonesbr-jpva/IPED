@@ -3,6 +3,11 @@ package iped.rcp.tests.parity;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.GraphicsEnvironment;
+import java.awt.Toolkit;
+import java.awt.datatransfer.Clipboard;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.UnsupportedFlavorException;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
@@ -13,6 +18,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,6 +38,7 @@ import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JList;
 import javax.swing.JSlider;
+import javax.swing.JTextField;
 import javax.swing.ListModel;
 import javax.swing.SwingUtilities;
 
@@ -110,6 +117,9 @@ import iped.viewers.api.IResultSetFilter;
  * ("Update", another property, another scale after each of them) against the
  * same legacy panel, driven with values chosen in its list and a legacy
  * listing that filters by them ({@code Comparison#recount}).
+ * T176 (inventory MD-08..MD-10): the property filter, the value filter and
+ * the copy of the listed values against the same legacy panel, driven through
+ * its two fields and its copy button ({@code Comparison#filters}).
  *
  * <p>
  * The legacy panel reads the case through the {@code App} singleton, a
@@ -136,11 +146,21 @@ class FacetPanelParityTest {
 
     static final String RESULT_LINE = "T109-FACET-PANEL ";
     static final String RECOUNT_LINE = "T175-FACET-RECOUNT ";
+    static final String FILTERS_LINE = "T176-FACET-FILTERS ";
     static final String SKIP_LINE = "T109-FACET-SKIP ";
     static final String FAILED_LINE = "T109-FACET-FAILED ";
 
     /** Argument of the child JVM that runs the recount comparison (task T175) instead of the panel one. */
     static final String RECOUNT = "recount";
+
+    /** Argument of the child JVM that runs the comparison of the filter fields and the copy (task T176). */
+    static final String FILTERS = "filters";
+
+    /** A text no property and no value of the case contains. */
+    static final String NO_MATCH = "t176-no-such-text";
+
+    /** How long the copy of the legacy panel, which runs in a thread of its own, may take. */
+    static final long COPY_MINUTES = 1;
 
     @Test
     void groupsScalesAndSortAsTheLegacyPanel() throws Exception {
@@ -172,14 +192,33 @@ class FacetPanelParityTest {
         System.out.println("T175 facet recount: " + result);
     }
 
+    /**
+     * T176 (inventory MD-08..MD-10): the property filter, the value filter and
+     * the copy of the values, step by step, against the legacy panel
+     * ({@link Comparison#filters}).
+     */
+    @Test
+    void filtersAndCopiesAsTheLegacyPanel() throws Exception {
+        String caseDir = System.getProperty("case.dir");
+        assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping the facet filters parity test");
+        List<String> lines = ChildJvm.run(Child.class, Duration.ofMinutes(CHILD_TIMEOUT_MINUTES), caseDir, FILTERS);
+        Optional<String> skip = lineStartingWith(lines, SKIP_LINE);
+        assumeTrue(skip.isEmpty(), () -> skip.orElseThrow().substring(SKIP_LINE.length()));
+        String result = lineStartingWith(lines, FILTERS_LINE).map(line -> line.substring(FILTERS_LINE.length()))
+                .orElseThrow(() -> new AssertionError("the child JVM printed no result:\n" + String.join("\n", lines)));
+        // evidence in the surefire report (the test output is kept there)
+        System.out.println("T176 facet filters: " + result);
+    }
+
     private static Optional<String> lineStartingWith(List<String> lines, String prefix) {
         return lines.stream().filter(line -> line.startsWith(prefix)).findFirst();
     }
 
     /**
-     * Entry point of the child JVM: {@code <case> [recount]}. Prints the result
-     * line of the panel comparison, or of the recount comparison with
-     * {@value #RECOUNT}, or the reason to skip; on a failure it prints the
+     * Entry point of the child JVM: {@code <case> [recount|filters]}. Prints
+     * the result line of the panel comparison, of the recount comparison with
+     * {@value #RECOUNT} or of the comparison of the filters and the copy with
+     * {@value #FILTERS}, or the reason to skip; on a failure it prints the
      * failure and exits with status 1.
      */
     static final class Child {
@@ -198,8 +237,9 @@ class FacetPanelParityTest {
             try {
                 CaseSession session = manager.open(List.of(Path.of(args[0])));
                 Comparison comparison = new Comparison(session.getSource());
-                boolean recount = args.length > 1 && RECOUNT.equals(args[1]);
-                out.println(recount ? comparison.recount(manager) : comparison.run());
+                String mode = args.length > 1 ? args[1] : "";
+                out.println(RECOUNT.equals(mode) ? comparison.recount(manager)
+                        : FILTERS.equals(mode) ? comparison.filters(manager) : comparison.run());
             } catch (Throwable e) {
                 LOGGER.error("Facet panel comparison failed", e);
                 out.println(FAILED_LINE + e);
@@ -463,6 +503,426 @@ class FacetPanelParityTest {
                     + " values chosen again filter it), " + rcpNext + " in the RCP";
         }
 
+        // --------------------------------------------------------------
+        // T176: the filter fields and the copy
+
+        /**
+         * T176 (inventory MD-08..MD-10): the two filter fields and the copy
+         * button of the legacy panel, driven through them (a key typed in the
+         * property filter runs {@code updateProps}, as its document listener
+         * does while the field has the focus; the Enter of the value filter
+         * and the copy are action events), against what
+         * {@code MetadataPanelPart} runs: {@link Group#facetLabels(String)}
+         * with {@link FieldGroups#chosenFacetIndex}, {@link FacetValues#filterOf}
+         * over the counted values and {@link FacetValues#clipboardText()}
+         * ({@link RcpPanel}). The legs:
+         * <ol>
+         * <li>the property filter typed key by key, in every group, before the
+         * first count and after a count: the same properties listed, the same
+         * property chosen, and no count;</li>
+         * <li>the value filter over the extensions: the same values with the
+         * same counts, by count and alphanumerically, the same rows chosen and
+         * the same text copied, one per line in the order of the list; with
+         * nothing listed the legacy panel copies an empty text (DV-65);</li>
+         * <li>a count with a text in the value filter applies it;</li>
+         * <li>the categories, which the legacy panel sorts in place, sorted and
+         * filtered in turn: the same order of the ties;</li>
+         * <li>two categories chosen and filtered, then the value filter: the
+         * Enter chooses again the values equal to the chosen ones, lists
+         * nothing again, and the facet filter of the RCP stays (DV-65);</li>
+         * <li>the copy after "Update" clears the flag of the last action;</li>
+         * <li>"Clear" empties both fields.</li>
+         * </ol>
+         */
+        String filters(ICaseSessionManager manager) throws Exception {
+            openLegacyPanel();
+            LegacyListing listing = new LegacyListing();
+            onEdt(() -> {
+                App.get().appletListener = listing;
+                // the colors of the tabs the panel sets when values are chosen: no tab here
+                App.get().dockingControl = new CControl();
+            });
+            int allIndex = FieldGroups.GROUP_KEYS.indexOf(FieldGroups.ALL_GROUP);
+            onEdt(() -> groups.setSelectedIndex(allIndex));
+            onEdt(() -> {
+                listing.updateFileListing();
+            });
+            FilterStateService filters = new FilterStateService(manager);
+            SearchService search = new SearchService(manager, filters);
+            search.runSearch("");
+            RcpPanel rcp = new RcpPanel(filters, search);
+            compareListing("the listing of the case", rcp);
+
+            List<Group> rcpGroups = FieldGroups.of(source);
+            String ext = FieldGroups.labelOf(BasicProps.EXT);
+            String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+            JTextField propsFilter = panelField("propsFilter");
+            JTextField listFilter = panelField("listFilter");
+            AbstractButton update = panelField("update");
+            AbstractButton copy = panelField("copyResultToClipboard");
+            Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+            String saved = readClipboard(clipboard);
+            try {
+                // 1. the property filter, before the first count and after a count of the extensions
+                List<String> texts = propertyTexts(ext);
+                report.add(comparePropertyFilter("before the first count", rcpGroups, texts, null, propsFilter));
+                typeProperties(propsFilter, "");
+                onEdt(() -> groups.setSelectedIndex(allIndex));
+                List<iped.app.metadata.ValueCount> legacy = legacyStep(ext, () -> props.setSelectedItem(ext));
+                rcp.count(Trigger.PROPERTY, ext, FacetScale.LINEAR);
+                compareValues(ext, legacy, rcp);
+                report.add(comparePropertyFilter("after a count of " + ext, rcpGroups, texts, ext, propsFilter));
+                typeProperties(propsFilter, "");
+                onEdt(() -> groups.setSelectedIndex(allIndex));
+                Object shownProperty = onEdt(() -> props.getSelectedItem());
+                check(ext.equals(shownProperty), "the property filter emptied: the legacy panel shows '" + shownProperty
+                        + "' instead of " + ext);
+
+                // 2. the value filter over the extensions, both orders, and the copy
+                List<String> copied = new ArrayList<>();
+                for (String text : valueTexts(rcp.shown)) {
+                    String what = ext + " filtered by '" + text + "'";
+                    legacy = enterValueFilter(what, listFilter, text);
+                    rcp.filterValues(text);
+                    compareValues(what, legacy, rcp);
+                    copied.add(rcp.shown.size() + " values, " + compareCopy(what, copy, rcp));
+                    legacy = legacyStep(what + ", sorted alphanumerically",
+                            () -> sort.setValue(FacetSort.ALPHANUMERIC.ordinal()));
+                    rcp.sort(FacetSort.ALPHANUMERIC);
+                    compareValues(what + ", sorted alphanumerically", legacy, rcp);
+                    compareCopy(what + ", sorted alphanumerically", copy, rcp);
+                    legacy = legacyStep(what + ", sorted by count", () -> sort.setValue(FacetSort.COUNT.ordinal()));
+                    rcp.sort(FacetSort.COUNT);
+                    compareValues(what + ", sorted by count", legacy, rcp);
+                }
+                report.add("value filter of " + ext + ": " + String.join(", ", copied)
+                        + " (nothing listed: the legacy panel copies an empty text, DV-65)");
+
+                // 3. a count applies the text of the value filter
+                List<ValueCount> categories = rcpCount(category, FacetScale.LINEAR, search.getCurrent().engineOrder())
+                        .sortedBy(FacetSort.COUNT).shown();
+                check(categories.size() >= 3, "fewer than 3 categories in the case");
+                String categoryText = fragmentOf(categories);
+                setValueFilter(listFilter, categoryText);
+                rcp.valueFilterText = categoryText;
+                legacy = legacyStep(category + " counted with '" + categoryText + "' in the value filter",
+                        () -> props.setSelectedItem(category));
+                rcp.count(Trigger.PROPERTY, category, FacetScale.LINEAR);
+                compareValues(category + " counted with '" + categoryText + "' in the value filter", legacy, rcp);
+                check(rcp.shown.size() < categories.size(), "'" + categoryText + "' kept every category");
+                report.add(category + " counted with '" + categoryText + "' in the value filter: " + rcp.shown.size()
+                        + " of " + categories.size() + " values");
+
+                // 4. the categories sorted in place: filtered, sorted, unfiltered, sorted and filtered again
+                String what = category + " filtered by '" + categoryText + "', sorted alphanumerically";
+                legacy = legacyStep(what, () -> sort.setValue(FacetSort.ALPHANUMERIC.ordinal()));
+                rcp.sort(FacetSort.ALPHANUMERIC);
+                compareValues(what, legacy, rcp);
+                what = category + " unfiltered, sorted alphanumerically";
+                legacy = enterValueFilter(what, listFilter, "");
+                rcp.filterValues("");
+                compareValues(what, legacy, rcp);
+                what = category + " sorted by count after the alphanumeric order";
+                legacy = legacyStep(what, () -> sort.setValue(FacetSort.COUNT.ordinal()));
+                rcp.sort(FacetSort.COUNT);
+                compareValues(what, legacy, rcp);
+                what = category + " filtered by 'a' after the alphanumeric order";
+                legacy = enterValueFilter(what, listFilter, "a");
+                rcp.filterValues("a");
+                compareValues(what, legacy, rcp);
+                String inPlace = compareCopy(what, copy, rcp);
+                what = category + " unfiltered again";
+                legacy = enterValueFilter(what, listFilter, "");
+                rcp.filterValues("");
+                compareValues(what, legacy, rcp);
+                report.add(category + " sorted in place, filtered and sorted in turn: the same order, " + inPlace
+                        + " copied with 'a'");
+
+                // 5. values chosen and filtered, "Update", then the value filter
+                recountStep(category + ", Update", listing, rcp, Trigger.UPDATE, category, FacetScale.LINEAR,
+                        update::doClick);
+                int filtered = choose("two categories", listing, rcp, 0, 1);
+                String chosenText = rcp.shown.get(1).getVal().toLowerCase(Locale.ROOT);
+                report.add(enterWithValuesChosen(category + " filtered by '" + chosenText + "' with two categories"
+                        + " chosen and filtered (" + filtered + " items) after Update", listing, rcp, listFilter,
+                        chosenText));
+                onEdt(() -> list.clearSelection());
+                rcp.unchoose();
+                rcp.filters.clear(FilterStateService.METADATA);
+                rcp.search.refresh();
+                compareListing("values unchosen", rcp);
+
+                // 6. the copy after "Update" clears the flag
+                recountStep(category + ", Update again", listing, rcp, Trigger.UPDATE, category, FacetScale.LINEAR,
+                        update::doClick);
+                check(this.<Boolean> panelField("updateAction") && !rcp.recount.keepsSelection(),
+                        "Update did not set the flag of the last action");
+                compareCopy(category + ", copied after Update", copy, rcp);
+                report.add("the copy after Update clears the flag of the last action in both");
+
+                // 7. "Clear" empties both fields
+                onEdt(() -> {
+                    propsFilter.setText("t176");
+                    listFilter.setText("t176");
+                });
+                AbstractButton reset = panelField("reset");
+                onEdt(() -> reset.doClick());
+                waitQuiet("the reset");
+                check(onEdt(() -> propsFilter.getText()).isEmpty() && onEdt(() -> listFilter.getText()).isEmpty(),
+                        "the reset left a text in the filter fields");
+                report.add("Clear: both fields empty");
+            } finally {
+                if (saved != null) {
+                    setClipboard(clipboard, saved);
+                }
+            }
+            return FILTERS_LINE + String.join("; ", report);
+        }
+
+        /**
+         * The property filter typed in both panels: each text of {@code texts}
+         * in the group listed, then in every group (a group chosen with the
+         * text in the field). The legacy combos list the properties of
+         * {@link Group#facetLabels(String)} and choose the one of
+         * {@link FieldGroups#chosenFacetIndex} after a count of
+         * {@code lastCounted} (null: none yet), and no text counts.
+         */
+        private String comparePropertyFilter(String what, List<Group> rcpGroups, List<String> texts,
+                String lastCounted, JTextField propsFilter) throws Exception {
+            ListModel<?> before = onEdt(() -> list.getModel());
+            int compared = 0;
+            int listed = 0;
+            for (String text : texts) {
+                typeProperties(propsFilter, text);
+                int current = onEdt(() -> groups.getSelectedIndex());
+                compareProperties(what + ", '" + text + "' typed", rcpGroups.get(current), text, lastCounted);
+                for (int i = 0; i < rcpGroups.size(); i++) {
+                    int index = i;
+                    onEdt(() -> groups.setSelectedIndex(index));
+                    listed += compareProperties(what + ", '" + text + "' in the group '" + rcpGroups.get(i).label()
+                            + "'", rcpGroups.get(i), text, lastCounted);
+                    compared++;
+                }
+            }
+            Thread.sleep(QUIET_MILLIS);
+            check(onEdt(() -> list.getModel()) == before, what + ": the property filter counted the values again");
+            return "property filter " + what + ": " + texts.size() + " texts " + texts + " in the " + rcpGroups.size()
+                    + " groups (" + compared + " lists, " + listed + " properties), the same properties and the same"
+                    + " property chosen" + (lastCounted == null ? " (none)" : " (" + lastCounted + " when listed)")
+                    + ", no count";
+        }
+
+        /** The properties the legacy combo lists and the one it chose against the RCP; returns how many. */
+        private int compareProperties(String what, Group group, String text, String lastCounted) throws Exception {
+            List<String> legacyProperties = onEdt(() -> items(props));
+            Object legacyChosen = onEdt(() -> props.getSelectedItem());
+            List<String> labels = group.facetLabels(text);
+            checkSameList(what, legacyProperties, labels);
+            int chosen = FieldGroups.chosenFacetIndex(labels, lastCounted);
+            Object expected = chosen < 0 ? null : labels.get(chosen);
+            check(Objects.equals(expected, legacyChosen),
+                    what + ": the legacy panel chose '" + legacyChosen + "', the RCP '" + expected + "'");
+            return labels.size();
+        }
+
+        /**
+         * A text typed in the legacy property filter: its document listener
+         * runs {@code updateProps} while the field has the focus, which the
+         * panel never shown here does not get.
+         */
+        private void typeProperties(JTextField propsFilter, String text) throws Exception {
+            Method updateProps = MetadataPanel.class.getDeclaredMethod("updateProps");
+            updateProps.setAccessible(true);
+            onEdt(() -> {
+                propsFilter.setText(text);
+                try {
+                    updateProps.invoke(panel);
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException("updateProps failed", e);
+                }
+            });
+        }
+
+        /** {@code text} in the legacy value filter, without the Enter. */
+        private void setValueFilter(JTextField listFilter, String text) throws Exception {
+            onEdt(() -> listFilter.setText(text));
+        }
+
+        /** {@code text} and the Enter in the legacy value filter; returns the values it lists. */
+        private List<iped.app.metadata.ValueCount> enterValueFilter(String what, JTextField listFilter, String text)
+                throws Exception {
+            return legacyStep(what, () -> {
+                listFilter.setText(text);
+                listFilter.postActionEvent();
+            });
+        }
+
+        /**
+         * The Enter of the value filter with values chosen and filtered after
+         * "Update": both panels list the filtered values, the Enter clears the
+         * flag of the last action, the same rows are chosen again (the legacy
+         * {@code updateList}), nothing is listed again, and the facet filter
+         * of the RCP stays the one "Filter" applied, while the legacy panel
+         * would filter its next listing by the rows chosen again (DV-65).
+         */
+        private String enterWithValuesChosen(String what, LegacyListing listing, RcpPanel rcp, JTextField listFilter,
+                String text) throws Exception {
+            check(this.<Boolean> panelField("updateAction"), what + ": the last action of the legacy panel is not Update");
+            int listingsBefore = listing.listings;
+            ResultSet listedBefore = rcp.search.getCurrent();
+            IResultSetFilter facetFilter = rcp.filters.getResultSetFilter(FilterStateService.METADATA);
+            check(facetFilter != null, what + ": no facet filter applied in the RCP");
+            List<iped.app.metadata.ValueCount> legacy = enterValueFilter(what, listFilter, text);
+            rcp.filterValues(text);
+            compareValues(what, legacy, rcp);
+            int[] legacyRows = onEdt(() -> list.getSelectedIndices());
+            check(legacyRows.length > 0, what + ": the legacy panel chose no value again");
+            check(listing.listings == listingsBefore, what + ": the legacy panel listed the case again");
+            check(rcp.search.getCurrent() == listedBefore, what + ": the RCP listed the case again");
+            check(rcp.filters.getResultSetFilter(FilterStateService.METADATA) == facetFilter,
+                    what + ": the facet filter of the RCP changed");
+            boolean legacyFilters = onEdt(() -> panel.isFiltering());
+            check(legacyFilters, what + ": the legacy panel does not filter by the values chosen again");
+            return what + ": " + rcp.shown.size() + " values, rows " + Arrays.toString(legacyRows)
+                    + " chosen again in both, nothing listed again; the legacy panel would filter its next listing by"
+                    + " them, the RCP keeps the facet filter of the 2 categories (DV-65)";
+        }
+
+        /**
+         * The values both panels list, the rows they choose and the flag of
+         * the last action of each.
+         */
+        private void compareValues(String what, List<iped.app.metadata.ValueCount> legacy, RcpPanel rcp)
+                throws Exception {
+            compare(what, legacy, rcp.shown);
+            int[] legacyRows = onEdt(() -> list.getSelectedIndices());
+            check(Arrays.equals(legacyRows, rcp.chosen), what + ": rows " + Arrays.toString(legacyRows)
+                    + " chosen in the legacy panel, " + Arrays.toString(rcp.chosen) + " in the RCP");
+            boolean legacyUpdate = this.<Boolean> panelField("updateAction");
+            check(legacyUpdate != rcp.recount.keepsSelection(), what + ": the last action was 'Update' in the "
+                    + (legacyUpdate ? "legacy panel" : "RCP") + " only");
+        }
+
+        /**
+         * The copy button of both panels: the legacy one puts the text of the
+         * listed values on the system clipboard from a thread of its own; the
+         * RCP one copies {@link FacetValues#clipboardText()}. Both clear the
+         * flag of the last action. Returns how many lines were copied.
+         */
+        private String compareCopy(String what, AbstractButton copy, RcpPanel rcp) throws Exception {
+            Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+            String sentinel = "T176-SENTINEL-" + System.nanoTime();
+            setClipboard(clipboard, sentinel);
+            onEdt(() -> copy.doClick());
+            String legacyText = waitClipboardChange(clipboard, sentinel, what);
+            String rcpText = rcp.copy();
+            if (!legacyText.equals(rcpText)) {
+                throw new AssertionError(what + ": the legacy panel copied " + describe(legacyText) + ", the RCP "
+                        + describe(rcpText) + "\nlegacy: " + legacyText + "\nRCP: " + rcpText);
+            }
+            boolean legacyUpdate = this.<Boolean> panelField("updateAction");
+            check(!legacyUpdate && rcp.recount.keepsSelection(), what + ": the copy left the flag of 'Update'");
+            return describe(legacyText);
+        }
+
+        private static String describe(String copied) {
+            if (copied.isEmpty()) {
+                return "an empty text";
+            }
+            String[] lines = copied.split(System.lineSeparator(), -1);
+            boolean ends = copied.endsWith(System.lineSeparator());
+            return (ends ? lines.length - 1 : lines.length) + " lines" + (ends ? "" : " (no line separator at the end)");
+        }
+
+        /**
+         * The texts of the property filter: an upper-case fragment of
+         * {@code label} typed key by key, a colon, the fragment after a space
+         * (not trimmed), a text no property contains and the empty text.
+         */
+        private static List<String> propertyTexts(String label) {
+            String fragment = label.substring(0, Math.min(3, label.length())).toUpperCase(Locale.ROOT);
+            List<String> texts = new ArrayList<>();
+            for (int length = 1; length <= fragment.length(); length++) {
+                texts.add(fragment.substring(0, length));
+            }
+            texts.add(":");
+            texts.add(" " + fragment.toLowerCase(Locale.ROOT));
+            texts.add(NO_MATCH);
+            texts.add("");
+            return texts;
+        }
+
+        /**
+         * The texts of the value filter over {@code shown}: the text of the
+         * first value with two characters or more, upper case; one letter; a
+         * text no value contains; the empty text.
+         */
+        private static List<String> valueTexts(List<ValueCount> shown) {
+            List<String> texts = new ArrayList<>();
+            for (ValueCount value : shown) {
+                String val = value.getVal();
+                if (val != null && val.length() >= 2) {
+                    texts.add(val.toUpperCase(Locale.ROOT));
+                    break;
+                }
+            }
+            texts.add("e");
+            texts.add(NO_MATCH);
+            texts.add("");
+            return texts;
+        }
+
+        /** The first three characters of the text of the first value with three or more, upper case. */
+        private static String fragmentOf(List<ValueCount> shown) {
+            for (ValueCount value : shown) {
+                String val = value.getVal();
+                if (val != null && val.length() >= 3) {
+                    return val.substring(0, 3).toUpperCase(Locale.ROOT);
+                }
+            }
+            throw new AssertionError("no value with three characters or more");
+        }
+
+        private static String readClipboard(Clipboard clipboard) {
+            try {
+                return (String) clipboard.getData(DataFlavor.stringFlavor);
+            } catch (IllegalStateException | UnsupportedFlavorException | IOException e) {
+                // another process holds the clipboard, or it holds no text
+                return null;
+            }
+        }
+
+        /** Puts {@code text} on the clipboard, retrying while another process holds it. */
+        private static void setClipboard(Clipboard clipboard, String text) throws InterruptedException {
+            for (int attempt = 0;; attempt++) {
+                try {
+                    clipboard.setContents(new StringSelection(text), null);
+                    return;
+                } catch (IllegalStateException e) {
+                    if (attempt >= 20) {
+                        throw e;
+                    }
+                    Thread.sleep(250);
+                }
+            }
+        }
+
+        /** The text on the clipboard once it is no longer {@code sentinel}. */
+        private static String waitClipboardChange(Clipboard clipboard, String sentinel, String what)
+                throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(COPY_MINUTES);
+            while (true) {
+                String text = readClipboard(clipboard);
+                if (text != null && !text.equals(sentinel)) {
+                    return text;
+                }
+                if (System.nanoTime() > deadline) {
+                    throw new AssertionError(what + ": the legacy panel copied nothing in " + COPY_MINUTES + " min");
+                }
+                Thread.sleep(50);
+            }
+        }
+
         /** The rows of the values with the smallest and the largest ord, in ascending order. */
         private static int[] extremeOrds(List<ValueCount> shown) {
             int smallest = 0;
@@ -534,9 +994,11 @@ class FacetPanelParityTest {
          * a count through {@link FacetRecount} (the rows of
          * {@link FacetRecount#rows}; the values chosen again by
          * {@link FacetRecount#restoredRows} unless the last action was
-         * "Update"), sorted by count, and "Filter" (a
+         * "Update"), filtered by the text of the value filter and sorted as
+         * chosen (by count unless {@link #sort} changed it), and "Filter" (a
          * {@link ValueCountFilter} in the {@code metadata} slot, then a
-         * refresh).
+         * refresh); the Enter of the value filter, another sort and the copy
+         * of task T176.
          */
         private final class RcpPanel {
 
@@ -545,8 +1007,13 @@ class FacetPanelParityTest {
             final FacetRecount recount = new FacetRecount();
             MetadataAggregator aggregator;
             String field;
+            FacetValues values = FacetValues.EMPTY;
             List<ValueCount> shown = List.of();
             int[] chosen = new int[0];
+            FacetSort sort = FacetSort.COUNT;
+
+            /** The text of the value filter, which a count applies (task T176). */
+            String valueFilterText = "";
 
             RcpPanel(FilterStateService filters, SearchService search) {
                 this.filters = filters;
@@ -560,12 +1027,54 @@ class FacetPanelParityTest {
                 countScale.applyTo(newAggregator);
                 String newField = FieldGroups.fieldOf(label);
                 FacetValues counted = FacetValues.counted(newAggregator.countValues(newField, rows), newAggregator)
-                        .sortedBy(FacetSort.COUNT);
-                List<ValueCount> before = chosenValues();
+                        .filteredBy(valueFilterText).sortedBy(sort);
                 aggregator = newAggregator;
                 field = newField;
-                shown = counted.shown();
+                list(counted);
+            }
+
+            /**
+             * {@code listValues} of the part: the values replace the listed
+             * ones, and unless the last action was "Update" the values equal
+             * to the chosen ones are chosen again.
+             */
+            void list(FacetValues newValues) {
+                List<ValueCount> before = chosenValues();
+                values = newValues;
+                shown = values.shown();
                 chosen = recount.keepsSelection() ? FacetRecount.restoredRows(before, shown) : new int[0];
+            }
+
+            /** The Enter of the value filter ({@code filterValues} and {@code showFiltered} of the part). */
+            void filterValues(String text) {
+                recount.otherAction();
+                valueFilterText = text;
+                list(values.filteredBy(values.filterOf(text)).sortedBy(sort));
+            }
+
+            /** Another sort ({@code sortValues} of the part): the chosen values stay chosen. */
+            void sort(FacetSort order) {
+                sort = order;
+                FacetValues sorted = values.sortedBy(order);
+                if (sorted == values) {
+                    return;
+                }
+                Set<ValueCount> kept = new HashSet<>(chosenValues());
+                values = sorted;
+                shown = values.shown();
+                List<Integer> rows = new ArrayList<>();
+                for (int row = 0; row < shown.size() && rows.size() < kept.size(); row++) {
+                    if (kept.contains(shown.get(row))) {
+                        rows.add(row);
+                    }
+                }
+                chosen = rows.stream().mapToInt(Integer::intValue).toArray();
+            }
+
+            /** The copy button of the part: the text it puts on the clipboard. */
+            String copy() {
+                recount.otherAction();
+                return values.clipboardText();
             }
 
             void filter(int... rows) {

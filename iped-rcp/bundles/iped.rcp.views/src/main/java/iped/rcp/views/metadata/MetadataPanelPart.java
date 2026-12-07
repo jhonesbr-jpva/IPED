@@ -15,6 +15,10 @@ import org.eclipse.e4.core.di.annotations.Optional;
 import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTError;
+import org.eclipse.swt.dnd.Clipboard;
+import org.eclipse.swt.dnd.TextTransfer;
+import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
@@ -24,6 +28,7 @@ import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableItem;
+import org.eclipse.swt.widgets.Text;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -83,12 +88,26 @@ import jakarta.inject.Inject;
  * {@code ord}), without filtering until "Filter" (DV-46, DV-64).
  *
  * <p>
+ * The two filter fields and the copy button of the legacy panel (task T176,
+ * inventory MD-08..MD-10): the property filter lists, on every change of its
+ * text, the properties of the group that contain it, ignoring case
+ * ({@link Group#facetLabels(String)}), without counting; the value filter
+ * keeps, on Enter, the counted values whose text contains it, ignoring case,
+ * without counting them again ({@link FacetValues#filterOf}), and every count
+ * applies its text as it is when the count ends; the copy button puts the
+ * text of the listed values on the clipboard, one per line, in the order of
+ * the list ({@link FacetValues#clipboardText()}). The value filter and the
+ * copy, action events of the legacy panel, clear its flag
+ * ({@link FacetRecount#otherAction()}); the property filter leaves it.
+ *
+ * <p>
  * "Filter" applies the chosen values. Filtering by values of a field of
  * literal values (regex matches, named entities, YARA matched strings) also
  * highlights them in the content viewers (Text, Hits, Hex), besides the terms
  * of the query (task T096, inventory MD-05, {@link FacetHighlight}). "Clear"
  * removes the filter and its highlight and, as the legacy reset, empties the
- * panel: no group, property or value, sort by count and linear scale.
+ * panel: no group, property or value, sort by count, linear scale and empty
+ * filter fields.
  */
 public class MetadataPanelPart {
 
@@ -96,8 +115,11 @@ public class MetadataPanelPart {
     public static final String GROUP_WIDGET_ID = "iped.rcp.views.metadata.group";
     public static final String FIELD_WIDGET_ID = "iped.rcp.views.metadata.field";
     public static final String UPDATE_WIDGET_ID = "iped.rcp.views.metadata.update";
+    public static final String PROPERTY_FILTER_WIDGET_ID = "iped.rcp.views.metadata.propertyFilter";
+    public static final String VALUE_FILTER_WIDGET_ID = "iped.rcp.views.metadata.valueFilter";
     public static final String SORT_WIDGET_ID = "iped.rcp.views.metadata.sort";
     public static final String SCALE_WIDGET_ID = "iped.rcp.views.metadata.scale";
+    public static final String COPY_WIDGET_ID = "iped.rcp.views.metadata.copy";
     public static final String VALUES_WIDGET_ID = "iped.rcp.views.metadata.values";
     public static final String FILTER_WIDGET_ID = "iped.rcp.views.metadata.filter";
     public static final String CLEAR_WIDGET_ID = "iped.rcp.views.metadata.clear";
@@ -107,6 +129,12 @@ public class MetadataPanelPart {
 
     /** Visible items of the property combo (legacy maximum row count). */
     private static final int PROPERTY_ROWS = 30;
+
+    /** Arrow of the hint of the property filter, pointing to the property combo (legacy {@code 0x2191}). */
+    private static final char UP_ARROW = '\u2191';
+
+    /** Arrow of the hint of the value filter, pointing to the values (legacy {@code 0x2193}). */
+    private static final char DOWN_ARROW = '\u2193';
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MetadataPanelPart.class);
 
@@ -125,9 +153,12 @@ public class MetadataPanelPart {
     private Combo groupCombo;
     private Combo fieldCombo;
     private Button updateButton;
+    private Text propertyFilter;
+    private Text valueFilter;
     private Combo sortCombo;
     private Label scaleLabel;
     private Combo scaleCombo;
+    private Button copyButton;
     private Table valuesTable;
     private Button filterButton;
     private Button clearButton;
@@ -148,6 +179,19 @@ public class MetadataPanelPart {
     /** Number of the latest count request: a count shows its values only while it is the latest. */
     private final AtomicLong countRequests = new AtomicLong();
     private Job countJob;
+
+    /** Number of the latest value filter (Enter): a filter shows its values only while it is the latest. */
+    private final AtomicLong filterRequests = new AtomicLong();
+
+    /**
+     * Text of the value filter, kept up to date on every change: a count
+     * applies the text it has when the count ends, as the legacy count reads
+     * the field then ({@code MetadataPanel.countValues}).
+     */
+    private volatile String valueFilterText = ""; //$NON-NLS-1$
+
+    /** Set while the panel empties the filter fields itself: the property filter lists nothing then. */
+    private boolean resettingFilters;
 
     /** The last action of the panel and the suspension of its facet filter (task T175). */
     private final FacetRecount recount = new FacetRecount();
@@ -180,10 +224,33 @@ public class MetadataPanelPart {
         updateButton.setData(SearchBarPart.SWTBOT_KEY, UPDATE_WIDGET_ID);
         updateButton.addListener(SWT.Selection, event -> countValues(FacetRecount.Trigger.UPDATE));
 
-        // sort and scale, right-aligned under the combos as in the legacy panel
+        // the two filter fields side by side, under the combos as in the legacy panel
+        Label filterLabel = new Label(area, SWT.NONE);
+        filterLabel.setText(Messages.getString("MetadataPanel.Filter"));
+        Composite filters = new Composite(area, SWT.NONE);
+        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        GridLayout filtersLayout = new GridLayout(2, true);
+        filtersLayout.marginWidth = 0;
+        filtersLayout.marginHeight = 0;
+        filters.setLayout(filtersLayout);
+
+        propertyFilter = new Text(filters, SWT.SINGLE | SWT.BORDER);
+        propertyFilter.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        propertyFilter.setMessage("[" + Messages.getString("MetadataPanel.FilterProps") + "] " + UP_ARROW); //$NON-NLS-1$ //$NON-NLS-3$
+        propertyFilter.setData(SearchBarPart.SWTBOT_KEY, PROPERTY_FILTER_WIDGET_ID);
+        propertyFilter.addListener(SWT.Modify, event -> filterProperties());
+
+        valueFilter = new Text(filters, SWT.SINGLE | SWT.BORDER);
+        valueFilter.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        valueFilter.setMessage("[" + Messages.getString("MetadataPanel.FilterValues") + "] " + DOWN_ARROW); //$NON-NLS-1$ //$NON-NLS-3$
+        valueFilter.setData(SearchBarPart.SWTBOT_KEY, VALUE_FILTER_WIDGET_ID);
+        valueFilter.addListener(SWT.Modify, event -> valueFilterText = valueFilter.getText());
+        valueFilter.addListener(SWT.DefaultSelection, event -> filterValues());
+
+        // sort, scale and copy, right-aligned under the filters as in the legacy panel
         Composite options = new Composite(area, SWT.NONE);
         options.setLayoutData(new GridData(SWT.END, SWT.CENTER, true, false, 3, 1));
-        GridLayout optionsLayout = new GridLayout(4, false);
+        GridLayout optionsLayout = new GridLayout(5, false);
         optionsLayout.marginWidth = 0;
         optionsLayout.marginHeight = 0;
         options.setLayout(optionsLayout);
@@ -206,6 +273,11 @@ public class MetadataPanelPart {
         scaleCombo.setData(SearchBarPart.SWTBOT_KEY, SCALE_WIDGET_ID);
         scaleCombo.addListener(SWT.Selection, event -> changeScale());
 
+        copyButton = new Button(options, SWT.PUSH);
+        copyButton.setText(Messages.getString("MetadataPanel.CopyClipboard"));
+        copyButton.setData(SearchBarPart.SWTBOT_KEY, COPY_WIDGET_ID);
+        copyButton.addListener(SWT.Selection, event -> copyValues());
+
         valuesTable = new Table(area, SWT.VIRTUAL | SWT.MULTI | SWT.BORDER | SWT.FULL_SELECTION);
         GridData tableData = new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1);
         valuesTable.setLayoutData(tableData);
@@ -217,7 +289,7 @@ public class MetadataPanelPart {
         buttons.setLayout(new GridLayout(2, true));
 
         filterButton = new Button(buttons, SWT.PUSH);
-        filterButton.setText(Messages.getString("MetadataPanel.FilterValues"));
+        filterButton.setText(Messages.getString("RcpMetadata.Filter"));
         filterButton.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         filterButton.setData(SearchBarPart.SWTBOT_KEY, FILTER_WIDGET_ID);
         filterButton.addListener(SWT.Selection, event -> applyFilter());
@@ -257,10 +329,25 @@ public class MetadataPanelPart {
     }
 
     /**
+     * Another text of the property filter (task T176, MD-08): lists the
+     * properties of the chosen group again, as the legacy document listener
+     * of the field does on every change the user makes; changes the panel
+     * makes itself ("Clear") list nothing. Counts nothing and leaves the last
+     * action of the panel as it is.
+     */
+    private void filterProperties() {
+        if (!resettingFilters) {
+            listProperties();
+        }
+    }
+
+    /**
      * Lists the properties of the chosen group (legacy
-     * {@code MetadataPanel.updateProps}) without counting: the property
+     * {@code MetadataPanel.updateProps}) that pass the property filter
+     * ({@link Group#facetLabels(String)}), without counting: the property
      * counted last stays chosen when the group lists it, else the first
-     * property is shown; before the first count none is.
+     * property is shown; before the first count none is
+     * ({@link FieldGroups#chosenFacetIndex}).
      */
     private void listProperties() {
         fieldCombo.removeAll();
@@ -268,10 +355,11 @@ public class MetadataPanelPart {
         if (index < 0 || index >= groups.size()) {
             return;
         }
-        List<String> labels = groups.get(index).facetLabels();
+        List<String> labels = groups.get(index).facetLabels(propertyFilter.getText());
         fieldCombo.setItems(labels.toArray(String[]::new));
-        if (lastProperty != null && !labels.isEmpty()) {
-            fieldCombo.select(Math.max(0, labels.indexOf(lastProperty)));
+        int chosen = FieldGroups.chosenFacetIndex(labels, lastProperty);
+        if (chosen >= 0) {
+            fieldCombo.select(chosen);
         }
     }
 
@@ -282,7 +370,9 @@ public class MetadataPanelPart {
      * of the search without the facet filter of the panel: a facet filter
      * applied is removed and the case listed again without it, as the legacy
      * panel lists it with its own filter suspended (task T175,
-     * {@link FacetRecount}). Without a property the panel shows no value.
+     * {@link FacetRecount}). The values counted pass the value filter as its
+     * text is when the count ends (task T176). Without a property the panel
+     * shows no value.
      */
     private void countValues(FacetRecount.Trigger trigger) {
         CaseSession session = sessionManager.getSession();
@@ -323,8 +413,10 @@ public class MetadataPanelPart {
                 MetadataAggregator newAggregator = new MetadataAggregator(session.getSource());
                 countScale.applyTo(newAggregator);
                 List<ValueCount> counts = newAggregator.countValues(countedField, result);
-                // the category names are read here, by the thread that counted
-                FacetValues counted = FacetValues.counted(counts, newAggregator).sortedBy(sort);
+                // the category names are read here, by the thread that counted, and
+                // the value filter applies the text it has now, as the legacy count
+                FacetValues counted = FacetValues.counted(counts, newAggregator).filteredBy(valueFilterText)
+                        .sortedBy(sort);
                 uiSync.asyncExec(() -> showValues(request, newAggregator, countedField, counted));
                 return Status.OK_STATUS;
             } catch (Exception e) {
@@ -346,28 +438,35 @@ public class MetadataPanelPart {
 
     /**
      * Shows the values of count {@code request}, unless a later request
-     * superseded it. As the legacy {@code updateList} (task T175): the values
-     * replace the listed ones, which leaves none chosen, and unless the last
-     * action of the panel was "Update" the values equal to the ones chosen
-     * before are chosen again ({@link FacetRecount#restoredRows}), without
-     * filtering.
+     * superseded it ({@link #listValues}).
      */
     private void showValues(long request, MetadataAggregator newAggregator, String field, FacetValues counted) {
         if (request != countRequests.get() || valuesTable == null || valuesTable.isDisposed()) {
             return;
         }
-        List<ValueCount> chosen = chosenValues();
         aggregator = newAggregator;
         aggregatedField = field;
         // the sort may have changed while the values were counted
-        values = counted.sortedBy(currentSort());
+        listValues(counted.sortedBy(currentSort()));
+        updateButton.setEnabled(true);
+    }
+
+    /**
+     * Lists {@code newValues} as the legacy {@code updateList} does (task
+     * T175): the values replace the listed ones, which leaves none chosen,
+     * and unless the last action of the panel was "Update" the values equal
+     * to the ones chosen before are chosen again
+     * ({@link FacetRecount#restoredRows}), without filtering.
+     */
+    private void listValues(FacetValues newValues) {
+        List<ValueCount> chosen = chosenValues();
+        values = newValues;
         valuesTable.deselectAll();
         valuesTable.setItemCount(values.size());
         valuesTable.clearAll();
         if (recount.keepsSelection()) {
             valuesTable.select(FacetRecount.restoredRows(chosen, values.shown()));
         }
-        updateButton.setEnabled(true);
     }
 
     /**
@@ -393,6 +492,88 @@ public class MetadataPanelPart {
     private void countEnded(long request) {
         if (request == countRequests.get() && updateButton != null && !updateButton.isDisposed()) {
             updateButton.setEnabled(true);
+        }
+    }
+
+    /**
+     * Enter in the value filter (task T176, MD-09; legacy
+     * {@code MetadataPanel.filterResults}): keeps the counted values whose
+     * text contains the text of the field, ignoring case, sorted as chosen,
+     * without counting them again, so the counts stay the counted ones; an
+     * empty text lists every counted value again. The text of every value is
+     * read in a Job, as the legacy panel reads it in a thread of its own; the
+     * values are then listed as after a count ({@link #listValues}), unless a
+     * count or another filter replaced them meanwhile. As an action event of
+     * the legacy panel, it clears the flag of the last action (task T175).
+     */
+    private void filterValues() {
+        recount.otherAction();
+        String text = valueFilter.getText();
+        FacetValues base = values;
+        long request = filterRequests.incrementAndGet();
+        Job job = Job.create(Messages.getString("MetadataPanel.FilterValues"), (IProgressMonitor monitor) -> {
+            FacetValues.ValueFilter filter = base.filterOf(text);
+            uiSync.asyncExec(() -> showFiltered(request, filter));
+            return Status.OK_STATUS;
+        });
+        job.setUser(true);
+        job.schedule();
+    }
+
+    /**
+     * Lists the values {@code filter} keeps, from the counted values as they
+     * are now (a sort may have reordered them meanwhile, as the legacy array
+     * sorted in place), unless a later filter superseded it or a count or a
+     * reset replaced the values.
+     */
+    private void showFiltered(long request, FacetValues.ValueFilter filter) {
+        if (request != filterRequests.get() || valuesTable == null || valuesTable.isDisposed()
+                || !values.accepts(filter)) {
+            return;
+        }
+        listValues(values.filteredBy(filter).sortedBy(currentSort()));
+    }
+
+    /**
+     * The copy button (task T176, MD-10; legacy
+     * {@code MetadataPanel.copyResultsToClipboard}): puts the text of the
+     * listed values on the clipboard, one per line, in the order of the list
+     * ({@link FacetValues#clipboardText()}, read in a Job). As an action event
+     * of the legacy panel, it clears the flag of the last action (task T175).
+     */
+    private void copyValues() {
+        recount.otherAction();
+        FacetValues listed = values;
+        Job job = Job.create(Messages.getString("MetadataPanel.CopyClipboard"), (IProgressMonitor monitor) -> {
+            String text = listed.clipboardText();
+            uiSync.asyncExec(() -> toClipboard(text));
+            return Status.OK_STATUS;
+        });
+        job.setUser(true);
+        job.schedule();
+    }
+
+    /**
+     * Puts {@code text} on the system clipboard. SWT puts no empty text there:
+     * with no value listed the clipboard keeps what it had (the legacy panel
+     * put an empty text; DV-65).
+     */
+    private void toClipboard(String text) {
+        if (valuesTable == null || valuesTable.isDisposed()) {
+            return;
+        }
+        if (text.isEmpty()) {
+            LOGGER.debug("No facet value listed: nothing put on the clipboard");
+            return;
+        }
+        Clipboard clipboard = new Clipboard(valuesTable.getDisplay());
+        try {
+            clipboard.setContents(new Object[] { text }, new Transfer[] { TextTransfer.getInstance() });
+        } catch (SWTError | IllegalArgumentException e) {
+            // another process holds the system clipboard (SWT already retried)
+            LOGGER.warn("Could not put the listed facet values on the clipboard", e);
+        } finally {
+            clipboard.dispose();
         }
     }
 
@@ -512,14 +693,15 @@ public class MetadataPanelPart {
 
     /**
      * The panel as the legacy {@code MetadataPanel.resetPanel} leaves it: no
-     * group, property or value, sort by count and linear scale; a count in
-     * progress no longer shows its values. The scale stays disabled until a
-     * numeric field is counted. As the action event of the legacy reset
-     * button, it makes the next count choose the chosen values again (task
-     * T175).
+     * group, property or value, sort by count, linear scale and empty filter
+     * fields (task T176); a count or a value filter in progress no longer
+     * shows its values. The scale stays disabled until a numeric field is
+     * counted. As the action event of the legacy reset button, it makes the
+     * next count choose the chosen values again (task T175).
      */
     private void resetPanel() {
         countRequests.incrementAndGet();
+        filterRequests.incrementAndGet();
         if (countJob != null) {
             countJob.cancel();
             countJob = null;
@@ -539,6 +721,15 @@ public class MetadataPanelPart {
         scale = FacetScale.LINEAR;
         setScaleEnabled(false);
         updateButton.setEnabled(true);
+        // the legacy reset empties both fields; the property list is already empty
+        resettingFilters = true;
+        try {
+            propertyFilter.setText(""); //$NON-NLS-1$
+            valueFilter.setText(""); //$NON-NLS-1$
+        } finally {
+            resettingFilters = false;
+        }
+        valueFilterText = ""; //$NON-NLS-1$
     }
 
     @Inject
@@ -553,7 +744,8 @@ public class MetadataPanelPart {
 
     /**
      * Near-live reload (FR-029): fields first indexed by the commits since the
-     * last load join their groups; the chosen group and property stay chosen.
+     * last load join their groups; the chosen group and property stay chosen,
+     * and the property filter still applies.
      */
     @Inject
     @Optional
@@ -566,7 +758,7 @@ public class MetadataPanelPart {
         String property = fieldCombo.getText();
         groups = FieldGroups.of(session.getSource());
         if (group >= 0 && group < groups.size()) {
-            List<String> labels = groups.get(group).facetLabels();
+            List<String> labels = groups.get(group).facetLabels(propertyFilter.getText());
             fieldCombo.setItems(labels.toArray(String[]::new));
             int index = labels.indexOf(property);
             if (index >= 0) {
