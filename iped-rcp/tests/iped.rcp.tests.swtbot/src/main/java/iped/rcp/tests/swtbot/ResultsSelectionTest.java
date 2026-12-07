@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.contexts.IEclipseContext;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
@@ -68,6 +69,7 @@ import iped.rcp.core.session.SessionState;
 import iped.rcp.specialized.bridge.LegacyUiBridge;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.views.ResultsTablePart;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
 
 /**
@@ -430,8 +432,13 @@ public class ResultsSelectionTest {
             });
             waitUntil("the table must highlight the first row, of the newer selection",
                     () -> Arrays.equals(new int[] { 0 }, highlightedRows(table)), WAIT_MS);
-            // the older selection, resolved after the scan, must not win later
-            bot.sleep(2_000);
+            // the older selection, resolved after the scan, must not win later:
+            // both jobs end, and the rows they show are posted before this check
+            waitUntil("the jobs that resolve the selections of the specialized views must end",
+                    () -> Job.getJobManager().find(ResultsTablePart.SPECIALIZED_SELECTION_FAMILY).length == 0,
+                    WAIT_MS);
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+            });
             assertEquals("the older selection of the specialized views must not win", "[0]",
                     Arrays.toString(highlightedRows(table)));
         } finally {

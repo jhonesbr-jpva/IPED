@@ -116,10 +116,14 @@ class ExportGoldenDiffTest {
 
     @Test
     void textFilesAreComparedByteForByte() throws IOException {
-        Path golden = Files.writeString(tmp.resolve("golden.csv"), "\"A\";\r\n\"1\";\r\n\"2\";\r\n");
-        Path same = Files.writeString(tmp.resolve("same.csv"), "\"A\";\r\n\"1\";\r\n\"2\";\r\n");
-        Path otherLine = Files.writeString(tmp.resolve("line.csv"), "\"A\";\r\n\"1\";\r\n\"3\";\r\n");
-        Path otherBreaks = Files.writeString(tmp.resolve("breaks.csv"), "\"A\";\n\"1\";\n\"2\";\n");
+        Path golden = Files.writeString(tmp.resolve("golden.csv"), "\"A\";\r\n\"1\";\r\n\"2\";\r\n",
+                StandardCharsets.UTF_8);
+        Path same = Files.writeString(tmp.resolve("same.csv"), "\"A\";\r\n\"1\";\r\n\"2\";\r\n",
+                StandardCharsets.UTF_8);
+        Path otherLine = Files.writeString(tmp.resolve("line.csv"), "\"A\";\r\n\"1\";\r\n\"3\";\r\n",
+                StandardCharsets.UTF_8);
+        Path otherBreaks = Files.writeString(tmp.resolve("breaks.csv"), "\"A\";\n\"1\";\n\"2\";\n",
+                StandardCharsets.UTF_8);
 
         ExportGoldenDiff diff = new ExportGoldenDiff();
         diff.compareBytes("same", golden, same);
@@ -139,20 +143,23 @@ class ExportGoldenDiffTest {
         Files.createDirectories(golden.resolve("files"));
         Files.createDirectories(rcp.resolve("files"));
         Files.writeString(golden.resolve("report.htm"),
-                "<html>made 01/01<a href=\"files/a.txt\">a</a><img src='thumbs/a.jpg'><table><tr><td>1</td></tr></table>");
+                "<html>made 01/01<a href=\"files/a.txt\">a</a><img src='thumbs/a.jpg'><table><tr><td>1</td></tr></table>",
+                StandardCharsets.UTF_8);
         Files.writeString(rcp.resolve("report.htm"),
-                "<html>made 02/02<A HREF=\"files/a.txt\">a</A><img src='thumbs/a.jpg'><table><tr><td>1</td></tr></table>");
-        Files.writeString(golden.resolve("files/a.txt"), "a");
-        Files.writeString(rcp.resolve("files/a.txt"), "a");
+                "<html>made 02/02<A HREF=\"files/a.txt\">a</A><img src='thumbs/a.jpg'><table><tr><td>1</td></tr></table>",
+                StandardCharsets.UTF_8);
+        Files.writeString(golden.resolve("files/a.txt"), "a", StandardCharsets.UTF_8);
+        Files.writeString(rcp.resolve("files/a.txt"), "a", StandardCharsets.UTF_8);
 
         ExportGoldenDiff diff = new ExportGoldenDiff();
         diff.compareReports("report", golden, rcp);
         assertEquals(List.of(), diff.differences(), "other texts, same structure");
 
         Files.writeString(rcp.resolve("report.htm"),
-                "<html><img src='thumbs/a.jpg'><a href=\"files/a.txt\">a</a><table><tr><td>1</td></tr><tr></tr></table>");
-        Files.writeString(rcp.resolve("files/a.txt"), "b");
-        Files.writeString(rcp.resolve("extra.htm"), "<html>");
+                "<html><img src='thumbs/a.jpg'><a href=\"files/a.txt\">a</a><table><tr><td>1</td></tr><tr></tr></table>",
+                StandardCharsets.UTF_8);
+        Files.writeString(rcp.resolve("files/a.txt"), "b", StandardCharsets.UTF_8);
+        Files.writeString(rcp.resolve("extra.htm"), "<html>", StandardCharsets.UTF_8);
         diff.compareReports("report", golden, rcp);
         String all = String.join("\n", diff.differences());
         assertTrue(all.contains("report.htm: 2 links in the Swing page, 2 in the RCP one; first difference at link 0:"

@@ -242,6 +242,21 @@ public class FacetPanelTest {
             assertShows(category + " sorted " + order, sorted);
             assertEquals("chosen values after the sort " + order, chosen, selectedTexts());
         }
+
+        // Ctrl+A chooses every value, as in the legacy JList: the native list
+        // of Windows has no such key (review of the wave 3 integration)
+        Table widget = (Table) table.widget;
+        boolean reachedTheTable = sync(() -> {
+            Event event = new Event();
+            event.keyCode = 'a';
+            event.character = (char) 1;
+            event.stateMask = SWT.MOD1;
+            event.doit = true;
+            widget.notifyListeners(SWT.KeyDown, event);
+            return event.doit;
+        });
+        assertFalse("Ctrl+A must be taken by the panel", reachedTheTable);
+        assertEquals("Ctrl+A must choose every value", values.size(), selectedRows().size());
         LOGGER.info("T109: {} values of {} toggled between both orders, {} kept chosen", values.size(), category,
                 chosen);
     }

@@ -18,17 +18,22 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.e4.core.contexts.IEclipseContext;
+import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
+import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
+import org.eclipse.swtbot.swt.finder.results.BoolResult;
 import org.eclipse.swtbot.swt.finder.results.IntResult;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
@@ -47,6 +52,8 @@ import org.osgi.framework.ServiceReference;
 
 import iped.data.IItemId;
 import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
@@ -54,6 +61,7 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.bookmarks.BookmarkDataset;
 import iped.rcp.views.bookmarks.BookmarkEditDialog;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
+import iped.rcp.views.handlers.ManageBookmarksHandler;
 import iped.utils.LocalizedFormat;
 
 /**
@@ -357,6 +365,78 @@ public class BookmarkManagerTest {
         list.select(rowOf(list, FIRST));
         assertBoxes(name, comment, FIRST, TYPED_COMMENT);
         close(manager);
+    }
+
+    /**
+     * Review of the wave 3 integration: Ctrl+B and the menu act on the same
+     * highlighted items, the highlighted rows of the results table, as the
+     * legacy manager reads them ({@code BookmarksManager.java:136-141}), also
+     * when another view published the shared selection last ("Go to chat"
+     * publishes the chat); and Ctrl+A in the list selects every bookmark, which
+     * the native list of Windows does not do, with the boxes showing the first
+     * one, as the legacy list does.
+     */
+    @Test
+    public void ctrlBActsOnTheHighlightedRowsOfTheTableAndCtrlASelectsEveryBookmark() throws Exception {
+        bookmarks.createBookmark(FIRST);
+        bookmarks.createBookmark(OTHER);
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
+        assumeTrue("the case needs four items", table.rowCount() >= 4);
+        table.select(1, 2);
+        String highlighted = Messages.getString("BookmarksManager.Highlighted") + " (" + LocalizedFormat.format(2)
+                + ")";
+        ItemId chat = itemOfRow(3);
+        try {
+            // the shared selection another view publishes, as "Go to chat" does
+            UIThreadRunnable.syncExec((VoidResult) () -> mainContext().get(MApplication.class).getContext()
+                    .set(UiEventTopics.SELECTION_KEY,
+                            new SelectionContext(chat, List.of(chat), "iped.rcp.views.results.goToChat")));
+            // Ctrl+B: the handler of the key binding, on the window (the dialog is modal)
+            UIThreadRunnable.asyncExec(() -> {
+                IEclipseContext context = mainContext();
+                new ManageBookmarksHandler().execute(context, bookmarks, context.get(MApplication.class), sessions);
+            });
+            SWTBotShell manager = waitForShell(Messages.getString("BookmarksManager.Title"));
+            assertEquals("Ctrl+B acts on the highlighted rows of the table", highlighted,
+                    manager.bot().radioWithId(BookmarkManagerDialog.HIGHLIGHTED_WIDGET_ID).getText());
+
+            SWTBotTable list = manager.bot().tableWithId(BookmarkManagerDialog.TABLE_WIDGET_ID);
+            waitForTheRow(list, FIRST, 0, "");
+            boolean reachedTheList = UIThreadRunnable.syncExec((BoolResult) () -> {
+                Event event = new Event();
+                event.keyCode = 'a';
+                event.character = (char) 1;
+                event.stateMask = SWT.MOD1;
+                event.doit = true;
+                list.widget.notifyListeners(SWT.KeyDown, event);
+                return event.doit;
+            });
+            assertFalse("Ctrl+A must be taken by the list", reachedTheList);
+            assertEquals("Ctrl+A must select every bookmark", list.rowCount(), selectedNames(list).size());
+            String firstName = UIThreadRunnable
+                    .syncExec((Result<String>) () -> (String) list.widget.getItem(0).getData());
+            assertEquals("the name box shows the first bookmark", firstName,
+                    manager.bot().textWithId(BookmarkManagerDialog.NAME_WIDGET_ID).getText());
+            close(manager);
+
+            SWTBotShell fromMenu = openManager(table);
+            assertEquals("the menu acts on the same highlighted items", highlighted,
+                    fromMenu.bot().radioWithId(BookmarkManagerDialog.HIGHLIGHTED_WIDGET_ID).getText());
+            close(fromMenu);
+        } finally {
+            // the shared selection goes back to the one of the table
+            table.select(1);
+        }
+    }
+
+    /** The context of the workbench window. */
+    private static IEclipseContext mainContext() {
+        for (Shell shell : Display.getDefault().getShells()) {
+            if (!shell.isDisposed() && shell.getData("modelElement") instanceof MWindow window) {
+                return window.getContext();
+            }
+        }
+        throw new AssertionError("no workbench window");
     }
 
     // ------------------------------------------------------------------

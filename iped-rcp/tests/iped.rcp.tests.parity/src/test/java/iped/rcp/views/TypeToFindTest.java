@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Date;
@@ -14,6 +16,7 @@ import java.util.function.IntFunction;
 import org.eclipse.swt.SWT;
 import org.junit.jupiter.api.Test;
 
+import iped.app.ui.ResultTableListener;
 import iped.parsers.util.MetadataUtil;
 import iped.properties.BasicProps;
 
@@ -27,11 +30,37 @@ import iped.properties.BasicProps;
  * highlighted the last row is never found); and the text adds the characters
  * typed within 500 ms, except the same single character typed again. The
  * SWTBot side (the table, the sort, the bookmark keys) is
- * {@code ResultsTypeToFindTest}.
+ * {@code ResultsTypeToFindTest}. The scan the binary search is checked
+ * against compares by the legacy {@code compare} itself, run by reflection on
+ * a {@code ResultTableListener} (review of the wave 3 integration).
  */
 class TypeToFindTest {
 
     private static final Collator COLLATOR = TypeToFind.newCollator();
+
+    /** The legacy listener, whose private {@code compare(String, String)} is the oracle of the scan. */
+    private static final ResultTableListener LEGACY = new ResultTableListener();
+
+    private static final Method LEGACY_COMPARE = legacyCompare();
+
+    private static Method legacyCompare() {
+        try {
+            Method compare = ResultTableListener.class.getDeclaredMethod("compare", String.class, String.class);
+            compare.setAccessible(true);
+            return compare;
+        } catch (NoSuchMethodException e) {
+            throw new AssertionError("the legacy ResultTableListener.compare(String, String) is gone", e);
+        }
+    }
+
+    /** The legacy {@code ResultTableListener.compare} of a cell and a text. */
+    private static int legacy(String cell, String search) {
+        try {
+            return (int) LEGACY_COMPARE.invoke(LEGACY, cell, search);
+        } catch (IllegalAccessException | InvocationTargetException e) {
+            throw new AssertionError(e);
+        }
+    }
 
     /** Names in ascending order of the collator, with an empty cell first. */
     private static final List<String> NAMES = List.of("", "abacate", "Ábaco", "abelha", "Abóbora", "bala", "Banana",
@@ -101,7 +130,9 @@ class TypeToFindTest {
 
     /**
      * Over rows sorted by the collator, the binary search finds what a scan
-     * of the rows after the highlighted one, then from the top, finds.
+     * of the rows after the highlighted one, then from the top, finds, the
+     * scan comparing by the legacy {@code compare}; and the compare of the RCP
+     * has the sign of the legacy one over every name and text of the test.
      */
     @Test
     void theBinarySearchFindsWhatAScanFinds() {
@@ -117,6 +148,15 @@ class TypeToFindTest {
         }
         names.sort(COLLATOR);
         List<String> searches = List.of("a", "ab", "ÁB", "ç", "ca", "x", "xxx", "xé", "bz", "q", "e");
+        List<String> cells = new ArrayList<>(names);
+        cells.addAll(NAMES);
+        for (String search : searches) {
+            for (String cell : cells) {
+                assertEquals(Integer.signum(legacy(cell, search)),
+                        Integer.signum(TypeToFind.compare(cell, search, COLLATOR)),
+                        "'" + cell + "' against '" + search + "'");
+            }
+        }
         for (String search : searches) {
             for (int highlighted = -1; highlighted < names.size(); highlighted += 17) {
                 assertEquals(scan(names, highlighted, search), find(names, highlighted, search),
@@ -125,16 +165,19 @@ class TypeToFindTest {
         }
     }
 
-    /** The search as a scan: the rows after the highlighted one, then the rows before it. */
+    /**
+     * The search as a scan by the legacy {@code compare}: the rows after the
+     * highlighted one, then the rows before it.
+     */
     private static int scan(List<String> names, int highlighted, String search) {
         int initial = highlighted < 0 ? names.size() - 1 : highlighted;
         for (int row = initial + 1; row < names.size(); row++) {
-            if (TypeToFind.compare(names.get(row), search, COLLATOR) == 0) {
+            if (legacy(names.get(row), search) == 0) {
                 return row;
             }
         }
         for (int row = 0; row < initial; row++) {
-            if (TypeToFind.compare(names.get(row), search, COLLATOR) == 0) {
+            if (legacy(names.get(row), search) == 0) {
                 return row;
             }
         }

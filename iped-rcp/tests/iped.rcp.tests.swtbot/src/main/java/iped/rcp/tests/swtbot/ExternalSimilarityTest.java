@@ -244,15 +244,18 @@ public class ExternalSimilarityTest {
     }
 
     @After
-    public void restoreTheWorkbench() throws IOException {
+    public void restoreTheWorkbench() throws Exception {
+        // every step runs, also after one failed (review of the wave 3
+        // integration); the failures are thrown together at the end
+        List<Throwable> failures = new ArrayList<>();
         // an options dialog a failed test left open would block the workbench (T174)
-        closeFacesDialogs();
+        attempt(failures, ExternalSimilarityTest::closeFacesDialogs);
         System.clearProperty(EXTERNAL_FILE_PROP);
-        enabledBefore.forEach(ExternalSimilarityTest::setTaskEnabled);
+        attempt(failures, () -> enabledBefore.forEach(ExternalSimilarityTest::setTaskEnabled));
         enabledBefore.clear();
         if (filterState != null) {
-            filterState.clear(FilterStateService.SIMILAR_IMAGES);
-            filterState.clear(FilterStateService.SIMILAR_FACES);
+            attempt(failures, () -> filterState.clear(FilterStateService.SIMILAR_IMAGES));
+            attempt(failures, () -> filterState.clear(FilterStateService.SIMILAR_FACES));
         }
         if (attributeNames != null) {
             for (String name : REFERENCE_ATTRIBUTES) {
@@ -265,17 +268,39 @@ public class ExternalSimilarityTest {
             if (sorted) {
                 // the sort keys belong to the session (T164): reopening the case drops them
                 sorted = false;
-                SearchBarDriver.reopenCase(main.bot(), OPEN_TIMEOUT_MS);
+                attempt(failures, () -> SearchBarDriver.reopenCase(main.bot(), OPEN_TIMEOUT_MS));
             } else {
                 // the next tests start from the whole case, in index order (clearing the
                 // similar images filter gave back the sort of before the search, T173)
-                SearchBarDriver.runSearch(main.bot(), "", SEARCH_TIMEOUT_MS);
+                attempt(failures, () -> SearchBarDriver.runSearch(main.bot(), "", SEARCH_TIMEOUT_MS));
             }
         }
         if (work != null) {
-            deleteRecursively(work);
+            attempt(failures, () -> deleteRecursively(work));
         }
         SimilarityFilters.resetFaceOptions();
+        if (!failures.isEmpty()) {
+            Throwable first = failures.get(0);
+            failures.subList(1, failures.size()).forEach(first::addSuppressed);
+            if (first instanceof Exception exception) {
+                throw exception;
+            }
+            throw (Error) first;
+        }
+    }
+
+    /** A step of the clean-up. */
+    private interface Step {
+        void run() throws Exception;
+    }
+
+    /** Runs {@code step}, keeping its failure. */
+    private static void attempt(List<Throwable> failures, Step step) {
+        try {
+            step.run();
+        } catch (Exception | AssertionError e) {
+            failures.add(e);
+        }
     }
 
     // ------------------------------------------------------------------

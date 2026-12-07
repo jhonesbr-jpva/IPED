@@ -32,6 +32,13 @@
              sleuthkit.version there). The iped.rcp.sleuthkit host bundle
              wraps exactly this artifact. -->
         <sleuthkit.version>4.15.0.p3</sleuthkit.version>
+        <!-- Kept in lockstep with the root iped-parent pom (properties
+             java.dbx.version and telegram.version there): the plugins the
+             release puts in its plugin folder, which the T119 test of the
+             parity module attaches to the engine wrapper. Checked by
+             RcpReactorLockstepTest. -->
+        <java.dbx.version>1.1-p6</java.dbx.version>
+        <telegram.version>1.0.16</telegram.version>
     </properties>
 
     <!-- Mirror the root iped-parent repositories. Needed standalone because

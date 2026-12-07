@@ -159,6 +159,13 @@ public class ResultsTablePart {
      */
     public static final Object TYPE_TO_FIND_FAMILY = new Object();
 
+    /**
+     * Family of the Jobs that resolve the rows of a selection of the
+     * specialized views ({@link #onExternalSelection}): the SWTBot tests wait
+     * for them (review of the wave 3 integration).
+     */
+    public static final Object SPECIALIZED_SELECTION_FAMILY = new Object();
+
     /** Width of the row number column, which also holds the check box. */
     private static final int ROW_COLUMN_WIDTH = 70;
 
@@ -1406,41 +1413,59 @@ public class ResultsTablePart {
             return;
         }
         List<ItemId> items = selection.selectedItems();
-        Job job = Job.create("sync-specialized-selection", monitor -> {
-            Set<Long> wanted = new HashSet<>(items.size() * 2);
-            for (ItemId item : items) {
-                wanted.add((((long) item.sourceId()) << 32) | (item.id() & 0xFFFFFFFFL));
+        Job job = new Job("sync-specialized-selection") {
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
+                return resolveSpecializedSelection(selection, items, current, sequence);
             }
-            int[] rows = new int[items.size()];
-            int found = 0;
-            for (int i = 0; i < current.size() && found < rows.length; i++) {
-                IItemId itemId = current.result().getItem(i);
-                if (wanted.contains((((long) itemId.getSourceId()) << 32) | (itemId.getId() & 0xFFFFFFFFL))) {
-                    rows[found++] = i;
-                }
+
+            @Override
+            public boolean belongsTo(Object family) {
+                return family == SPECIALIZED_SELECTION_FAMILY;
             }
-            int[] resolved = found == rows.length ? rows : Arrays.copyOf(rows, found);
-            uiSync.asyncExec(() -> {
-                if (table.isDisposed() || rendered != current || sharedSelections.get() != sequence) {
-                    // result swapped, or a newer shared selection, while resolving
-                    return;
-                }
-                // programmatic selection: no SWT.Selection event, no republish
-                table.deselectAll();
-                if (resolved.length > 0) {
-                    table.select(resolved);
-                    table.showSelection();
-                }
-                // the part keeps the followed selection (e4 replays it when the
-                // part is activated), and the gallery follows the table, as in
-                // the legacy UI (T106)
-                setPartSelection(selection);
-                linkSelection(resolved, resolved.length > 0 ? resolved[0] : -1, selection);
-            });
-            return Status.OK_STATUS;
-        });
+        };
         job.setSystem(true);
         job.schedule();
+    }
+
+    /**
+     * The rows of {@code current} of the items of a selection of the
+     * specialized views, highlighted on the UI thread unless the table lists
+     * another result set or a newer shared selection came. Job thread.
+     */
+    private IStatus resolveSpecializedSelection(SelectionContext selection, List<ItemId> items, ResultSet current,
+            long sequence) {
+        Set<Long> wanted = new HashSet<>(items.size() * 2);
+        for (ItemId item : items) {
+            wanted.add((((long) item.sourceId()) << 32) | (item.id() & 0xFFFFFFFFL));
+        }
+        int[] rows = new int[items.size()];
+        int found = 0;
+        for (int i = 0; i < current.size() && found < rows.length; i++) {
+            IItemId itemId = current.result().getItem(i);
+            if (wanted.contains((((long) itemId.getSourceId()) << 32) | (itemId.getId() & 0xFFFFFFFFL))) {
+                rows[found++] = i;
+            }
+        }
+        int[] resolved = found == rows.length ? rows : Arrays.copyOf(rows, found);
+        uiSync.asyncExec(() -> {
+            if (table.isDisposed() || rendered != current || sharedSelections.get() != sequence) {
+                // result swapped, or a newer shared selection, while resolving
+                return;
+            }
+            // programmatic selection: no SWT.Selection event, no republish
+            table.deselectAll();
+            if (resolved.length > 0) {
+                table.select(resolved);
+                table.showSelection();
+            }
+            // the part keeps the followed selection (e4 replays it when the
+            // part is activated), and the gallery follows the table, as in
+            // the legacy UI (T106)
+            setPartSelection(selection);
+            linkSelection(resolved, resolved.length > 0 ? resolved[0] : -1, selection);
+        });
+        return Status.OK_STATUS;
     }
 
     /**

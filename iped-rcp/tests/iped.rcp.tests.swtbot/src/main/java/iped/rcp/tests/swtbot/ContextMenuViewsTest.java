@@ -198,7 +198,8 @@ public class ContextMenuViewsTest {
     private List<String> savedColumnsBefore;
     private ResultColumns.Layout liveColumnsBefore;
     private final List<String> createdBookmarks = new ArrayList<>();
-    private boolean iconSizesChanged;
+    /** The icon sizes when the icon size leg started, put back at the end; null when it did not run. */
+    private int[] iconSizesBefore;
     private boolean layoutChanged;
     private boolean evidenceTreeSelected;
 
@@ -222,10 +223,13 @@ public class ContextMenuViewsTest {
     public void putTheStateBack() throws Exception {
         List<Throwable> failures = new ArrayList<>();
         attempt(failures, this::closeOpenDialogs);
-        if (iconSizesChanged) {
+        if (iconSizesBefore != null) {
+            // the sizes in use when the leg started, which the file of the harness may hold
+            int[] sizes = iconSizesBefore;
+            iconSizesBefore = null;
             attempt(failures, () -> ui(() -> {
                 for (int kind : new int[] { IconSizes.CATEGORIES, IconSizes.GALLERY, IconSizes.TABLES }) {
-                    IconSizes.set(kind, IconSizes.defaultOf(kind));
+                    IconSizes.set(kind, sizes[kind]);
                 }
             }));
         }
@@ -597,7 +601,7 @@ public class ContextMenuViewsTest {
         assertEquals("the categories start at their size", before[IconSizes.CATEGORIES], categoryIconWidth(categories));
         assertEquals("the table starts at its size", before[IconSizes.TABLES], tableIconWidth(table));
 
-        iconSizesChanged = true;
+        iconSizesBefore = before;
         table.contextMenu().menu(legacy("MenuClass.LayoutAppearance")).menu(legacy("MenuClass.IconSize")).click();
         SWTBotShell dialog = waitForShell(legacy("MenuClass.IconSize"));
         SWTBotSpinner[] spinners = new SWTBotSpinner[ICON_SPINNER_IDS.length];

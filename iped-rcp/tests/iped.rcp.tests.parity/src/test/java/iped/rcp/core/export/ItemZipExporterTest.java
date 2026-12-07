@@ -177,7 +177,10 @@ class ItemZipExporterTest {
     /**
      * Review fix (T152): an unchecked failure, as the one of a source closed
      * under the export when the case is closed or switched, reaches the caller
-     * with the file closed: on Windows an open file cannot be deleted.
+     * with the file closed: on Windows an open file cannot be deleted. On every
+     * platform the ZIP is complete, with what was written before the failure:
+     * its central directory is written only when the stream is closed (review
+     * of the wave 3 integration; Linux deletes an open file).
      */
     @Test
     void anUncheckedFailureLeavesTheZipClosed() throws IOException {
@@ -195,6 +198,10 @@ class ItemZipExporterTest {
         assertThrows(IllegalStateException.class,
                 () -> ItemZipExporter.export(lookup, ids, zip.toFile(), ExportProgress.NONE));
 
+        try (ZipFile file = open(zip.toFile())) {
+            assertEquals(List.of("1/", "1/a.txt"), Collections.list(file.getEntriesInPhysicalOrder()).stream()
+                    .map(ZipArchiveEntry::getName).toList(), "the ZIP is closed with what was written");
+        }
         Files.delete(zip);
         assertFalse(Files.exists(zip));
     }

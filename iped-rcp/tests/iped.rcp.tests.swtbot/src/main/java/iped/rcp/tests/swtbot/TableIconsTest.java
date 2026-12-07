@@ -2,6 +2,7 @@ package iped.rcp.tests.swtbot;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -193,6 +194,14 @@ public class TableIconsTest {
     public void snapshotTheCase() throws Exception {
         String caseDir = System.getProperty(OpenRecentCasesTest.CASE_DIR_PROP);
         assumeTrue("set -Dcase.dir=<reference case> to run the icon tests", caseDir != null && !caseDir.isBlank());
+        // the Edit leg (T171) saves the color of a bookmark in the color memory
+        // (T153): never the one of the user (review of the wave 3 integration)
+        String memoProperty = System.getProperty(BookmarkService.COLOR_MEMO_FILE_PROP);
+        assumeTrue("the color memory of the tests must be set (argLine of the module)",
+                memoProperty != null && !memoProperty.isBlank());
+        Path memo = BookmarkService.colorMemoFile().toAbsolutePath().normalize();
+        assertFalse("never the color memory of the user: " + memo,
+                memo.startsWith(Path.of(System.getProperty("user.home"), ".iped").toAbsolutePath().normalize()));
         files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
         bookmarks = service(BookmarkService.class);
         assumeTrue("the case already has the bookmark " + BOOKMARK, !bookmarks.getBookmarkNames().contains(BOOKMARK));

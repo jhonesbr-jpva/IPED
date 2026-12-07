@@ -167,6 +167,26 @@ final class SearchBarDriver {
      * @return the results table, showing the listing of the reopened case
      */
     static SWTBotTable reopenCase(SWTBot bot, long timeoutMs) {
+        try {
+            return reopenCase(bot, timeoutMs, () -> {
+            });
+        } catch (Exception e) {
+            throw new AssertionError("the case did not reopen: " + e.getMessage(), e);
+        }
+    }
+
+    /** What a test does while the case is closed. */
+    interface WhileClosed {
+        void run() throws Exception;
+    }
+
+    /**
+     * {@link #reopenCase(SWTBot, long)} running {@code whileClosed} between
+     * the close and the open: the close saves the bookmarks of the session,
+     * and the open loads them from disk, so files put back there are the ones
+     * the reopened case reads.
+     */
+    static SWTBotTable reopenCase(SWTBot bot, long timeoutMs, WhileClosed whileClosed) throws Exception {
         ICaseSessionManager sessions = service(ICaseSessionManager.class);
         SearchService searchService = searchService();
         List<Path> casePaths = sessions.getCasePaths();
@@ -175,6 +195,7 @@ final class SearchBarDriver {
         }
         // test thread, never the UI thread: open() blocks on the index load
         sessions.close();
+        whileClosed.run();
         CaseSession session;
         try {
             session = sessions.open(casePaths);

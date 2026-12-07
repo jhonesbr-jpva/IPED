@@ -211,7 +211,8 @@
         <!-- T119: EnginePluginsFrameworkTest installs the iped.rcp.libs
              wrapper of this reactor in an Equinox framework and adds to it the
              plugins the release puts in its plugin folder (the versions of
-             java.dbx.version and telegram.version of the root pom, and the
+             java.dbx.version and telegram.version of the root pom, copied in
+             iped-rcp/pom.xml and checked by RcpReactorLockstepTest, and the
              JPEG 2000 plugin named by PDFTextParser). They are files for that
              test, not part of the flat class path of this harness, which has
              no plugin, as a release without them (classpathDependencyExcludes
@@ -232,7 +233,7 @@
         <dependency>
             <groupId>net.sf</groupId>
             <artifactId>java-dbx</artifactId>
-            <version>1.1-p6</version>
+            <version>${java.dbx.version}</version>
             <scope>test</scope>
             <exclusions>
                 <exclusion>
@@ -244,7 +245,7 @@
         <dependency>
             <groupId>com.github.sepinf-inc.telegram-decoder</groupId>
             <artifactId>telegram-decoder-impl</artifactId>
-            <version>1.0.16</version>
+            <version>${telegram.version}</version>
             <scope>test</scope>
             <exclusions>
                 <exclusion>

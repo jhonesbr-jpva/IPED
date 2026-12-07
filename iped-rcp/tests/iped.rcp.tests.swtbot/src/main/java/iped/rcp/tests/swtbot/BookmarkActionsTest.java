@@ -139,6 +139,7 @@ public class BookmarkActionsTest {
     private static final String RESULTS_TAB = Messages.getString("App.Table");
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
     private static final long TIMEOUT_MS = 120_000;
+    private static final long OPEN_TIMEOUT_MS = 300_000;
 
     private final SWTBot bot = new SWTBot();
     private ICaseSessionManager sessions;
@@ -146,6 +147,13 @@ public class BookmarkActionsTest {
     private CaseBookmarkFiles files;
     private List<IItemId> checkedBefore;
     private Path folder;
+
+    /**
+     * Whether "Load bookmarks" ran: until the decision on proposal T179 the
+     * engine leaves the session with loaded bookmarks bound to no case, so
+     * the case is reopened at the end (review of the wave 3 integration).
+     */
+    private boolean loadedFromFile;
 
     @Before
     public void recordTheCase() throws Exception {
@@ -187,7 +195,22 @@ public class BookmarkActionsTest {
             }
         } finally {
             try {
-                if (files != null) {
+                if (files != null && loadedFromFile) {
+                    // the close saves the loaded bookmarks, the files go back,
+                    // and the reopened session loads them bound to the case
+                    loadedFromFile = false;
+                    boolean[] restored = { false };
+                    try {
+                        SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS, () -> {
+                            files.restore();
+                            restored[0] = true;
+                        });
+                    } finally {
+                        if (!restored[0]) {
+                            files.restore();
+                        }
+                    }
+                } else if (files != null) {
                     files.restore();
                 }
             } finally {
@@ -279,6 +302,7 @@ public class BookmarkActionsTest {
 
         bookmarks.deleteBookmark(FILE_BOOKMARK);
         System.setProperty(BookmarkFileActions.FILE_PROP, saved.toString());
+        loadedFromFile = true;
         table.contextMenu().menu(legacy("MenuClass.LoadBookmarks")).click();
         expectMessage("BookmarksController.LoadSuccess");
         assertTrue("the loaded bookmarks must have the saved bookmark",

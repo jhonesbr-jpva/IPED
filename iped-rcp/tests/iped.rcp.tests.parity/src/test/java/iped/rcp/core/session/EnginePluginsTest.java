@@ -9,6 +9,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -43,7 +44,7 @@ class EnginePluginsTest {
         Path lower = jar(folder.resolve("b-plugin.jar"), null);
         Path upper = jar(folder.resolve("A-PLUGIN.JAR"), null);
         jar(folder.resolve("mixed.Jar"), null);
-        Files.writeString(folder.resolve("Readme.txt"), "not a jar");
+        Files.writeString(folder.resolve("Readme.txt"), "not a jar", StandardCharsets.UTF_8);
         Files.createDirectory(folder.resolve("dir.jar"));
         jar(Files.createDirectory(folder.resolve("sub")).resolve("nested.jar"), null);
 

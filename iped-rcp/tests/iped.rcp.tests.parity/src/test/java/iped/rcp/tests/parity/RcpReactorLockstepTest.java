@@ -26,7 +26,10 @@ import org.junit.jupiter.api.Test;
  * {@code sleuth.db} with it in process, while the engine is compiled against
  * the root's version;</li>
  * <li>the URL of the {@code mvn-repo} repository, which serves the Sleuthkit
- * artifact that {@code iped.rcp.sleuthkit} depends on directly.</li>
+ * artifact that {@code iped.rcp.sleuthkit} depends on directly;</li>
+ * <li>{@code java.dbx.version} and {@code telegram.version}: the plugins the
+ * release ships in its plugin folder, which {@code EnginePluginsFrameworkTest}
+ * attaches to the engine wrapper (T119; review of the wave 3 integration).</li>
  * </ul>
  * The poms are read as text from the source tree found above the working
  * directory; outside a source checkout the test is skipped.
@@ -41,6 +44,10 @@ class RcpReactorLockstepTest {
             .compile("<sleuthkit\\.version>([^<]+)</sleuthkit\\.version>");
     private static final Pattern MVN_REPO_URL = Pattern
             .compile("<id>mvn-repo</id>\\s*<url>([^<]+)</url>");
+    private static final Pattern JAVA_DBX_VERSION = Pattern
+            .compile("<java\\.dbx\\.version>([^<]+)</java\\.dbx\\.version>");
+    private static final Pattern TELEGRAM_VERSION = Pattern
+            .compile("<telegram\\.version>([^<]+)</telegram\\.version>");
 
     @Test
     void rcpReactorKeepsTheRootValuesItCopies() throws IOException {
@@ -57,6 +64,12 @@ class RcpReactorLockstepTest {
                         + " sleuth.db with another datamodel than the engine is built against");
         assertEquals(find(MVN_REPO_URL, rootPom, "pom.xml"), find(MVN_REPO_URL, rcpPom, "iped-rcp/pom.xml"),
                 "iped-rcp/pom.xml mvn-repo URL differs from the root pom");
+        assertEquals(find(JAVA_DBX_VERSION, rootPom, "pom.xml"), find(JAVA_DBX_VERSION, rcpPom, "iped-rcp/pom.xml"),
+                "iped-rcp/pom.xml java.dbx.version differs from the root pom: the T119 test would attach another"
+                        + " DBX plugin than the release ships");
+        assertEquals(find(TELEGRAM_VERSION, rootPom, "pom.xml"), find(TELEGRAM_VERSION, rcpPom, "iped-rcp/pom.xml"),
+                "iped-rcp/pom.xml telegram.version differs from the root pom: the T119 test would attach another"
+                        + " Telegram decoder than the release ships");
     }
 
     private static String find(Pattern pattern, String pom, String file) {

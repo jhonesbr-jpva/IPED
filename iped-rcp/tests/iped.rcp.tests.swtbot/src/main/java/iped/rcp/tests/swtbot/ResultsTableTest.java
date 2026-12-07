@@ -210,7 +210,9 @@ public class ResultsTableTest {
      * shared selection, with the item of row 4 active, the viewers show it and
      * the gallery highlights the same rows; a Ctrl+click on row 4 then takes
      * it out of the highlighted rows while the viewers keep showing it, as the
-     * legacy table keeps showing its lead row.
+     * legacy table keeps showing its lead row. The gallery does the same with
+     * its lead cell (review of the wave 3 integration; the legacy gallery adds
+     * its lead back to the rows of the table, {@code GalleryListener.java:54-57}).
      */
     @Test
     public void aMultipleSelectionReachesTheViewersAndTheGalleryWithTheLeadItemActive() {
@@ -239,8 +241,23 @@ public class ResultsTableTest {
                     && lead.equals(shared.activeItem());
         }, WAIT_MS);
         assertEquals("the viewers keep the item of the lead row", lead, shownInViewers());
+
+        // the same gesture in the gallery: cells 2 and 4, then a Ctrl+click takes the lead cell 4 out
+        bot.cTabItem(GALLERY_TAB).activate();
+        clickCell(gallery, 2, 0);
+        clickCell(gallery, 4, SWT.MOD1);
+        waitUntil("the gallery must select cells 2 and 4",
+                () -> Arrays.equals(new int[] { 2, 4 }, selectedCells(gallery)), WAIT_MS);
+        clickCell(gallery, 4, SWT.MOD1);
+        waitUntil("the shared selection must have cell 2, the lead cell 4 still active", () -> {
+            SelectionContext shared = sharedSelection();
+            return shared != null && List.of(three.get(0)).equals(shared.selectedItems())
+                    && lead.equals(shared.activeItem());
+        }, WAIT_MS);
+        assertEquals("the viewers keep the item of the lead cell", lead, shownInViewers());
+        bot.cTabItem(RESULTS_TAB).activate();
         LOGGER.info("T151 TB-02: rows 2-4 reached the shared selection with {} active, the viewers and the gallery;"
-                + " after the Ctrl+click on row 4 the viewers kept it", lead);
+                + " after the Ctrl+click on row 4, and on cell 4 of the gallery, the viewers kept it", lead);
     }
 
     // ------------------------------------------------------------------
@@ -687,6 +704,29 @@ public class ResultsTableTest {
     private static int galleryRows(Gallery gallery) {
         return UIThreadRunnable.syncExec((IntResult) () -> gallery.isDisposed() || gallery.getItemCount() == 0 ? -1
                 : gallery.getItem(0).getItemCount());
+    }
+
+    /**
+     * A left click in the middle of the cell of {@code row} (scrolled into
+     * view first) with the {@code stateMask} keys.
+     */
+    private static void clickCell(Gallery gallery, int row, int stateMask) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            GalleryItem item = gallery.getItem(0).getItem(row);
+            gallery.showItem(item);
+            // paint (and lay out) the scrolled cells before reading their bounds
+            gallery.redraw();
+            gallery.update();
+            org.eclipse.swt.graphics.Rectangle bounds = item.getBounds();
+            for (int type : new int[] { SWT.MouseDown, SWT.MouseUp }) {
+                Event event = new Event();
+                event.button = 1;
+                event.x = bounds.x + bounds.width / 2;
+                event.y = bounds.y + bounds.height / 2;
+                event.stateMask = stateMask;
+                gallery.notifyListeners(type, event);
+            }
+        });
     }
 
     private static int[] selectedCells(Gallery gallery) {
