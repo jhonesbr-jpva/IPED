@@ -111,35 +111,42 @@ public final class ExportActions {
         }
         File dir = chooseDirectory(shell, snapshot.source());
         if (dir != null) {
-            runFiles(shell, sessions, snapshot, List.copyOf(items), dir);
+            List<ItemId> highlighted = List.copyOf(items);
+            runFiles(shell, sessions, snapshot, () -> highlighted, dir);
         }
     }
 
-    /** "Export items ▸ Checked items" (legacy {@code MenuListener.java:299-314}). */
+    /**
+     * "Export items ▸ Checked items" (legacy {@code MenuListener.java:299-314}).
+     * The checked items are gathered in the export job, not on the UI thread
+     * as the legacy does: the pass goes over every id of the case.
+     */
     public static void exportChecked(Shell shell, ICaseSessionManager sessions) {
         SourceSnapshot snapshot = SourceSnapshot.current(sessions);
         if (snapshot == null) {
             return;
         }
-        List<ItemId> items = ExportItemSets.checkedByIdOrder(snapshot.source());
         File dir = chooseDirectory(shell, snapshot.source());
         if (dir != null) {
-            runFiles(shell, sessions, snapshot, items, dir);
+            runFiles(shell, sessions, snapshot, () -> ExportItemSets.checkedByIdOrder(snapshot.source()), dir);
         }
     }
 
-    /** "Export items ▸ Checked items to ZIP" (legacy {@code MenuListener.java:316-331}). */
+    /**
+     * "Export items ▸ Checked items to ZIP" (legacy {@code MenuListener.java:316-331}),
+     * with the checked items gathered in the export job.
+     */
     public static void exportCheckedToZip(Shell shell, ICaseSessionManager sessions) {
         SourceSnapshot snapshot = SourceSnapshot.current(sessions);
         if (snapshot == null) {
             return;
         }
-        List<ItemId> items = ExportItemSets.checkedByIdOrder(snapshot.source());
         File file = chooseZipFile(shell, snapshot.source(), false);
         if (file == null) {
             return;
         }
         run(shell, sessions, snapshot, notes("ExportFilesToZip.Copying", "ExportFilesToZip.from"), progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+            List<ItemId> items = ExportItemSets.checkedByIdOrder(snapshot.source());
             ItemZipExporter.Result result = ItemZipExporter.export(snapshot.source(), items, file, progress);
             // the legacy ExportFilesToZip shows the MD5 without the path
             return new Outcome(result.failure(), result.md5(), ""); //$NON-NLS-1$
@@ -262,10 +269,11 @@ public final class ExportActions {
         });
     }
 
+    /** Copies the items {@code items} gives, asked in the export job, into {@code dir}. */
     private static void runFiles(Shell shell, ICaseSessionManager sessions, SourceSnapshot snapshot,
-            List<ItemId> items, File dir) {
+            Supplier<List<ItemId>> items, File dir) {
         run(shell, sessions, snapshot, notes("ExportFiles.Copying", "ExportFiles.of"), progress -> { //$NON-NLS-1$ //$NON-NLS-2$
-            ItemFileExporter.Result result = ItemFileExporter.export(snapshot.source(), items, dir, progress);
+            ItemFileExporter.Result result = ItemFileExporter.export(snapshot.source(), items.get(), dir, progress);
             LOGGER.info("Exported {} files to {}{}", result.exported(), dir, result.canceled() ? " (canceled)" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return new Outcome(result.failure(), null, null);
         });
