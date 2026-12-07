@@ -1,6 +1,7 @@
 package iped.rcp.casecreation;
 
 import java.nio.file.Path;
+import java.util.OptionalInt;
 
 import iped.rcp.core.i18n.ErrorSummary;
 import iped.rcp.core.i18n.Messages;
@@ -28,8 +29,25 @@ final class NearLiveMessages {
         if (cause.isEmpty()) {
             cause = Messages.getString("NewCaseWizard.nearLive.errorUnknown");
         }
-        String logText = log != null ? log.toString() : Messages.getString("NewCaseWizard.nearLive.logUnknown");
-        return Messages.getString("NewCaseWizard.nearLive.error", cause, openCaseMenuPath(), logText);
+        return Messages.getString("NewCaseWizard.nearLive.error", cause, openCaseMenuPath(), logText(log));
+    }
+
+    /**
+     * Text of the dialog shown when the processing ended before the case
+     * could be opened: its exit code and where its log is. The log was looked
+     * up by the wait, off the UI thread (T147); this only formats it.
+     *
+     * @param exitCode the exit code of the processing, when known
+     * @param log      the processing log, or null when it was not found
+     */
+    static String processingEnded(OptionalInt exitCode, Path log) {
+        String code = exitCode.isPresent() ? Integer.toString(exitCode.getAsInt()) : "?";
+        return Messages.getString("NewCaseWizard.nearLive.ended", code, logText(log));
+    }
+
+    /** The processing log, or the catalog's description of where to look for it. */
+    private static String logText(Path log) {
+        return log != null ? log.toString() : Messages.getString("NewCaseWizard.nearLive.logUnknown");
     }
 
     /** "File > Open Case", from the actual (localized) main-menu labels. */

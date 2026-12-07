@@ -111,6 +111,11 @@ import iped.rcp.core.session.SessionState;
  * Summary page and launch A: the job runs A's {@code iped.jar}. That jar is
  * empty, so the launched JVM exits at once and nothing is processed. Runs on
  * every desktop.</li>
+ * <li>{@link #e_acceptingTheOfferForARunThatEndsAtOnceNamesItsLog()} (T147,
+ * PG-15): the near-live offer is accepted for a run that ends before its case
+ * exists (the empty {@code iped.jar} of a throw-away installation): the wait
+ * ends with the "processing ended" dialog, which names the exit code and the
+ * processing log, and the session is untouched. Runs on every desktop.</li>
  * </ul>
  *
  * <p>
@@ -522,6 +527,81 @@ public class NewCaseWizardTest {
             closeLeftoverDialogs();
             restoreProperty(ProcessingLaunchService.INSTALL_DIR_PROP, previousInstall);
             restoreProperty(ProcessingLaunchService.IPED_ROOT_FILE_PROP, previousRecord);
+            reactivateMainWindow();
+            deleteTree(work, PINNED_RETRY_MS);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // T147 — the processing ends before the case can be opened
+    // ------------------------------------------------------------------
+
+    /**
+     * T147 (PG-15): the near-live offer is accepted for a run that ends before
+     * its case exists, the empty {@code iped.jar} of a throw-away installation,
+     * whose JVM fails at once. The wait ends with the "processing ended"
+     * dialog, naming the exit code and the processing log; the wait looks the
+     * log up off the UI thread ({@code NearLiveWait}, whose headless test
+     * checks the thread), and the dialog only shows it. Nothing is processed
+     * and the session is untouched.
+     */
+    @Test
+    public void e_acceptingTheOfferForARunThatEndsAtOnceNamesItsLog() throws Exception {
+        ProcessingLaunchService launcher = service(ProcessingLaunchService.class);
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        List<Path> casesBefore = sessions.getCasePaths();
+        String previousInstall = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
+        Path work = Files.createTempDirectory(WORK_PREFIX + "ended");
+        ProcessingJobHandle job = null;
+        try {
+            Path install = createThrowAwayInstall(work.resolve("install"),
+                    ProcessingLaunchService.runningEngineVersion());
+            System.setProperty(ProcessingLaunchService.INSTALL_DIR_PROP, install.toString());
+            assertEquals("the throw-away installation must be used", install, launcher.lookUpInstall().root());
+
+            Path evidence = createEvidence(work.resolve("evidence"));
+            Path outputParent = work.resolve("out");
+            SWTBotShell wizardShell = openNewCaseWizard();
+            NewCaseWizard wizard = wizardOf(wizardShell);
+            SWTBot w = wizardShell.bot();
+            fillSources(w, work, evidence);
+            next(w);
+            fillOutput(w, outputParent.resolve("case"));
+            next(w);
+            assertTrue("no profile listed although the install has profiles", selectProfile(w, PROFILE));
+            next(w);
+            next(w);
+            awaitSummary(w);
+            w.button(label(IDialogConstants.FINISH_LABEL)).click();
+            bot.waitUntil(Conditions.shellCloses(wizardShell), UI_TIMEOUT_MS);
+            job = wizard.getLaunchedJob();
+            assertNotNull("Finish launched nothing", job);
+
+            SWTBotShell offer = waitForShell(Messages.getString("NewCaseWizard.nearLive.title"), UI_TIMEOUT_MS);
+            offer.bot().button(Messages.getString("NewCaseWizard.nearLive.open")).click();
+            SWTBotShell ended = waitForShell(Messages.getString("NewCaseWizard.nearLive.unavailable.title"),
+                    UI_TIMEOUT_MS);
+            String shown = describe(ended.widget);
+            assertEquals("the empty iped.jar must end the launched JVM at once", ProcessingJobHandle.State.FAILED,
+                    job.onExit().get(UI_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            // a run of this installation that wrote no log: its log folder
+            String expected = Messages.getString("NewCaseWizard.nearLive.ended",
+                    Integer.toString(job.exitCode().getAsInt()), launcher.processingLog(job).toString());
+            assertTrue("the dialog must name the exit code and the processing log (" + expected + "): " + shown,
+                    shown.contains(expected));
+            ended.bot().button(label(IDialogConstants.OK_LABEL)).click();
+            bot.waitUntil(Conditions.shellCloses(ended), UI_TIMEOUT_MS);
+
+            assertFalse("nothing may be processed: unexpected " + outputParent, Files.exists(outputParent));
+            assertEquals("the open session must be untouched", casesBefore, sessions.getCasePaths());
+        } finally {
+            if (job != null && job.isAlive()) {
+                List<ProcessHandle> tree = job.processTree();
+                launcher.cancel(job);
+                awaitExit(tree, UI_TIMEOUT_MS);
+            }
+            closeLeftoverDialogs();
+            restoreProperty(ProcessingLaunchService.INSTALL_DIR_PROP, previousInstall);
             reactivateMainWindow();
             deleteTree(work, PINNED_RETRY_MS);
         }
