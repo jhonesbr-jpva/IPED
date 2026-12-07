@@ -1,0 +1,177 @@
+package iped.rcp.core.session;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.engine.config.ConfigurationManager;
+import iped.engine.config.LocalConfig;
+
+/**
+ * The temporary folder of the engine in this JVM (task T156, inventory
+ * CI-03): the first case opened in the process loads {@code LocalConfig},
+ * which creates an {@code iped-temp<n>} folder (in the {@code indexTemp} of
+ * {@code LocalConfig.txt}, or in the temporary folder of the system) and makes
+ * it the {@code java.io.tmpdir} of the JVM. Nothing in the engine deletes it:
+ * in the legacy UI the parent {@code Bootstrap} deleted the folder of its
+ * child JVM when the child ended ({@code cleanTempFolder}, by the
+ * {@code SUB_PROCESS_TEMP_FOLDER} line, {@code Bootstrap.java:45,211-216}).
+ *
+ * <p>
+ * The RCP runs in one process, and the folder holds the native libraries this
+ * JVM loaded (sqlite-jdbc, the sleuthkit bindings), which Windows keeps locked
+ * until the process ends. So {@link #deleteAfterExit()}, called when the UI
+ * exits, starts a small helper process ({@link TempFolderReaper}) that waits
+ * for this process to end and then deletes the folder as the legacy
+ * {@code cleanTempFolder} does. Only that folder: never another
+ * {@code iped-temp*} folder, which may belong to a processing or to another UI
+ * running at the same time. A UI that is killed leaves its folder behind, as
+ * the legacy UI did when its parent was killed.
+ */
+public final class EngineTempFolder {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(EngineTempFolder.class);
+
+    /** The name {@code LocalConfig} gives the folder: {@code iped-temp} and a random long. */
+    private static final Pattern NAME = Pattern.compile("iped-temp-?\\d+"); //$NON-NLS-1$
+
+    /** Prefix of the folder that holds the class of the helper process while it runs. */
+    static final String REAPER_DIR_PREFIX = "iped-rcp-reaper"; //$NON-NLS-1$
+
+    private EngineTempFolder() {
+    }
+
+    /**
+     * @return the engine temporary folder of this JVM, or empty when no case
+     *         was opened in it (the engine configuration is not loaded) or the
+     *         folder is not there
+     */
+    public static Optional<Path> ofThisJvm() {
+        ConfigurationManager configuration = ConfigurationManager.get();
+        LocalConfig local = configuration != null ? configuration.findObject(LocalConfig.class) : null;
+        File folder = local != null ? local.getIndexerTemp() : null;
+        if (folder == null) {
+            return Optional.empty();
+        }
+        Path path = folder.toPath().toAbsolutePath().normalize();
+        return isEngineTempFolder(path) ? Optional.of(path) : Optional.empty();
+    }
+
+    /**
+     * Whether {@code folder} is a folder named as the engine names its
+     * temporary folders ({@code iped-temp<n>}).
+     */
+    static boolean isEngineTempFolder(Path folder) {
+        Path name = folder.getFileName();
+        return name != null && NAME.matcher(name.toString()).matches()
+                && Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /**
+     * Has the engine temporary folder of this JVM deleted once this process
+     * ends: starts the helper process that waits for the end and deletes it.
+     * No-op when no case was opened in this JVM. Called once, when the UI
+     * exits, after the case session was closed.
+     *
+     * @return the folder that will be deleted, or empty when there is none or
+     *         the helper process could not be started (logged)
+     */
+    public static Optional<Path> deleteAfterExit() {
+        Optional<Path> folder = ofThisJvm();
+        if (folder.isEmpty()) {
+            return folder;
+        }
+        Path path = folder.get();
+        try {
+            Process helper = startReaper(ProcessHandle.current().pid(), path);
+            LOGGER.info("Engine temporary folder {} is deleted once this process ends (helper process {})", path,
+                    helper.pid());
+            return folder;
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Engine temporary folder {} will not be deleted: {}", path, e.toString());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Starts the helper process that deletes {@code folder} once process
+     * {@code pid} ended: a JVM of the Java runtime of this one running
+     * {@link TempFolderReaper}. Its class is copied to a folder of its own
+     * next to {@code folder} (a plain JVM cannot read the class path of an
+     * OSGi bundle), which the helper deletes last. The helper writes nothing
+     * and reads nothing.
+     */
+    static Process startReaper(long pid, Path folder) throws IOException {
+        if (!isEngineTempFolder(folder)) {
+            throw new IOException("Not an engine temporary folder: " + folder);
+        }
+        Path base = folder.getParent();
+        Path classes = Files.createTempDirectory(base, REAPER_DIR_PREFIX);
+        String resource = TempFolderReaper.class.getSimpleName() + ".class"; //$NON-NLS-1$
+        Path classFile = classes.resolve(TempFolderReaper.class.getName().replace('.', File.separatorChar) + ".class"); //$NON-NLS-1$
+        Files.createDirectories(classFile.getParent());
+        try (InputStream in = TempFolderReaper.class.getResourceAsStream(resource)) {
+            if (in == null) {
+                throw new IOException("Class of the helper process not found: " + resource);
+            }
+            Files.copy(in, classFile);
+        } catch (IOException | RuntimeException e) {
+            TempFolderReaper.deleteTree(classes);
+            throw e;
+        }
+
+        List<String> command = new ArrayList<>();
+        command.add(javaExecutable().toString());
+        // a small JVM, without the performance data file of the system temporary folder
+        command.add("-Xmx16m"); //$NON-NLS-1$
+        command.add("-XX:+UseSerialGC"); //$NON-NLS-1$
+        command.add("-XX:TieredStopAtLevel=1"); //$NON-NLS-1$
+        command.add("-XX:-UsePerfData"); //$NON-NLS-1$
+        command.add("-cp"); //$NON-NLS-1$
+        command.add(classes.toString());
+        command.add(TempFolderReaper.class.getName());
+        command.add(Long.toString(pid));
+        command.add(folder.toString());
+        command.add(classes.toString());
+        ProcessBuilder builder = new ProcessBuilder(command);
+        // never the working folder of this process, nor the folders it deletes
+        builder.directory(base.toFile());
+        builder.redirectInput(ProcessBuilder.Redirect.from(new File(isWindows() ? "NUL" : "/dev/null"))); //$NON-NLS-1$ //$NON-NLS-2$
+        builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        builder.redirectError(ProcessBuilder.Redirect.DISCARD);
+        try {
+            return builder.start();
+        } catch (IOException | RuntimeException e) {
+            TempFolderReaper.deleteTree(classes);
+            throw e;
+        }
+    }
+
+    /** The {@code java} of the runtime of this JVM ({@code javaw} on Windows: no console window). */
+    static Path javaExecutable() throws IOException {
+        Path bin = Path.of(System.getProperty("java.home"), "bin"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> names = isWindows() ? List.of("javaw.exe", "java.exe") : List.of("java"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (String name : names) {
+            Path java = bin.resolve(name);
+            if (Files.isRegularFile(java)) {
+                return java;
+            }
+        }
+        throw new IOException("No java executable in " + bin);
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+}

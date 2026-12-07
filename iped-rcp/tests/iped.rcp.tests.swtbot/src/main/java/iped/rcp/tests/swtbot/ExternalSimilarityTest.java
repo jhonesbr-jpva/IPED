@@ -3,6 +3,7 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -20,10 +21,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.Query;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.IJobChangeListener;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.SWT;
@@ -80,6 +89,7 @@ import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.ResultSorter;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 
 /**
@@ -308,6 +318,77 @@ public class ExternalSimilarityTest {
                 shown.contains(Messages.getString("RcpFaceSimilarity.SeeManual")));
         assertFalse("raw key: " + shown, shown.contains("!RcpFaceSimilarity"));
         assertNull("no filter without faces", filterState.getResultSetFilter(FilterStateService.SIMILAR_FACES));
+    }
+
+    // ------------------------------------------------------------------
+    // T156: the case switched during a search
+
+    /**
+     * T156 (FR-016): the case is switched — closed and opened again, as File ▸
+     * Open Case does — while the external similar images search sets its
+     * filter. The Job of the search is held in a filter change listener when
+     * it has set the candidate query; once the case opened again and listed
+     * its items, it goes on, sets the score filter bound to the source of the
+     * closed case, sees that its session is gone, takes the filter out and
+     * ends canceled: the case opened since keeps no filter of the search, and
+     * the search is no error (before T156 it went on with the refresh of the
+     * new case, through the score filter of the closed one, which read a
+     * closed index: an error status and the log "Similarity search failed").
+     */
+    @Test
+    public void switchingTheCaseDuringASearchCancelsIt() throws Exception {
+        enableTask(ImageSimilarityTask.enableParam, true);
+        Path image = writePng(work.resolve("switch.png"));
+        CaseSession first = sessions.getSession();
+        String jobName = Messages.getString("SearchBar.Searching");
+
+        AtomicReference<Job> held = new AtomicReference<>();
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Runnable unsubscribe = filterState.addChangeListener(() -> {
+            Job job = Job.getJobManager().currentJob();
+            if (job != null && jobName.equals(job.getName())
+                    && filterState.getActiveFilters().containsKey(FilterStateService.SIMILAR_IMAGES)
+                    && held.compareAndSet(null, job)) {
+                reached.countDown();
+                try {
+                    release.await(SEARCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        AtomicReference<IStatus> result = new AtomicReference<>();
+        CountDownLatch ended = new CountDownLatch(1);
+        IJobChangeListener endOfSearch = new JobChangeAdapter() {
+            @Override
+            public void done(IJobChangeEvent event) {
+                if (event.getJob() == held.get() && result.compareAndSet(null, event.getResult())) {
+                    ended.countDown();
+                }
+            }
+        };
+        Job.getJobManager().addJobChangeListener(endOfSearch);
+        try {
+            clickExternal("MenuClass.FindSimilarImages", "MenuClass.FindSimilarImages.External", image);
+            assertTrue("the search did not set its filter", reached.await(SEARCH_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            // the switch, on this thread (open() blocks on the index load), up to the listing of the case
+            SearchBarDriver.reopenCase(main.bot(), SEARCH_TIMEOUT_MS);
+            assertNotSame("the case must be open in another session", first, sessions.getSession());
+            release.countDown();
+            assertTrue("the search did not end", ended.await(SEARCH_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        } finally {
+            release.countDown();
+            unsubscribe.run();
+            Job.getJobManager().removeJobChangeListener(endOfSearch);
+        }
+        LOGGER.info("T156 similarity search overtaken by a case switch: {}", result.get());
+        assertEquals("a search the case switch overtook ends canceled, not failed: " + result.get(), IStatus.CANCEL,
+                result.get().getSeverity());
+        assertNull("the case opened since got the score filter of the search",
+                filterState.getResultSetFilter(FilterStateService.SIMILAR_IMAGES));
+        assertFalse("the case opened since got a filter of the search: " + filterState.getActiveFilters(),
+                filterState.getActiveFilters().containsKey(FilterStateService.SIMILAR_IMAGES));
     }
 
     // ------------------------------------------------------------------

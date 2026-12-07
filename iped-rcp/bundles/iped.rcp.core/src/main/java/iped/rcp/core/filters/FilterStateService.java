@@ -24,7 +24,9 @@ import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.rcp.core.metadata.FacetHighlight;
 import iped.rcp.core.metadata.ValueCountFilter;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionReloadListener;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IQueryFilter;
 import iped.viewers.api.IResultSetFilter;
@@ -44,6 +46,15 @@ import iped.viewers.api.IResultSetFilter;
  * mutate the filter slots (keyed by the {@code KEY_*}-style constants below)
  * and then ask {@code SearchService.refresh()}, mirroring the legacy
  * {@code updateFileListing()} discipline.
+ *
+ * <p>
+ * Near-live reload (task T156, inventory FI-09, FR-029): the filters of the
+ * slots outlive a reload of the case source. A filter that reads the source of
+ * the result it filters (bookmarks, the entries of the combo) reads the new
+ * one by itself. A {@link SourceBoundFilter} (the facet filter of the metadata
+ * panel) is rebuilt over the new source, with the same selection, when the
+ * reload swaps it in — before the search service runs the active query again
+ * — and, failing that, the first time a run on the new source applies it.
  */
 @Component(service = FilterStateService.class)
 public class FilterStateService {
@@ -109,7 +120,13 @@ public class FilterStateService {
         watchSession();
     }
 
-    /** Filters never survive the case session (legacy behavior). */
+    /**
+     * Filters never survive the case session (legacy behavior); they survive a
+     * near-live reload of its source, rebuilt over the new source (task T156).
+     * The reload listener runs on the monitor thread, before the one of the
+     * search service that runs the active query again when both are
+     * registered in that order (the search service needs this service).
+     */
     private void watchSession() {
         if (sessionManager != null) {
             sessionManager.addSessionListener(open -> {
@@ -117,7 +134,76 @@ public class FilterStateService {
                     clearAll();
                 }
             });
+            sessionManager.addReloadListener(new SessionReloadListener() {
+                @Override
+                public void afterReload() {
+                    CaseSession session = sessionManager.getSession();
+                    if (session != null) {
+                        rebase(session.getSource());
+                    }
+                }
+            });
         }
+    }
+
+    /**
+     * Rebuilds the {@link SourceBoundFilter}s of the result-set slots over
+     * {@code source}, the one a near-live reload swapped in (task T156). A
+     * filter that cannot be rebuilt now stays in its slot: the next run on the
+     * new source tries again ({@link #postProcess}) and reports the failure.
+     */
+    private void rebase(IPEDMultiSource source) {
+        Map<String, Entry<IResultSetFilter>> snapshot;
+        synchronized (lock) {
+            snapshot = new LinkedHashMap<>(resultSetFilters);
+        }
+        snapshot.forEach((key, entry) -> {
+            if (entry.value() instanceof SourceBoundFilter bound) {
+                try {
+                    rebuilt(key, bound, source);
+                } catch (IOException | RuntimeException e) {
+                    LOGGER.warn("The filter of slot {} could not be rebuilt over the reloaded case source: {}", key,
+                            e.toString());
+                }
+            }
+        });
+    }
+
+    /**
+     * {@code filter} over {@code source} (task T156): itself when it reads
+     * that source or none, else its rebuild ({@link SourceBoundFilter#on}).
+     * The rebuild takes the place of {@code filter} in slot {@code key} when
+     * {@code source} is the one of the open session and the slot still holds
+     * {@code filter}; a run on another source (a search that a reload
+     * overtook, which runs again) and a detached copy ({@link #without}) use it
+     * for that run only.
+     *
+     * @param key the slot of {@code filter}, or {@code null} for a leaf of the
+     *            combined tree
+     */
+    private IResultSetFilter rebuilt(String key, SourceBoundFilter filter, IPEDMultiSource source)
+            throws IOException {
+        IPEDMultiSource bound = filter.source();
+        if (bound == null || bound == source) {
+            return filter;
+        }
+        IResultSetFilter rebuilt = filter.on(source);
+        if (key != null && rebuilt != filter && isSessionSource(source)) {
+            synchronized (lock) {
+                Entry<IResultSetFilter> current = resultSetFilters.get(key);
+                if (current != null && current.value() == filter) {
+                    resultSetFilters.put(key, new Entry<>(rebuilt, current.label()));
+                }
+            }
+            LOGGER.debug("Filter of slot {} rebuilt over the reloaded case source", key);
+        }
+        return rebuilt;
+    }
+
+    /** Whether {@code source} is the source of the open session. */
+    private boolean isSessionSource(IPEDMultiSource source) {
+        CaseSession session = sessionManager != null ? sessionManager.getSession() : null;
+        return session != null && session.getSource() == source;
     }
 
     // ------------------------------------------------------------------
@@ -304,7 +390,9 @@ public class FilterStateService {
     /**
      * Applies the result-set pipeline and the combined tree to a search
      * result, engine-side (legacy {@code CaseSearcherFilter.doInBackground} +
-     * {@code CombinedFilterer.getSearchResult}).
+     * {@code CombinedFilterer.getSearchResult}). A {@link SourceBoundFilter}
+     * built on another source than {@code source} is applied rebuilt over
+     * {@code source} (task T156).
      */
     public MultiSearchResult postProcess(IPEDMultiSource source, MultiSearchResult result) {
         List<Map.Entry<String, IResultSetFilter>> pipeline = orderedResultSetFilters();
@@ -319,7 +407,11 @@ public class FilterStateService {
                 if (current.getLength() == 0) {
                     break;
                 }
-                current = toMulti(entry.getValue().filterResult(current));
+                IResultSetFilter filter = entry.getValue();
+                if (filter instanceof SourceBoundFilter bound) {
+                    filter = rebuilt(entry.getKey(), bound, source);
+                }
+                current = toMulti(filter.filterResult(current));
                 current.setIPEDSource(source);
             }
             if (tree != null && current.getLength() > 0) {
@@ -398,7 +490,10 @@ public class FilterStateService {
                 base = matchAllHolder[0];
             }
             if (node.getFilter() instanceof IResultSetFilter resultSetFilter) {
-                base = resultSetFilter.filterResult(base);
+                IResultSetFilter filter = resultSetFilter instanceof SourceBoundFilter bound
+                        ? rebuilt(null, bound, source)
+                        : resultSetFilter;
+                base = filter.filterResult(base);
             }
             result = emptySet(source);
             for (IItemId item : base.getIterator()) {

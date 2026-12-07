@@ -3,9 +3,12 @@ package iped.rcp.core.metadata;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -41,6 +44,15 @@ import iped.search.IMultiSearchResult;
  * Stateful like the original: {@link #countValues} keeps the linear-scale
  * bin bounds used later by {@link #getIdsWithOrd} to resolve range ords, so
  * the same instance must be used for counting and filtering.
+ *
+ * <p>
+ * The ords hold only for the index they were counted on. A facet filter
+ * rebuilt over the source of a near-live reload (task T156,
+ * {@link ValueCountFilter#on}) reads its selection in a form that outlives the
+ * index ({@link #selection}), resolves it again on the new source
+ * ({@link #ordsOf}, {@link #positionsOf}) and filters through a copy with the
+ * bin state of the count ({@link #on}). These additions read doc values of
+ * their own and leave the ported methods as they are.
  */
 public class MetadataAggregator {
 
@@ -109,6 +121,165 @@ public class MetadataAggregator {
     /** Single-valued field probe, after the last load (legacy surface). */
     public boolean isSingleValuedField() {
         return numValues != null || docValues != null;
+    }
+
+    /** The case source this aggregator reads (task T156). */
+    IPEDMultiSource source() {
+        return source;
+    }
+
+    /**
+     * An aggregator over {@code target} with the scale and the bin state of
+     * the last count of this one (task T156): the range ords resolve to the
+     * same value intervals on it, so a facet filter rebuilt after a near-live
+     * reload keeps the ranges that were chosen.
+     */
+    MetadataAggregator on(IPEDMultiSource target) {
+        MetadataAggregator copy = new MetadataAggregator(target);
+        copy.logScale = logScale;
+        copy.noRanges = noRanges;
+        copy.min = min;
+        copy.max = max;
+        copy.interval = interval;
+        long[] mins = actualMin;
+        long[] maxs = actualMax;
+        copy.actualMin = mins != null ? mins.clone() : null;
+        copy.actualMax = maxs != null ? maxs.clone() : null;
+        return copy;
+    }
+
+    /**
+     * What the ords {@code ords} of {@code field} select on the source of this
+     * aggregator, in the form that selects it again on another version of the
+     * index (task T156, {@link FacetSelection}). The kind follows the branch
+     * of {@link #getIdsWithOrd} that reads the ords. It reads doc values of its
+     * own: the ones of the aggregator are left as they are.
+     *
+     * @param chosen the counted values of the ords, or {@code null}: without
+     *               them the values of a numeric facet without ranges are not
+     *               known, and its ords stay positions
+     */
+    FacetSelection selection(String field, Set<Integer> ords, Collection<? extends ValueCount> chosen)
+            throws IOException {
+        field = LocalizedProperties.getNonLocalizedField(field.trim());
+        LeafReader reader = source.getLeafReader();
+        if (IndexItem.isNumeric(field)
+                && (reader.getNumericDocValues(field) != null || reader.getSortedNumericDocValues(field) != null)) {
+            if (!noRanges) {
+                return FacetSelection.bins(ords);
+            }
+            List<Double> values = singleValues(chosen);
+            return values != null ? FacetSelection.values(values) : FacetSelection.positions(ords);
+        }
+        SortedDocValues sdv = reader.getSortedDocValues(field);
+        if (sdv != null) {
+            return FacetSelection.sortedTerms(sdv, ords);
+        }
+        SortedSetDocValues ssdv = reader.getSortedSetDocValues(sortedSetField(field));
+        if (ssdv != null) {
+            return FacetSelection.sortedSetTerms(ssdv, ords);
+        }
+        return FacetSelection.none();
+    }
+
+    /**
+     * The ords that select {@code selection} on the source of this aggregator
+     * (task T156): bins and positions as they are, terms looked up again in
+     * the doc values of {@code field}. None for the values of a numeric facet
+     * without ranges, whose ords depend on the result ({@link #positionsOf}),
+     * and none for a term this source does not hold.
+     */
+    Set<Integer> ordsOf(String field, FacetSelection selection) throws IOException {
+        field = LocalizedProperties.getNonLocalizedField(field.trim());
+        switch (selection.kind()) {
+            case BINS:
+            case POSITIONS:
+                return selection.ords();
+            case SORTED_TERMS:
+                return FacetSelection.ordsOf(source.getLeafReader().getSortedDocValues(field), selection.terms());
+            case SORTED_SET_TERMS:
+                return FacetSelection.ordsOf(source.getLeafReader().getSortedSetDocValues(sortedSetField(field)),
+                        selection.terms());
+            default:
+                return Set.of();
+        }
+    }
+
+    /**
+     * The ords of {@code values} in {@code result} for a numeric facet without
+     * ranges (task T156): their positions among the sorted distinct values of
+     * the result, as {@link #getIdsWithOrd} reads the ords of that facet. A
+     * value the result does not hold has none. It reads doc values of its own.
+     */
+    Set<Integer> positionsOf(MultiSearchResult result, String field, Set<Double> values) throws IOException {
+        field = LocalizedProperties.getNonLocalizedField(field.trim());
+        boolean isFloat = IndexItem.isFloat(field);
+        boolean isDouble = IndexItem.isDouble(field);
+        LeafReader reader = source.getLeafReader();
+        NumericDocValues single = reader.getNumericDocValues(field);
+        SortedNumericDocValues multiple = reader.getSortedNumericDocValues(field);
+        Set<Double> distinct = new HashSet<>();
+        // the branch order of getIdsWithOrd without ranges: sorted numeric first
+        if (multiple != null) {
+            for (IItemId item : result.getIterator()) {
+                int doc = source.getLuceneId(item);
+                boolean adv = multiple.advanceExact(doc);
+                for (int i = 0; adv && i < multiple.docValueCount(); i++) {
+                    distinct.add(toDouble(multiple.nextValue(), isFloat, isDouble));
+                }
+            }
+        } else if (single != null) {
+            for (IItemId item : result.getIterator()) {
+                int doc = source.getLuceneId(item);
+                if (single.advanceExact(doc)) {
+                    distinct.add(toDouble(single.longValue(), isFloat, isDouble));
+                }
+            }
+        }
+        ArrayList<Double> sorted = new ArrayList<>(distinct);
+        Collections.sort(sorted);
+        Set<Integer> ords = new LinkedHashSet<>();
+        for (Double value : values) {
+            int position = Collections.binarySearch(sorted, value);
+            if (position >= 0) {
+                ords.add(position);
+            }
+        }
+        return ords;
+    }
+
+    /** The values of {@code chosen} when all are distinct values of a facet without ranges, else {@code null}. */
+    private static List<Double> singleValues(Collection<? extends ValueCount> chosen) {
+        if (chosen == null) {
+            return null;
+        }
+        List<Double> values = new ArrayList<>(chosen.size());
+        for (ValueCount value : chosen) {
+            if (!(value instanceof SingleValueCount single)) {
+                return null;
+            }
+            values.add(single.getValue());
+        }
+        return values;
+    }
+
+    /** The doc values field of the sorted set values of {@code field} ({@link #loadDocValues}). */
+    private static String sortedSetField(String field) {
+        return ExtraProperties.LOCATIONS.equals(field) ? IndexItem.GEO_SSDV_PREFIX + field : field;
+    }
+
+    /**
+     * A numeric doc value as the counts and the filters read it: the legacy
+     * conversion, kept as it is (through a {@code double} before the sortable
+     * bits are decoded).
+     */
+    private static double toDouble(long raw, boolean isFloat, boolean isDouble) {
+        double val = raw;
+        if (isFloat)
+            val = NumericUtils.sortableIntToFloat((int) val);
+        else if (isDouble)
+            val = NumericUtils.sortableLongToDouble((long) val);
+        return val;
     }
 
     private void loadDocValues(String field) throws IOException {

@@ -1,9 +1,9 @@
 package iped.rcp.views.metadata;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
@@ -643,7 +643,11 @@ public class MetadataPanelPart {
      * "Filter": keeps the items with the selected values
      * ({@link #chosenValues()}, in the order the table lists them). The values
      * of a facet of literal values also join the highlight of the content
-     * viewers (task T096, {@link FacetHighlight}).
+     * viewers (task T096, {@link FacetHighlight}). The filter reads what the
+     * values select now ({@link ValueCountFilter#of}), so it outlives the
+     * near-live reloads of the case (task T156); values counted on a source
+     * that a reload has closed since can no longer be read (they show the
+     * "click on Update" text), and the filter is left as it is.
      */
     private void applyFilter() {
         if (aggregator == null || aggregatedField == null) {
@@ -654,15 +658,18 @@ public class MetadataPanelPart {
             clearFilter();
             return;
         }
-        Set<Integer> ords = new LinkedHashSet<>();
-        for (ValueCount value : selected) {
-            ords.add(value.getOrd());
-        }
         // read lazily: only a literal-value field looks the values up
         FacetHighlight highlight = FacetHighlight.of(aggregatedField,
                 () -> selected.stream().map(ValueCount::getVal).iterator());
-        filterState.setResultSetFilter(FilterStateService.METADATA,
-                new ValueCountFilter(aggregator, aggregatedField, ords, highlight), filterLabel(selected));
+        ValueCountFilter filter;
+        try {
+            filter = ValueCountFilter.of(aggregator, aggregatedField, selected, highlight);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.info("The chosen values of {} could not be read, the facet filter is left as it is: {}",
+                    aggregatedField, e.toString());
+            return;
+        }
+        filterState.setResultSetFilter(FilterStateService.METADATA, filter, filterLabel(selected));
         SearchJobs.refresh(searchService);
     }
 

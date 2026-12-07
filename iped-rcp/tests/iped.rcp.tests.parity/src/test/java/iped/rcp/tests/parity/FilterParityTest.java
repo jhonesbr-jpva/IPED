@@ -252,7 +252,7 @@ class FilterParityTest {
             source.getMultiBookmarks().addBookmark(members, name);
 
             filterState.setResultSetFilter(FilterStateService.BOOKMARKS,
-                    BookmarkFilters.selection(source, Set.of(name), false), name);
+                    BookmarkFilters.selection(Set.of(name), false), name);
             assertEquals(5, searchService.runSearch("").size(), "bookmark selection filter diverged");
         } finally {
             source.getMultiBookmarks().delBookmark(name);
@@ -303,7 +303,7 @@ class FilterParityTest {
             }
 
             filterState.setResultSetFilter(FilterStateService.BOOKMARKS,
-                    BookmarkFilters.selection(source, Set.of(name), true), name);
+                    BookmarkFilters.selection(Set.of(name), true), name);
             ResultSet result = searchService.runSearch("");
             List<String> listed = new ArrayList<>(result.size());
             for (IItemId item : result.result().getIterator()) {

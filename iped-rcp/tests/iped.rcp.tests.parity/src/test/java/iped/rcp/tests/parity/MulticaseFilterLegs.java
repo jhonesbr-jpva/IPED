@@ -113,7 +113,7 @@ class MulticaseFilterLegs extends FilterParityTest {
             Set<String> engineKeys = itemKeys(source.getMultiBookmarks().filterBookmarks(all, Set.of(name)));
 
             filterState.setResultSetFilter(FilterStateService.BOOKMARKS,
-                    BookmarkFilters.selection(source, Set.of(name), false), name);
+                    BookmarkFilters.selection(Set.of(name), false), name);
             ResultSet result = searchService.runSearch("");
             Set<String> rcpKeys = itemKeys(result.result());
 

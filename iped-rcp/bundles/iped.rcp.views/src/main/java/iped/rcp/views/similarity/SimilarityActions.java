@@ -35,6 +35,7 @@ import iped.rcp.core.search.ResultSorter;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
 
 /**
  * Similarity search actions of the results-table context menu (task T032,
@@ -44,6 +45,15 @@ import iped.rcp.core.session.ICaseSessionManager;
  * {@code MenuListener.similarDocs} flows, for the highlighted item and (task
  * T107) for an image file outside the case: "External image..." and
  * "External face...".
+ *
+ * <p>
+ * A search belongs to the case session open when it starts (task T156): it
+ * sets its filter only while that session is still the open one, takes it out
+ * again when the session was closed or replaced while it set it, and ends
+ * canceled, not failed, when the case is closed or switched during the search
+ * (a {@link SessionClosedException} of the search service, or a failure once
+ * its session is gone, as the read of a closed source). The case opened since
+ * never gets a filter bound to the source of the case that is gone.
  *
  * <p>
  * Test hook: {@code -Diped.rcp.similarity.external.file} bypasses the native
@@ -69,12 +79,16 @@ public final class SimilarityActions {
      */
     public static void searchSimilarImages(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
-        runWithItem(shell, reference, sessionManager, uiSync, (source, item) -> {
+        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item) -> {
             if (!SimilarityFilters.setSimilarImages(filterState, source, item)) {
                 LOGGER.info("Item {} has no image similarity features, filter not applied", item.getName());
-                return;
+                return Status.OK_STATUS;
+            }
+            if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_IMAGES)) {
+                return Status.CANCEL_STATUS;
             }
             refreshByScore(searchService);
+            return Status.OK_STATUS;
         });
     }
 
@@ -114,6 +128,9 @@ public final class SimilarityActions {
                 return Status.OK_STATUS;
             }
             SimilarityFilters.setSimilarImages(filterState, session.getSource(), reference);
+            if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_IMAGES)) {
+                return Status.CANCEL_STATUS;
+            }
             refreshByScore(searchService);
             return Status.OK_STATUS;
         });
@@ -126,13 +143,17 @@ public final class SimilarityActions {
      */
     public static void searchSimilarFaces(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
-        runWithItem(shell, reference, sessionManager, uiSync, (source, item) -> {
+        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item) -> {
             if (item.getExtraAttribute(SimilarFacesSearch.FACE_FEATURES) == null) {
                 LOGGER.info("Item {} has no face features, filter not applied", item.getName());
-                return;
+                return Status.OK_STATUS;
             }
             SimilarityFilters.setSimilarFaces(filterState, source, item);
+            if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_FACES)) {
+                return Status.CANCEL_STATUS;
+            }
             refreshByScore(searchService);
+            return Status.OK_STATUS;
         });
     }
 
@@ -187,6 +208,11 @@ public final class SimilarityActions {
                 showMessage(shell, uiSync, MessageDialog.ERROR, title, legacy("ImageSimilarity.ExternalError"));
                 return Status.OK_STATUS;
             } catch (Exception e) {
+                if (!isOpen(sessionManager, session)) {
+                    // most likely the close of the case read during the recognition
+                    LOGGER.debug("External face search canceled: the case session was closed or replaced", e);
+                    return Status.CANCEL_STATUS;
+                }
                 // legacy: the message of the failure in an error dialog
                 LOGGER.error("External face search failed for {}", file, e);
                 showMessage(shell, uiSync, MessageDialog.ERROR, title,
@@ -197,6 +223,9 @@ public final class SimilarityActions {
                 return Status.CANCEL_STATUS;
             }
             SimilarityFilters.setSimilarFaces(filterState, session.getSource(), reference);
+            if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_FACES)) {
+                return Status.CANCEL_STATUS;
+            }
             refreshByScore(searchService);
             return Status.OK_STATUS;
         });
@@ -222,18 +251,22 @@ public final class SimilarityActions {
             return;
         }
         int percent = Integer.parseInt(dialog.getValue().trim());
-        runWithItem(shell, reference, sessionManager, uiSync, (source, item) -> {
+        runWithItem(shell, reference, sessionManager, uiSync, (session, source, item) -> {
             Query query = SimilarityFilters
                     .similarDocument(source, new iped.engine.data.ItemId(reference.sourceId(), reference.id()),
                             percent)
                     .getQuery();
             if (query == null) {
                 LOGGER.info("Similar document query unavailable (term vectors not stored?)");
-                return;
+                return Status.OK_STATUS;
             }
             filterState.setQueryFilter(FilterStateService.SIMILAR_DOCUMENT, query,
                     Messages.getString("FilterValue.SimilarDocument") + " (" + percent + "%): " + item.getName());
+            if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_DOCUMENT)) {
+                return Status.CANCEL_STATUS;
+            }
             searchService.refresh();
+            return Status.OK_STATUS;
         });
     }
 
@@ -291,7 +324,8 @@ public final class SimilarityActions {
     }
 
     private interface ItemAction {
-        void run(IPEDMultiSource source, IItem item) throws Exception;
+        /** The search from {@code item} of the case of {@code session}; the status of the Job. */
+        IStatus run(CaseSession session, IPEDMultiSource source, IItem item) throws Exception;
     }
 
     private interface SourceAction {
@@ -309,17 +343,55 @@ public final class SimilarityActions {
         return sessionManager.getSession() == session;
     }
 
-    /** Item resolution + engine search run in a Job (Principle V). */
+    /**
+     * Whether the filter a search of {@code session} has just set in
+     * {@code slot} stays (task T156): yes while {@code session} is still the
+     * open one. When it was closed or replaced while the search set the
+     * filter, the slot is cleared again, as the close cleared it: a filter
+     * bound to the source of the case that is gone must not reach the case
+     * opened since.
+     */
+    private static boolean keptFor(CaseSession session, ICaseSessionManager sessionManager,
+            FilterStateService filterState, String slot) {
+        if (isOpen(sessionManager, session)) {
+            return true;
+        }
+        filterState.clear(slot);
+        LOGGER.debug("Similarity search canceled: the case session was closed or replaced, filter {} removed", slot);
+        return false;
+    }
+
+    /**
+     * The status of a search of {@code session} that failed with {@code e}
+     * (task T156): a cancellation when the case session was closed or
+     * replaced meanwhile — a {@link SessionClosedException} of the search
+     * service, or any failure once {@code session} is no longer the open one,
+     * most likely the read of its closed source — and an error otherwise.
+     */
+    private static IStatus failed(Exception e, ICaseSessionManager sessionManager, CaseSession session) {
+        if (e instanceof SessionClosedException || !isOpen(sessionManager, session)) {
+            LOGGER.debug("Similarity search canceled: the case session was closed or replaced", e);
+            return Status.CANCEL_STATUS;
+        }
+        LOGGER.error("Similarity search failed", e);
+        return Status.error(e.getMessage(), e);
+    }
+
+    /**
+     * Item resolution + engine search run in a Job (Principle V). The item is
+     * one of the case open when the action is chosen: the Job resolves it only
+     * in that session, and cancels once another case is open (task T156).
+     */
     private static void runWithItem(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             UISynchronize uiSync, ItemAction action) {
-        if (reference == null) {
+        CaseSession session = sessionManager.getSession();
+        if (reference == null || session == null) {
             return;
         }
         Job job = Job.create(Messages.getString("SearchBar.Searching"), (IProgressMonitor monitor) -> {
             try {
-                CaseSession session = sessionManager.getSession();
-                if (session == null) {
-                    return Status.OK_STATUS;
+                if (!isOpen(sessionManager, session)) {
+                    return Status.CANCEL_STATUS;
                 }
                 IPEDMultiSource source = session.getSource();
                 IItem item = source.getItemByItemId(
@@ -327,11 +399,12 @@ public final class SimilarityActions {
                 if (item == null) {
                     return Status.OK_STATUS;
                 }
-                action.run(source, item);
-                return Status.OK_STATUS;
+                if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
+                    return Status.CANCEL_STATUS;
+                }
+                return action.run(session, source, item);
             } catch (Exception e) {
-                LOGGER.error("Similarity search failed", e);
-                return Status.error(e.getMessage(), e);
+                return failed(e, sessionManager, session);
             }
         });
         job.setUser(true);
@@ -339,20 +412,24 @@ public final class SimilarityActions {
     }
 
     /**
-     * An external search over the open session, in a Job (Principle V); the
-     * action checks {@link #isOpen} before it sets its filter.
+     * An external search over the session open when it is chosen, in a Job
+     * (Principle V); the action checks {@link #isOpen} before it sets its
+     * filter and {@link #keptFor} after it, and the Job cancels once another
+     * case is open (task T156).
      */
     private static void runWithSource(String name, ICaseSessionManager sessionManager, SourceAction action) {
+        CaseSession session = sessionManager.getSession();
+        if (session == null) {
+            return;
+        }
         Job job = Job.create(name, (IProgressMonitor monitor) -> {
             try {
-                CaseSession session = sessionManager.getSession();
-                if (session == null) {
-                    return Status.OK_STATUS;
+                if (!isOpen(sessionManager, session)) {
+                    return Status.CANCEL_STATUS;
                 }
                 return action.run(session, monitor);
             } catch (Exception e) {
-                LOGGER.error("Similarity search failed", e);
-                return Status.error(e.getMessage(), e);
+                return failed(e, sessionManager, session);
             }
         });
         job.setUser(true);

@@ -47,6 +47,7 @@ import iped.rcp.core.processing.RecentCasesStore;
 import iped.rcp.core.session.CaseOpenException;
 import iped.rcp.core.session.CaseOpenMessages;
 import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.EngineTempFolder;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.utils.ExternalImageConverter;
 
@@ -456,6 +457,9 @@ public class LifeCycle {
         if (sessionManager != null) {
             sessionManager.close();
         }
+        // the engine temporary folder of this JVM (iped-temp<n>) goes once the
+        // process ends, as the legacy Bootstrap deleted the one of its child (T156)
+        EngineTempFolder.deleteAfterExit();
     }
 
     /**
@@ -477,6 +481,8 @@ public class LifeCycle {
      */
     private static void failStartup(Display display, String message) {
         showError(display, message);
+        // a case load that failed may have loaded the engine configuration (T156)
+        EngineTempFolder.deleteAfterExit();
         System.exit(1);
     }
 

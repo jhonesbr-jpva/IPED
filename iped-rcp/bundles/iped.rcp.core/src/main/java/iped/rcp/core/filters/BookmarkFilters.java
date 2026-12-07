@@ -4,9 +4,9 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
+import iped.data.IIPEDSource;
 import iped.data.IItemId;
 import iped.data.IMultiBookmarks;
-import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.MultiSearchResult;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IResultSetFilter;
@@ -18,6 +18,14 @@ import iped.viewers.api.IResultSetFilter;
  * {@code IMultiBookmarks} filtering, with the union semantics of the legacy
  * bitmap path for "no bookmarks" with bookmarks (DV-05,
  * {@link #withoutBookmarksOrIn}).
+ *
+ * <p>
+ * The filter keeps the selection by bookmark name and reads the bookmarks of
+ * the source of the result it filters (task T156, inventory FI-09), as the
+ * entries of the filter combo do ({@link ComboFilters}): after a near-live
+ * reload it reads the bookmarks of the new source, where the bookmark changes
+ * made since go, and never a source the reload replaced (closed one reload
+ * later).
  */
 public final class BookmarkFilters {
 
@@ -29,18 +37,24 @@ public final class BookmarkFilters {
      *                           only "no bookmarks" is selected)
      * @param includeNoBookmarks true when the "no bookmarks" node is selected
      */
-    public static IResultSetFilter selection(IPEDMultiSource source, Set<String> names, boolean includeNoBookmarks) {
+    public static IResultSetFilter selection(Set<String> names, boolean includeNoBookmarks) {
         Set<String> selected = new LinkedHashSet<>(names);
         return new IResultSetFilter() {
             @Override
             public IMultiSearchResult filterResult(IMultiSearchResult src) {
+                IIPEDSource source = src.getIPEDSource();
+                if (source == null) {
+                    throw new IllegalStateException("The result to filter by the bookmarks " + this
+                            + " has no source");
+                }
+                IMultiBookmarks bookmarks = source.getMultiBookmarks();
                 if (includeNoBookmarks && selected.isEmpty()) {
-                    return source.getMultiBookmarks().filterNoBookmarks(src);
+                    return bookmarks.filterNoBookmarks(src);
                 }
                 if (includeNoBookmarks) {
-                    return withoutBookmarksOrIn(source.getMultiBookmarks(), src, selected);
+                    return withoutBookmarksOrIn(bookmarks, src, selected);
                 }
-                return source.getMultiBookmarks().filterBookmarks(src, selected);
+                return bookmarks.filterBookmarks(src, selected);
             }
 
             @Override

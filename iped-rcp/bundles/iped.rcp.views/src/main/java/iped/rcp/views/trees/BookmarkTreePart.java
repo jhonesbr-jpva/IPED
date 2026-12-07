@@ -146,8 +146,9 @@ public class BookmarkTreePart {
         }
         filterApplied = true;
         String label = noBookmarksSelected && names.isEmpty() ? noBookmarks.toString() : names.toString();
+        // by name, over the bookmarks of the source each run reads (task T156)
         filterState.setResultSetFilter(FilterStateService.BOOKMARKS,
-                BookmarkFilters.selection(session.getSource(), names, noBookmarksSelected), label);
+                BookmarkFilters.selection(names, noBookmarksSelected), label);
         SearchJobs.refresh(searchService);
     }
 
