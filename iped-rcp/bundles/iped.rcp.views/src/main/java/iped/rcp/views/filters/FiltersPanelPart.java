@@ -289,7 +289,7 @@ public class FiltersPanelPart {
             return;
         }
         if (expression.isBlank()) {
-            // nothing chosen in the list, as the legacy [No filter] of the combo
+            // no special entry and no expression: the legacy [No filter] of the combo
             filterState.clear(FilterStateService.SAVED_FILTER);
             ComboFilters.apply(filterState, null);
             SearchJobs.refresh(searchService);
