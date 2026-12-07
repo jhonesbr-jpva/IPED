@@ -46,6 +46,13 @@
 | Tecla rápida por bookmark (qualquer tecla ou combinação, definida pelo usuário no gerenciador) | Adiciona ao bookmark da tecla, na tabela e na galeria, o conjunto escolhido no gerenciador — os destacados ou os itens marcados, com as duplicatas (hash) quando pedidas —, e sem itens marcados avisa (`BookmarksManager.java:530-583,679-686`; a galeria repassa as teclas à tabela; sem linha destacada a tecla não age, `ResultTableListener.java:237-238`) | Idêntico: o `ResultKeyActions` da tabela e da galeria procura a tecla pelo `BookmarkService.getBookmarkOfKey` (o mapa `keystrokeToBookmark` legado, pela fronteira `AwtBookmarkValues`, T108) e aplica o conjunto do gerenciador num Job (`BookmarkDataset.apply`, T153) | preservado |
 | `Alt+tecla` | Remove do bookmark da tecla o mesmo conjunto (`getRemoveKey`, `:711-713`) | Idêntico (mesmo caminho, `BookmarkDataset.apply` com remoção, T153) | preservado |
 | `Esc` no diálogo "Editar" | Nada: o `BookmarkEditDialog` legado (`JDialog`) não trata a tecla (`BookmarkEditDialog.java:27`) | Fecha o diálogo como o Cancelar (convenção do JFace), sem mudar o bookmark (T171) | remapeado (divergência DV-77 no §18 do inventário; 2026-12-07) |
+| `Ctrl+A` na lista do gerenciador | Seleciona todos os bookmarks (o `JList` legado; o gerenciador deixa a tecla para a lista, `BookmarksManager.java:116,622-626`) | Idêntico: o `BookmarkManagerDialog` toma a tecla, seleciona todas as linhas (`SelectAllKey`) e mostra nas caixas o primeiro bookmark, como numa seleção pelo usuário; a lista nativa do Windows não tem a tecla (auditoria da integração da onda 3, 2026-12-07) | preservado |
+
+## Diálogo de opções das faces similares
+
+| Atalho | UI atual (`SimilarFacesOptionsDialog`) | UI RCP (`SimilarFacesOptionsDialog`, T174) | Status |
+|---|---|---|---|
+| `Esc` | Nada: o `JDialog` legado não trata a tecla, só tem o OK como botão padrão (`SimilarFacesOptionsDialog.java:60,108`) | Fecha o diálogo como o Cancelar (convenção do JFace), sem buscar nem mudar o filtro (T174) | remapeado (divergência DV-77 no §18 do inventário; 2026-12-07) |
 
 ## Painel de metadados (facetas)
 
@@ -53,6 +60,7 @@
 |---|---|---|---|
 | Tecla digitada no campo "[Propriedades] ↑" | Lista de novo, a cada mudança do texto, as propriedades do grupo que contêm o texto, sem diferenciar maiúsculas, sem contar (`DocumentListener` com o foco no campo → `updateProps`, `MetadataPanel.java:164-178,202-220`) | Idêntico: `SWT.Modify` do campo → `Group.facetLabels(texto)` (T176) | preservado |
 | `Enter` no campo "[Valores] ↓" | Filtra os valores contados aos que contêm o texto, sem diferenciar maiúsculas, sem contar de novo (`ActionListener` → `filterResults`, `MetadataPanel.java:191,222-254,364-365`) | Idêntico: `SWT.DefaultSelection` do campo → `FacetValues.filterOf` numa Job (T176) | preservado |
+| `Ctrl+A` na lista de valores | Escolhe todos os valores (o `JList` legado, `MetadataPanel.java:87`) | Escolhe todos os valores (`SelectAllKey`; a lista nativa do Windows não tem a tecla), que filtram no "Filtrar" como toda escolha da RCP (DV-46) (auditoria da integração da onda 3, 2026-12-07) | preservado |
 
 ## Viewers de conteúdo (foco no viewer)
 
