@@ -11,10 +11,12 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.zip.CRC32;
 
+import iped.data.IBookmarks;
 import iped.data.IItemId;
 import iped.data.IMultiBookmarks;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
+import iped.engine.data.ItemId;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.search.IMultiSearchResult;
@@ -45,6 +47,25 @@ import iped.search.IMultiSearchResult;
  * bookmarks" of the Swing UI does ({@code IMultiBookmarks.saveState(File)},
  * {@code BookmarksController.askAndSaveState}; task T153) instead of to the
  * case, and prints {@code SAVE_FILE_OK}.</li>
+ * <li>{@code chats <msgIds> <caseDir> [caseDir2...]} - the messages selected
+ * in the chat viewer (task T112, {@code chatsMsgs} of {@code BitmapBookmarks}):
+ * one {@code CHAT|sourceId|chatId|selected} line per chat of
+ * {@code IBookmarks.getChatsWithSelectedMessages} (sorted by source and id),
+ * {@code selected} being the ids of the comma-separated {@code msgIds} that
+ * {@code isChatMessageSelected} finds selected in the chat, in that order, or
+ * {@code -} (the API lists the chats, not their messages); then
+ * {@code FILTER_CHECKED|count|membershipCrc} and
+ * {@code FILTER_CHATS|count|membershipCrc}, the engine filters of the
+ * {@code [Checked]} and {@code [Chats with Selected Messages]} entries of the
+ * filter combo ({@code filterChecked} and
+ * {@code filterChatsWithSelectedMessages}) over the whole case, the empty
+ * query, and {@code CHATS_OK}.</li>
+ * <li>{@code write-chats <marks> <caseDir> [caseDir2...]} - selects or
+ * unselects messages as the chat viewer of the Swing UI does
+ * ({@code IMultiBookmarks.setChatMessageSelected} + {@code saveState},
+ * {@code MessageSelectorImpl}; task T112), {@code marks} being
+ * semicolon-separated {@code sourceId:chatId:msgId:0|1} entries, then saves
+ * synchronously and prints {@code WRITE_CHATS_OK}.</li>
  * </ul>
  */
 public final class BookmarkStateDump {
@@ -76,6 +97,21 @@ public final class BookmarkStateDump {
                 handle.source.getMultiBookmarks().saveState(new File(args[1]));
             }
             out.println("SAVE_FILE_OK");
+        } else if ("chats".equals(mode)) {
+            try (CaseHandle handle = open(slice(args, 2))) {
+                chats(out, handle.source, List.of(args[1].split(",")));
+            }
+        } else if ("write-chats".equals(mode)) {
+            try (CaseHandle handle = open(slice(args, 2))) {
+                IMultiBookmarks bookmarks = handle.source.getMultiBookmarks();
+                for (String mark : args[1].split(";")) {
+                    String[] parts = mark.split(":");
+                    bookmarks.setChatMessageSelected("1".equals(parts[3]),
+                            new ItemId(Integer.parseInt(parts[0]), Integer.parseInt(parts[1])), parts[2]);
+                }
+                bookmarks.saveState(true);
+            }
+            out.println("WRITE_CHATS_OK");
         } else {
             throw new IllegalArgumentException("Unknown mode: " + mode);
         }
@@ -117,6 +153,30 @@ public final class BookmarkStateDump {
                     + membershipCrc(members));
         }
         out.println("DUMP_OK");
+    }
+
+    private static void chats(PrintStream out, IPEDMultiSource source, List<String> msgIds) throws Exception {
+        IMultiBookmarks bookmarks = source.getMultiBookmarks();
+        for (IPEDSource atomic : source.getAtomicSources()) {
+            IBookmarks single = atomic.getBookmarks();
+            for (int chat : new TreeSet<>(single.getChatsWithSelectedMessages())) {
+                IItemId chatId = new ItemId(atomic.getSourceId(), chat);
+                List<String> selected = new ArrayList<>();
+                for (String msgId : msgIds) {
+                    if (bookmarks.isChatMessageSelected(chatId, msgId)) {
+                        selected.add(msgId);
+                    }
+                }
+                out.println("CHAT|" + atomic.getSourceId() + "|" + chat + "|"
+                        + (selected.isEmpty() ? "-" : String.join(",", selected)));
+            }
+        }
+        MultiSearchResult all = new IPEDSearcher(source, "").multiSearch();
+        IMultiSearchResult checked = bookmarks.filterChecked(all);
+        out.println("FILTER_CHECKED|" + checked.getLength() + "|" + membershipCrc(checked));
+        IMultiSearchResult chats = bookmarks.filterChatsWithSelectedMessages(all);
+        out.println("FILTER_CHATS|" + chats.getLength() + "|" + membershipCrc(chats));
+        out.println("CHATS_OK");
     }
 
     private static void write(IPEDMultiSource source, String name, int rgb, String comment, int nItems)

@@ -1,6 +1,8 @@
 package iped.rcp.tests.parity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -10,8 +12,10 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -27,6 +31,9 @@ import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.filters.ComboFilters;
+import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
@@ -47,6 +54,21 @@ import iped.search.IMultiSearchResult;
  * {@code BitmapBookmarks} representation), concurrent writers using the
  * current lock discipline ({@code SaveStateThread}) and an optional multicase
  * leg ({@code -Dcase.dir2}).
+ *
+ * <p>
+ * The messages selected in the chat viewer (task T112, {@code chatsMsgs} of
+ * {@code BitmapBookmarks}) make the same trip both ways, single case and
+ * multicase: marked through {@code BookmarkService} and probed by the plain
+ * engine ({@link BookmarkStateDump} {@code chats}), marked by the plain engine
+ * as the Swing chat viewer marks them ({@code write-chats}) and read back
+ * through {@code BookmarkService}. The engine does not check that the marked
+ * item is a chat, so the legs mark messages of ordinary items of the case. The
+ * same legs compare the {@code [Checked]} and
+ * {@code [Chats with Selected Messages]} entries of the filter combo, applied
+ * through {@code FilterStateService} ({@link ComboFilters}), with the engine
+ * filters the Swing UI applies ({@code filterChecked} and
+ * {@code filterChatsWithSelectedMessages} over the whole case), counted and
+ * listed by the plain engine.
  *
  * <p>
  * Classpath note: the OSGi-context leg of SC-009 (service running inside the
@@ -76,10 +98,27 @@ class BookmarkRoundTripTest {
     private static final int IDA_RGB = 0x1A2B3C;
     private static final int VOLTA_RGB = 0xCC0044;
 
+    /**
+     * Ids of the chat messages the legs select (task T112): the plain dump
+     * probes them, as the engine lists the chats with selected messages but
+     * not their messages.
+     */
+    private static final List<String> MSG_IDS = List.of("T112-m1", "T112-m2", "T112-m3", "T112-m4", "T112-v1",
+            "T112-v2");
+
+    /** The items whose messages the chat legs select (ordinary items: the engine does not check). */
+    private static ItemId chatA;
+    private static ItemId chatB;
+    private static ItemId chatC;
+    private static ItemId chatD;
+
     private static ICaseSessionManager manager;
     private static CaseSession session;
     private static BookmarkService bookmarkService;
     private static SearchService searchService;
+    /** The filter composition of the session and its search, for the entries of the filter combo (T112). */
+    private static FilterStateService filterState;
+    private static SearchService filteredSearch;
     private static String caseDir;
     private static CaseBookmarkFiles caseBookmarks;
 
@@ -98,6 +137,8 @@ class BookmarkRoundTripTest {
         caseBookmarks = CaseBookmarkFiles.snapshot(cases);
         bookmarkService = new BookmarkService(manager);
         searchService = new SearchService(manager);
+        filterState = new FilterStateService(manager);
+        filteredSearch = new SearchService(manager, filterState);
     }
 
     @AfterAll
@@ -267,6 +308,197 @@ class BookmarkRoundTripTest {
         } finally {
             multiManager.close();
         }
+    }
+
+    /**
+     * Chat messages, ida (task T112): messages selected and unselected
+     * through {@code BookmarkService} are found by the plain engine in the
+     * bookmark file, and the {@code [Checked]} and
+     * {@code [Chats with Selected Messages]} entries of the filter combo list
+     * the items the plain engine filters list.
+     */
+    @Test
+    @Order(5)
+    void chatMessagesIdaRcpWritePlainEngineRead() throws Exception {
+        List<ItemId> items = searchService.search("*", 0, 40);
+        assumeTrue(items.size() >= 31, "the chat legs need 31 items");
+        chatA = items.get(10);
+        chatB = items.get(20);
+        chatC = items.get(25);
+        chatD = items.get(30);
+
+        bookmarkService.setChatMessageSelected(chatA, "T112-m1", true);
+        bookmarkService.setChatMessageSelected(chatA, "T112-m2", true);
+        bookmarkService.setChatMessageSelected(chatB, "T112-m3", true);
+        // selected then unselected: the chat keeps no selected message
+        bookmarkService.setChatMessageSelected(chatC, "T112-m4", true);
+        bookmarkService.setChatMessageSelected(chatC, "T112-m4", false);
+        assertTrue(bookmarkService.isChatMessageSelected(chatA, "T112-m2"), "the RCP must read its own mark");
+        assertFalse(bookmarkService.isChatMessageSelected(chatC, "T112-m4"), "the RCP must read its own unmark");
+        assertFalse(bookmarkService.isChatMessageSelected(chatB, "T112-m1"), "a mark belongs to its chat");
+        bookmarkService.flush();
+
+        List<String> dump = runChild("chats", String.join(",", MSG_IDS), caseDir);
+        assertTrue(dump.contains("CHATS_OK"), "plain engine chat dump must succeed: " + dump);
+        assertEquals("CHAT|" + chatA.sourceId() + "|" + chatA.id() + "|T112-m1,T112-m2", findChat(dump, chatA),
+                "the plain engine must read the messages the RCP selected");
+        assertEquals("CHAT|" + chatB.sourceId() + "|" + chatB.id() + "|T112-m3", findChat(dump, chatB));
+        assertNull(findChat(dump, chatC), "a chat whose messages were all unselected must not be listed");
+
+        assertComboMatchesPlainEngine(filterState, filteredSearch, dump, List.of(chatA, chatB), List.of(chatC));
+    }
+
+    /**
+     * Chat messages, volta (task T112): messages selected and unselected by
+     * the plain engine as the Swing chat viewer does are read back through
+     * {@code BookmarkService} and filtered by the
+     * {@code [Chats with Selected Messages]} entry.
+     */
+    @Test
+    @Order(6)
+    void chatMessagesVoltaPlainEngineWriteRcpRead() throws Exception {
+        assumeTrue(chatA != null, "the ida leg of the chat messages did not run");
+        List<String> output = runChild("write-chats",
+                mark(chatA, "T112-m1", false) + ";" + mark(chatA, "T112-v1", true) + ";"
+                        + mark(chatD, "T112-v2", true),
+                caseDir);
+        assertTrue(output.contains("WRITE_CHATS_OK"), "plain engine chat writer must succeed: " + output);
+
+        session.getSource().getMultiBookmarks().loadState();
+
+        assertFalse(bookmarkService.isChatMessageSelected(chatA, "T112-m1"),
+                "the RCP must read the message the plain engine unselected");
+        assertTrue(bookmarkService.isChatMessageSelected(chatA, "T112-m2"), "the other message stays selected");
+        assertTrue(bookmarkService.isChatMessageSelected(chatA, "T112-v1"),
+                "the RCP must read the message the plain engine selected");
+        assertTrue(bookmarkService.isChatMessageSelected(chatB, "T112-m3"));
+        assertTrue(bookmarkService.isChatMessageSelected(chatD, "T112-v2"));
+        assertFalse(bookmarkService.isChatMessageSelected(chatC, "T112-m4"));
+
+        List<String> dump = runChild("chats", String.join(",", MSG_IDS), caseDir);
+        assertEquals("CHAT|" + chatA.sourceId() + "|" + chatA.id() + "|T112-m2,T112-v1", findChat(dump, chatA));
+        assertComboMatchesPlainEngine(filterState, filteredSearch, dump, List.of(chatA, chatB, chatD),
+                List.of(chatC));
+    }
+
+    /**
+     * Chat messages, multicase (task T112, with T158): messages selected in
+     * items of both cases go each to the bookmark file of its own case, and the
+     * {@code [Chats with Selected Messages]} entry lists both chats.
+     */
+    @Test
+    @Order(7)
+    void chatMessagesMulticase() throws Exception {
+        String caseDir2 = System.getProperty("case.dir2");
+        assumeTrue(caseDir2 != null && !caseDir2.isBlank(), "-Dcase.dir2 not set, skipping multicase chat leg");
+
+        ICaseSessionManager multiManager = new CaseSessionService();
+        multiManager.open(List.of(Path.of(caseDir), Path.of(caseDir2)));
+        try {
+            BookmarkService multiBookmarks = new BookmarkService(multiManager);
+            ItemId[] chats = new ItemId[2];
+            for (ItemId item : new SearchService(multiManager).search("*", 0, Integer.MAX_VALUE)) {
+                // the twelfth item of each case
+                if (chats[item.sourceId()] == null && item.id() >= 12) {
+                    chats[item.sourceId()] = item;
+                }
+                if (chats[0] != null && chats[1] != null) {
+                    break;
+                }
+            }
+            assertTrue(chats[0] != null && chats[1] != null, "items of both cases");
+            try {
+                multiBookmarks.setChatMessageSelected(chats[0], "T112-mc0", true);
+                multiBookmarks.setChatMessageSelected(chats[1], "T112-mc1", true);
+                multiBookmarks.flush();
+
+                List<String> both = runChild("chats", "T112-mc0,T112-mc1", caseDir, caseDir2);
+                assertEquals("CHAT|0|" + chats[0].id() + "|T112-mc0", findChat(both, chats[0]),
+                        "the plain engine must read the mark of the first case over the case set");
+                assertEquals("CHAT|1|" + chats[1].id() + "|T112-mc1", findChat(both, chats[1]),
+                        "the plain engine must read the mark of the second case over the case set");
+                FilterStateService multiFilters = new FilterStateService(multiManager);
+                assertComboMatchesPlainEngine(multiFilters, new SearchService(multiManager, multiFilters), both,
+                        List.of(chats[0], chats[1]), List.of());
+
+                List<String> second = runChild("chats", "T112-mc0,T112-mc1", caseDir2);
+                assertEquals("CHAT|0|" + chats[1].id() + "|T112-mc1", findChat(second, new ItemId(0, chats[1].id())),
+                        "the mark of the second case must be in its own bookmark file");
+            } finally {
+                multiBookmarks.setChatMessageSelected(chats[0], "T112-mc0", false);
+                multiBookmarks.setChatMessageSelected(chats[1], "T112-mc1", false);
+                multiBookmarks.flush();
+            }
+        } finally {
+            multiManager.close();
+        }
+    }
+
+    /**
+     * The {@code [Checked]} and {@code [Chats with Selected Messages]} entries
+     * of the filter combo, applied through {@code filters} over the empty
+     * query, list the items and the counts of the plain engine filters in
+     * {@code dump} ({@code FILTER_CHECKED} and {@code FILTER_CHATS}), the chats
+     * {@code listed} among them and the chats {@code unlisted} not. The combo
+     * slot is cleared at the end.
+     */
+    private static void assertComboMatchesPlainEngine(FilterStateService filters, SearchService filtered,
+            List<String> dump, List<ItemId> listed, List<ItemId> unlisted) {
+        try {
+            assertComboEntries(filters, filtered, dump, listed, unlisted);
+        } finally {
+            ComboFilters.apply(filters, null);
+        }
+    }
+
+    private static void assertComboEntries(FilterStateService filters, SearchService filtered, List<String> dump,
+            List<ItemId> listed, List<ItemId> unlisted) {
+        ComboFilters.apply(filters, ComboFilters.Entry.CHATS_WITH_SELECTED_MESSAGES);
+        ResultSet chats = filtered.runSearch("");
+        String[] plainChats = findPrefixed(dump, "FILTER_CHATS|").split("\\|");
+        assertEquals(Integer.parseInt(plainChats[1]), chats.size(),
+                "[Chats with Selected Messages] must count what filterChatsWithSelectedMessages counts");
+        assertEquals(plainChats[2], Long.toString(BookmarkStateDump.membershipCrc(chats.result())),
+                "[Chats with Selected Messages] must list what filterChatsWithSelectedMessages lists");
+        Set<String> keys = keysOf(chats.result());
+        for (ItemId chat : listed) {
+            assertTrue(keys.contains(chat.sourceId() + ":" + chat.id()), chat + " must pass the chats entry");
+        }
+        for (ItemId chat : unlisted) {
+            assertFalse(keys.contains(chat.sourceId() + ":" + chat.id()), chat + " must not pass the chats entry");
+        }
+
+        ComboFilters.apply(filters, ComboFilters.Entry.CHECKED);
+        ResultSet checked = filtered.runSearch("");
+        String[] plainChecked = findPrefixed(dump, "FILTER_CHECKED|").split("\\|");
+        assertEquals(Integer.parseInt(plainChecked[1]), checked.size(),
+                "[Checked] must count what filterChecked counts");
+        assertEquals(plainChecked[2], Long.toString(BookmarkStateDump.membershipCrc(checked.result())),
+                "[Checked] must list what filterChecked lists");
+    }
+
+    private static Set<String> keysOf(IMultiSearchResult result) {
+        Set<String> keys = new HashSet<>();
+        for (IItemId item : result.getIterator()) {
+            keys.add(item.getSourceId() + ":" + item.getId());
+        }
+        return keys;
+    }
+
+    /** A {@code write-chats} entry. */
+    private static String mark(ItemId chat, String msgId, boolean selected) {
+        return chat.sourceId() + ":" + chat.id() + ":" + msgId + ":" + (selected ? "1" : "0");
+    }
+
+    /** The {@code CHAT} line of {@code chat} in a {@code chats} dump, or {@code null}. */
+    private static String findChat(List<String> dump, ItemId chat) {
+        String prefix = "CHAT|" + chat.sourceId() + "|" + chat.id() + "|";
+        return dump.stream().filter(l -> l.startsWith(prefix)).findFirst().orElse(null);
+    }
+
+    private static String findPrefixed(List<String> dump, String prefix) {
+        return dump.stream().filter(l -> l.startsWith(prefix)).findFirst()
+                .orElseThrow(() -> new AssertionError("'" + prefix + "' missing in child dump: " + dump));
     }
 
     /** The items as an engine result, for {@link BookmarkStateDump#membershipCrc}. */

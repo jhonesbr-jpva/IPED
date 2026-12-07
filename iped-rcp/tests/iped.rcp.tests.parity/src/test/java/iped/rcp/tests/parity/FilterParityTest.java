@@ -3,12 +3,14 @@ package iped.rcp.tests.parity;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.TestInstance.Lifecycle;
 
 import iped.data.IItem;
 import iped.data.IItemId;
+import iped.data.IMultiBookmarks;
 import iped.engine.data.Category;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
@@ -40,6 +43,7 @@ import iped.engine.task.index.IndexItem;
 import iped.engine.task.similarity.ImageSimilarityTask;
 import iped.properties.BasicProps;
 import iped.rcp.core.filters.BookmarkFilters;
+import iped.rcp.core.filters.ComboFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.FilterTreeNode;
 import iped.rcp.core.filters.SavedFiltersStore;
@@ -55,6 +59,7 @@ import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IQueryFilter;
+import iped.viewers.api.IResultSetFilter;
 
 /**
  * Filter/similarity parity harness (task T025, US2, SC-001/FR-010/FR-013/
@@ -249,6 +254,125 @@ class FilterParityTest {
             assertEquals(5, searchService.runSearch("").size(), "bookmark selection filter diverged");
         } finally {
             source.getMultiBookmarks().delBookmark(name);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Special entries of the filter combo (task T112, FI-05/FI-08)
+    // ------------------------------------------------------------------
+
+    /**
+     * {@code [Checked]} (FI-08): the combo slot lists what the engine
+     * {@code filterChecked} (legacy {@code CheckedFilter}) lists over the whole
+     * case, and it runs before the other result-set slots, as the legacy combo
+     * filterer: the filter of the duplicates slot gets the checked items, and
+     * the duplicates filter with it lists what the legacy order lists. In
+     * memory only: no {@code saveState()}, the case dirs are untouched, and the
+     * checked states are put back.
+     */
+    @Test
+    void checkedEntryMatchesTheEngineFilterAndRunsFirst() throws Exception {
+        MultiSearchResult all = new IPEDSearcher(source, "").multiSearch();
+        all.setIPEDSource(source);
+        assumeTrue(all.getLength() >= 3, "case too small for the [Checked] leg");
+        IMultiBookmarks marks = source.getMultiBookmarks();
+        // the first and the last items: items of both cases of a multicase session
+        List<IItemId> items = List.of(all.getItem(0), all.getItem(1), all.getItem(all.getLength() - 1));
+        Map<IItemId, Boolean> before = new LinkedHashMap<>();
+        for (IItemId item : items) {
+            before.putIfAbsent(item, marks.isChecked(item));
+            marks.setChecked(true, item);
+        }
+        try {
+            ComboFilters.apply(filterState, ComboFilters.Entry.CHECKED);
+            assertEquals(ComboFilters.Entry.CHECKED, ComboFilters.active(filterState));
+            IMultiSearchResult baseline = marks.filterChecked(all);
+            ResultSet result = searchService.runSearch("");
+            assertEquals(baseline.getLength(), result.size(), "[Checked] count diverged from filterChecked");
+            Set<String> keys = itemKeys(result.result());
+            assertEquals(itemKeys(baseline), keys, "[Checked] listed other items than filterChecked");
+            for (IItemId item : items) {
+                assertTrue(keys.contains(item.getSourceId() + ":" + item.getId()), "checked item missing: " + item);
+            }
+
+            // the combo slot runs first: the filter of the duplicates slot gets the checked items
+            InputProbe probe = new InputProbe();
+            filterState.setResultSetFilter(FilterStateService.DUPLICATES, probe, "probe");
+            searchService.runSearch("");
+            assertEquals(itemKeys(baseline), probe.input, "the combo slot must run before the duplicates slot");
+
+            // the legacy order: the combo filterer, then the duplicates filterer
+            filterState.setResultSetFilter(FilterStateService.DUPLICATES, SimilarityFilters.duplicates(source),
+                    "duplicates");
+            IMultiSearchResult legacyOrder = SimilarityFilters.duplicates(source).filterResult(baseline);
+            assertEquals(itemKeys(legacyOrder), itemKeys(searchService.runSearch("").result()),
+                    "[Checked] with duplicates diverged from the legacy order");
+        } finally {
+            before.forEach((item, checked) -> marks.setChecked(checked, item));
+        }
+    }
+
+    /**
+     * {@code [Chats with Selected Messages]} (FI-05): the combo slot lists what
+     * the engine {@code filterChatsWithSelectedMessages} (legacy
+     * {@code ChatsSelMessagesFilter}) lists over the whole case; a chat whose
+     * messages were all unselected is not listed, and a saved filter and the
+     * entry replace each other in the combo. In memory only, as the
+     * {@code [Checked]} leg: the engine does not check that the marked items
+     * are chats.
+     */
+    @Test
+    void chatsEntryMatchesTheEngineFilter() throws Exception {
+        MultiSearchResult all = new IPEDSearcher(source, "").multiSearch();
+        all.setIPEDSource(source);
+        assumeTrue(all.getLength() >= 3, "case too small for the chats leg");
+        IMultiBookmarks marks = source.getMultiBookmarks();
+        IItemId chatA = all.getItem(1);
+        IItemId chatB = all.getItem(all.getLength() - 1);
+        IItemId chatC = all.getItem(2);
+        String message = "T112-parity";
+        try {
+            marks.setChatMessageSelected(true, chatA, message);
+            marks.setChatMessageSelected(true, chatB, message);
+            marks.setChatMessageSelected(true, chatC, message);
+            marks.setChatMessageSelected(false, chatC, message);
+
+            ComboFilters.apply(filterState, ComboFilters.Entry.CHATS_WITH_SELECTED_MESSAGES);
+            IMultiSearchResult baseline = marks.filterChatsWithSelectedMessages(all);
+            ResultSet result = searchService.runSearch("");
+            assertEquals(baseline.getLength(), result.size(),
+                    "[Chats with Selected Messages] count diverged from filterChatsWithSelectedMessages");
+            Set<String> keys = itemKeys(result.result());
+            assertEquals(itemKeys(baseline), keys, "[Chats with Selected Messages] listed other items");
+            assertTrue(keys.contains(chatA.getSourceId() + ":" + chatA.getId()), "chat with a selected message");
+            assertTrue(keys.contains(chatB.getSourceId() + ":" + chatB.getId()), "chat with a selected message");
+            assertFalse(keys.contains(chatC.getSourceId() + ":" + chatC.getId()),
+                    "a chat whose messages were all unselected must not be listed");
+
+            // one entry at a time, as the combo: a saved filter replaces the entry, and the other way round
+            Query folders = new QueryBuilder(source).getQuery(BasicProps.ISDIR + ":true");
+            ComboFilters.apply(filterState, null);
+            filterState.setQueryFilter(FilterStateService.SAVED_FILTER, folders, "folders");
+            assertNull(ComboFilters.active(filterState), "a saved filter must replace the entry of the combo");
+            ComboFilters.apply(filterState, ComboFilters.Entry.CHATS_WITH_SELECTED_MESSAGES);
+            assertFalse(filterState.getActiveFilters().containsKey(FilterStateService.SAVED_FILTER),
+                    "an entry of the combo must replace the saved filter");
+            assertEquals(baseline.getLength(), searchService.runSearch("").size());
+        } finally {
+            marks.setChatMessageSelected(false, chatA, message);
+            marks.setChatMessageSelected(false, chatB, message);
+        }
+    }
+
+    /** A result-set filter that lets its input through and records the items of it. */
+    private static final class InputProbe implements IResultSetFilter {
+
+        private Set<String> input;
+
+        @Override
+        public IMultiSearchResult filterResult(IMultiSearchResult src) {
+            input = itemKeys(src);
+            return src;
         }
     }
 
