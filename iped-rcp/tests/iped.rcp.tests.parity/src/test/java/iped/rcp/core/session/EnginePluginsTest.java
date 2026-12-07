@@ -88,7 +88,7 @@ class EnginePluginsTest {
                 main.getValue(Constants.BUNDLE_CLASSPATH));
         for (String payload : List.of(Constants.IMPORT_PACKAGE, Constants.DYNAMICIMPORT_PACKAGE,
                 Constants.EXPORT_PACKAGE, Constants.REQUIRE_BUNDLE, Constants.REQUIRE_CAPABILITY,
-                Constants.PROVIDE_CAPABILITY, Constants.BUNDLE_REQUIREDEXECUTIONENVIRONMENT,
+                Constants.PROVIDE_CAPABILITY, "Bundle-RequiredExecutionEnvironment",
                 Constants.BUNDLE_NATIVECODE, Constants.BUNDLE_ACTIVATOR)) {
             assertNull(main.getValue(payload), payload + " would give the fragment a payload");
         }
@@ -136,6 +136,7 @@ class EnginePluginsTest {
         }
         try (OutputStream out = Files.newOutputStream(path); JarOutputStream jar = new JarOutputStream(out, manifest)) {
             // only the manifest
+            jar.finish();
         }
         return path.toAbsolutePath().normalize();
     }

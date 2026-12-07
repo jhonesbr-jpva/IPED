@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -305,7 +304,8 @@ public final class EnginePlugins {
                 if (Files.isRegularFile(path)) {
                     referenced.add(path);
                 }
-            } catch (IllegalArgumentException | InvalidPathException | SecurityException e) {
+            } catch (IllegalArgumentException | SecurityException e) {
+                // a URI the file system cannot map, an invalid path (InvalidPathException)
                 LOGGER.debug("Ignoring the Class-Path entry {} of the engine plugin {}", entry, jar, e);
             }
         }
@@ -438,6 +438,7 @@ public final class EnginePlugins {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (JarOutputStream jar = new JarOutputStream(bytes, manifest)) {
             // only the manifest
+            jar.finish();
         }
         return bytes.toByteArray();
     }
