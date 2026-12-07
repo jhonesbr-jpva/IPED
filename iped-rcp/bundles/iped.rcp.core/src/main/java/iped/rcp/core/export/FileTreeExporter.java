@@ -29,6 +29,7 @@ import iped.engine.search.MultiSearchResult;
 import iped.engine.task.carver.BaseCarveTask;
 import iped.engine.task.index.IndexItem;
 import iped.engine.util.Util;
+import iped.rcp.core.i18n.ErrorSummary;
 import iped.search.IMultiSearchResult;
 import iped.utils.IOUtil;
 
@@ -192,9 +193,11 @@ public final class FileTreeExporter {
             }
         } catch (RuntimeException e) {
             // the legacy worker ended silently (the base item could not be read,
-            // or the case was closed under the export): here it ends with the error
+            // or the case was closed under the export): here it ends with the
+            // error, whose message the dialog shows: the summary of the failure,
+            // without exception class names, which only the log keeps (T147)
             LOGGER.error("Error exporting files to {}", baseDir, e); //$NON-NLS-1$
-            failure = new IOException(e.toString(), e);
+            failure = new IOException(ErrorSummary.of(e), e);
         } finally {
             if (zip != null) {
                 if (failure != null) {

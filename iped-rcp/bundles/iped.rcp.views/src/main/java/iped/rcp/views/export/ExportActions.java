@@ -34,6 +34,7 @@ import iped.rcp.core.export.ItemFileExporter;
 import iped.rcp.core.export.ItemZipExporter;
 import iped.rcp.core.export.PropertiesCsvExporter;
 import iped.rcp.core.export.PropertySelection;
+import iped.rcp.core.i18n.ErrorSummary;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -328,7 +329,9 @@ public final class ExportActions {
                     return Status.CANCEL_STATUS;
                 }
                 LOGGER.error("Export failed", e); //$NON-NLS-1$
-                outcome = new Outcome(new IOException(e.toString(), e), null, null);
+                // the dialog shows the summary of the failure, without
+                // exception class names, which only the log keeps (T147)
+                outcome = new Outcome(new IOException(ErrorSummary.of(e), e), null, null);
             } finally {
                 popup.close();
             }
