@@ -248,10 +248,13 @@ public class ResultsSelectionTest {
         Gallery gallery = showGallery(rows);
         bot.cTabItem(RESULTS_TAB).activate();
 
+        // SWTBot selects row 1, then row 2: row 2 is the lead row, whose item
+        // the viewers show, as the legacy table shows the item of its lead
+        // row (task T151, inventory TB-02)
         table.select(1, 2);
         Snapshot before = waitCoherent(table, "two folders highlighted");
         ItemId lead = before.shared().activeItem();
-        assertEquals("the active item is the item of the first highlighted row", itemOf(before.listed(), 1), lead);
+        assertEquals("the active item is the item of the lead row", itemOf(before.listed(), 2), lead);
         waitUntil("the gallery must follow the two highlighted rows",
                 () -> Arrays.equals(new int[] { 1, 2 }, selectedCells(gallery)), WAIT_MS);
 

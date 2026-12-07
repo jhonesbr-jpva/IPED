@@ -193,17 +193,27 @@ public final class SelectionCarry {
     /**
      * The item selection of {@code rows} of {@code result}, with the item of
      * the {@code lead} row as the active item (the first item when
-     * {@code lead} is {@code -1}), published by {@code origin}. The same
-     * object as {@code previous} when that already selects the same items with
-     * the same active item, so publishing it again changes nothing (the
-     * viewers do not reload).
+     * {@code lead} is {@code -1}), published by {@code origin}. Without rows,
+     * the empty selection whatever the lead row, so the viewers empty, as the
+     * legacy table clears them when no row is selected
+     * ({@code ResultTableListener.java:82-89}); a lead row out of the rows (a
+     * row just deselected) is still the active item while other rows remain,
+     * as the legacy table shows the item of its lead row. The same object as
+     * {@code previous} when that already selects the same items with the same
+     * active item, so publishing it again changes nothing (the viewers do not
+     * reload).
      */
     public static SelectionContext contextOf(ResultSet result, int[] rows, int lead, String origin,
             SelectionContext previous) {
         List<ItemId> items = itemsOf(result, rows);
-        ItemId active = result != null && lead >= 0 && lead < result.size()
-                ? toApiId(result.result().getItem(lead))
-                : items.isEmpty() ? null : items.get(0);
+        ItemId active;
+        if (items.isEmpty()) {
+            active = null;
+        } else if (lead >= 0 && lead < result.size()) {
+            active = toApiId(result.result().getItem(lead));
+        } else {
+            active = items.get(0);
+        }
         if (previous != null && Objects.equals(previous.activeItem(), active)
                 && previous.selectedItems().equals(items)) {
             return previous;

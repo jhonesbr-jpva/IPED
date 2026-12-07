@@ -1315,7 +1315,10 @@ public class ResultsTablePart {
             return;
         }
         int[] rows = highlightedRows();
-        int lead = event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex();
+        // no highlighted row: no lead row either, as before task T151 (the
+        // viewers empty and the gallery does not scroll to the row just deselected)
+        int lead = rows.length == 0 ? -1
+                : event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex();
         linkSelection(rows, lead, publishSelection(rows, lead));
     }
 
@@ -1327,7 +1330,9 @@ public class ResultsTablePart {
      * its lead row, the row the last click or key acted on
      * ({@code ResultTableListener.processSelectedFile}), also when a Ctrl+click
      * took that row out of the highlighted ones. Without a lead row in range
-     * the first highlighted item is the active one.
+     * the first highlighted item is the active one; without highlighted rows,
+     * the empty selection, which empties the viewers, as the legacy table
+     * clears them when no row is selected ({@code ResultTableListener.java:82-89}).
      */
     private SelectionContext publishSelection(int[] rows, int lead) {
         SelectionContext context = SelectionCarry.contextOf(rendered, rows, lead, part.getElementId(), null);

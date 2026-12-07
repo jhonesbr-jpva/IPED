@@ -237,6 +237,17 @@ class SelectionCarryTest {
         SelectionContext empty = SelectionCarry.contextOf(LISTED, new int[0], -1, "origin", null);
         assertNull(empty.activeItem(), "nothing highlighted: the empty selection that empties the viewers");
         assertTrue(empty.selectedItems().isEmpty());
+
+        // task T151, inventory TB-02: the legacy table shows the item of its
+        // lead row, also a row a Ctrl+click just deselected, while rows remain
+        SelectionContext deselectedLead = SelectionCarry.contextOf(LISTED, new int[] { 1 }, 3, "origin", null);
+        assertEquals(item(13), deselectedLead.activeItem(), "the lead row deselected: still the active item");
+        assertEquals(List.of(item(11)), deselectedLead.selectedItems());
+
+        // and clears the viewers when no row is left (ResultTableListener.java:82-89)
+        SelectionContext emptiedWithLead = SelectionCarry.contextOf(LISTED, new int[0], 3, "origin", null);
+        assertNull(emptiedWithLead.activeItem(), "no row left: no active item, whatever the lead row");
+        assertTrue(emptiedWithLead.selectedItems().isEmpty());
     }
 
     /**
