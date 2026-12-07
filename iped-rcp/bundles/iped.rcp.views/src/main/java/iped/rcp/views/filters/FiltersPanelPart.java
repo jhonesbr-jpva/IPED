@@ -1,5 +1,6 @@
 package iped.rcp.views.filters;
 
+import java.util.ArrayList;
 import java.util.Map;
 
 import org.apache.lucene.search.Query;
@@ -27,6 +28,7 @@ import org.slf4j.LoggerFactory;
 
 import iped.engine.search.QueryBuilder;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.filters.ComboFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.FilterTreeNode;
 import iped.rcp.core.filters.SavedFiltersStore;
@@ -38,6 +40,7 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
 import iped.viewers.api.IQueryFilter;
+import iped.viewers.api.IResultSetFilter;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
@@ -49,6 +52,15 @@ import jakarta.inject.Inject;
  * {@code DuplicatesFilterer} checkbox) and the combined AND/OR/NOT tree
  * (legacy {@code FiltersPanel}/{@code CombinedFilterer}) built from saved
  * filter expressions.
+ *
+ * <p>
+ * The list of saved filters stands for the legacy filter combo: it starts
+ * with the special entries of the combo, {@code [Checked]} and
+ * {@code [Chats with Selected Messages]} (task T112, inventory FI-08 and
+ * FI-05; {@link ComboFilters}), which have no expression. "Update" applies
+ * the selected entry or the expression, and an entry and a saved filter
+ * replace each other, as the one selection of the combo; the legacy
+ * {@code [No filter]} is "Clear".
  */
 public class FiltersPanelPart {
 
@@ -76,6 +88,11 @@ public class FiltersPanelPart {
 
     private SavedFiltersStore store;
     private List savedList;
+    /**
+     * What each row of {@link #savedList} lists: a {@link ComboFilters.Entry}
+     * or the raw name of a saved filter.
+     */
+    private final java.util.List<Object> listEntries = new ArrayList<>();
     private Text expressionText;
     private Button duplicatesToggle;
     private Label activeFiltersLabel;
@@ -201,22 +218,30 @@ public class FiltersPanelPart {
 
     private void reloadSavedList() {
         savedList.removeAll();
+        listEntries.clear();
+        expressionText.setEditable(true);
         if (store == null) {
             return;
         }
+        // the special entries first, as in the legacy combo (FilterManager.updateFilter)
+        for (ComboFilters.Entry entry : ComboFilters.Entry.values()) {
+            savedList.add(entry.label());
+            listEntries.add(entry);
+        }
         for (String name : store.getAll().keySet()) {
             savedList.add(SavedFiltersStore.localizedName(name));
-            savedList.setData(SavedFiltersStore.localizedName(name), name);
+            listEntries.add(name);
         }
     }
 
-    private String selectedRawName() {
+    /** The selected row: a {@link ComboFilters.Entry}, the raw name of a saved filter, or {@code null}. */
+    private Object selectedEntry() {
         int index = savedList.getSelectionIndex();
-        if (index < 0) {
-            return null;
-        }
-        Object raw = savedList.getData(savedList.getItem(index));
-        return raw != null ? raw.toString() : savedList.getItem(index);
+        return index >= 0 && index < listEntries.size() ? listEntries.get(index) : null;
+    }
+
+    private String selectedRawName() {
+        return selectedEntry() instanceof String raw ? raw : null;
     }
 
     /**
@@ -233,8 +258,15 @@ public class FiltersPanelPart {
     }
 
     private void showSelectedExpression() {
-        String raw = selectedRawName();
-        if (raw != null && store != null) {
+        Object selected = selectedEntry();
+        if (selected instanceof ComboFilters.Entry) {
+            // a special entry of the combo has no expression to show or edit
+            expressionText.setText("");
+            expressionText.setEditable(false);
+            return;
+        }
+        expressionText.setEditable(true);
+        if (selected instanceof String raw && store != null) {
             String expression = store.getExpression(raw);
             expressionText.setText(expression != null ? expression : "");
         }
@@ -246,14 +278,24 @@ public class FiltersPanelPart {
         if (session == null) {
             return;
         }
+        if (selectedEntry() instanceof ComboFilters.Entry entry) {
+            // a special entry of the combo replaces the saved filter (task T112)
+            ComboFilters.apply(filterState, entry);
+            SearchJobs.refresh(searchService);
+            return;
+        }
         if (expression.isBlank()) {
+            // nothing chosen in the list, as the legacy [No filter] of the combo
             filterState.clear(FilterStateService.SAVED_FILTER);
+            ComboFilters.apply(filterState, null);
             SearchJobs.refresh(searchService);
             return;
         }
         try {
             Query query = new QueryBuilder(session.getSource()).getQuery(expression);
             String raw = selectedRawName();
+            // the saved filter replaces the special entry of the combo (task T112)
+            ComboFilters.apply(filterState, null);
             filterState.setQueryFilter(FilterStateService.SAVED_FILTER, query,
                     raw != null ? SavedFiltersStore.localizedName(raw) : expression);
             SearchJobs.refresh(searchService);
@@ -300,9 +342,21 @@ public class FiltersPanelPart {
         combinedViewer.expandAll();
     }
 
-    /** Adds the saved filter selected on the list as a leaf (query filter). */
+    /**
+     * Adds the entry selected on the list as a leaf: a saved filter as a query
+     * filter, a special entry of the combo as its result-set filter (the
+     * legacy combo lists its selected entry among the filters that go into
+     * the combined tree, {@code ComboFilterer.getDefinedFilters}).
+     */
     private void addSavedFilterLeaf() {
         CaseSession session = sessionManager.getSession();
+        if (session != null && selectedEntry() instanceof ComboFilters.Entry entry) {
+            IResultSetFilter filter = entry.filter();
+            selectedGroupOrRoot().add(FilterTreeNode.leaf(filter, entry.label()));
+            combinedViewer.refresh();
+            combinedViewer.expandAll();
+            return;
+        }
         String raw = selectedRawName();
         if (session == null || raw == null || store == null) {
             return;
@@ -412,7 +466,9 @@ public class FiltersPanelPart {
             if (savedList != null && !savedList.isDisposed()) {
                 store = null;
                 savedList.removeAll();
+                listEntries.clear();
                 expressionText.setText("");
+                expressionText.setEditable(true);
                 duplicatesToggle.setSelection(false);
                 combinedRoot = FilterTreeNode.group(FilterTreeNode.Operand.OR);
                 combinedViewer.setInput(new Object[] { combinedRoot });

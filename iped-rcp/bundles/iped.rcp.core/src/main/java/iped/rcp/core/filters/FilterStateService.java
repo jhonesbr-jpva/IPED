@@ -57,17 +57,26 @@ public class FilterStateService {
     public static final String SIMILAR_DOCUMENT = "similarDocument";
 
     // --- result-set filter slots (legacy IResultSetFilterer registrations) ---
+    /**
+     * The special entries of the legacy filter combo, {@code [Checked]} and
+     * {@code [Chats with Selected Messages]} (task T112, inventory FI-08 and
+     * FI-05; {@link ComboFilters}): one slot, so one entry at a time, as the
+     * combo, which holds them, {@code [No filter]} and the saved filters.
+     */
+    public static final String COMBO = "combo";
     public static final String DUPLICATES = "duplicates";
     public static final String BOOKMARKS = "bookmarks";
     public static final String METADATA = "metadata";
     public static final String SIMILAR_FACES = "similarFaces";
 
     /**
-     * Deterministic application order of the result-set pipeline. The
+     * Deterministic application order of the result-set pipeline. The combo
+     * slot comes first, as the legacy combo filterer, registered before every
+     * other filterer ({@code FilterManager} constructor, task T112). The
      * similar-images re-scorer runs last among slots so it scores the already
      * narrowed result (legacy filterer order in {@code App}).
      */
-    private static final String[] RESULT_SET_ORDER = { DUPLICATES, BOOKMARKS, METADATA, SIMILAR_FACES,
+    private static final String[] RESULT_SET_ORDER = { COMBO, DUPLICATES, BOOKMARKS, METADATA, SIMILAR_FACES,
             SIMILAR_IMAGES };
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FilterStateService.class);

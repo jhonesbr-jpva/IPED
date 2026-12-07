@@ -15,6 +15,7 @@ import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -57,7 +58,8 @@ import iped.search.IMultiSearchResult;
  * <p>
  * Every mutation publishes {@link UiEventTopics#BOOKMARKS_CHANGED} with the
  * bookmark name (or {@code null} for bulk changes such as checked-state
- * edits).
+ * edits), except the messages selected in the chat viewer
+ * ({@link #setChatMessageSelected}), which no view shows.
  */
 @Component(service = { IBookmarkService.class, BookmarkService.class })
 public class BookmarkService implements IBookmarkService {
@@ -245,6 +247,38 @@ public class BookmarkService implements IBookmarkService {
     /** Total of checked items in the session. */
     public int getTotalChecked() {
         return bookmarks().getTotalChecked();
+    }
+
+    // ------------------------------------------------------------------
+    // Messages selected in the chat viewer (task T112)
+    // ------------------------------------------------------------------
+
+    /**
+     * Whether message {@code messageId} of chat {@code chat} is selected
+     * (inventory VW-15; legacy {@code MessageSelectorImpl.isMessageSelected}):
+     * the state the chat viewer shows on the check box of the message.
+     */
+    public boolean isChatMessageSelected(ItemId chat, String messageId) {
+        return bookmarks().isChatMessageSelected(toEngineId(chat), messageId);
+    }
+
+    /**
+     * Selects or unselects message {@code messageId} of chat {@code chat},
+     * then schedules the asynchronous state save, as the legacy
+     * {@code MessageSelectorImpl.selectMessage}
+     * ({@code IMultiBookmarks.setChatMessageSelected} + {@code saveState}).
+     * The state goes to the bookmarks file of the case ({@code chatsMsgs} of
+     * the engine's {@code BitmapBookmarks}), the one the Swing UI reads, and
+     * the {@code [Chats with Selected Messages]} filter keeps the chats with a
+     * selected message ({@code ComboFilters}). No change event: no view shows
+     * the selected messages but the chat viewer that sets them, and the legacy
+     * notifies nothing either.
+     */
+    public void setChatMessageSelected(ItemId chat, String messageId, boolean selected) {
+        Objects.requireNonNull(messageId, "messageId");
+        IMultiBookmarks marks = bookmarks();
+        marks.setChatMessageSelected(selected, toEngineId(chat), messageId);
+        marks.saveState();
     }
 
     // ------------------------------------------------------------------
