@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -170,6 +171,59 @@ class ItemZipExporterTest {
         try (ZipFile file = open(result.file())) {
             assertEquals(List.of("1/", "1/c0.txt"), Collections.list(file.getEntriesInPhysicalOrder()).stream()
                     .map(ZipArchiveEntry::getName).toList(), "the ZIP is closed with what was written");
+        }
+    }
+
+    /**
+     * Review fix (T152): an unchecked failure, as the one of a source closed
+     * under the export when the case is closed or switched, reaches the caller
+     * with the file closed: on Windows an open file cannot be deleted.
+     */
+    @Test
+    void anUncheckedFailureLeavesTheZipClosed() throws IOException {
+        add(fileItem("a.txt", new byte[] { 1, 2, 3 }));
+        ItemId closed = new ItemId(0, ids.size());
+        ids.add(closed);
+        Function<ItemId, IItem> lookup = id -> {
+            if (id.equals(closed)) {
+                throw new IllegalStateException("this IndexReader is closed");
+            }
+            return items.get(id);
+        };
+        Path zip = tmp.resolve("closed.zip");
+
+        assertThrows(IllegalStateException.class,
+                () -> ItemZipExporter.export(lookup, ids, zip.toFile(), ExportProgress.NONE));
+
+        Files.delete(zip);
+        assertFalse(Files.exists(zip));
+    }
+
+    /**
+     * Review fix (T152): an item the lookup does not find is skipped without
+     * opening a folder, so the next item still goes into the folder of its
+     * position (the legacy lookup never misses).
+     */
+    @Test
+    void aMissingItemOpensNoFolder() throws IOException {
+        for (int i = 0; i < ItemZipExporter.MAX_FILES_PER_FOLDER; i++) {
+            add(fileItem("z" + i + ".txt", new byte[] { (byte) i }));
+        }
+        // two ids the lookup does not know, where the second folder starts
+        ids.add(new ItemId(0, ids.size()));
+        ids.add(new ItemId(0, ids.size()));
+        add(fileItem("last.txt", new byte[] { 7 }));
+
+        ItemZipExporter.Result result = ItemZipExporter.export(lookup(), ids, tmp.resolve("missing.zip").toFile(),
+                ExportProgress.NONE);
+
+        assertEquals(ItemZipExporter.MAX_FILES_PER_FOLDER + 1, result.exported());
+        try (ZipFile file = open(result.file())) {
+            List<String> names = Collections.list(file.getEntriesInPhysicalOrder()).stream()
+                    .map(ZipArchiveEntry::getName).toList();
+            assertEquals(ItemZipExporter.MAX_FILES_PER_FOLDER + 3, names.size());
+            assertEquals("2/", names.get(ItemZipExporter.MAX_FILES_PER_FOLDER + 1));
+            assertEquals("2/last.txt", names.get(ItemZipExporter.MAX_FILES_PER_FOLDER + 2));
         }
     }
 

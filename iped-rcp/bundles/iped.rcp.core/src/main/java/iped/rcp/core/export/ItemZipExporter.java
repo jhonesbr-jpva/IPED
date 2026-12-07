@@ -48,7 +48,9 @@ import iped.rcp.api.ItemId;
  * <p>
  * Differences (parity inventory DV-63): a canceled export has no MD5 (the
  * legacy shows the MD5 of the part written until the cancel), and the file is
- * closed after a write error (the legacy left it open).
+ * closed after a write error (the legacy left it open), and also after an
+ * unchecked failure, such as the source closed under the export when the case
+ * is closed or switched, which the RCP allows while the export runs.
  */
 public final class ItemZipExporter {
 
@@ -110,15 +112,16 @@ public final class ItemZipExporter {
             zos = new ZipArchiveOutputStream(
                     new DigestOutputStream(new BufferedOutputStream(new FileOutputStream(zip)), md5));
             for (ItemId itemId : items) {
+                IItem item = lookup.apply(itemId);
+                if (item == null) {
+                    // looked up before the folder entry: a skipped item opens no folder
+                    LOGGER.warn("Item {} not found, not exported", itemId); //$NON-NLS-1$
+                    continue;
+                }
                 if (exported % MAX_FILES_PER_FOLDER == 0) {
                     folder++;
                     zos.putArchiveEntry(new ZipArchiveEntry(folder + "/")); //$NON-NLS-1$
                     zos.closeArchiveEntry();
-                }
-                IItem item = lookup.apply(itemId);
-                if (item == null) {
-                    LOGGER.warn("Item {} not found, not exported", itemId); //$NON-NLS-1$
-                    continue;
                 }
                 try {
                     ZipArchiveEntry entry = new ZipArchiveEntry(folder + "/" + item.getName()); //$NON-NLS-1$
@@ -148,6 +151,12 @@ public final class ItemZipExporter {
             LOGGER.error("Error exporting files to {}", zip, e); //$NON-NLS-1$
             closeQuietly(zos);
             return new Result(zip, exported, null, e, false);
+        } catch (RuntimeException | Error e) {
+            // a source closed under the export (the case closed or switched),
+            // or any other unchecked failure: the caller reports it, and the
+            // file must not stay open (on Windows it could not be deleted)
+            closeQuietly(zos);
+            throw e;
         }
         if (canceled) {
             return new Result(zip, exported, null, null, true);
