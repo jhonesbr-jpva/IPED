@@ -87,7 +87,10 @@ import iped.utils.LocalizedFormat;
  * bookmark of that name, case ignored, is selected and gets the dataset, so a
  * name that only changes the case of an existing bookmark adds the dataset to
  * it; a blank name only clears the selection. "Update" saves the comment box
- * as the comment of the selected bookmark ({@code :462-466}).
+ * as the comment of the selected bookmark ({@code :462-466}). "Delete" asks
+ * the legacy question, with Yes and No; after a delete or a rename the list,
+ * like the legacy list listed again, has no selection and the boxes are
+ * empty.
  */
 public class BookmarkManagerDialog extends Dialog {
 
@@ -469,7 +472,10 @@ public class BookmarkManagerDialog extends Dialog {
      * renames. A color other than the bookmark's own is set, also on a
      * bookmark without a color that keeps the default one (as the legacy
      * compares the chosen color with none). The list keeps the bookmark
-     * selected.
+     * selected after a change of color alone; after a rename it has no
+     * selection and the name and comment boxes are emptied, as the legacy
+     * list, listed again by the rename ({@code updateList(old, new)},
+     * {@code :253-295}), loses its selection (task T151, inventory BM-01).
      */
     private void editBookmark() {
         String selected = singleSelection();
@@ -498,7 +504,12 @@ public class BookmarkManagerDialog extends Dialog {
             bookmarks.rememberColor(name, dialog.getNewColor());
         }
         refresh();
-        select(name);
+        if (name.equals(selected)) {
+            select(name);
+        } else {
+            bookmarksTable.deselectAll();
+            showSelected();
+        }
     }
 
     /** Whether a bookmark has the name, case ignored (legacy {@code BookmarkAndKey.equals}). */
@@ -520,6 +531,13 @@ public class BookmarkManagerDialog extends Dialog {
         refresh();
     }
 
+    /**
+     * "Delete" (legacy {@code BookmarksManager.java:480-491}): after the
+     * legacy question, with its Yes and No buttons
+     * ({@code JOptionPane.YES_NO_OPTION}), the selected bookmarks are deleted;
+     * the list, listed again, has no selection and the name and comment boxes
+     * are emptied, as in the legacy list (task T151, inventory BM-01).
+     */
     private void deleteBookmarks() {
         TableItem[] selection = bookmarksTable.getSelection();
         if (selection.length == 0) {
@@ -527,7 +545,7 @@ public class BookmarkManagerDialog extends Dialog {
                     Messages.getString("BookmarksManager.AlertNoSelectedBookmarks"));
             return;
         }
-        if (!MessageDialog.openConfirm(getShell(), Messages.getString("BookmarksManager.ConfirmDelTitle"),
+        if (!MessageDialog.openQuestion(getShell(), Messages.getString("BookmarksManager.ConfirmDelTitle"),
                 Messages.getString("BookmarksManager.ConfirmDelete"))) {
             return;
         }
@@ -535,6 +553,7 @@ public class BookmarkManagerDialog extends Dialog {
             bookmarks.deleteBookmark(nameOf(item));
         }
         refresh();
+        showSelected();
     }
 
     private void addSelection() {

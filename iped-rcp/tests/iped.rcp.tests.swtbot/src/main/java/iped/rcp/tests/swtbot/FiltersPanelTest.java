@@ -7,6 +7,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -15,13 +19,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
+import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotCTabItem;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotList;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotText;
 import org.junit.After;
@@ -38,6 +45,7 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
+import iped.localization.LocaleResolver;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
@@ -51,6 +59,7 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 import iped.rcp.views.filters.FiltersPanelPart;
 import iped.search.IMultiSearchResult;
+import iped.utils.UTF8Properties;
 
 /**
  * The special entries of the legacy filter combo in the filters panel (task
@@ -73,6 +82,14 @@ import iped.search.IMultiSearchResult;
  * message selected and unselected leaves an empty set of messages in memory
  * that a later save would write. The filters end cleared, and the filters
  * stack shows the tab it showed before.
+ *
+ * <p>
+ * Task T151 (inventory FI-02): the saved filters are made, applied, changed
+ * and removed with the buttons of the panel, the buttons of the legacy
+ * {@code FilterManager} dialog, and each change is in the file of the saved
+ * filters at once. That file is in the home folder of the user
+ * ({@code ~/.iped/ipedFilters*.txt}): the test puts its bytes back, or removes
+ * it when there was none.
  */
 public class FiltersPanelTest {
 
@@ -86,6 +103,11 @@ public class FiltersPanelTest {
 
     /** Id of the chat messages the test selects. */
     private static final String MESSAGE = "T112-swtbot";
+
+    /** The saved filter the FI-02 test makes, and the two expressions it keeps under it. */
+    private static final String SAVED_NAME = "T151 folders";
+    private static final String FOLDERS = BasicProps.ISDIR + ":true";
+    private static final String NOT_FOLDERS = BasicProps.ISDIR + ":false";
 
     private final SWTBot bot = new SWTBot();
 
@@ -102,6 +124,10 @@ public class FiltersPanelTest {
 
     /** The tab the filters stack showed before the test. */
     private CTabItem tabBefore;
+
+    /** The file of the saved filters and its bytes before the FI-02 test ({@code null}: there was none). */
+    private Path userFilters;
+    private byte[] userFiltersBefore;
 
     @Before
     public void caseOpenWithoutFilters() throws Exception {
@@ -126,6 +152,14 @@ public class FiltersPanelTest {
 
     @After
     public void leaveTheCaseAsFound() throws Exception {
+        try {
+            putTheSavedFiltersBack();
+        } finally {
+            leaveTheBookmarksAndTheFiltersAsFound();
+        }
+    }
+
+    private void leaveTheBookmarksAndTheFiltersAsFound() throws Exception {
         try {
             try {
                 for (Map.Entry<ItemId, Boolean> entry : checkedBefore.entrySet()) {
@@ -276,6 +310,135 @@ public class FiltersPanelTest {
         ResultSet cleared = clearAll();
         assertFalse("Clear must leave no filter", filterState.hasFilters());
         assertEquals("Clear must list the whole case again", all.getLength(), cleared.size());
+    }
+
+    /**
+     * FI-02 (task T151; legacy {@code FilterManager.actionPerformed},
+     * {@code FilterManager.java:293-318}): "New" asks the name, with the name
+     * of the selected filter to start from, and keeps the expression under it,
+     * unless the list has a filter of that name; "Update" applies the new
+     * filter; "Save" keeps another expression under the selected name;
+     * "Delete" removes it. Each change is in the file of the saved filters at
+     * once, in the format of the legacy dialog (the properties it reads with
+     * {@code UTF8Properties}), and a store read anew from it lists the change.
+     */
+    @Test
+    public void newUpdateSaveAndDeleteKeepTheSavedFiltersInTheirFile() throws Exception {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        int existingRow = firstParseableSavedFilterRow(source);
+        assumeTrue("the case needs a saved filter", existingRow >= 0);
+        rememberTheSavedFilters();
+        bot.cTabItem(FILTERS_TAB).activate();
+        SWTBotList list = bot.listWithId(FiltersPanelPart.SAVED_LIST_WIDGET_ID);
+        SWTBotText expression = bot.textWithId(FiltersPanelPart.EXPRESSION_WIDGET_ID);
+        assumeTrue("the list must not have the filter of the test", list.indexOf(SAVED_NAME) < 0);
+
+        // New: the name of the selected filter to start from, the expression of the field
+        list.select(existingRow);
+        String existingName = list.itemAt(existingRow);
+        expression.setText(FOLDERS);
+        SWTBotShell dialog = clickNew();
+        assertEquals("New starts from the name of the selected filter", existingName, dialog.bot().text().getText());
+        dialog.bot().text().setText(SAVED_NAME);
+        dialog.bot().button(IDialogConstants.OK_LABEL).click();
+        bot.waitUntil(Conditions.shellCloses(dialog), SEARCH_TIMEOUT_MS);
+        assertTrue("the list must show the new filter", list.indexOf(SAVED_NAME) >= 0);
+        assertEquals("the file keeps the new filter", FOLDERS, savedInTheFile(SAVED_NAME));
+        assertEquals("a store read anew lists it", FOLDERS, new SavedFiltersStore(source).getExpression(SAVED_NAME));
+
+        // New with a name the list has saves nothing
+        list.select(list.indexOf(SAVED_NAME));
+        assertEquals("the new filter shows its expression", FOLDERS, expression.getText());
+        expression.setText(NOT_FOLDERS);
+        dialog = clickNew();
+        assertEquals("New starts from the name of the selected filter", SAVED_NAME, dialog.bot().text().getText());
+        dialog.bot().button(IDialogConstants.OK_LABEL).click();
+        bot.waitUntil(Conditions.shellCloses(dialog), SEARCH_TIMEOUT_MS);
+        assertEquals("a name the list has saves nothing", FOLDERS, savedInTheFile(SAVED_NAME));
+
+        // Update applies the new filter
+        list.select(list.indexOf(SAVED_NAME));
+        ResultSet applied = clickAndWait(FiltersPanelPart.APPLY_WIDGET_ID, "'" + SAVED_NAME + "'");
+        assertEquals("the new filter lists its items", new IPEDSearcher(source, FOLDERS).multiSearch().getLength(),
+                applied.size());
+        assertEquals("the new filter is the saved filter applied", SAVED_NAME,
+                filterState.getActiveFilters().get(FilterStateService.SAVED_FILTER));
+
+        // Save keeps another expression under the selected name
+        bot.cTabItem(FILTERS_TAB).activate();
+        list.select(list.indexOf(SAVED_NAME));
+        expression.setText(NOT_FOLDERS);
+        bot.buttonWithId(FiltersPanelPart.SAVE_WIDGET_ID).click();
+        assertEquals("Save keeps the expression in the file", NOT_FOLDERS, savedInTheFile(SAVED_NAME));
+        assertEquals("a store read anew lists it", NOT_FOLDERS,
+                new SavedFiltersStore(source).getExpression(SAVED_NAME));
+        assertEquals("the filter stays selected", List.of(SAVED_NAME), List.of(list.selection()));
+
+        // Delete removes it
+        bot.buttonWithId(FiltersPanelPart.DELETE_WIDGET_ID).click();
+        assertTrue("the list drops the filter", list.indexOf(SAVED_NAME) < 0);
+        assertNull("the file drops the filter", savedInTheFile(SAVED_NAME));
+        assertNull("a store read anew drops it", new SavedFiltersStore(source).getExpression(SAVED_NAME));
+        assertEquals("the expression field empties", "", expression.getText());
+        LOGGER.info("T151 FI-02: '{}' made, applied ({} items), saved and deleted in {}", SAVED_NAME, applied.size(),
+                userFilters);
+    }
+
+    /** Clicks "New" of the saved filters and waits for the dialog that asks the name. */
+    private SWTBotShell clickNew() {
+        bot.buttonWithId(FiltersPanelPart.NEW_WIDGET_ID).click();
+        String title = Messages.getString("FilterManager.Title");
+        bot.waitUntil(Conditions.shellIsActive(title), SEARCH_TIMEOUT_MS);
+        return bot.shell(title);
+    }
+
+    /**
+     * Records the bytes of the file of the saved filters, the file the panel
+     * writes ({@code SavedFiltersStore}, legacy {@code FilterManager.getGlobalFilterFile}).
+     */
+    private void rememberTheSavedFilters() throws IOException {
+        String name = "ipedFilters";
+        String locale = LocaleResolver.getLocaleString();
+        if (locale != null && !locale.equals("pt-BR")) {
+            name += "-" + locale;
+        }
+        Path file = new File(System.getProperty("user.home") + "/.iped/" + name + ".txt").toPath();
+        userFiltersBefore = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+        userFilters = file;
+    }
+
+    /** The expression the file of the saved filters keeps under {@code name}, or {@code null}. */
+    private String savedInTheFile(String name) throws IOException {
+        UTF8Properties saved = new UTF8Properties();
+        if (Files.isRegularFile(userFilters)) {
+            saved.load(userFilters.toFile());
+        }
+        return saved.getProperty(name);
+    }
+
+    /**
+     * After the FI-02 test: the filter of the test removed from the panel (its
+     * store writes the file), then the bytes of the file put back.
+     */
+    private void putTheSavedFiltersBack() throws IOException {
+        if (userFilters == null) {
+            return;
+        }
+        try {
+            bot.cTabItem(FILTERS_TAB).activate();
+            SWTBotList list = bot.listWithId(FiltersPanelPart.SAVED_LIST_WIDGET_ID);
+            int row = list.indexOf(SAVED_NAME);
+            if (row >= 0) {
+                list.select(row);
+                bot.buttonWithId(FiltersPanelPart.DELETE_WIDGET_ID).click();
+            }
+        } finally {
+            if (userFiltersBefore == null) {
+                Files.deleteIfExists(userFilters);
+            } else {
+                Files.write(userFilters, userFiltersBefore);
+            }
+        }
     }
 
     // ------------------------------------------------------------------
