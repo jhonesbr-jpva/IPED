@@ -52,6 +52,7 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.common.SelectAllKey;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 
@@ -283,6 +284,9 @@ public class MetadataPanelPart {
         valuesTable.setLayoutData(tableData);
         valuesTable.setData(SearchBarPart.SWTBOT_KEY, VALUES_WIDGET_ID);
         valuesTable.addListener(SWT.SetData, this::fillRow);
+        // Ctrl+A chooses every value, as in the legacy JList (review of the
+        // wave 3 integration); the values are read when "Filter" is pressed
+        valuesTable.addListener(SWT.KeyDown, event -> SelectAllKey.selectAll(event, valuesTable));
 
         Composite buttons = new Composite(area, SWT.NONE);
         buttons.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1));

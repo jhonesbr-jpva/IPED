@@ -530,15 +530,18 @@ public class GalleryPart {
     }
 
     /**
-     * Publishes the selected cells (the lead cell, when selected, as the
-     * active item: the legacy viewers showed the lead row) and has the results
-     * table follow them (task T106, legacy {@code GalleryListener}).
+     * Publishes the selected cells, with the item of the lead cell as the
+     * active item, and has the results table follow them (task T106, legacy
+     * {@code GalleryListener}). As in the results table (task T151), the lead
+     * cell a Ctrl+click just took out of the selection is still the active
+     * item while other cells remain: the legacy gallery added its lead back
+     * to the rows of the table, whose viewers showed the lead row
+     * ({@code GalleryListener.java:54-57}); without cells, the empty selection.
      */
     private void publishSelection(int lead) {
         int[] rows = selectedRows();
         // the items of the selected rows of the result set the gallery lists (T168)
-        SelectionContext context = SelectionCarry.contextOf(rendered, rows,
-                Arrays.binarySearch(rows, lead) >= 0 ? lead : -1, part.getElementId(), null);
+        SelectionContext context = SelectionCarry.contextOf(rendered, rows, lead, part.getElementId(), null);
         setPartSelection(context);
         // Mirror into the application context, like ResultsTablePart: the
         // UiEventsAddon active-part aggregator is focus-dependent, so the

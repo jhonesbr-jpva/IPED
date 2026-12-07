@@ -31,13 +31,19 @@ import iped.engine.config.LocalConfig;
  * <p>
  * The RCP runs in one process, and the folder holds the native libraries this
  * JVM loaded (sqlite-jdbc, the sleuthkit bindings), which Windows keeps locked
- * until the process ends. So {@link #deleteAfterExit()}, called when the UI
- * exits, starts a small helper process ({@link TempFolderReaper}) that waits
- * for this process to end and then deletes the folder as the legacy
- * {@code cleanTempFolder} does. Only that folder: never another
- * {@code iped-temp*} folder, which may belong to a processing or to another UI
- * running at the same time. A UI that is killed leaves its folder behind, as
- * the legacy UI did when its parent was killed.
+ * until the process ends. So {@link #deleteAfterExit()} starts a small helper
+ * process ({@link TempFolderReaper}) that waits for this process to end and
+ * then deletes the folder as the legacy {@code cleanTempFolder} does. Only
+ * that folder: never another {@code iped-temp*} folder, which may belong to a
+ * processing or to another UI running at the same time. The case session
+ * starts it as soon as the folder exists, once per process, when a case open
+ * has loaded the engine configuration (review of the wave 3 integration;
+ * before, only when the UI exited), as the legacy parent waited for its child
+ * however the child ended: so the folder also goes when the process ends
+ * without the exit of the UI, as a second launch on a case whose workspace is
+ * locked, Ctrl+C on the console launcher or a kill of the UI process alone.
+ * A kill of the process tree, which also kills the helper, leaves the folder
+ * behind, as the legacy UI did when its parent was killed.
  */
 public final class EngineTempFolder {
 
@@ -48,6 +54,11 @@ public final class EngineTempFolder {
 
     /** Prefix of the folder that holds the class of the helper process while it runs. */
     static final String REAPER_DIR_PREFIX = "iped-rcp-reaper"; //$NON-NLS-1$
+
+    private static final Object LOCK = new Object();
+
+    /** The folder the helper process of this JVM deletes, once it was started. */
+    private static Path handedOver;
 
     private EngineTempFolder() {
     }
@@ -80,27 +91,34 @@ public final class EngineTempFolder {
 
     /**
      * Has the engine temporary folder of this JVM deleted once this process
-     * ends: starts the helper process that waits for the end and deletes it.
-     * No-op when no case was opened in this JVM. Called once, when the UI
-     * exits, after the case session was closed.
+     * ends: starts the helper process that waits for the end and deletes it,
+     * once per process (later calls return the folder already handed over).
+     * No-op while no case open loaded the engine configuration in this JVM.
+     * Called by the case session after each open, and when the UI exits.
      *
      * @return the folder that will be deleted, or empty when there is none or
      *         the helper process could not be started (logged)
      */
     public static Optional<Path> deleteAfterExit() {
-        Optional<Path> folder = ofThisJvm();
-        if (folder.isEmpty()) {
-            return folder;
-        }
-        Path path = folder.get();
-        try {
-            Process helper = startReaper(ProcessHandle.current().pid(), path);
-            LOGGER.info("Engine temporary folder {} is deleted once this process ends (helper process {})", path,
-                    helper.pid());
-            return folder;
-        } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Engine temporary folder {} will not be deleted: {}", path, e.toString());
-            return Optional.empty();
+        synchronized (LOCK) {
+            if (handedOver != null) {
+                return Optional.of(handedOver);
+            }
+            Optional<Path> folder = ofThisJvm();
+            if (folder.isEmpty()) {
+                return folder;
+            }
+            Path path = folder.get();
+            try {
+                Process helper = startReaper(ProcessHandle.current().pid(), path);
+                handedOver = path;
+                LOGGER.info("Engine temporary folder {} is deleted once this process ends (helper process {})", path,
+                        helper.pid());
+                return folder;
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn("Engine temporary folder {} will not be deleted: {}", path, e.toString());
+                return Optional.empty();
+            }
         }
     }
 

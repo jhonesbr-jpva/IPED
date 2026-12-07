@@ -207,6 +207,12 @@ public class CaseSessionService implements ICaseSessionManager {
                     state = SessionState.CLOSED;
                 }
             }
+            // the engine temporary folder exists once a case open loaded the
+            // engine configuration, also an open that failed after that: the
+            // helper that deletes it when the process ends starts now, so any
+            // way the process ends deletes it (T156, review of the wave 3
+            // integration); once per process
+            EngineTempFolder.deleteAfterExit();
         }
     }
 
@@ -296,6 +302,14 @@ public class CaseSessionService implements ICaseSessionManager {
     public Runnable addReloadListener(SessionReloadListener listener) {
         reloadListeners.add(listener);
         return () -> reloadListeners.remove(listener);
+    }
+
+    /** Reload cycles run under {@code reloadLock}: {@code action} runs between two of them. */
+    @Override
+    public void runBetweenReloads(Runnable action) {
+        synchronized (reloadLock) {
+            action.run();
+        }
     }
 
     /**

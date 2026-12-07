@@ -337,7 +337,12 @@ public class BookmarkService implements IBookmarkService {
      * loads them, the next keywords go to the new source, and the save at the
      * end is the one of the source of the session then, never the one of a
      * replaced source, whose state would overwrite the bookmarks changed since
-     * the reload.
+     * the reload. The hits of a keyword searched while a reload replaced the
+     * source reach the replaced source after its flush, and the new source
+     * never gets them: so, between two reloads
+     * ({@link ICaseSessionManager#runBetweenReloads}), everything the import
+     * added is added again to the source of the session before the save
+     * (review of the wave 3 integration; adding is idempotent).
      *
      * @throws SessionClosedException
      *             when no case is open, or when the case was closed or
@@ -347,6 +352,17 @@ public class BookmarkService implements IBookmarkService {
      */
     public KeywordImport.Outcome importKeywords(List<String> keywords, String prefix, String fileName,
             boolean listBookmark, boolean keywordBookmarks, KeywordImport.Progress progress) {
+        return importKeywords(keywords, prefix, fileName, listBookmark, keywordBookmarks, progress,
+                KeywordImport.DEFAULT_SEARCHER);
+    }
+
+    /**
+     * {@link #importKeywords(List, String, String, boolean, boolean, KeywordImport.Progress)}
+     * with the search of each keyword (tests).
+     */
+    KeywordImport.Outcome importKeywords(List<String> keywords, String prefix, String fileName,
+            boolean listBookmark, boolean keywordBookmarks, KeywordImport.Progress progress,
+            KeywordImport.Searcher searcher) {
         CaseSession session = sessionManager != null ? sessionManager.getSession() : null;
         if (session == null) {
             throw new SessionClosedException("No case session is open");
@@ -369,13 +385,18 @@ public class BookmarkService implements IBookmarkService {
                 progress.setProgress(done);
             }
         };
+        KeywordImport.Additions additions = new KeywordImport.Additions();
         KeywordImport.Outcome outcome = KeywordImport.run(session::getSource, keywords, prefix, fileName,
-                listBookmark, keywordBookmarks, guarded);
+                listBookmark, keywordBookmarks, guarded, searcher, additions);
         if (sessionManager.getSession() != session) {
             throw new SessionClosedException("The case session was closed during the keyword import");
         }
         if (listBookmark || keywordBookmarks) {
-            session.getSource().getMultiBookmarks().saveState();
+            sessionManager.runBetweenReloads(() -> {
+                IMultiBookmarks marks = session.getSource().getMultiBookmarks();
+                additions.applyTo(marks);
+                marks.saveState();
+            });
             publish(null);
         }
         return outcome;

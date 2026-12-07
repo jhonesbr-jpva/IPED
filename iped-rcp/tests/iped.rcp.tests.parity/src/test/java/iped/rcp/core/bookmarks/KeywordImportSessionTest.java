@@ -9,14 +9,19 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.MultiReader;
 import org.junit.jupiter.api.Test;
 
 import iped.data.IIPEDSource;
+import iped.data.IItemId;
 import iped.data.IMultiBookmarks;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.data.ItemId;
+import iped.engine.search.MultiSearchResult;
 import iped.rcp.core.search.KeywordImport;
 import iped.rcp.core.session.FakeSessionManager;
 import iped.rcp.core.session.SessionClosedException;
@@ -90,6 +95,59 @@ class KeywordImportSessionTest {
         assertEquals(List.of(), steps.done);
     }
 
+    /**
+     * Review of the wave 3 integration: a reload between the search of a
+     * keyword and the add of its hits. The hits reach the replaced source after
+     * the reload saved it for the new one, so the new source never had them;
+     * the import adds everything it added again to the source of the session
+     * before the save (adding is idempotent), with the comments.
+     */
+    @Test
+    void aReloadBetweenTheSearchOfAKeywordAndItsAddKeepsItsHits() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        List<String> oldCalls = new ArrayList<>();
+        List<String> newCalls = new ArrayList<>();
+        sessions.openSession(Path.of("case"), sourceWithBookmarks(oldCalls));
+        BookmarkService service = new BookmarkService(sessions);
+        IPEDMultiSource reloaded = sourceWithBookmarks(newCalls);
+        KeywordImport.Searcher searcher = (source, keyword) -> {
+            if (keyword.equals("alpha")) {
+                // the reload runs while "alpha" is searched in the source it replaces
+                sessions.reload(reloaded);
+                return hits(1, 2);
+            }
+            return hits(3);
+        };
+
+        KeywordImport.Outcome outcome = service.importKeywords(KEYWORDS, "prefix", "list.txt", true, true,
+                new Steps(null), searcher);
+
+        assertEquals(KEYWORDS, outcome.withHits());
+        assertEquals(List.of("saveState(true)", "addBookmark(prefix list.txt [1, 2])",
+                "addBookmark(prefix alpha [1, 2])", "setBookmarkComment(prefix alpha, prefix alpha)"), oldCalls,
+                "the hits of alpha reached the replaced source after its flush, and nothing saves it again");
+        assertEquals(List.of(
+                // beta, searched in the new source
+                "addBookmark(prefix list.txt [3])", "addBookmark(prefix beta [3])",
+                "setBookmarkComment(prefix beta, prefix beta)",
+                "setBookmarkComment(prefix list.txt, prefix [alpha, beta])",
+                // everything the import added, again, before the save
+                "addBookmark(prefix list.txt [1, 2, 3])", "addBookmark(prefix alpha [1, 2])",
+                "addBookmark(prefix beta [3])", "setBookmarkComment(prefix alpha, prefix alpha)",
+                "setBookmarkComment(prefix beta, prefix beta)",
+                "setBookmarkComment(prefix list.txt, prefix [alpha, beta])", "saveState()"), newCalls,
+                "the new source gets the hits of alpha before the save");
+    }
+
+    /** A result of the search with the items {@code ids} of source 0. */
+    private static MultiSearchResult hits(int... ids) {
+        IItemId[] items = new IItemId[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            items[i] = new ItemId(0, ids[i]);
+        }
+        return new MultiSearchResult(items, new float[ids.length]);
+    }
+
     /** Imports {@link #KEYWORDS} with both bookmark options, which save the bookmarks at the end. */
     private static KeywordImport.Outcome importAll(BookmarkService service, Steps steps) {
         return service.importKeywords(KEYWORDS, "prefix", "list.txt", true, true, steps);
@@ -97,8 +155,8 @@ class KeywordImportSessionTest {
 
     /**
      * A source double over an empty reader whose bookmarks record the saves
-     * ({@code saveState()} and {@code saveState(true)}) in {@code calls} and
-     * do nothing else.
+     * ({@code saveState()} and {@code saveState(true)}), the adds (bookmark and
+     * sorted item ids) and the comments in {@code calls}, and do nothing else.
      */
     private static IPEDMultiSource sourceWithBookmarks(List<String> calls) {
         IMultiBookmarks bookmarks = (IMultiBookmarks) Proxy.newProxyInstance(
@@ -106,6 +164,18 @@ class KeywordImportSessionTest {
                 (proxy, method, args) -> {
                     if (method.getName().equals("saveState")) {
                         calls.add("saveState(" + (args == null ? "" : String.valueOf(args[0])) + ")");
+                        return null;
+                    }
+                    if (method.getName().equals("addBookmark") && args[0] instanceof Set<?> ids) {
+                        Set<Integer> sorted = new TreeSet<>();
+                        for (Object id : ids) {
+                            sorted.add(((IItemId) id).getId());
+                        }
+                        calls.add("addBookmark(" + args[1] + " " + sorted + ")");
+                        return null;
+                    }
+                    if (method.getName().equals("setBookmarkComment")) {
+                        calls.add("setBookmarkComment(" + args[0] + ", " + args[1] + ")");
                         return null;
                     }
                     switch (method.getName()) {

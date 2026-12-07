@@ -31,6 +31,7 @@ import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
+import iped.rcp.views.common.SelectAllKey;
 import iped.utils.LocalizedFormat;
 
 /**
@@ -357,6 +358,12 @@ public class BookmarkManagerDialog extends Dialog {
      * bookmark, or removes it when the bookmark already has it, or warns.
      */
     private void onListKey(Event event) {
+        // Ctrl+A selects every bookmark, as the legacy list does (review of
+        // the wave 3 integration): not a key the native list of Windows has
+        if (SelectAllKey.selectAll(event, bookmarksTable)) {
+            showSelected();
+            return;
+        }
         int accelerator = BookmarkKeys.accelerator(event);
         switch (BookmarkKeys.classifyListKey(accelerator, boundAccelerators)) {
             case IGNORED:

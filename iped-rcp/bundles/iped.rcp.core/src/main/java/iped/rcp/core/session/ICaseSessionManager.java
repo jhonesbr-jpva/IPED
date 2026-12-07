@@ -77,4 +77,19 @@ public interface ICaseSessionManager extends ICaseSessionService {
      * @return an unsubscriber
      */
     Runnable addReloadListener(SessionReloadListener listener);
+
+    /**
+     * Runs {@code action} while no near-live reload of the session source
+     * runs (review of the wave 3 integration), waiting for a reload that is
+     * running. A reload saves the bookmarks of the source it replaces before
+     * it opens the new one from disk ({@link SessionReloadListener#beforeReload}),
+     * so a change made to the replaced source between that save and the swap
+     * never reaches the new source; a change made by {@code action} to the
+     * source of the session reaches it. Never call it on the UI thread nor
+     * from a reload listener. The default runs {@code action} at once, for
+     * sessions that are never reloaded.
+     */
+    default void runBetweenReloads(Runnable action) {
+        action.run();
+    }
 }

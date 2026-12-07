@@ -96,6 +96,29 @@ class CaseArgumentsTest {
                 cases(relative));
     }
 
+    /**
+     * Review of the wave 3 integration: one case that does not exist fails the
+     * boot before the per-case workspace area is made for it, with the dialog
+     * of the session; a case that exists, and several cases, go to the
+     * session (a missing one among several is task T197).
+     */
+    @Test
+    void aSingleCaseThatDoesNotExistFailsBeforeTheSession(@TempDir Path tmp) throws IOException {
+        Path missing = tmp.resolve("unplugged-drive").resolve("case");
+        Path existing = Files.createDirectories(tmp.resolve("case"));
+        Path missingList = tmp.resolve("missing.txt");
+
+        assertEquals(Optional.of(missing), CaseArguments.parse(new String[] { missing.toString() }).missingCasePath());
+        assertEquals(Optional.of(missing), CaseArguments
+                .parse(new String[] { CaseArguments.MULTICASES_ARG, missing.toString() }).missingCasePath());
+        assertEquals(Optional.of(missingList),
+                CaseArguments.parse(new String[] { missingList.toString() }).missingCasePath());
+        assertEquals(Optional.empty(), CaseArguments.parse(new String[] { existing.toString() }).missingCasePath());
+        assertEquals(Optional.empty(),
+                CaseArguments.parse(new String[] { existing.toString(), missing.toString() }).missingCasePath());
+        assertEquals(Optional.empty(), CaseArguments.parse(new String[0]).missingCasePath());
+    }
+
     @Test
     void aCaseListIsACaseWhetherItExistsOrNot(@TempDir Path tmp) throws IOException {
         Path list = Files.writeString(tmp.resolve("cases.txt"), tmp + "\n", StandardCharsets.UTF_8);

@@ -71,6 +71,12 @@ import iped.rcp.core.session.EnginePlugins;
  * of the wrapper, and it decodes the JP2 image of the parser tests.
  *
  * <p>
+ * The fragment is installed by reference from a jar of the process (review of
+ * the wave 3 integration): its location is a {@code reference:file:} URL and
+ * the configuration area holds no copy of it, so two UIs of one installation
+ * cannot clash over the copy of a fragment.
+ *
+ * <p>
  * Then the framework stops without detaching, as a UI that did not end
  * normally, and starts again over the same configuration with the path
  * properties gone, as the next process: the stale fragment is attached again
@@ -145,6 +151,9 @@ class EnginePluginsFrameworkTest {
         assertEquals("[]", values.get("BEFORE-DBX-TYPES"), "the DBX parser has no type without its plugin");
 
         assertTrue(values.get("FRAGMENT").startsWith("RESOLVED " + EnginePlugins.FRAGMENT_NAME_PREFIX + "."), output);
+        assertTrue(values.get("LOCATION").startsWith("reference:file:"), "installed by reference: "
+                + values.get("LOCATION"));
+        assertEquals("0", values.get("COPIES"), "no copy of a bundle in the configuration area");
         assertEquals("true", values.get("ATTACHED"), "attached to the resolved wrapper");
         assertEquals("true", values.get("SAME-LOADER"), "the wrapper was not refreshed");
         assertEquals("true", values.get("DBX-LOADER"), "defined by the class loader of the wrapper");
@@ -219,6 +228,8 @@ class EnginePluginsFrameworkTest {
         private static void run(Path libsJar, Path plugins, Path fixtures, Path storage, PrintStream out)
                 throws Exception {
             List<Path> jars = EnginePlugins.pluginJars(plugins);
+            // the jars of the fragments, next to the configuration (the temporary folder of the test)
+            Path fragmentJars = storage.resolveSibling("fragments");
             List<String> names = new ArrayList<>();
             jars.forEach(jar -> names.add(jar.getFileName().toString()));
             out.println(LINE + "JARS " + String.join(", ", names));
@@ -235,9 +246,11 @@ class EnginePluginsFrameworkTest {
                 out.println(LINE + "BEFORE-DBX-TYPES " + dbxTypes(loader));
 
                 long start = System.nanoTime();
-                Bundle fragment = EnginePlugins.attach(context, libs, jars);
+                Bundle fragment = EnginePlugins.attach(context, libs, jars, fragmentJars);
                 out.println(LINE + "ATTACH-MS " + (System.nanoTime() - start) / 1_000_000);
                 out.println(LINE + "FRAGMENT " + state(fragment) + " " + fragment.getSymbolicName());
+                out.println(LINE + "LOCATION " + fragment.getLocation());
+                out.println(LINE + "COPIES " + bundleFiles(storage));
                 out.println(LINE + "ATTACHED " + attached(libs, fragment));
                 out.println(LINE + "SAME-LOADER " + (libs.adapt(BundleWiring.class).getClassLoader() == loader));
                 out.println(LINE + "DBX-LOADER " + (Class.forName(DBX_IMPL, false, loader).getClassLoader() == loader));
@@ -272,7 +285,7 @@ class EnginePluginsFrameworkTest {
                 ClassLoader loader = libs.adapt(BundleWiring.class).getClassLoader();
                 out.println(LINE + "RESTART-BEFORE-DBX " + loadable(loader, DBX_IMPL));
                 long start = System.nanoTime();
-                Bundle fragment = EnginePlugins.attach(context, libs, jars);
+                Bundle fragment = EnginePlugins.attach(context, libs, jars, fragmentJars);
                 out.println(LINE + "RESTART-ATTACH-MS " + (System.nanoTime() - start) / 1_000_000);
                 out.println(LINE + "RESTART-STALE-AFTER " + (stale.isEmpty() ? "" : state(stale.get(0))));
                 out.println(LINE + "RESTART-ATTACHED " + attached(libs, fragment));
@@ -352,6 +365,16 @@ class EnginePluginsFrameworkTest {
                 case Bundle.UNINSTALLED -> "UNINSTALLED";
                 default -> String.valueOf(bundle.getState());
             };
+        }
+
+        /** How many bundle copies ({@code bundleFile}) the configuration area holds. */
+        private static long bundleFiles(Path storage) throws IOException {
+            if (!Files.exists(storage)) {
+                return 0;
+            }
+            try (java.util.stream.Stream<Path> files = Files.walk(storage)) {
+                return files.filter(file -> file.getFileName().toString().equals("bundleFile")).count();
+            }
         }
 
         private static boolean loadable(ClassLoader loader, String name) {

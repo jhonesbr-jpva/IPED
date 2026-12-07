@@ -74,8 +74,11 @@ public final class ResultKeyActions {
         // legacy: Ctrl+key checks, Alt+key unchecks (exactly one of them)
         if (related != null && (ctrl ^ alt)) {
             event.doit = false;
+            // the progress opens over the window of the view that took the key
+            Shell shell = event.widget instanceof Control control && !control.isDisposed() ? control.getShell()
+                    : null;
             CheckActions.checkWithRelated(target.rows(), target.result(), related, ctrl, sessionManager, bookmarks,
-                    target.repaint(), uiSync);
+                    target.repaint(), uiSync, shell == null ? null : () -> shell);
             return true;
         }
         return handleBookmarkKey(event, target, bookmarks, sessionManager);

@@ -1,9 +1,9 @@
 package iped.rcp.core.session;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.URI;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -86,6 +86,16 @@ import iped.rcp.core.awt.AwtImageIoPlugins;
  * attached, with entries that no longer resolve, until the next start. Those
  * stale fragments are uninstalled when the new one is installed, and the one
  * of this process is uninstalled on exit ({@link #detach()});</li>
+ * <li>the fragment is a jar of this process, written to the engine
+ * temporary folder of this JVM (deleted when the process ends,
+ * {@link EngineTempFolder}) and installed by reference (review of the wave 3
+ * integration): from a stream, Equinox would copy it into the configuration
+ * area every process of the installation shares, under a bundle id each
+ * process takes from its own copy of the framework state, and two UIs of one
+ * installation that attach before the state is saved would move their copies
+ * to the same file, the second failing while the first holds it open (on
+ * Windows). A fragment whose jar is gone is dropped by Equinox at the next
+ * start;</li>
  * <li>the Python class enquirer of the engine ({@code JEPClassFinder}) lists
  * the packages of the jars of {@code java.class.path} when the configuration
  * of the first case loads, before the folder is known: the packages of the
@@ -108,8 +118,14 @@ public final class EnginePlugins {
      */
     public static final String FRAGMENT_NAME_PREFIX = "iped.rcp.engineplugins"; //$NON-NLS-1$
 
-    /** Prefix of the install locations of the generated fragments. */
+    /** Prefix of the install locations of the fragments of the stream installs of earlier builds. */
     static final String LOCATION_PREFIX = "iped-rcp-engine-plugins:"; //$NON-NLS-1$
+
+    /** Prefix of the install locations of the fragments installed by reference. */
+    static final String REFERENCE_PREFIX = "reference:"; //$NON-NLS-1$
+
+    /** Prefix of the names of the jars of the fragments. */
+    static final String JAR_PREFIX = "iped-rcp-engine-plugins-"; //$NON-NLS-1$
 
     /**
      * Prefix of the system properties that hold the absolute paths of the
@@ -313,18 +329,33 @@ public final class EnginePlugins {
     }
 
     /**
+     * {@link #attach(BundleContext, Bundle, List, Path)} with the jar of the
+     * fragment in the engine temporary folder of this JVM, or else in the
+     * temporary folder of the JVM.
+     */
+    public static Bundle attach(BundleContext context, Bundle host, List<Path> jars)
+            throws BundleException, IOException {
+        Path folder = EngineTempFolder.ofThisJvm()
+                .orElse(Path.of(System.getProperty("java.io.tmpdir"))); //$NON-NLS-1$
+        return attach(context, host, jars, folder);
+    }
+
+    /**
      * Adds jars to the class path of the class loader of {@code host} with a
      * generated fragment, and registers the ImageIO service providers they
      * declare. Stale fragments of a previous run are uninstalled first.
      *
-     * @param context context used to install the fragment
-     * @param host    the engine wrapper bundle, resolved
-     * @param jars    the jars (absolute paths), not empty
+     * @param context    context used to install the fragment
+     * @param host       the engine wrapper bundle, resolved
+     * @param jars       the jars (absolute paths), not empty
+     * @param jarFolder  the folder of the jar of the fragment, which the
+     *                   framework reads in place: it must last as long as the
+     *                   process
      * @return the fragment, attached to {@code host}
      * @throws BundleException when the fragment could not be installed or was
      *                         not attached (it is uninstalled again)
      */
-    public static Bundle attach(BundleContext context, Bundle host, List<Path> jars)
+    public static Bundle attach(BundleContext context, Bundle host, List<Path> jars, Path jarFolder)
             throws BundleException, IOException {
         if (jars.isEmpty()) {
             throw new IllegalArgumentException("No plugin jar to attach");
@@ -339,8 +370,16 @@ public final class EnginePlugins {
             System.setProperty(property, jars.get(i).toAbsolutePath().toString());
             properties.add(property);
         }
-        byte[] content = fragmentJar(name, host, properties);
-        Bundle installed = context.installBundle(LOCATION_PREFIX + name, new ByteArrayInputStream(content));
+        Path jarFile = writeFragmentJar(jarFolder, suffix, name, host, properties);
+        Bundle installed;
+        try {
+            // by reference: the framework reads the jar in place, and copies
+            // nothing into the configuration area of the installation
+            installed = context.installBundle(REFERENCE_PREFIX + jarFile.toFile().toURI());
+        } catch (BundleException | RuntimeException e) {
+            Files.deleteIfExists(jarFile);
+            throw e;
+        }
         try {
             FrameworkWiring framework = context.getBundle(Constants.SYSTEM_BUNDLE_ID).adapt(FrameworkWiring.class);
             framework.resolveBundles(List.of(installed));
@@ -393,9 +432,7 @@ public final class EnginePlugins {
     static int uninstallStale(BundleContext context) {
         int uninstalled = 0;
         for (Bundle bundle : context.getBundles()) {
-            String name = bundle.getSymbolicName();
-            if (name != null && name.startsWith(FRAGMENT_NAME_PREFIX + '.')
-                    && bundle.getLocation().startsWith(LOCATION_PREFIX)) {
+            if (isEnginePluginFragment(bundle)) {
                 if (uninstallQuietly(bundle)) {
                     uninstalled++;
                 }
@@ -405,6 +442,44 @@ public final class EnginePlugins {
             LOGGER.info("Removed {} engine plugin fragment(s) left by a previous run", uninstalled);
         }
         return uninstalled;
+    }
+
+    /**
+     * Whether {@code bundle} is a fragment generated here: installed by
+     * reference from a jar named as these jars are, or from a stream with the
+     * location of the earlier builds.
+     */
+    static boolean isEnginePluginFragment(Bundle bundle) {
+        String name = bundle.getSymbolicName();
+        String location = bundle.getLocation();
+        if (name == null || location == null || !name.startsWith(FRAGMENT_NAME_PREFIX + '.')) {
+            return false;
+        }
+        if (location.startsWith(LOCATION_PREFIX)) {
+            return true;
+        }
+        if (!location.startsWith(REFERENCE_PREFIX)) {
+            return false;
+        }
+        int slash = Math.max(location.lastIndexOf('/'), location.lastIndexOf('\\'));
+        return location.startsWith(JAR_PREFIX, slash + 1);
+    }
+
+    /**
+     * Writes the jar of a fragment ({@link #fragmentJar}) to a new file of
+     * {@code folder}.
+     */
+    private static Path writeFragmentJar(Path folder, String suffix, String symbolicName, Bundle host,
+            List<String> pathProperties) throws IOException {
+        Files.createDirectories(folder);
+        Path jarFile = Files.createTempFile(folder, JAR_PREFIX + suffix + '-', ".jar"); //$NON-NLS-1$
+        try (OutputStream out = Files.newOutputStream(jarFile)) {
+            out.write(fragmentJar(symbolicName, host, pathProperties));
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(jarFile);
+            throw e;
+        }
+        return jarFile;
     }
 
     private static boolean uninstallQuietly(Bundle bundle) {

@@ -4,12 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobChangeListener;
 import org.eclipse.core.runtime.jobs.Job;
@@ -20,10 +23,13 @@ import org.eclipse.swt.widgets.Event;
 import org.junit.jupiter.api.Test;
 
 import iped.data.IItemId;
+import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.MultiSearchResult;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.FakeSessionManager;
 
 /**
  * Task T168 (inventory TB-14, FR-007): the checked-state keys of the results
@@ -34,7 +40,10 @@ import iped.rcp.core.search.ResultSet;
  * row in range decides the new state (legacy first-row semantics). Before
  * T168, {@code toggleChecked} read {@code getItem(rows[0])} without a range
  * check. Task T170: the check items of the context menu set the rows in range
- * to one value.
+ * to one value. Review of the wave 3 integration: the loop of the check with
+ * the related items (Ctrl/Alt+R/P/F/D and the "advanced check" submenu) stops
+ * at a cancel keeping the rows done, follows the source of the session row by
+ * row, and writes nothing into a case that replaced the one of the action.
  */
 class CheckActionsTest {
 
@@ -218,11 +227,11 @@ class CheckActionsTest {
         try {
             for (CheckActions.Related related : CheckActions.Related.values()) {
                 CheckActions.checkWithRelated(new int[] { 3, 4 }, THREE_ROWS, related, true, null, bookmarks,
-                        () -> repaints++, ui);
+                        () -> repaints++, ui, null);
                 CheckActions.checkWithRelated(new int[] { -1 }, THREE_ROWS, related, false, null, bookmarks,
-                        () -> repaints++, ui);
+                        () -> repaints++, ui, null);
                 CheckActions.checkWithRelated(new int[] { 0 }, null, related, true, null, bookmarks,
-                        () -> repaints++, ui);
+                        () -> repaints++, ui, null);
             }
         } finally {
             Job.getJobManager().removeJobChangeListener(listener);
@@ -254,6 +263,172 @@ class CheckActionsTest {
         assertFalse(inRange.doit);
         assertEquals(List.of("[11] true"), bookmarks.writes, "the item of row 1 of the listed result set");
         assertEquals(1, repaints);
+    }
+
+    // ------------------------------------------------------------------
+    // the loop of the check with the related items (review of the wave 3 integration)
+
+    /** Item {@code id} of source 0. */
+    private static IItemId engineItem(int id) {
+        return new iped.engine.data.ItemId(0, id);
+    }
+
+    /** The related items of the loop tests: item {@code n} has the items {@code 100 + n} and {@code 200 + n}. */
+    private static Iterable<IItemId> twoRelated(IItemId item) {
+        return List.of(engineItem(100 + item.getId()), engineItem(200 + item.getId()));
+    }
+
+    /** A progress that cancels when asked for the {@code cancelAt}-th time (counted from 1), and keeps the steps. */
+    private static final class Steps implements CheckActions.Progress {
+
+        private final int cancelAt;
+        private int asked;
+        long max = -1;
+        final List<Long> done = new ArrayList<>();
+
+        Steps(int cancelAt) {
+            this.cancelAt = cancelAt;
+        }
+
+        @Override
+        public boolean isCanceled() {
+            return ++asked >= cancelAt;
+        }
+
+        @Override
+        public void setMaximum(long newMax) {
+            max = newMax;
+        }
+
+        @Override
+        public void setProgress(long step) {
+            done.add(step);
+        }
+    }
+
+    @Test
+    void theLoopWritesEachRowWithItsRelatedItemsOnce() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        CaseSession session = sessions.openSession(Path.of("case"), FakeSessionManager.emptySource());
+        Steps steps = new Steps(Integer.MAX_VALUE);
+
+        IStatus status = CheckActions.checkWithRelated(session, List.of(engineItem(10), engineItem(11)),
+                CheckActions.Related.SUBITEMS, true, sessions, bookmarks, (source, item, related) -> twoRelated(item),
+                steps);
+
+        assertTrue(status.isOK(), status.toString());
+        assertEquals(List.of("[10, 110, 210, 11, 111, 211] true"), bookmarks.writes, "one write, in the legacy order");
+        assertEquals(2, steps.max, "one step per highlighted row");
+        assertEquals(List.of(1L, 2L), steps.done);
+    }
+
+    /**
+     * The cancel of the legacy progress stops before the next row and keeps
+     * the rows done until then, with their related items, as the legacy loop
+     * ({@code ResultTableListener.java:317-367}) does.
+     */
+    @Test
+    void aCancelKeepsTheRowsDoneWithTheirRelatedItems() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        CaseSession session = sessions.openSession(Path.of("case"), FakeSessionManager.emptySource());
+
+        IStatus status = CheckActions.checkWithRelated(session,
+                List.of(engineItem(10), engineItem(11), engineItem(12)), CheckActions.Related.PARENT, false,
+                sessions, bookmarks, (source, item, related) -> twoRelated(item), new Steps(2));
+
+        assertTrue(status.isOK(), status.toString());
+        assertEquals(List.of("[10, 110, 210] false"), bookmarks.writes, "the first row only");
+
+        bookmarks.writes.clear();
+        status = CheckActions.checkWithRelated(session, List.of(engineItem(10)), CheckActions.Related.PARENT, true,
+                sessions, bookmarks, (source, item, related) -> twoRelated(item), new Steps(1));
+        assertEquals(IStatus.CANCEL, status.getSeverity(), "canceled before the first row");
+        assertTrue(bookmarks.writes.isEmpty(), "nothing to write: " + bookmarks.writes);
+    }
+
+    /**
+     * A case that replaced the one of the action while the loop runs: nothing
+     * is written (the items of the old case would be other items of the new
+     * one), and the loop stops at the next row; a failure of a row after the
+     * switch is the cancellation, not an error.
+     */
+    @Test
+    void aCaseReplacedDuringTheLoopWritesNothing() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        CaseSession session = sessions.openSession(Path.of("case"), FakeSessionManager.emptySource());
+        List<Integer> resolved = new ArrayList<>();
+
+        IStatus status = CheckActions.checkWithRelated(session,
+                List.of(engineItem(10), engineItem(11), engineItem(12)), CheckActions.Related.REFERENCING, true,
+                sessions, bookmarks, (source, item, related) -> {
+                    resolved.add(item.getId());
+                    if (item.getId() == 11) {
+                        sessions.replaceSilently(Path.of("other"), FakeSessionManager.emptySource());
+                    }
+                    return twoRelated(item);
+                }, CheckActions.NO_PROGRESS);
+
+        assertEquals(IStatus.CANCEL, status.getSeverity(), status.toString());
+        assertTrue(bookmarks.writes.isEmpty(), "nothing may be written into the other case: " + bookmarks.writes);
+        assertEquals(List.of(10, 11), resolved, "the loop stops at the next row");
+
+        // the last row read, then the case replaced: nothing written either
+        FakeSessionManager again = new FakeSessionManager();
+        CaseSession first = again.openSession(Path.of("case"), FakeSessionManager.emptySource());
+        status = CheckActions.checkWithRelated(first, List.of(engineItem(10)), CheckActions.Related.SUBITEMS, true,
+                again, bookmarks, (source, item, related) -> {
+                    again.replaceSilently(Path.of("other"), FakeSessionManager.emptySource());
+                    return twoRelated(item);
+                }, CheckActions.NO_PROGRESS);
+        assertEquals(IStatus.CANCEL, status.getSeverity());
+        assertTrue(bookmarks.writes.isEmpty(), "nothing may be written into the other case: " + bookmarks.writes);
+
+        // a row that fails because the case went away: a cancellation, nothing written
+        FakeSessionManager failing = new FakeSessionManager();
+        CaseSession closing = failing.openSession(Path.of("case"), FakeSessionManager.emptySource());
+        status = CheckActions.checkWithRelated(closing, List.of(engineItem(10)), CheckActions.Related.SUBITEMS, true,
+                failing, bookmarks, (source, item, related) -> {
+                    failing.replaceSilently(Path.of("other"), FakeSessionManager.emptySource());
+                    throw new IOException("this IndexReader is closed");
+                }, CheckActions.NO_PROGRESS);
+        assertEquals(IStatus.CANCEL, status.getSeverity(), status.toString());
+        assertTrue(bookmarks.writes.isEmpty());
+
+        // a failure in the open session is an error, and nothing is written
+        status = CheckActions.checkWithRelated(failing.getSession(), List.of(engineItem(10)),
+                CheckActions.Related.SUBITEMS, true, failing, bookmarks, (source, item, related) -> {
+                    throw new IOException("a broken index");
+                }, CheckActions.NO_PROGRESS);
+        assertEquals(IStatus.ERROR, status.getSeverity(), status.toString());
+        assertTrue(bookmarks.writes.isEmpty());
+    }
+
+    /**
+     * Each row is read in the source of the session at that row: a near-live
+     * reload during the loop swaps it (the replaced one is closed one reload
+     * later), and the rows after it go to the new one.
+     */
+    @Test
+    void eachRowIsReadInTheSourceOfTheSessionAtThatRow() {
+        FakeSessionManager sessions = new FakeSessionManager();
+        IPEDMultiSource before = FakeSessionManager.emptySource();
+        IPEDMultiSource after = FakeSessionManager.emptySource();
+        CaseSession session = sessions.openSession(Path.of("case"), before);
+        List<IPEDMultiSource> read = new ArrayList<>();
+
+        IStatus status = CheckActions.checkWithRelated(session, List.of(engineItem(10), engineItem(11)),
+                CheckActions.Related.REFERENCED_BY, true, sessions, bookmarks, (source, item, related) -> {
+                    read.add(source);
+                    if (item.getId() == 10) {
+                        sessions.reload(after);
+                    }
+                    return List.of();
+                }, CheckActions.NO_PROGRESS);
+
+        assertTrue(status.isOK(), status.toString());
+        assertEquals(2, read.size());
+        assertTrue(read.get(0) == before && read.get(1) == after, "the second row is read in the reloaded source");
+        assertEquals(List.of("[10, 11] true"), bookmarks.writes, "a reload keeps the session: the rows are written");
     }
 
     private static Event space() {

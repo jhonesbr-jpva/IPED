@@ -49,6 +49,12 @@ import iped.rcp.core.session.EngineTempFolder;
  * within the bound, the other one stays (and is deleted by the test). The
  * bookmark files of the case are put back byte for byte afterwards
  * ({@link CaseBookmarkFiles}), in case the open or the close wrote them.
+ *
+ * <p>
+ * Review of the wave 3 integration: the case open itself hands the folder
+ * over, so a child that ends without the exit of the UI (a second launch on a
+ * locked workspace, Ctrl+C on the console launcher, a kill of the UI process
+ * alone) has its folder deleted too.
  */
 class EngineTempFolderExitTest {
 
@@ -63,6 +69,9 @@ class EngineTempFolderExitTest {
 
     private static final Duration CHILD_TIMEOUT = Duration.ofMinutes(5);
     private static final long DELETE_TIMEOUT_MILLIS = 120_000;
+
+    /** Second argument of the child: it ends right after the open, without the exit of the UI. */
+    private static final String NO_UI_EXIT = "no-ui-exit";
 
     @Test
     void theFolderOfTheJvmGoesOnceItEndedAndNoOtherOne() throws Exception {
@@ -91,6 +100,28 @@ class EngineTempFolderExitTest {
         } finally {
             deleteTree(decoy);
         }
+    }
+
+    @Test
+    void theFolderAlsoGoesWhenTheProcessEndsWithoutTheExitOfTheUi() throws Exception {
+        String caseDir = System.getProperty("case.dir");
+        assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping the temporary folder check");
+        CaseBookmarkFiles bookmarks = CaseBookmarkFiles.snapshot(List.of(Path.of(caseDir)));
+        List<String> lines;
+        try {
+            lines = ChildJvm.run(Child.class, CHILD_TIMEOUT, caseDir, NO_UI_EXIT);
+        } finally {
+            bookmarks.restore();
+        }
+        Path folder = Path.of(line(lines, FOLDER_LINE));
+        long deadline = System.currentTimeMillis() + DELETE_TIMEOUT_MILLIS;
+        while (Files.exists(folder) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(250);
+        }
+        assertFalse(Files.exists(folder), "the folder of a JVM that ended without the exit of the UI is still there: "
+                + folder);
+        LOGGER.info("T156 engine temporary folder {} of a child JVM that ended without the exit of the UI ({}) deleted",
+                folder, line(lines, READ_LINE));
     }
 
     private static String line(List<String> lines, String prefix) {
@@ -135,6 +166,10 @@ class EngineTempFolderExitTest {
                         .orElseThrow(() -> new AssertionError("no engine temporary folder after the case opened"));
                 out.println(FOLDER_LINE + folder);
                 out.println(READ_LINE + readContent(sessions.getSession().getSource()));
+                if (args.length > 1 && NO_UI_EXIT.equals(args[1])) {
+                    // the process ends without the exit of the UI: no close, no hand-over
+                    System.exit(0);
+                }
                 try (Stream<Path> files = Files.walk(folder)) {
                     out.println(FILES_LINE + (files.count() - 1));
                 }

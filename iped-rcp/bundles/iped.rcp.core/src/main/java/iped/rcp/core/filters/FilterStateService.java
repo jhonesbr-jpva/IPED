@@ -17,6 +17,7 @@ import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.Query;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -113,6 +114,9 @@ public class FilterStateService {
     /** Listeners of the slots that lost their last filter (task T173). */
     private final List<Consumer<String>> slotClearedListeners = new CopyOnWriteArrayList<>();
 
+    /** What takes the session and reload listeners of this service out ({@link #deactivate}). */
+    private final List<Runnable> sessionUnsubscribers = new CopyOnWriteArrayList<>();
+
     private record Entry<T>(T value, String label) {
     }
 
@@ -135,6 +139,17 @@ public class FilterStateService {
     }
 
     /**
+     * Takes the session and reload listeners out, as the search and bookmark
+     * services do (review of the wave 3 integration): a component deactivated
+     * and activated again must not leave the old instance rebasing its slots.
+     */
+    @Deactivate
+    void deactivate() {
+        sessionUnsubscribers.forEach(Runnable::run);
+        sessionUnsubscribers.clear();
+    }
+
+    /**
      * Filters never survive the case session (legacy behavior); they survive a
      * near-live reload of its source, rebuilt over the new source (task T156).
      * The reload listener runs on the monitor thread, before the one of the
@@ -143,12 +158,12 @@ public class FilterStateService {
      */
     private void watchSession() {
         if (sessionManager != null) {
-            sessionManager.addSessionListener(open -> {
+            sessionUnsubscribers.add(sessionManager.addSessionListener(open -> {
                 if (!open) {
                     clearAll();
                 }
-            });
-            sessionManager.addReloadListener(new SessionReloadListener() {
+            }));
+            sessionUnsubscribers.add(sessionManager.addReloadListener(new SessionReloadListener() {
                 @Override
                 public void afterReload() {
                     CaseSession session = sessionManager.getSession();
@@ -156,7 +171,7 @@ public class FilterStateService {
                         rebase(session.getSource());
                     }
                 }
-            });
+            }));
         }
     }
 

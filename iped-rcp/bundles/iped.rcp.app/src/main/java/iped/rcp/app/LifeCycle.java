@@ -134,6 +134,13 @@ public class LifeCycle {
             LOGGER.error("Could not open case session: invalid case path {}", invalidCasePath);
             failStartup(display, CaseOpenMessages.unavailable(invalidCasePath));
         }
+        Path missingCasePath = caseArgs.missingCasePath().orElse(null);
+        if (missingCasePath != null) {
+            // the dialog the session shows for it, before the per-case
+            // workspace area below is made for a case that is not there
+            LOGGER.error("Could not open case session: case path not found {}", missingCasePath);
+            failStartup(display, CaseOpenMessages.unavailable(missingCasePath.toString()));
+        }
         List<Path> casePaths = caseArgs.casePaths();
         boolean hasCase = !casePaths.isEmpty();
 

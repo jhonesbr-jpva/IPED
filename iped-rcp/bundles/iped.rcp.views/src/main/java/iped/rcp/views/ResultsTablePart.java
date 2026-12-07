@@ -83,6 +83,7 @@ import iped.rcp.views.bookmarks.BookmarkChips;
 import iped.rcp.views.common.ExternalOpenUi;
 import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.common.ItemIconImages;
+import iped.rcp.views.common.SelectAllKey;
 import iped.rcp.views.common.SwtImageData;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
@@ -356,6 +357,11 @@ public class ResultsTablePart {
         // the menu of the gallery exports and edits these columns too (T170)
         ResultMenu.registerTableColumns(menuColumns);
         table.addListener(SWT.Dispose, event -> ResultMenu.unregisterTableColumns(menuColumns));
+        // the bookmark manager acts on the highlighted rows of this table,
+        // whichever view or key opens it, as the legacy manager does
+        Runnable stopHighlighted = ResultMenu.registerTableHighlighted(
+                () -> table.isDisposed() ? List.of() : SelectionCarry.itemsOf(rendered, highlightedRows()));
+        table.addListener(SWT.Dispose, event -> stopHighlighted.run());
         // the table decides what stays highlighted in a new result set, and
         // the gallery follows it (T168)
         ResultSelectionLink.registerLeader(selectionLink);
@@ -977,7 +983,7 @@ public class ResultsTablePart {
         if (ctrl && !alt && event.keyCode == 'c') {
             event.doit = false;
             copySelectionToClipboard();
-        } else if (ctrl && !alt && (event.stateMask & SWT.SHIFT) == 0 && event.keyCode == 'a') {
+        } else if (SelectAllKey.matches(event)) {
             // the legacy JTable "selectAll" (Ctrl+A, exact modifiers): the
             // list view behind the SWT table on Windows has no such key, so
             // the table takes it on every platform

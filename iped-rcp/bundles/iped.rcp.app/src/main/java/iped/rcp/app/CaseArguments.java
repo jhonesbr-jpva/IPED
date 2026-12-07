@@ -141,6 +141,24 @@ public final class CaseArguments {
         return Optional.ofNullable(invalidCasePath);
     }
 
+    /**
+     * The case of the command line when it gives one case only and that path
+     * does not exist on disk (review of the wave 3 integration): the session
+     * would fail it as {@code PATH_NOT_FOUND} ("this case is not available",
+     * naming the path), so the boot fails it the same way before the per-case
+     * workspace area is made for a case that is not there. Several cases are
+     * left to the session, which tells a missing one apart (task T197).
+     *
+     * @return the missing case path, absolute, or empty
+     */
+    public Optional<Path> missingCasePath() {
+        if (casePaths.size() != 1) {
+            return Optional.empty();
+        }
+        Path only = casePaths.get(0);
+        return only.toFile().getAbsoluteFile().exists() ? Optional.empty() : Optional.of(only);
+    }
+
     /** Whether the option at {@code index} takes the next argument as its value. */
     private static boolean hasValue(String option, String[] args, int index) {
         if (index + 1 >= args.length || args[index + 1] == null) {

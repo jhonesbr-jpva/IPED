@@ -7,7 +7,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -30,7 +32,11 @@ import iped.engine.search.MultiSearchResult;
  * to one bookmark per keyword ("{@code <prefix> <keyword>}", commented with its
  * name). A keyword the query parser refuses is an error; a cancel stops before
  * the next keyword. The caller saves the bookmarks and adds the imported
- * keywords to the search history, as the legacy {@code done} does.
+ * keywords to the search history, as the legacy {@code done} does. What an
+ * import adds is also kept apart ({@link Additions}), so the caller can add it
+ * again to the source of the session at the end: in near-live mode a keyword
+ * whose hits reach the bookmarks of a source a reload has just replaced, after
+ * that source saved them for the new one, would be lost otherwise.
  */
 public final class KeywordImport {
 
@@ -65,6 +71,49 @@ public final class KeywordImport {
             keywords = List.copyOf(keywords);
             withHits = List.copyOf(withHits);
             errors = List.copyOf(errors);
+        }
+    }
+
+    /** The search of a keyword (the default: {@code IPEDSearcher.multiSearch}, as the legacy importer). */
+    @FunctionalInterface
+    public interface Searcher {
+        MultiSearchResult search(IPEDMultiSource source, String keyword) throws Exception;
+    }
+
+    /** The search of the legacy importer: the keyword over the whole case, no filter of the UI. */
+    public static final Searcher DEFAULT_SEARCHER = (source, keyword) -> new IPEDSearcher(source, keyword)
+            .multiSearch();
+
+    /**
+     * The bookmarks an import added items to, with those items, and the
+     * comments it set (review of the wave 3 integration): what the caller adds
+     * again, at the end of the import, to the bookmarks of the source of the
+     * session ({@link #applyTo}). Adding an item to a bookmark and setting a
+     * comment are idempotent, so adding them again to the source that already
+     * has them changes nothing.
+     */
+    public static final class Additions {
+
+        private final Map<String, ItemIdSet> items = new LinkedHashMap<>();
+        private final Map<String, String> comments = new LinkedHashMap<>();
+
+        synchronized void add(String bookmark, ItemIdSet ids) {
+            items.computeIfAbsent(bookmark, name -> new ItemIdSet()).addAll(ids);
+        }
+
+        synchronized void comment(String bookmark, String comment) {
+            comments.put(bookmark, comment);
+        }
+
+        /** Whether the import added nothing. */
+        public synchronized boolean isEmpty() {
+            return items.isEmpty() && comments.isEmpty();
+        }
+
+        /** Adds the items to their bookmarks of {@code bookmarks}, in the order of the import, then sets the comments. */
+        public synchronized void applyTo(IMultiBookmarks bookmarks) {
+            items.forEach((name, ids) -> bookmarks.addBookmark(ids, name));
+            comments.forEach(bookmarks::setBookmarkComment);
         }
     }
 
@@ -125,6 +174,18 @@ public final class KeywordImport {
      */
     public static Outcome run(Supplier<IPEDMultiSource> source, List<String> keywords, String prefix,
             String fileName, boolean listBookmark, boolean keywordBookmarks, Progress progress) {
+        return run(source, keywords, prefix, fileName, listBookmark, keywordBookmarks, progress, DEFAULT_SEARCHER,
+                new Additions());
+    }
+
+    /**
+     * {@link #run(Supplier, List, String, String, boolean, boolean, Progress)}
+     * with the search of each keyword ({@code searcher}), keeping in
+     * {@code additions} what it adds to the bookmarks.
+     */
+    public static Outcome run(Supplier<IPEDMultiSource> source, List<String> keywords, String prefix,
+            String fileName, boolean listBookmark, boolean keywordBookmarks, Progress progress, Searcher searcher,
+            Additions additions) {
         String listBookmarkName = prefix + " " + fileName; //$NON-NLS-1$
         List<String> withHits = new ArrayList<>();
         List<String> errors = new ArrayList<>();
@@ -136,7 +197,7 @@ public final class KeywordImport {
             }
             try {
                 IPEDMultiSource current = source.get();
-                MultiSearchResult hits = new IPEDSearcher(current, keyword).multiSearch();
+                MultiSearchResult hits = searcher.search(current, keyword);
                 if (hits.getLength() > 0) {
                     withHits.add(keyword);
                     if (listBookmark || keywordBookmarks) {
@@ -147,11 +208,14 @@ public final class KeywordImport {
                         IMultiBookmarks bookmarks = current.getMultiBookmarks();
                         if (listBookmark) {
                             bookmarks.addBookmark(ids, listBookmarkName);
+                            additions.add(listBookmarkName, ids);
                         }
                         if (keywordBookmarks) {
                             String name = prefix + " " + keyword; //$NON-NLS-1$
                             bookmarks.addBookmark(ids, name);
                             bookmarks.setBookmarkComment(name, name);
+                            additions.add(name, ids);
+                            additions.comment(name, name);
                         }
                     }
                 }
@@ -163,7 +227,9 @@ public final class KeywordImport {
             }
         }
         if (listBookmark && !withHits.isEmpty()) {
-            source.get().getMultiBookmarks().setBookmarkComment(listBookmarkName, prefix + " " + withHits); //$NON-NLS-1$
+            String comment = prefix + " " + withHits; //$NON-NLS-1$
+            source.get().getMultiBookmarks().setBookmarkComment(listBookmarkName, comment);
+            additions.comment(listBookmarkName, comment);
         }
         return new Outcome(keywords, withHits, errors);
     }

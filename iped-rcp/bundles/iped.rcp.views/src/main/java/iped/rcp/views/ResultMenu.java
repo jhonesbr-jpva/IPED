@@ -3,6 +3,7 @@ package iped.rcp.views;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -182,6 +183,12 @@ public final class ResultMenu {
     private static final List<Columns> TABLE_COLUMNS = new CopyOnWriteArrayList<>();
 
     /**
+     * The items of the highlighted rows of the live results tables, read on
+     * the UI thread; the last one registered wins.
+     */
+    private static final List<Supplier<List<ItemId>>> TABLE_HIGHLIGHTED = new CopyOnWriteArrayList<>();
+
+    /**
      * "Copy viewer image" of the live viewer parts that have it (task T153);
      * the last one registered wins.
      */
@@ -198,6 +205,38 @@ public final class ResultMenu {
     /** The results table is gone. */
     public static void unregisterTableColumns(Columns columns) {
         TABLE_COLUMNS.remove(columns);
+    }
+
+    /**
+     * The results table offers the items of its highlighted rows (every row,
+     * painted or not) to the bookmark manager, whichever view or key opens it
+     * (review of the wave 3 integration).
+     *
+     * @param items read on the UI thread
+     * @return the action that takes them out
+     */
+    public static Runnable registerTableHighlighted(Supplier<List<ItemId>> items) {
+        TABLE_HIGHLIGHTED.add(items);
+        return () -> TABLE_HIGHLIGHTED.remove(items);
+    }
+
+    /**
+     * The highlighted items of the bookmark manager: the items of the
+     * highlighted rows of the results table, as the legacy manager reads them
+     * ({@code App.resultsTable.getSelectedRows()},
+     * {@code BookmarksManager.java:136-141,530-554}) whether its menu was
+     * opened on the table or on the gallery, or by Ctrl+B. So the shared
+     * selection a specialized view or "Go to chat" publishes, and the lead
+     * cell the gallery keeps above its cell limit, do not change what the
+     * manager acts on. {@code fallback} while there is no results table. UI
+     * thread.
+     */
+    public static List<ItemId> managerHighlighted(Supplier<List<ItemId>> fallback) {
+        Supplier<List<ItemId>> table = null;
+        for (Supplier<List<ItemId>> registered : TABLE_HIGHLIGHTED) {
+            table = registered;
+        }
+        return table != null ? table.get() : fallback.get();
     }
 
     /**
@@ -274,9 +313,12 @@ public final class ResultMenu {
                 CheckActions.Related kind = kinds[i];
                 MenuItem item = new MenuItem(advancedMenu, SWT.PUSH);
                 item.setText(legacy(related[i][value ? 0 : 1]) + "\t" + keyText(value, letters[i])); //$NON-NLS-1$
-                item.addListener(SWT.Selection,
-                        event -> CheckActions.checkWithRelated(source.highlightedRows(), source.shown(), kind, value,
-                                sessionManager, bookmarkService, source::repaint, uiSync));
+                item.addListener(SWT.Selection, event -> {
+                    // the progress opens over the window of the view
+                    Shell shell = control.getShell();
+                    CheckActions.checkWithRelated(source.highlightedRows(), source.shown(), kind, value,
+                            sessionManager, bookmarkService, source::repaint, uiSync, () -> shell);
+                });
             }
         }
 
@@ -298,7 +340,8 @@ public final class ResultMenu {
         MenuItem bookmarks = new MenuItem(menu, SWT.PUSH);
         bookmarks.setText(Messages.getString("MenuClass.ManageBookmarks"));
         bookmarks.addListener(SWT.Selection, event -> new BookmarkManagerDialog(control.getShell(), bookmarkService,
-                () -> items(source), BoundKeys.of(services.application()), sessionManager).open());
+                () -> managerHighlighted(() -> items(source)), BoundKeys.of(services.application()), sessionManager)
+                .open());
 
         // legacy MenuClass.java:143-168: "Manage filters" and the "Manage
         // columns" submenu (T153, FI-02, TB-10 and TB-11)
