@@ -86,9 +86,10 @@ import iped.utils.LocalizedFormat;
  * with it off and the whole case with it on;</li>
  * <li>AR-04, the AI filters tree ({@code AIFiltersLoader},
  * {@code AIFiltersTreeListener}): the case has no AI field, so a dynamic node
- * over the YARA matches of the case is added to the configured tree for the
- * test; it shows with the count of its items and one child per value, most
- * items first, and a node or several list the union of their queries;</li>
+ * over the carvers of the case ({@code CarvedBy}) is added to the configured
+ * tree for the test; it shows with the count of its items and one child per
+ * value, most items first, and a node or several list the union of their
+ * queries;</li>
  * <li>BM-04, the bookmark tree ({@code BookmarksTreeListener}): two bookmarks
  * list the union of their items, and a bookmark with "[No Bookmarks]" the
  * union of its items with the items without a bookmark (DV-05).</li>
@@ -114,10 +115,14 @@ public class TreesTest {
     /** The "recursive listing" toggle of the evidence tree ({@code EvidenceTreePart}). */
     private static final String RECURSIVE_ID = "iped.rcp.views.evidence.recursive";
 
-    /** The node the AI filters test adds: the YARA matches of the case, one child per rule. */
-    private static final String AI_NODE_NAME = "T151 YARA";
+    /**
+     * The node the AI filters test adds: the carved items of the case, one
+     * child per carver (the YARA fields of the case are one field per rule,
+     * and its {@code yara:tag} has one value).
+     */
+    private static final String AI_NODE_NAME = "T151 carvers";
     private static final String AI_NODE_PREFIX = "T151";
-    private static final String AI_NODE_PROPERTY = "yara\\:match";
+    private static final String AI_NODE_PROPERTY = "CarvedBy";
 
     /** The bookmarks of the union test. */
     private static final String FIRST_BOOKMARK = "T151 union A";
@@ -364,9 +369,9 @@ public class TreesTest {
     // AR-04
 
     /**
-     * AR-04: a dynamic node over the YARA matches of the case, added to the
+     * AR-04: a dynamic node over the carvers of the case, added to the
      * configured AI filters, shows after the case opens with the count of its
-     * items and one child per rule, most items first, as the legacy loader
+     * items and one child per carver, most items first, as the legacy loader
      * makes them; the node lists its items, two children list the union of
      * theirs, and the root lists the whole case.
      */
@@ -375,8 +380,8 @@ public class TreesTest {
         AIFiltersConfig config = aiFiltersConfig();
         assumeTrue("the AI filters must be configured", config != null && config.getRootAIFilter() != null);
         IPEDMultiSource source = sessions.getSession().getSource();
-        Map<String, Integer> rules = legacyDynamicChildren(source);
-        assumeTrue("the case needs items of two YARA rules", rules.size() >= 2);
+        Map<String, Integer> carvers = legacyDynamicChildren(source);
+        assumeTrue("the case needs items of two carvers", carvers.size() >= 2);
 
         SimpleFilterNode node = new SimpleFilterNode();
         node.setName(AI_NODE_NAME);
@@ -401,24 +406,24 @@ public class TreesTest {
 
         List<TreeItem> children = expand(tree, shownNode);
         List<String> expectedChildren = new ArrayList<>();
-        rules.entrySet().stream().sorted(Map.Entry.<String, Integer> comparingByValue().reversed()
+        carvers.entrySet().stream().sorted(Map.Entry.<String, Integer> comparingByValue().reversed()
                 .thenComparing(Map.Entry.comparingByKey(collator())))
-                .forEach(rule -> expectedChildren.add(rule.getKey().replace('_', ' ') + " ("
-                        + LocalizedFormat.format(rule.getValue()) + ")"));
-        assertEquals("one child per rule, most items first", expectedChildren, texts(children));
+                .forEach(carver -> expectedChildren.add(carver.getKey().replace('_', ' ') + " ("
+                        + LocalizedFormat.format(carver.getValue()) + ")"));
+        assertEquals("one child per carver, most items first", expectedChildren, texts(children));
 
         assertTheListingAfter("the items of the node", () -> select(tree, List.of(shownNode)),
                 legacyListing(source, legacyAiQuery(source, List.of(shownNode))));
         List<TreeItem> two = children.subList(0, 2);
-        assertTheListingAfter("the union of two rules", () -> select(tree, two),
+        assertTheListingAfter("the union of two carvers", () -> select(tree, two),
                 legacyListing(source, legacyAiQuery(source, two)));
         long beforeWholeCase = generation();
         selectRoot(tree);
         assertEquals("the root lists the whole case", total,
                 waitForANewListing("the whole case", beforeWholeCase).size());
         assertFalse("the root applies no filter", filters.getActiveFilters().containsKey(FilterStateService.AI_FILTERS));
-        LOGGER.info("T151 AR-04: the node over {} items showed the {} rules and listed them as the legacy tree listener",
-                count, rules.size());
+        LOGGER.info("T151 AR-04: the node over {} items showed the {} carvers and listed them as the legacy tree listener",
+                count, carvers.size());
     }
 
     /**

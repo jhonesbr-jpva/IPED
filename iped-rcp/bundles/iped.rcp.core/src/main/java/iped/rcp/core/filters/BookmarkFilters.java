@@ -1,9 +1,13 @@
 package iped.rcp.core.filters;
 
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
+import iped.data.IItemId;
+import iped.data.IMultiBookmarks;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.search.MultiSearchResult;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IResultSetFilter;
 
@@ -11,8 +15,9 @@ import iped.viewers.api.IResultSetFilter;
  * Bookmark selection filters (task T029, AR-03, legacy
  * {@code BookmarksTreeListener}): keep items belonging to any of the
  * selected bookmarks and/or items with no bookmarks. Uses the engine's
- * {@code IMultiBookmarks} filtering — the union semantics of the legacy
- * bitmap path ({@code filterBookmarksOrNoBookmarks}).
+ * {@code IMultiBookmarks} filtering, with the union semantics of the legacy
+ * bitmap path for "no bookmarks" with bookmarks (DV-05,
+ * {@link #withoutBookmarksOrIn}).
  */
 public final class BookmarkFilters {
 
@@ -33,7 +38,7 @@ public final class BookmarkFilters {
                     return source.getMultiBookmarks().filterNoBookmarks(src);
                 }
                 if (includeNoBookmarks) {
-                    return source.getMultiBookmarks().filterBookmarksOrNoBookmarks(src, selected);
+                    return withoutBookmarksOrIn(source.getMultiBookmarks(), src, selected);
                 }
                 return source.getMultiBookmarks().filterBookmarks(src, selected);
             }
@@ -43,5 +48,48 @@ public final class BookmarkFilters {
                 return includeNoBookmarks && selected.isEmpty() ? "[no bookmarks]" : selected.toString();
             }
         };
+    }
+
+    /**
+     * The items of {@code src} without a bookmark or with one of the
+     * {@code selected} bookmarks, in the order of {@code src} and with its
+     * scores: the union of the legacy bitmap path, whose
+     * {@code NoBookMarkFilter} filters out the items of every bookmark but the
+     * selected ones ({@code BookmarksTreeListener.java:186-195,264-279}). It merges the
+     * two engine filters, which keep the order of {@code src} and never share
+     * an item.
+     *
+     * <p>
+     * Not the engine's {@code filterBookmarksOrNoBookmarks} (task T151,
+     * inventory BM-04): for the bookmarks of the current format its set of the
+     * items without a bookmark ends at an id one past the larger of the two
+     * item counts ({@code BitmapBookmarks.getBookmarksOrNoBookmarksUnion}, an
+     * {@code orNot} with that bound), so it keeps only the items without a
+     * bookmark below that id.
+     */
+    static IMultiSearchResult withoutBookmarksOrIn(IMultiBookmarks bookmarks, IMultiSearchResult src,
+            Set<String> selected) {
+        IMultiSearchResult none = bookmarks.filterNoBookmarks(src);
+        IMultiSearchResult chosen = bookmarks.filterBookmarks(src, selected);
+        int size = none.getLength() + chosen.getLength();
+        IItemId[] items = new IItemId[size];
+        float[] scores = new float[size];
+        int kept = 0;
+        int nextNone = 0;
+        int nextChosen = 0;
+        for (int i = 0; i < src.getLength() && kept < size; i++) {
+            IItemId item = src.getItem(i);
+            if (nextNone < none.getLength() && item.equals(none.getItem(nextNone))) {
+                nextNone++;
+            } else if (nextChosen < chosen.getLength() && item.equals(chosen.getItem(nextChosen))) {
+                nextChosen++;
+            } else {
+                continue;
+            }
+            items[kept] = item;
+            scores[kept] = src.getScore(i);
+            kept++;
+        }
+        return new MultiSearchResult(Arrays.copyOf(items, kept), Arrays.copyOf(scores, kept));
     }
 }

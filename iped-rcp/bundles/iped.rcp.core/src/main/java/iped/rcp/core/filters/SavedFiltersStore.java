@@ -21,11 +21,15 @@ import iped.utils.UTF8Properties;
  * ({@code <case>/iped/conf/DefaultFilters.txt}); entries valued
  * {@code OBSOLETE} are dropped and the legacy {@code \\:} escaping fix is
  * applied. Mutations are stored back to the user file, exactly like the
- * legacy dialog.
+ * legacy dialog. {@link #FILE_PROP} names another user file (the UI tests,
+ * task T151, so that they never write {@code ~/.iped}).
  */
 public class SavedFiltersStore {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SavedFiltersStore.class);
+
+    /** System property naming the user file instead of {@code ~/.iped/ipedFilters[-locale].txt}. */
+    public static final String FILE_PROP = "iped.rcp.savedfilters.file";
 
     /** Localization catalog of the shipped default filter names. */
     private static final String FILTERS_BUNDLE = "iped-filters";
@@ -34,7 +38,7 @@ public class SavedFiltersStore {
     private final UTF8Properties filters = new UTF8Properties();
 
     public SavedFiltersStore(IPEDMultiSource source) {
-        this(source, defaultUserFile());
+        this(source, userFile());
     }
 
     /** Test hook: redirect the user filters file. */
@@ -68,8 +72,16 @@ public class SavedFiltersStore {
         }
     }
 
-    /** Same per-locale file name resolution as the legacy FilterManager. */
-    private static File defaultUserFile() {
+    /**
+     * The user file of the saved filters: {@link #FILE_PROP} when set, else
+     * the file of the legacy {@code FilterManager}, with the same per-locale
+     * name.
+     */
+    public static File userFile() {
+        String override = System.getProperty(FILE_PROP);
+        if (override != null && !override.isBlank()) {
+            return new File(override);
+        }
         String name = "ipedFilters";
         String locale = LocaleResolver.getLocaleString();
         if (locale != null && !locale.equals("pt-BR")) {

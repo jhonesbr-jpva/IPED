@@ -28,12 +28,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
+import org.roaringbitmap.RoaringBitmap;
 
 import iped.data.IItem;
 import iped.data.IItemId;
 import iped.data.IMultiBookmarks;
 import iped.engine.data.Category;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.data.MultiBitmapBookmarks;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.ImageSimilarityLowScoreFilter;
 import iped.engine.search.ImageSimilarityScorer;
@@ -254,6 +256,68 @@ class FilterParityTest {
             assertEquals(5, searchService.runSearch("").size(), "bookmark selection filter diverged");
         } finally {
             source.getMultiBookmarks().delBookmark(name);
+        }
+    }
+
+    /**
+     * A bookmark with "[No Bookmarks]" (task T151, inventory BM-04 and DV-05)
+     * lists the items without a bookmark and the items of the bookmark, as the
+     * legacy bitmap path: {@code NoBookMarkFilter} filters out the union of
+     * every bookmark minus the selected ones
+     * ({@code BookmarksTreeListener.java:186-195,264-279}, copied here), and
+     * the listing keeps the engine order. The engine's
+     * {@code filterBookmarksOrNoBookmarks}, which the RCP used before, keeps
+     * only the items without a bookmark below an id as large as the item
+     * counts; its count is logged. In memory only: no {@code saveState()} is
+     * invoked, the case dirs are untouched.
+     */
+    @Test
+    void bookmarkWithNoBookmarksListsTheUnionOfTheLegacyBitmapPath() throws Exception {
+        String name = "T151 com sem marcadores";
+        MultiSearchResult all = new IPEDSearcher(source, "").multiSearch();
+        assumeTrue(all.getLength() >= 5, "case too small for the bookmark leg");
+        IMultiBookmarks marks = source.getMultiBookmarks();
+        assumeTrue(marks instanceof MultiBitmapBookmarks, "the legacy bitmap path needs the current bookmark format");
+        MultiBitmapBookmarks bitmaps = (MultiBitmapBookmarks) marks;
+        // the first and the last items: items of both cases of a multicase session
+        Set<IItemId> members = new LinkedHashSet<>();
+        for (int i = 0; i < 4; i++) {
+            members.add(all.getItem(i));
+        }
+        members.add(all.getItem(all.getLength() - 1));
+        marks.newBookmark(name);
+        try {
+            marks.addBookmark(members, name);
+
+            // NoBookMarkFilter.getBitmap: every bookmark minus the selected ones, filtered out
+            RoaringBitmap[] filteredOut = bitmaps.getBookmarksUnions();
+            RoaringBitmap[] selection = bitmaps.getBookmarksUnions(Set.of(name));
+            for (int i = 0; i < filteredOut.length; i++) {
+                filteredOut[i].andNot(selection[i]);
+            }
+            List<String> expected = new ArrayList<>();
+            for (IItemId item : all.getIterator()) {
+                if (!filteredOut[item.getSourceId()].contains(item.getId())) {
+                    expected.add(item.getSourceId() + ":" + item.getId());
+                }
+            }
+
+            filterState.setResultSetFilter(FilterStateService.BOOKMARKS,
+                    BookmarkFilters.selection(source, Set.of(name), true), name);
+            ResultSet result = searchService.runSearch("");
+            List<String> listed = new ArrayList<>(result.size());
+            for (IItemId item : result.result().getIterator()) {
+                listed.add(item.getSourceId() + ":" + item.getId());
+            }
+            assertEquals(expected.size(), listed.size(), "[No Bookmarks] with a bookmark: the count of the legacy path");
+            assertEquals(expected, listed, "[No Bookmarks] with a bookmark: the items of the legacy path, in order");
+            assertTrue(listed.containsAll(itemKeys(marks.filterBookmarks(all, Set.of(name)))),
+                    "the items of the bookmark are listed");
+            System.out.printf("T151 BM-04: [No Bookmarks] with a bookmark of %d items lists %d items; the engine's"
+                    + " filterBookmarksOrNoBookmarks lists %d%n", members.size(), listed.size(),
+                    marks.filterBookmarksOrNoBookmarks(all, Set.of(name)).getLength());
+        } finally {
+            marks.delBookmark(name);
         }
     }
 

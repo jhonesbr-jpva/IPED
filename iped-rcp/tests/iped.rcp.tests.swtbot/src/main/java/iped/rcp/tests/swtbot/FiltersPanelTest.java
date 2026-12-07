@@ -7,7 +7,6 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,7 +44,6 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
-import iped.localization.LocaleResolver;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
@@ -87,8 +85,9 @@ import iped.utils.UTF8Properties;
  * Task T151 (inventory FI-02): the saved filters are made, applied, changed
  * and removed with the buttons of the panel, the buttons of the legacy
  * {@code FilterManager} dialog, and each change is in the file of the saved
- * filters at once. That file is in the home folder of the user
- * ({@code ~/.iped/ipedFilters*.txt}): the test puts its bytes back, or removes
+ * filters at once. That file is the file of the {@code argLine} of this
+ * module ({@link SavedFiltersStore#FILE_PROP}), never
+ * {@code ~/.iped/ipedFilters*.txt}: the test puts its bytes back, or removes
  * it when there was none.
  */
 public class FiltersPanelTest {
@@ -394,15 +393,17 @@ public class FiltersPanelTest {
 
     /**
      * Records the bytes of the file of the saved filters, the file the panel
-     * writes ({@code SavedFiltersStore}, legacy {@code FilterManager.getGlobalFilterFile}).
+     * writes ({@link SavedFiltersStore#userFile()}, the file of the legacy
+     * {@code FilterManager.getGlobalFilterFile} out of the tests): the file of
+     * the {@code argLine} of this module, never the one of the user.
      */
     private void rememberTheSavedFilters() throws IOException {
-        String name = "ipedFilters";
-        String locale = LocaleResolver.getLocaleString();
-        if (locale != null && !locale.equals("pt-BR")) {
-            name += "-" + locale;
-        }
-        Path file = new File(System.getProperty("user.home") + "/.iped/" + name + ".txt").toPath();
+        String property = System.getProperty(SavedFiltersStore.FILE_PROP);
+        assumeTrue("the saved filters file of the tests must be set (argLine of the module)",
+                property != null && !property.isBlank());
+        Path file = SavedFiltersStore.userFile().toPath().toAbsolutePath().normalize();
+        assertFalse("never the saved filters of the user: " + file,
+                file.startsWith(Path.of(System.getProperty("user.home"), ".iped").toAbsolutePath().normalize()));
         userFiltersBefore = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
         userFilters = file;
     }
