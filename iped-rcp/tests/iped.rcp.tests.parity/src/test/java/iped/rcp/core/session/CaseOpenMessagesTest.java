@@ -171,9 +171,9 @@ class CaseOpenMessagesTest {
      * ({@code LifeCycle}) shows {@link CaseOpenMessages#describe} in the UI
      * language, in pt-BR and in English: catalog text, no raw key, no class
      * name, no technical message. The failures of the startup shapes: a
-     * {@code -multicases} path that does not exist (a bare folder argument
-     * that does not exist is ignored at startup), a folder without a case and
-     * a case the engine cannot load.
+     * {@code -multicases} path that does not exist (since T177 a bare case
+     * path that does not exist fails the same way, {@code CaseArgumentsTest}),
+     * a folder without a case and a case the engine cannot load.
      */
     @Test
     void startupFailuresAreExplainedInTheUiLanguage(@TempDir Path tmp) throws Throwable {

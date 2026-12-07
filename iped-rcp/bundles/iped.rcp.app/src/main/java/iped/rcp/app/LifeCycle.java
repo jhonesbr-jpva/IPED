@@ -58,16 +58,16 @@ import iped.utils.ExternalImageConverter;
  * and disposes the session on shutdown.
  *
  * <p>
- * Accepted program arguments (parity with the current UI launch contract):
- * one or more case folder paths, and/or {@code -multicases <dir-or-txt>}
- * exactly like {@code AppMain}. Unknown {@code -xxx} options are ignored
- * (the Equinox launcher passes through its own).
+ * Accepted program arguments ({@link CaseArguments}, T177): one or more case
+ * paths, as the {@code IPED-SearchApp} shim of a case passes its folder, and/or
+ * {@code -multicases <dir-or-txt>} like {@code AppMain}, which itself takes no
+ * case path (it opens the case its jar is in). A case path that does not exist
+ * fails the boot with the localized error dialog; other options are ignored,
+ * with the values of the e4 and test harness options.
  */
 public class LifeCycle {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LifeCycle.class);
-
-    private static final String MULTICASES_ARG = "-multicases";
 
     /**
      * File ▸ Recent Cases submenu (feature 005, US2). It only holds a dynamic
@@ -119,7 +119,15 @@ public class LifeCycle {
         // bad drop-in is logged and skipped — the product always boots.
         DropinBundleLoader.loadDropins(FrameworkUtil.getBundle(getClass()).getBundleContext());
 
-        List<Path> casePaths = parseCaseArgs(appContext);
+        CaseArguments caseArgs = parseCaseArgs(appContext);
+        String invalidCasePath = caseArgs.invalidCasePath().orElse(null);
+        if (invalidCasePath != null) {
+            // not a path on this system, so no session can try it: explained
+            // like a case path that does not exist (T177)
+            LOGGER.error("Could not open case session: invalid case path {}", invalidCasePath);
+            failStartup(display, CaseOpenMessages.unavailable(invalidCasePath));
+        }
+        List<Path> casePaths = caseArgs.casePaths();
         boolean hasCase = !casePaths.isEmpty();
 
         // Feature 005 (T005): when no case is passed at startup, boot the
@@ -157,10 +165,10 @@ public class LifeCycle {
                 recordRecentCase(casePaths, session);
             } catch (CaseOpenException e) {
                 // the exception (technical English) goes to the log only; the
-                // dialog explains the failure in the UI language (T147)
+                // dialog explains the failure in the UI language (T147), also
+                // for a case path that does not exist (T177)
                 LOGGER.error("Could not open case session", e);
-                showError(display, CaseOpenMessages.describe(e));
-                System.exit(1);
+                failStartup(display, CaseOpenMessages.describe(e));
             }
         }
     }
@@ -450,35 +458,29 @@ public class LifeCycle {
         }
     }
 
-    private List<Path> parseCaseArgs(IApplicationContext appContext) {
-        String[] args = (String[]) appContext.getArguments().get(IApplicationContext.APPLICATION_ARGS);
-        List<Path> casePaths = new ArrayList<>();
-        if (args == null) {
-            return casePaths;
-        }
-        for (int i = 0; i < args.length; i++) {
-            String arg = args[i];
-            if (MULTICASES_ARG.equals(arg) && i + 1 < args.length) {
-                casePaths.add(new File(args[++i]).getAbsoluteFile().toPath());
-            } else if (arg.startsWith("-")) {
-                LOGGER.debug("Ignoring launcher argument {}", arg);
-            } else {
-                File candidate = new File(arg).getAbsoluteFile();
-                // same shapes AppMain accepts: a folder (case or tree of
-                // cases) or a .txt multicase list. Anything else is a
-                // launcher/test-harness artifact (e.g. tycho-surefire passes
-                // its surefire.properties as a program argument)
-                if (candidate.isDirectory() || arg.toLowerCase().endsWith(".txt")) {
-                    casePaths.add(candidate.toPath());
-                } else {
-                    LOGGER.debug("Ignoring non-case program argument {}", arg);
-                }
-            }
-        }
-        return casePaths;
+    /**
+     * The cases given on the command line (T177). AppMain takes no case path
+     * (it opens the case its jar is in); this UI takes them as the
+     * {@code IPED-SearchApp} shim passes them, and {@code -multicases} like
+     * AppMain. The parsing lives in {@link CaseArguments}, which runs without
+     * a workbench, so the parity harness checks it headlessly.
+     */
+    private static CaseArguments parseCaseArgs(IApplicationContext appContext) {
+        Object args = appContext.getArguments().get(IApplicationContext.APPLICATION_ARGS);
+        return CaseArguments.parse(args instanceof String[] values ? values : null);
     }
 
-    private void showError(Display display, String message) {
+    /**
+     * Shows why the case given at startup cannot be opened and ends the
+     * process: there is no workbench yet, and this boot was asked for that
+     * case (T147, T177).
+     */
+    private static void failStartup(Display display, String message) {
+        showError(display, message);
+        System.exit(1);
+    }
+
+    private static void showError(Display display, String message) {
         Shell shell = new Shell(display);
         try {
             MessageBox box = new MessageBox(shell, SWT.ICON_ERROR | SWT.OK);

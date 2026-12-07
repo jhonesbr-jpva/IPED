@@ -34,6 +34,18 @@ public final class CaseOpenMessages {
     }
 
     /**
+     * The text of a case that is not there ({@link CaseOpenException.Reason#PATH_NOT_FOUND}),
+     * naming it as given. Also for a case path given at startup that is not
+     * even a valid path on this system, which no session can try (T177).
+     *
+     * @param shownPath the case path, as the user gave or chose it
+     * @return the localized text
+     */
+    public static String unavailable(String shownPath) {
+        return Messages.getString("OpenCase.recent.unavailable", (Object) shownPath);
+    }
+
+    /**
      * The failure behind {@code error}: the cause of a
      * {@link CaseOpenException}, whose own message is the session service's
      * technical English for the log, or {@code error} itself.
@@ -48,8 +60,7 @@ public final class CaseOpenMessages {
         String shown = path != null ? path.toString() : null;
         Throwable cause = failure.getCause();
         return switch (failure.getReason()) {
-            case PATH_NOT_FOUND -> shown == null ? null
-                    : Messages.getString("OpenCase.recent.unavailable", (Object) shown);
+            case PATH_NOT_FOUND -> shown == null ? null : unavailable(shown);
             case NOT_A_CASE -> shown == null ? null : Messages.getString("OpenCase.error.notACase", (Object) shown);
             case INVALID_CASE_FOLDER -> shown == null ? null
                     : Messages.getString("OpenCase.error.invalidCaseFolder", (Object) shown);
