@@ -1,6 +1,7 @@
 package iped.rcp.views.bookmarks;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -9,7 +10,6 @@ import java.util.function.Supplier;
 
 import org.eclipse.jface.dialogs.Dialog;
 import org.eclipse.jface.dialogs.IDialogConstants;
-import org.eclipse.jface.dialogs.InputDialog;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.GridData;
@@ -23,6 +23,7 @@ import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
+import org.eclipse.swt.widgets.Text;
 
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkColors;
@@ -75,6 +76,18 @@ import iped.utils.LocalizedFormat;
  * warning when it is empty; "Edit" remembers a new color in the color memory
  * ({@link BookmarkService#rememberColor}), which gives the initial color of a
  * new bookmark of the same name.
+ *
+ * <p>
+ * Task T151 (inventory BM-01 and BM-02): above the list, the name box and the
+ * comment box of the legacy manager ({@code BookmarksManager.java:110-111,
+ * 196-208}), which show the name and the comment of the first selected
+ * bookmark ({@code valueChanged}, {@code :586-597}). "New" reads them, as the
+ * legacy does ({@code :445-460}): a name no bookmark has, case ignored,
+ * creates the bookmark with the comment and its initial color; then the
+ * bookmark of that name, case ignored, is selected and gets the dataset, so a
+ * name that only changes the case of an existing bookmark adds the dataset to
+ * it; a blank name only clears the selection. "Update" saves the comment box
+ * as the comment of the selected bookmark ({@code :462-466}).
  */
 public class BookmarkManagerDialog extends Dialog {
 
@@ -93,6 +106,15 @@ public class BookmarkManagerDialog extends Dialog {
     /** SWTBot id of "add duplicates (hash)" (task T153). */
     public static final String DUPLICATES_WIDGET_ID = "iped.rcp.views.bookmarks.duplicates";
 
+    /** SWTBot id of the name box of "New" (task T151). */
+    public static final String NAME_WIDGET_ID = "iped.rcp.views.bookmarks.name";
+
+    /** SWTBot id of the comment box of "New" and "Update" (task T151). */
+    public static final String COMMENT_WIDGET_ID = "iped.rcp.views.bookmarks.comment";
+
+    /** Longest name the name box takes (legacy {@code BookmarksManager.maxBookmarkNameLength}). */
+    static final int MAX_NAME_LENGTH = 256;
+
     private final BookmarkService bookmarks;
     private final Supplier<List<ItemId>> selectionSupplier;
     private final Set<Integer> boundAccelerators;
@@ -101,6 +123,8 @@ public class BookmarkManagerDialog extends Dialog {
     private Table bookmarksTable;
     private Button highlightedChoice;
     private Button checkedChoice;
+    private Text nameText;
+    private Text commentText;
 
     /** Icons of the bookmark colors the list shows, renewed with the rows (task T171). */
     private BookmarkIcons bookmarkIcons;
@@ -162,6 +186,26 @@ public class BookmarkManagerDialog extends Dialog {
         duplicates.setSelection(BookmarkDataset.isDuplicates());
         duplicates.addListener(SWT.Selection, event -> BookmarkDataset.setDuplicates(duplicates.getSelection()));
 
+        // the name and the comment boxes of the legacy manager, above its list (T151)
+        nameText = new Text(content, SWT.BORDER | SWT.SINGLE);
+        nameText.setTextLimit(MAX_NAME_LENGTH);
+        nameText.setToolTipText(Messages.getString("BookmarksManager.NewBookmark.Tip"));
+        nameText.setData(SearchBarPart.SWTBOT_KEY, NAME_WIDGET_ID);
+        nameText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        // Enter in the name box does not press the default button (Close):
+        // the legacy box has no action for it
+        nameText.addListener(SWT.Traverse, event -> {
+            if (event.detail == SWT.TRAVERSE_RETURN) {
+                event.doit = false;
+            }
+        });
+        commentText = new Text(content, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL);
+        commentText.setToolTipText(Messages.getString("BookmarksManager.CommentsTooltip"));
+        commentText.setData(SearchBarPart.SWTBOT_KEY, COMMENT_WIDGET_ID);
+        GridData commentData = new GridData(SWT.FILL, SWT.FILL, true, false, 2, 1);
+        commentData.heightHint = convertHeightInCharsToPixels(3);
+        commentText.setLayoutData(commentData);
+
         // the hint of the legacy manager, right above its list
         Label keyHint = new Label(content, SWT.WRAP);
         keyHint.setText(plainText(Messages.getString("BookmarksManager.KeyStrokeBookmark")));
@@ -175,6 +219,7 @@ public class BookmarkManagerDialog extends Dialog {
         tableData.widthHint = 420;
         bookmarksTable.setLayoutData(tableData);
         bookmarksTable.addListener(SWT.KeyDown, this::onListKey);
+        bookmarksTable.addListener(SWT.Selection, event -> showSelected());
         bookmarkIcons = new BookmarkIcons(bookmarksTable.getDisplay());
         bookmarksTable.addListener(SWT.Dispose, event -> bookmarkIcons.dispose());
 
@@ -192,10 +237,12 @@ public class BookmarkManagerDialog extends Dialog {
         buttons.setLayout(new GridLayout(1, true));
         buttons.setLayoutData(new GridData(SWT.FILL, SWT.TOP, false, false));
 
-        addButton(buttons, "BookmarksManager.New", event -> newBookmark());
+        addButton(buttons, "BookmarksManager.New", event -> newBookmark())
+                .setToolTipText(Messages.getString("BookmarksManager.New.Tip"));
         addButton(buttons, "BookmarksManager.Edit", event -> editBookmark())
                 .setToolTipText(Messages.getString("BookmarksManager.Edit.Tip"));
-        addButton(buttons, "BookmarksManager.Update", event -> editComment());
+        addButton(buttons, "BookmarksManager.Update", event -> updateComment())
+                .setToolTipText(Messages.getString("BookmarksManager.UpdateTooltip"));
         addButton(buttons, "BookmarksManager.Delete", event -> deleteBookmarks());
         addButton(buttons, "BookmarksManager.Add", event -> addSelection());
         addButton(buttons, "BookmarksManager.Remove", event -> removeSelection());
@@ -364,32 +411,54 @@ public class BookmarkManagerDialog extends Dialog {
     }
 
     /**
-     * "New" (legacy {@code BookmarksManager.java:446-461,467-475}): creates the
-     * bookmark with its initial color, selects it and adds the items of the
-     * dataset to it; without items, the bookmark stays empty, without a
-     * warning.
+     * The name and the comment of the first selected bookmark in their boxes,
+     * or both boxes emptied without a selected bookmark (legacy
+     * {@code BookmarksManager.valueChanged}, {@code :586-597}). UI thread.
      */
-    private void newBookmark() {
-        InputDialog input = new InputDialog(getShell(), Messages.getString("BookmarksManager.New"),
-                Messages.getString("BookmarksManager.NewBookmark.Tip"), "", name -> validateNewName(name));
-        if (input.open() == OK) {
-            String name = input.getValue().trim();
-            bookmarks.newBookmark(name);
-            refresh();
-            select(name);
-            BookmarkDataset.apply(this::actionOwner, selectionSupplier.get(), List.of(name), true, true, bookmarks,
-                    sessionManager, this::refreshIfOpen);
+    private void showSelected() {
+        int[] rows = bookmarksTable.getSelectionIndices();
+        if (rows.length == 0) {
+            nameText.setText("");
+            commentText.setText("");
+            return;
         }
+        String name = nameOf(bookmarksTable.getItem(Arrays.stream(rows).min().getAsInt()));
+        nameText.setText(name);
+        commentText.setText(bookmarks.getComment(name).orElse(""));
     }
 
-    private String validateNewName(String name) {
-        if (name == null || name.isBlank()) {
-            return Messages.getString("BookmarksManager.NewBookmark.Tip");
+    /**
+     * "New" (legacy {@code BookmarksManager.java:445-460,467-475}): the name of
+     * the name box, trimmed, creates the bookmark when no bookmark has it,
+     * case ignored, with the comment of the comment box, trimmed, and its
+     * initial color. Then the list selects the bookmark of that name, case
+     * ignored, and the items of the dataset go to it: also to the existing
+     * bookmark of a name typed in another case, and without a warning when the
+     * dataset is empty. A blank name creates nothing and only clears the
+     * selection.
+     */
+    private void newBookmark() {
+        String name = nameText.getText().trim();
+        String comment = commentText.getText().trim();
+        if (!name.isEmpty() && !hasBookmarkIgnoringCase(name)) {
+            bookmarks.newBookmark(name);
+            bookmarks.setComment(name, comment);
+            refresh();
         }
-        if (bookmarks.getBookmarkNames().contains(name.trim())) {
-            return Messages.getString("BookmarksManager.AlreadyExists");
+        bookmarksTable.deselectAll();
+        List<String> selected = new ArrayList<>(1);
+        TableItem[] items = bookmarksTable.getItems();
+        for (int row = 0; row < items.length; row++) {
+            if (nameOf(items[row]).equalsIgnoreCase(name)) {
+                // the legacy list keeps the last match selected
+                bookmarksTable.setSelection(row);
+                selected = List.of(nameOf(items[row]));
+            }
         }
-        return null;
+        bookmarksTable.showSelection();
+        showSelected();
+        BookmarkDataset.apply(this::actionOwner, selectionSupplier.get(), selected, true, true, bookmarks,
+                sessionManager, this::refreshIfOpen);
     }
 
     /**
@@ -437,17 +506,18 @@ public class BookmarkManagerDialog extends Dialog {
         return bookmarks.getBookmarkNames().stream().anyMatch(existing -> existing.equalsIgnoreCase(name));
     }
 
-    private void editComment() {
+    /**
+     * "Update" (legacy {@code BookmarksManager.java:462-466}): the text of the
+     * comment box, as typed, becomes the comment of the selected bookmark;
+     * without a selected bookmark, or with more than one, the legacy warning.
+     */
+    private void updateComment() {
         String selected = singleSelection();
         if (selected == null) {
             return;
         }
-        InputDialog input = new InputDialog(getShell(), Messages.getString("BookmarksManager.CommentsTooltip"),
-                selected, bookmarks.getComment(selected).orElse(""), null);
-        if (input.open() == OK) {
-            bookmarks.setComment(selected, input.getValue());
-            refresh();
-        }
+        bookmarks.setComment(selected, commentText.getText());
+        refresh();
     }
 
     private void deleteBookmarks() {
@@ -495,11 +565,17 @@ public class BookmarkManagerDialog extends Dialog {
                 sessionManager, this::refreshIfOpen);
     }
 
+    /**
+     * The one selected bookmark of "Edit" and "Update", or {@code null} after
+     * the legacy warning: no bookmark selected, or more than one
+     * ({@code BookmarksManager.java:427-440}).
+     */
     private String singleSelection() {
         TableItem[] selection = bookmarksTable.getSelection();
         if (selection.length != 1) {
             MessageDialog.openInformation(getShell(), Messages.getString("BookmarksManager.Title"),
-                    Messages.getString("BookmarksManager.AlertMultipleSelectedBookmarks"));
+                    Messages.getString(selection.length == 0 ? "BookmarksManager.AlertNoSelectedBookmarks"
+                            : "BookmarksManager.AlertMultipleSelectedBookmarks"));
             return null;
         }
         return nameOf(selection[0]);

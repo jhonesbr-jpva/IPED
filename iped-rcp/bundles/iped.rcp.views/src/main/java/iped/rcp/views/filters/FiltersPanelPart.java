@@ -62,6 +62,14 @@ import jakarta.inject.Inject;
  * applies the selected entry or the expression, and an entry and a saved
  * filter replace each other, as the one selection of the combo; the legacy
  * {@code [No filter]} is "Clear".
+ *
+ * <p>
+ * The buttons of the saved filters are those of the legacy
+ * {@code FilterManager} dialog (task T151, inventory FI-02): "Save" keeps the
+ * expression as the one of the selected saved filter, "New" asks a name, with
+ * the selected one to start from, and saves the expression under it unless
+ * the list has a filter of that name, and "Delete" removes the selected one;
+ * each change goes to the file of the saved filters at once.
  */
 public class FiltersPanelPart {
 
@@ -69,6 +77,10 @@ public class FiltersPanelPart {
     public static final String SAVED_LIST_WIDGET_ID = "iped.rcp.views.filters.saved";
     public static final String EXPRESSION_WIDGET_ID = "iped.rcp.views.filters.expression";
     public static final String APPLY_WIDGET_ID = "iped.rcp.views.filters.apply";
+    /** SWTBot ids of "Save", "New" and "Delete" of the saved filters (task T151). */
+    public static final String SAVE_WIDGET_ID = "iped.rcp.views.filters.save";
+    public static final String NEW_WIDGET_ID = "iped.rcp.views.filters.new";
+    public static final String DELETE_WIDGET_ID = "iped.rcp.views.filters.delete";
     public static final String DUPLICATES_WIDGET_ID = "iped.rcp.views.filters.duplicates";
     public static final String CLEAR_ALL_WIDGET_ID = "iped.rcp.views.filters.clearall";
     public static final String COMBINED_TREE_WIDGET_ID = "iped.rcp.views.filters.combined";
@@ -112,15 +124,15 @@ public class FiltersPanelPart {
         Group savedGroup = new Group(area, SWT.NONE);
         savedGroup.setText(Messages.getString("FilterManager.Filters"));
         savedGroup.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
-        savedGroup.setLayout(new GridLayout(3, false));
+        savedGroup.setLayout(new GridLayout(4, false));
 
         savedList = new List(savedGroup, SWT.SINGLE | SWT.V_SCROLL | SWT.BORDER);
-        savedList.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1));
+        savedList.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 4, 1));
         savedList.setData(SearchBarPart.SWTBOT_KEY, SAVED_LIST_WIDGET_ID);
         savedList.addListener(SWT.Selection, event -> showSelectedExpression());
 
         expressionText = new Text(savedGroup, SWT.MULTI | SWT.WRAP | SWT.V_SCROLL | SWT.BORDER);
-        GridData expressionData = new GridData(SWT.FILL, SWT.FILL, true, false, 3, 1);
+        GridData expressionData = new GridData(SWT.FILL, SWT.FILL, true, false, 4, 1);
         expressionData.heightHint = 48;
         expressionText.setLayoutData(expressionData);
         expressionText.setToolTipText(Messages.getString("FilterManager.Expression.Tip"));
@@ -138,14 +150,23 @@ public class FiltersPanelPart {
         applyButton.setData(SearchBarPart.SWTBOT_KEY, APPLY_WIDGET_ID);
         applyButton.addListener(SWT.Selection, event -> applySavedFilter());
 
+        // the legacy FilterManager "Save" (task T151)
+        Button saveButton = new Button(savedGroup, SWT.PUSH);
+        saveButton.setText(Messages.getString("FilterManager.Save"));
+        saveButton.setToolTipText(Messages.getString("FilterManager.Save.Tip"));
+        saveButton.setData(SearchBarPart.SWTBOT_KEY, SAVE_WIDGET_ID);
+        saveButton.addListener(SWT.Selection, event -> saveFilter());
+
         Button newButton = new Button(savedGroup, SWT.PUSH);
         newButton.setText(Messages.getString("FilterManager.New"));
         newButton.setToolTipText(Messages.getString("FilterManager.New.Tip"));
+        newButton.setData(SearchBarPart.SWTBOT_KEY, NEW_WIDGET_ID);
         newButton.addListener(SWT.Selection, event -> newFilter());
 
         Button deleteButton = new Button(savedGroup, SWT.PUSH);
         deleteButton.setText(Messages.getString("FilterManager.Delete"));
         deleteButton.setToolTipText(Messages.getString("FilterManager.Del.Tip"));
+        deleteButton.setData(SearchBarPart.SWTBOT_KEY, DELETE_WIDGET_ID);
         deleteButton.addListener(SWT.Selection, event -> deleteFilter());
 
         // --- combined AND/OR/NOT tree (legacy FiltersPanel) ---
@@ -309,15 +330,52 @@ public class FiltersPanelPart {
         }
     }
 
+    /**
+     * "New" (legacy {@code FilterManager.actionPerformed}, {@code :295-303}):
+     * asks the name, with the name of the selected saved filter to start
+     * from, and saves the expression under it; a blank name, or the name of a
+     * saved filter the list shows, saves nothing.
+     */
     private void newFilter() {
+        String raw = selectedRawName();
         InputDialog dialog = new InputDialog(savedList.getShell(), Messages.getString("FilterManager.Title"),
-                Messages.getString("FilterManager.NewName"), "", null);
+                Messages.getString("FilterManager.NewName"), raw != null ? SavedFiltersStore.localizedName(raw) : "",
+                null);
         if (dialog.open() == Window.OK && store != null) {
             String name = dialog.getValue();
-            if (name != null && !name.isBlank()) {
-                store.put(name.trim(), expressionText.getText());
+            if (name != null && !(name = name.trim()).isEmpty() && !listsSavedFilter(name)) {
+                store.put(name, expressionText.getText());
                 reloadSavedList();
             }
+        }
+    }
+
+    /** Whether the list shows a saved filter of {@code label} (legacy {@code listModel.contains}). */
+    private boolean listsSavedFilter(String label) {
+        for (String name : store.getAll().keySet()) {
+            if (SavedFiltersStore.localizedName(name).equals(label)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * "Save" (legacy {@code FilterManager.java:306-308}): the expression of the
+     * field becomes the expression of the selected saved filter, kept in the
+     * file of the saved filters; the filter stays selected.
+     */
+    private void saveFilter() {
+        String raw = selectedRawName();
+        if (raw == null || store == null) {
+            return;
+        }
+        store.put(raw, expressionText.getText());
+        reloadSavedList();
+        int row = listEntries.indexOf(raw);
+        if (row >= 0) {
+            savedList.select(row);
+            savedList.showSelection();
         }
     }
 

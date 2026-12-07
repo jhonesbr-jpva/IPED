@@ -1,6 +1,7 @@
 package iped.rcp.views;
 
 import java.lang.ref.WeakReference;
+import java.util.concurrent.CancellationException;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -25,6 +26,7 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
+import iped.rcp.views.common.ProgressPopup;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 
@@ -47,6 +49,14 @@ import jakarta.inject.Inject;
  * The history of the combo is the {@link SearchHistory}, which the context
  * menu of the results views also writes (task T153: "Import keywords" and
  * "Clear search history"); the combo shows it anew after each change.
+ *
+ * <p>
+ * A search of the bar (Enter in the field or the run button) shows the
+ * progress window of the legacy searches when it lasts (task T151, inventory
+ * BU-03; legacy {@code UICaseSearchFilterListener.onStart}): "Searching..."
+ * with a bar and a cancel button ({@link ProgressPopup}). The cancel stops the
+ * search ({@link SearchService.SearchCancel}) and the listing stays as it was,
+ * as in the legacy; the run button is enabled again at once.
  */
 public class SearchBarPart {
 
@@ -159,26 +169,49 @@ public class SearchBarPart {
     private void runSearch() {
         String queryText = queryCombo.getText();
         searchStarted();
+        // the progress window of the legacy searches, with its cancel (T151)
+        SearchService.SearchCancel cancel = new SearchService.SearchCancel();
+        ProgressPopup progress = new ProgressPopup(runButton.getDisplay(),
+                () -> runButton.isDisposed() ? null : runButton.getShell(), ProgressPopup.searchingNote());
+        progress.setIndeterminate();
+        // the search ends once for the run button: at the cancel, or when the job ends (UI thread)
+        boolean[] ended = new boolean[1];
+        Runnable end = () -> {
+            if (!ended[0]) {
+                ended[0] = true;
+                searchEnded();
+            }
+        };
+        progress.onCancel(() -> {
+            cancel.cancel();
+            end.run();
+        });
+        progress.schedule();
         Job job = Job.create(Messages.getString("SearchBar.Searching"), (IProgressMonitor monitor) -> {
             try {
-                searchService.runSearch(queryText);
+                searchService.runSearch(queryText, cancel);
                 uiSync.asyncExec(() -> {
                     if (!queryCombo.isDisposed()) {
                         SearchHistory.add(queryText);
                     }
-                    searchEnded();
+                    end.run();
                 });
                 return Status.OK_STATUS;
+            } catch (CancellationException e) {
+                // the cancel of the progress window: the listing stays as it was
+                LOGGER.info("Search '{}' canceled by the user", queryText);
+                uiSync.asyncExec(end);
+                return Status.CANCEL_STATUS;
             } catch (SessionClosedException e) {
                 // no case open, or the case was closed or switched while the
                 // search ran (Open Case, Recent Cases, near-live open after
                 // New Case, shutdown): nothing to show, a cancellation
                 LOGGER.debug("Search '{}' cancelled: {}", queryText, e.getMessage());
-                uiSync.asyncExec(this::searchEnded);
+                uiSync.asyncExec(end);
                 return Status.CANCEL_STATUS;
             } catch (IllegalArgumentException e) {
                 uiSync.asyncExec(() -> {
-                    searchEnded();
+                    end.run();
                     if (!runButton.isDisposed()) {
                         MessageDialog.openError(runButton.getShell(),
                                 Messages.getString("UISearcher.Error.Title"),
@@ -188,8 +221,10 @@ public class SearchBarPart {
                 return Status.CANCEL_STATUS;
             } catch (RuntimeException e) {
                 LOGGER.error("Search failed", e);
-                uiSync.asyncExec(this::searchEnded);
+                uiSync.asyncExec(end);
                 return new Status(IStatus.ERROR, "iped.rcp.views", e.getMessage(), e);
+            } finally {
+                progress.close();
             }
         });
         job.setUser(true);

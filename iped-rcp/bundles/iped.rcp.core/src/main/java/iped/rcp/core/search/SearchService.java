@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -217,6 +218,56 @@ public class SearchService implements ISearchService {
     private final ResultEngine engine;
 
     /**
+     * Stops a search of {@link SearchService#runSearch(String, SearchCancel)}
+     * (task T151, inventory BU-03; legacy
+     * {@code UICaseSearchFilterListener.onCancel}, which cancels the
+     * {@code IPEDSearcher} of the search): the engine stops collecting hits,
+     * and the result set the search computes is not installed, so the
+     * listing stays as it was. Thread-safe.
+     */
+    public static final class SearchCancel {
+
+        private volatile boolean canceled;
+        private volatile IPEDSearcher searcher;
+
+        /** Stops the search; its result set is not installed. Any thread. */
+        public void cancel() {
+            canceled = true;
+            IPEDSearcher running = searcher;
+            if (running != null) {
+                running.cancel();
+            }
+        }
+
+        /** Whether {@link #cancel()} was called. */
+        public boolean isCanceled() {
+            return canceled;
+        }
+
+        /** The engine searcher of the search, canceled at once when the search already was. */
+        void running(IPEDSearcher next) {
+            searcher = next;
+            if (canceled) {
+                next.cancel();
+            }
+        }
+
+        /** Throws when the search was canceled: nothing is installed after the call. */
+        void check() {
+            if (canceled) {
+                throw new CancellationException("The search was canceled");
+            }
+        }
+    }
+
+    /**
+     * The stop of the search the calling thread runs
+     * ({@link #runSearch(String, SearchCancel)}), which the engine searcher
+     * of {@link #doSearch} registers with.
+     */
+    private static final ThreadLocal<SearchCancel> RUNNING_SEARCH = new ThreadLocal<>();
+
+    /**
      * Timeline table view (legacy {@code TimelineListener}): when on, the
      * active result set is expanded to one row per timestamp/event of each item
      * ({@link TimelineResults#expandTimestamps}). It is a view mode of the
@@ -364,8 +415,27 @@ public class SearchService implements ISearchService {
      *                                installed)
      */
     public ResultSet runSearch(String queryText) {
+        return runSearch(queryText, null);
+    }
+
+    /**
+     * {@link #runSearch(String)} that {@code cancel} can stop (task T151,
+     * inventory BU-03): once it is canceled, the engine stops collecting hits
+     * and nothing is installed, so the active result set stays as it was.
+     *
+     * @param cancel the stop of the search, or {@code null}
+     * @throws CancellationException when {@code cancel} stopped the search
+     *                               (nothing installed)
+     * @see #runSearch(String)
+     */
+    public ResultSet runSearch(String queryText, SearchCancel cancel) {
         CaseSession session = requireSession();
-        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, queryText));
+        RUNNING_SEARCH.set(cancel);
+        try {
+            return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, queryText), cancel);
+        } finally {
+            RUNNING_SEARCH.remove();
+        }
     }
 
     /**
@@ -393,7 +463,7 @@ public class SearchService implements ISearchService {
     public ResultSet runInitialListing() {
         CaseSession session = requireSession();
         ResultSet listed = computeAndInstall(session, Mode.IF_UNLISTED, "initial listing",
-                basis -> searchOn(basis, ""));
+                basis -> searchOn(basis, ""), null);
         if (listed == null) {
             LOGGER.debug("Initial listing dropped: the session already lists a result set");
         }
@@ -410,12 +480,17 @@ public class SearchService implements ISearchService {
      * T164); a sort chosen meanwhile makes them sorted again by its keys, at
      * most {@link #MAX_RUNS} times, without running the query again.
      *
+     * A canceled {@code cancel} (task T151) installs nothing.
+     *
+     * @param cancel the stop of a search of the search bar, or {@code null}
      * @return the installed result set, or {@code null} when the computation
      *         had nothing to compute (a sort without result set) or the session
      *         already lists another result set ({@link Mode#IF_UNLISTED})
+     * @throws CancellationException when {@code cancel} was canceled before
+     *                               the install
      */
     private ResultSet computeAndInstall(CaseSession session, Mode mode, String operation,
-            Function<SourceSnapshot, ResultSet> computation) {
+            Function<SourceSnapshot, ResultSet> computation, SearchCancel cancel) {
         long request = requests.incrementAndGet();
         for (int run = 1;; run++) {
             SourceSnapshot basis = new SourceSnapshot(session, session.getSource());
@@ -430,6 +505,9 @@ public class SearchService implements ISearchService {
                 do {
                     SortKeys keys = sortKeys;
                     next = computed.fromSort() ? computed : arranged(basis, computed, keys);
+                    if (cancel != null) {
+                        cancel.check();
+                    }
                     outcome = install(basis, next, request, mode, keys);
                 } while (outcome == Outcome.KEYS_CHANGED && ++arrangements < MAX_RUNS);
             } catch (SourceReplacedException e) {
@@ -613,7 +691,7 @@ public class SearchService implements ISearchService {
     public ResultSet refreshWithout(String slot) {
         CaseSession session = requireSession();
         String text = lastQueryText == null ? "" : lastQueryText;
-        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text, slot));
+        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text, slot), null);
     }
 
     /**
@@ -633,7 +711,8 @@ public class SearchService implements ISearchService {
         if (start == null || !isCurrentSession(start.session())) {
             return null;
         }
-        return computeAndInstall(start.session(), Mode.REPLACE, "sort", basis -> sortOn(basis, field, ascending));
+        return computeAndInstall(start.session(), Mode.REPLACE, "sort", basis -> sortOn(basis, field, ascending),
+                null);
     }
 
     /**
@@ -1029,6 +1108,11 @@ public class SearchService implements ISearchService {
             } else {
                 // verbatim text path (T015 learning: ""/"*" parse differently)
                 searcher = new IPEDSearcher(source, text);
+            }
+            SearchCancel cancel = RUNNING_SEARCH.get();
+            if (cancel != null) {
+                // a search of the search bar the user can stop (T151)
+                cancel.running(searcher);
             }
             MultiSearchResult result = searcher.multiSearch();
             result.setIpedSearcher(searcher);

@@ -31,7 +31,11 @@ import iped.rcp.core.search.KeywordImport;
  * ({@code ProgressDialog.Searching}): the cancel stops before the next keyword.
  * The exports of the results context menu (task T152) change the note as they
  * go ({@link #setNote}), as the legacy {@code ProgressMonitor} and
- * {@code ProgressDialog} of the exports do ("Copying 5 of 10").
+ * {@code ProgressDialog} of the exports do ("Copying 5 of 10"). The searches
+ * of the search bar (task T151, inventory BU-03) show it with the default
+ * note, and the cancel stops the search at once ({@link #onCancel}), as the
+ * legacy dialog of the searches cancels its searcher
+ * ({@code UICaseSearchFilterListener.onCancel}).
  */
 public final class ProgressPopup implements BookmarkDuplicates.Progress, KeywordImport.Progress {
 
@@ -52,6 +56,8 @@ public final class ProgressPopup implements BookmarkDuplicates.Progress, Keyword
     private final AtomicBoolean canceled = new AtomicBoolean();
     private final AtomicBoolean updatePosted = new AtomicBoolean();
     private final Runnable opener = this::open;
+    /** Run on the UI thread when the cancel button is pressed ({@link #onCancel}). */
+    private volatile Runnable cancelAction;
     private volatile boolean closed;
     private volatile boolean indeterminate;
     private volatile long max;
@@ -77,6 +83,15 @@ public final class ProgressPopup implements BookmarkDuplicates.Progress, Keyword
     /** The default note of the legacy dialog ({@code ProgressDialog.Searching}). */
     public static String searchingNote() {
         return Messages.getString(VIEWER_BUNDLE, "ProgressDialog.Searching"); //$NON-NLS-1$
+    }
+
+    /**
+     * Runs {@code action} on the UI thread when the user presses the cancel
+     * button, before the window closes (task T151): for an action that stops
+     * at once instead of checking {@link #isCanceled()} as it goes.
+     */
+    public void onCancel(Runnable action) {
+        cancelAction = action;
     }
 
     /** Opens the window after {@value #MILLIS_TO_POPUP} ms, unless closed before. */
@@ -161,6 +176,10 @@ public final class ProgressPopup implements BookmarkDuplicates.Progress, Keyword
         cancel.setLayoutData(new GridData(SWT.END, SWT.CENTER, false, false));
         cancel.addListener(SWT.Selection, event -> {
             canceled.set(true);
+            Runnable action = cancelAction;
+            if (action != null) {
+                action.run();
+            }
             close();
         });
         update();

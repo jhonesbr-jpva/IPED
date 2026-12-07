@@ -77,6 +77,16 @@ import jakarta.inject.Named;
  * (task T172): the checked state of its item, the same state as the check
  * column of the results table and the check boxes of the gallery
  * ({@link BookmarkService}). A click sets it, and every view shows it.
+ *
+ * <p>
+ * Task T151 (inventory TA-01..TA-04): the rows come in the order of the legacy
+ * tables ({@code BaseTableModel.listItems}): sorted by name, the duplicates by
+ * path, with the query run as built ({@code setRewritequery(false)}); the
+ * sequence column counts them without separators, as the legacy row counter;
+ * and each tab title has the legacy form: the subitems and the duplicates with
+ * the count before the title, the parent tab without a count, the references
+ * tabs with the count after it ({@code onListItemsResultsComplete} of each
+ * model).
  */
 public class AuxTablesPart {
 
@@ -136,11 +146,12 @@ public class AuxTablesPart {
             }
         });
 
-        tabs.add(new AuxTab("SubitemTableModel.Subitens", this::subitemsQuery));
-        tabs.add(new AuxTab("ParentTableModel.ParentCount", this::parentQuery));
-        tabs.add(new AuxTab("DuplicatesTableModel.Duplicates", this::duplicatesQuery));
-        tabs.add(new AuxTab("ReferencesTab.Title", this::referencingQuery));
-        tabs.add(new AuxTab("ReferencedByTab.Title", this::referencedByQuery));
+        tabs.add(new AuxTab("SubitemTableModel.Subitens", this::subitemsQuery, BasicProps.NAME, TitleForm.COUNT_FIRST));
+        tabs.add(new AuxTab("ParentTableModel.ParentCount", this::parentQuery, BasicProps.NAME, TitleForm.NO_COUNT));
+        tabs.add(new AuxTab("DuplicatesTableModel.Duplicates", this::duplicatesQuery, BasicProps.PATH,
+                TitleForm.RAW_COUNT_FIRST));
+        tabs.add(new AuxTab("ReferencesTab.Title", this::referencingQuery, BasicProps.NAME, TitleForm.COUNT_LAST));
+        tabs.add(new AuxTab("ReferencedByTab.Title", this::referencedByQuery, BasicProps.NAME, TitleForm.COUNT_LAST));
 
         for (AuxTab tab : tabs) {
             tab.create(folder);
@@ -223,7 +234,9 @@ public class AuxTablesPart {
                 tab.show(stamp, "", List.of(), 0);
                 continue;
             }
-            IPEDSearcher searcher = new IPEDSearcher(source, query);
+            // legacy BaseTableModel.listItems: sorted, the query as built
+            IPEDSearcher searcher = new IPEDSearcher(source, query, tab.sortField);
+            searcher.setRewritequery(false);
             MultiSearchResult result = searcher.multiSearch();
             List<Row> rows = new ArrayList<>(Math.min(result.getLength(), MAX_ROWS));
             Set<String> fieldsToLoad = new HashSet<>(Set.of(BasicProps.NAME, BasicProps.PATH));
@@ -231,10 +244,11 @@ public class AuxTablesPart {
             for (int i = 0; i < result.getLength() && i < MAX_ROWS; i++) {
                 IItemId itemId = result.getItem(i);
                 Document rowDoc = source.getReader().document(source.getLuceneId(itemId), fieldsToLoad);
-                rows.add(new Row(new ItemId(itemId.getSourceId(), itemId.getId()), LocalizedFormat.format(i + 1),
+                // the legacy row counter shows the number as it is (BaseTableModel column 0)
+                rows.add(new Row(new ItemId(itemId.getSourceId(), itemId.getId()), String.valueOf(i + 1),
                         rowDoc.get(BasicProps.NAME), rowDoc.get(BasicProps.PATH), ItemIcons.forDocument(rowDoc)));
             }
-            tab.show(stamp, LocalizedFormat.format(result.getLength()), rows, result.getLength());
+            tab.show(stamp, tab.titleForm.count(result.getLength()), rows, result.getLength());
         }
     }
 
@@ -312,11 +326,42 @@ public class AuxTablesPart {
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
     }
 
+    /**
+     * Where a tab title shows the count of its rows (task T151), as each
+     * legacy model writes it in {@code onListItemsResultsComplete}.
+     */
+    private enum TitleForm {
+        /** {@code SubitemTableModel}: the count formatted, then the title. */
+        COUNT_FIRST,
+        /** {@code DuplicatesTableModel}: the count as it is, then the title. */
+        RAW_COUNT_FIRST,
+        /** {@code ParentTableModel}: the title alone. */
+        NO_COUNT,
+        /** {@code ReferencingTableModel}, {@code ReferencedByTableModel}: the title, then the count as it is. */
+        COUNT_LAST;
+
+        /** The count as this form writes it. */
+        String count(int total) {
+            return this == COUNT_FIRST ? LocalizedFormat.format(total) : String.valueOf(total);
+        }
+
+        /** The title with {@code count} (empty: no rows, the title alone, as the legacy reset title). */
+        String title(String base, String count) {
+            if (count.isEmpty() || this == NO_COUNT) {
+                return base;
+            }
+            return this == COUNT_LAST ? base + " " + count : count + " " + base;
+        }
+    }
+
     /** One tab: localized title + query factory + result table. */
     private final class AuxTab {
 
         private final String titleKey;
         private final QueryFactory queryFactory;
+        /** The field the rows are sorted by (legacy {@code BaseTableModel.sortResultsBy}). */
+        private final String sortField;
+        private final TitleForm titleForm;
         private CTabItem tabItem;
         private Table table;
         /** Bookmark icons of the rows shown, renewed with the rows. */
@@ -326,9 +371,11 @@ public class AuxTablesPart {
         private TableColumn seqColumn;
         private TableColumn bookmarkIconColumn;
 
-        AuxTab(String titleKey, QueryFactory queryFactory) {
+        AuxTab(String titleKey, QueryFactory queryFactory, String sortField, TitleForm titleForm) {
             this.titleKey = titleKey;
             this.queryFactory = queryFactory;
+            this.sortField = sortField;
+            this.titleForm = titleForm;
         }
 
         void create(CTabFolder parent) {
@@ -542,8 +589,7 @@ public class AuxTablesPart {
         }
 
         private String title(String count) {
-            String base = Messages.getString(titleKey).trim();
-            return count.isEmpty() ? base : count + " " + base;
+            return titleForm.title(Messages.getString(titleKey).trim(), count);
         }
     }
 

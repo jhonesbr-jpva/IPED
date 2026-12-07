@@ -465,13 +465,13 @@ public class BookmarkActionsTest {
         return waitForShell(Messages.getString("BookmarksManager.Title"));
     }
 
-    /** "New" of the manager: types the name in the prompt and confirms. */
+    /**
+     * "New" of the manager: types the name in the name box above the list, as
+     * in the legacy manager (task T151), and presses "New".
+     */
     private void newBookmark(SWTBotShell manager, String name) {
+        manager.bot().textWithId(BookmarkManagerDialog.NAME_WIDGET_ID).setText(name);
         manager.bot().button(Messages.getString("BookmarksManager.New")).click();
-        SWTBotShell input = waitForShell(Messages.getString("BookmarksManager.New"));
-        input.bot().text().setText(name);
-        input.bot().button(IDialogConstants.OK_LABEL).click();
-        bot.waitUntil(Conditions.shellCloses(input), TIMEOUT_MS);
     }
 
     private SWTBotShell waitForShell(String title) {

@@ -113,7 +113,11 @@ import jakarta.inject.Inject;
  * highlighted item after a near-live refresh. Since task T169 the characters
  * typed in the table search the column the rows are sorted by, as the legacy
  * type-to-find ({@link TypeToFind}). Since task T170 the context menu is
- * built by {@link ResultMenu}, which the gallery opens too.
+ * built by {@link ResultMenu}, which the gallery opens too. Since task T151
+ * the active item of a selection is the item of the row the user acted on
+ * last (the lead, as the legacy {@code ResultTableListener} shows the lead
+ * row in the viewers), and the field columns move by dragging their headers,
+ * as the columns of the legacy {@code JTable} do ({@link #onColumnMoved}).
  */
 public class ResultsTablePart {
 
@@ -189,6 +193,12 @@ public class ResultsTablePart {
 
     /** Last width of each field's column, kept while it is hidden (legacy {@code ColumnsManagerUI.lastWidths}). */
     private final Map<String, Integer> lastWidths = new HashMap<>();
+
+    /** A column moved by its header waits to be made again in its new place (task T151). UI thread. */
+    private boolean columnsMovePending;
+
+    /** The columns are being disposed to be made again: their moves are no drag (task T151). UI thread. */
+    private boolean rebuildingColumns;
 
     /**
      * The field (or special sort key) and the direction of the listed result
@@ -448,11 +458,17 @@ public class ResultsTablePart {
      * the sort indicator.
      */
     private void rebuildColumns() {
-        for (TableColumn column : table.getColumns()) {
-            if (column.getData() instanceof String field) {
-                lastWidths.put(field, column.getWidth());
+        // the columns left move while the others are disposed: not a drag
+        rebuildingColumns = true;
+        try {
+            for (TableColumn column : table.getColumns()) {
+                if (column.getData() instanceof String field) {
+                    lastWidths.put(field, column.getWidth());
+                }
+                column.dispose();
             }
-            column.dispose();
+        } finally {
+            rebuildingColumns = false;
         }
         visibleFields = columns.getVisibleFields();
 
@@ -469,9 +485,57 @@ public class ResultsTablePart {
             column.setWidth(lastWidths.getOrDefault(field, columns.widthOf(field)));
             column.setData(field);
             column.addListener(SWT.Selection, event -> sortBy(column));
+            // the headers move as the columns of the legacy JTable (T151)
+            column.setMoveable(true);
+            column.addListener(SWT.Move, event -> onColumnMoved());
         }
         showSortIndicator();
         table.clearAll();
+    }
+
+    /**
+     * A field column was dragged to another place by its header (task T151,
+     * inventory TB-04; the legacy {@code JTable} lets every column move): the
+     * fields show in their new order, kept until the window closes, without
+     * being saved, as in the legacy UI, which saves the order of its columns
+     * only by "Save layout" ({@link ResultMenu.Columns#saveLayout}), and the
+     * row number column, which holds the check boxes, goes back to the front
+     * when a column was dropped before it. The columns are made again in the
+     * new order after the event, when the header no longer drags, so their
+     * positions in the table keep matching the order of the fields. The other
+     * columns also get {@code SWT.Move} when a column is resized or made
+     * again: those leave the order as it was and change nothing. UI thread.
+     */
+    private void onColumnMoved() {
+        if (table.isDisposed() || rebuildingColumns || columnsMovePending || movedFields() == null) {
+            return;
+        }
+        columnsMovePending = true;
+        table.getDisplay().asyncExec(() -> {
+            columnsMovePending = false;
+            List<String> fields = table.isDisposed() ? null : movedFields();
+            if (fields != null) {
+                columns.showWithoutSaving(fields);
+                rebuildColumns();
+            }
+        });
+    }
+
+    /**
+     * The fields in the order their columns show, when a column moved: the
+     * order differs from {@link #visibleFields} or the row number column is
+     * not the first one; {@code null} when nothing moved. UI thread.
+     */
+    private List<String> movedFields() {
+        int[] order = table.getColumnOrder();
+        List<String> fields = new ArrayList<>(order.length);
+        for (int index : order) {
+            if (table.getColumn(index).getData() instanceof String field) {
+                fields.add(field);
+            }
+        }
+        boolean moved = order.length > 0 && order[0] != 0 || !fields.equals(visibleFields);
+        return moved && fields.size() == visibleFields.size() ? fields : null;
     }
 
     /**
@@ -1058,7 +1122,7 @@ public class ResultsTablePart {
             table.showColumn(table.getColumn(column));
         }
         int[] rows = { found };
-        linkSelection(rows, found, publishSelection(rows));
+        linkSelection(rows, found, publishSelection(rows, found));
     }
 
     /**
@@ -1082,7 +1146,7 @@ public class ResultsTablePart {
         int lead = table.getSelectionIndex();
         table.selectAll();
         int[] rows = SelectionCarry.allRows(shown.size());
-        linkSelection(rows, lead, publishSelection(rows));
+        linkSelection(rows, lead, publishSelection(rows, lead));
     }
 
     /** Re-reads the visible rows (checked state, bookmark column). UI thread. */
@@ -1251,20 +1315,22 @@ public class ResultsTablePart {
             return;
         }
         int[] rows = highlightedRows();
-        SelectionContext published = publishSelection(rows);
-        linkSelection(rows, event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex(),
-                published);
+        int lead = event.item instanceof TableItem row ? table.indexOf(row) : table.getSelectionIndex();
+        linkSelection(rows, lead, publishSelection(rows, lead));
     }
 
     /**
      * Publishes the items of the highlighted {@code rows} (task T168: every
      * row, painted or not, resolved against the result set the table lists),
-     * the first one as the active item.
+     * the item of the {@code lead} row as the active item, which the viewers
+     * show (task T151, inventory TB-02): the legacy table shows the item of
+     * its lead row, the row the last click or key acted on
+     * ({@code ResultTableListener.processSelectedFile}), also when a Ctrl+click
+     * took that row out of the highlighted ones. Without a lead row in range
+     * the first highlighted item is the active one.
      */
-    private SelectionContext publishSelection(int[] rows) {
-        List<ItemId> selected = SelectionCarry.itemsOf(rendered, rows);
-        ItemId active = selected.isEmpty() ? null : selected.get(0);
-        SelectionContext context = new SelectionContext(active, selected, part.getElementId());
+    private SelectionContext publishSelection(int[] rows, int lead) {
+        SelectionContext context = SelectionCarry.contextOf(rendered, rows, lead, part.getElementId(), null);
         setPartSelection(context);
         // deterministic mirror into the application context: the
         // UiEventsAddon path goes through the active-part selection
