@@ -345,7 +345,7 @@ public class ExportMenusTest {
         chosen.retainAll(listed);
         List<String> defaults = new ArrayList<>(chosen);
         assertEquals("the saved choice", chosen, PropertySelection.load(propsFile.toFile()));
-        StringBuilder header = new StringBuilder("﻿");
+        StringBuilder header = new StringBuilder("\uFEFF");
         String delimiter = legacy("CopyProperties.CSVDelimiter");
         for (String field : defaults) {
             header.append('"').append(field.toUpperCase()).append('"').append(delimiter);

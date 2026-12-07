@@ -25,7 +25,7 @@ import iped.engine.util.Util;
  * legacy file of {@code ColumnsSelectUI} (a serialized {@link TreeSet} of
  * legacy names), so the RCP reads what the Swing UI saved and the other way
  * round; an empty choice writes nothing; a file of another content, or a
- * broken one, reads as no choice.
+ * broken one, reads as no choice, and the broken file is closed.
  */
 class PropertySelectionTest {
 
@@ -65,5 +65,9 @@ class PropertySelectionTest {
         File broken = tmp.resolve("broken.dat").toFile();
         Files.write(broken.toPath(), new byte[] { 1, 2, 3 });
         assertTrue(PropertySelection.load(broken).isEmpty());
+        // not left open (on Windows an open file cannot be deleted): the
+        // legacy Util.readObject leaves a file without the serialization
+        // header open
+        assertTrue(broken.delete(), "the broken file was left open");
     }
 }

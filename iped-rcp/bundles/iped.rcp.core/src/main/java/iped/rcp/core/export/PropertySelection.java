@@ -6,9 +6,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.OutputStream;
 import java.util.Collection;
 import java.util.Set;
 import java.util.TreeSet;
@@ -82,7 +84,12 @@ public final class PropertySelection {
         if (!file.exists()) {
             return names;
         }
-        try (ObjectInputStream in = new ObjectInputStream(new BufferedInputStream(new FileInputStream(file)))) {
+        // the file stream is a resource of its own: the ObjectInputStream
+        // constructor fails on a file without the serialization header, and
+        // the file must not stay open then (the legacy Util.readObject leaves
+        // it open, which on Windows keeps it from being deleted)
+        try (InputStream fileIn = new FileInputStream(file);
+                ObjectInputStream in = new ObjectInputStream(new BufferedInputStream(fileIn))) {
             in.setObjectInputFilter(FILE_FILTER);
             Object read = in.readObject();
             if (read instanceof Set<?> set) {
@@ -110,7 +117,8 @@ public final class PropertySelection {
         if (sorted.isEmpty()) {
             return;
         }
-        try (ObjectOutputStream out = new ObjectOutputStream(new BufferedOutputStream(new FileOutputStream(file)))) {
+        try (OutputStream fileOut = new FileOutputStream(file);
+                ObjectOutputStream out = new ObjectOutputStream(new BufferedOutputStream(fileOut))) {
             out.writeObject(sorted);
         }
     }
