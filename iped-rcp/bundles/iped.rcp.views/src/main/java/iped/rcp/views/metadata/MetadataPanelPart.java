@@ -332,10 +332,10 @@ public class MetadataPanelPart {
                 if (e instanceof SessionClosedException || request != countRequests.get()
                         || sessionManager.getSession() != session) {
                     // superseded by another count, or the case closed or changed
-                    LOGGER.debug("Metadata aggregation of field {} canceled", field, e);
+                    LOGGER.debug("Metadata aggregation of field {} canceled", countedField, e);
                     return Status.CANCEL_STATUS;
                 }
-                LOGGER.error("Metadata aggregation failed for field {}", field, e);
+                LOGGER.error("Metadata aggregation failed for field {}", countedField, e);
                 return Status.error(e.getMessage(), e);
             }
         });
