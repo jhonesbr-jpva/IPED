@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -70,7 +71,11 @@ import iped.rcp.core.session.ICaseSessionManager;
  * and the alphanumeric order (the localized category names) as the legacy
  * panel does, and the chosen values stay chosen;</li>
  * <li>"Clear" empties the panel: no group, property or value, the sort by
- * count and the linear scale, disabled.</li>
+ * count and the linear scale, disabled;</li>
+ * <li>with values chosen and filtered, "Update", another property and another
+ * scale count over the listing without the facet filter, which the table
+ * lists again, and choose the values again as the legacy panel does (task
+ * T175).</li>
  * </ul>
  * The parity of the groups, the scales and the orders with the legacy panel
  * is {@code FacetPanelParityTest} of the parity harness.
@@ -90,6 +95,7 @@ public class FacetPanelTest {
     static final String SORT_ID = "iped.rcp.views.metadata.sort";
     static final String SCALE_ID = "iped.rcp.views.metadata.scale";
     static final String VALUES_ID = FacetHighlightViewerTest.VALUES_ID;
+    static final String FILTER_ID = FacetHighlightViewerTest.FILTER_ID;
     static final String CLEAR_ID = FacetHighlightViewerTest.CLEAR_ID;
 
     private static final long TIMEOUT_MS = 120_000;
@@ -242,6 +248,84 @@ public class FacetPanelTest {
         }
     }
 
+    /**
+     * T175 (inventory MD-07): with values chosen and filtered, "Update",
+     * another property and another scale count over the listing of the case
+     * without the facet filter, which removes it and the table lists again;
+     * the values chosen after the count follow the last action of the panel,
+     * as in the legacy panel: none after "Update", nor after another scale
+     * that follows it; after another property, and after another scale that
+     * follows it, the rows the legacy {@code updateList} chooses again
+     * ({@link #legacyRows}), which do not filter. Without values chosen a
+     * recount lists nothing again. The counts and the rows against the
+     * legacy panel itself are {@code FacetPanelParityTest}.
+     */
+    @Test
+    public void recountsWithoutTheFacetFilterAndChoosesAsTheLegacyPanel() throws Exception {
+        SearchService search = service(SearchService.class);
+        FilterStateService filters = service(FilterStateService.class);
+        ResultSet listing = search.getCurrent();
+        assertNotNull("no listing of the case", listing);
+        String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+        String size = FieldGroups.labelOf(BasicProps.LENGTH);
+        String ext = FieldGroups.labelOf(BasicProps.EXT);
+
+        // nothing chosen: "Update" lists nothing again
+        chooseProperty(FieldGroups.ALL_GROUP, category);
+        FacetValues categories = expected(listing, category, FacetScale.LINEAR);
+        waitValues(category, () -> categories);
+        assumeTrue("the case has fewer than 3 categories", categories.size() >= 3);
+        bot.buttonWithId(UPDATE_ID).click();
+        waitValues(category + ", Update", () -> categories);
+        assertSame("Update listed the case again with nothing chosen", listing, search.getCurrent());
+
+        // "Update" with two categories filtered: nothing chosen, the table lists the case
+        long filtered = filterBy(filters, 0, 2);
+        bot.buttonWithId(UPDATE_ID).click();
+        waitRecount(category + ", Update with two categories filtered", categories, listing, filtered);
+        assertEquals("rows chosen after Update", Set.of(), selectedRows());
+
+        // another scale after "Update": nothing chosen
+        bot.comboBoxWithId(FIELD_ID).setSelection(size);
+        FacetValues linear = expected(listing, size, FacetScale.LINEAR);
+        waitValues(size, () -> linear);
+        bot.buttonWithId(UPDATE_ID).click();
+        waitValues(size + ", Update", () -> linear);
+        filtered = filterBy(filters, linear.size() > 1 ? 1 : 0);
+        bot.comboBoxWithId(SCALE_ID).setSelection(FacetScale.LOG.label());
+        waitRecount(size + ", log scale after Update", expected(listing, size, FacetScale.LOG), listing, filtered);
+        assertEquals("rows chosen after another scale that follows Update", Set.of(), selectedRows());
+
+        // another property: the rows equal to the chosen values, without filtering
+        bot.comboBoxWithId(FIELD_ID).setSelection(ext);
+        FacetValues extensions = expected(listing, ext, FacetScale.LOG);
+        waitValues(ext, () -> extensions);
+        int[] extremes = extremeOrds(extensions.shown());
+        filtered = filterBy(filters, extremes);
+        List<ValueCount> chosen = valuesOf(extensions, extremes);
+        bot.comboBoxWithId(FIELD_ID).setSelection(category);
+        FacetValues recounted = expected(listing, category, FacetScale.LOG);
+        waitRecount(category + " after two extensions filtered", recounted, listing, filtered);
+        Set<Integer> rows = legacyRows(chosen, recounted.shown());
+        assertEquals("rows chosen after another property", rows, selectedRows());
+
+        // another scale after another property: the rows equal to the chosen values
+        bot.comboBoxWithId(FIELD_ID).setSelection(size);
+        waitValues(size + " again", () -> expected(listing, size, FacetScale.LOG));
+        bot.comboBoxWithId(SCALE_ID).setSelection(FacetScale.LINEAR.label());
+        waitValues(size + ", linear scale", () -> linear);
+        int[] ranges = linear.size() > 1 ? new int[] { 0, 1 } : new int[] { 0 };
+        filtered = filterBy(filters, ranges);
+        chosen = valuesOf(linear, ranges);
+        bot.comboBoxWithId(SCALE_ID).setSelection(FacetScale.NO_RANGES.label());
+        FacetValues numbers = expected(listing, size, FacetScale.NO_RANGES);
+        waitRecount(size + ", no ranges after another property", numbers, listing, filtered);
+        Set<Integer> numberRows = legacyRows(chosen, numbers.shown());
+        assertEquals("rows chosen after another scale that follows another property", numberRows, selectedRows());
+        LOGGER.info("T175: {} chosen again after two extensions filtered, {} after the linear ranges of {} filtered",
+                rows, numberRows, size);
+    }
+
     @Test
     public void clearEmptiesThePanel() throws Exception {
         String size = FieldGroups.labelOf(BasicProps.LENGTH);
@@ -344,15 +428,128 @@ public class FacetPanelTest {
     private static FacetValues expected(String label, FacetScale scale, FacetSort... sorts) throws IOException {
         ResultSet active = service(SearchService.class).getCurrent();
         assertNotNull("no active result", active);
-        MetadataAggregator aggregator = new MetadataAggregator(
-                service(ICaseSessionManager.class).getSession().getSource());
-        scale.applyTo(aggregator);
-        FacetValues values = FacetValues.counted(
-                aggregator.countValues(FieldGroups.fieldOf(label), active.engineOrder()), aggregator);
+        FacetValues values = counted(active, label, scale);
         for (FacetSort sort : sorts) {
             values = values.sortedBy(sort);
         }
         return values;
+    }
+
+    /** What the panel shows for {@code label} in {@code scale} counted over {@code over}, by count. */
+    private static FacetValues expected(ResultSet over, String label, FacetScale scale) throws IOException {
+        return counted(over, label, scale).sortedBy(FacetSort.COUNT);
+    }
+
+    /** The aggregator over the rows of {@code over} in the engine order. */
+    private static FacetValues counted(ResultSet over, String label, FacetScale scale) throws IOException {
+        MetadataAggregator aggregator = new MetadataAggregator(
+                service(ICaseSessionManager.class).getSession().getSource());
+        scale.applyTo(aggregator);
+        return FacetValues.counted(aggregator.countValues(FieldGroups.fieldOf(label), over.engineOrder()),
+                aggregator);
+    }
+
+    /**
+     * Chooses {@code rows} and "Filter", and waits for the filtered result;
+     * returns its generation.
+     */
+    private long filterBy(FilterStateService filters, int... rows) {
+        SearchService search = service(SearchService.class);
+        SWTBotTable table = bot.tableWithId(VALUES_ID);
+        table.unselect();
+        table.select(rows);
+        long before = generation(search);
+        bot.buttonWithId(FILTER_ID).click();
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return generation(search) > before;
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "Filter did not refresh the result";
+            }
+        }, TIMEOUT_MS);
+        assertNotNull("the facet filter is not applied", filters.getResultSetFilter(FilterStateService.METADATA));
+        return generation(search);
+    }
+
+    /**
+     * Waits until a recount started with the facet filter applied ends: the
+     * panel shows {@code values}, the facet filter is removed, and the table
+     * lists the case again (as many items as {@code listing}) after the
+     * filtered result of generation {@code filtered}.
+     */
+    private void waitRecount(String what, FacetValues values, ResultSet listing, long filtered) {
+        waitValues(what, () -> values);
+        assertNull(what + ": the facet filter stays applied",
+                service(FilterStateService.class).getResultSetFilter(FilterStateService.METADATA));
+        SearchService search = service(SearchService.class);
+        assertTrue(what + ": the case was not listed again", generation(search) > filtered);
+        assertEquals(what + ": items listed", listing.size(), search.getCurrent().size());
+    }
+
+    /** The rows of the values chosen in the panel. */
+    private Set<Integer> selectedRows() {
+        Table table = (Table) bot.tableWithId(VALUES_ID).widget;
+        return sync(() -> {
+            Set<Integer> rows = new HashSet<>();
+            for (int row : table.getSelectionIndices()) {
+                rows.add(row);
+            }
+            return rows;
+        });
+    }
+
+    /**
+     * The rows the legacy {@code MetadataPanel.updateList} chooses again
+     * ({@code MetadataPanel.java:324-348}), written as it does: the rows whose
+     * value the set of the chosen values contains, from the start of an array
+     * as long as that set, whose zeros left at the end choose the first row
+     * too.
+     */
+    private static Set<Integer> legacyRows(List<ValueCount> chosen, List<ValueCount> shown) {
+        HashSet<ValueCount> selSet = new HashSet<>();
+        selSet.addAll(chosen);
+        int[] selIdx = new int[selSet.size()];
+        int i = 0;
+        for (int idx = 0; idx < shown.size(); idx++) {
+            if (selSet.contains(shown.get(idx))) {
+                selIdx[i++] = idx;
+            }
+        }
+        Set<Integer> rows = new HashSet<>();
+        if (i > 0) {
+            for (int idx : selIdx) {
+                rows.add(idx);
+            }
+        }
+        return rows;
+    }
+
+    /** The rows of the values with the smallest and the largest ord, in ascending order. */
+    private static int[] extremeOrds(List<ValueCount> shown) {
+        int smallest = 0;
+        int largest = 0;
+        for (int row = 1; row < shown.size(); row++) {
+            if (shown.get(row).getOrd() < shown.get(smallest).getOrd()) {
+                smallest = row;
+            }
+            if (shown.get(row).getOrd() > shown.get(largest).getOrd()) {
+                largest = row;
+            }
+        }
+        return smallest == largest ? new int[] { smallest }
+                : new int[] { Math.min(smallest, largest), Math.max(smallest, largest) };
+    }
+
+    private static List<ValueCount> valuesOf(FacetValues values, int... rows) {
+        List<ValueCount> chosen = new ArrayList<>(rows.length);
+        for (int row : rows) {
+            chosen.add(values.shown().get(row));
+        }
+        return chosen;
     }
 
     /** Texts of the first {@value #ROWS_COMPARED} rows of the values. */

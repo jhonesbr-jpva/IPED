@@ -12,12 +12,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -30,13 +35,17 @@ import javax.swing.JSlider;
 import javax.swing.ListModel;
 import javax.swing.SwingUtilities;
 
+import org.apache.lucene.search.Query;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import bibliothek.gui.dock.common.CControl;
 import iped.app.ui.App;
+import iped.app.ui.AppListener;
 import iped.app.ui.MetadataPanel;
 import iped.app.ui.columns.ColumnsManager;
+import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
@@ -44,6 +53,9 @@ import iped.engine.task.index.IndexItem;
 import iped.engine.task.regex.RegexTask;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
+import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.metadata.FacetRecount;
+import iped.rcp.core.metadata.FacetRecount.Trigger;
 import iped.rcp.core.metadata.FacetScale;
 import iped.rcp.core.metadata.FacetSort;
 import iped.rcp.core.metadata.FacetValues;
@@ -51,9 +63,14 @@ import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.metadata.FieldGroups.Group;
 import iped.rcp.core.metadata.MetadataAggregator;
 import iped.rcp.core.metadata.ValueCount;
+import iped.rcp.core.metadata.ValueCountFilter;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.search.IMultiSearchResult;
+import iped.viewers.api.IResultSetFilter;
 
 /**
  * T109 (inventory MD-06): the groups, the properties of each group, the scales
@@ -89,6 +106,12 @@ import iped.rcp.core.session.ICaseSessionManager;
  * by count and the linear scale, and the next group chosen has no property
  * chosen.</li>
  * </ol>
+ * T175 (inventory MD-07): the recounts with values chosen and filtered
+ * ("Update", another property, another scale after each of them) against the
+ * same legacy panel, driven with values chosen in its list and a legacy
+ * listing that filters by them ({@code Comparison#recount}).
+ *
+ * <p>
  * The legacy panel reads the case through the {@code App} singleton, a
  * {@code JFrame} created here and never shown, so the comparison needs a
  * display (skipped without one) and runs in a child JVM whose only case is
@@ -112,8 +135,12 @@ class FacetPanelParityTest {
     private static final long CHILD_TIMEOUT_MINUTES = 30;
 
     static final String RESULT_LINE = "T109-FACET-PANEL ";
+    static final String RECOUNT_LINE = "T175-FACET-RECOUNT ";
     static final String SKIP_LINE = "T109-FACET-SKIP ";
     static final String FAILED_LINE = "T109-FACET-FAILED ";
+
+    /** Argument of the child JVM that runs the recount comparison (task T175) instead of the panel one. */
+    static final String RECOUNT = "recount";
 
     @Test
     void groupsScalesAndSortAsTheLegacyPanel() throws Exception {
@@ -128,14 +155,32 @@ class FacetPanelParityTest {
         System.out.println("T109 facet panel: " + result);
     }
 
+    /**
+     * T175 (inventory MD-07): the recounts with a value chosen and filtered,
+     * action by action, against the legacy panel ({@link Comparison#recount}).
+     */
+    @Test
+    void recountsWithTheFacetFilterAsTheLegacyPanel() throws Exception {
+        String caseDir = System.getProperty("case.dir");
+        assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping the facet recount parity test");
+        List<String> lines = ChildJvm.run(Child.class, Duration.ofMinutes(CHILD_TIMEOUT_MINUTES), caseDir, RECOUNT);
+        Optional<String> skip = lineStartingWith(lines, SKIP_LINE);
+        assumeTrue(skip.isEmpty(), () -> skip.orElseThrow().substring(SKIP_LINE.length()));
+        String result = lineStartingWith(lines, RECOUNT_LINE).map(line -> line.substring(RECOUNT_LINE.length()))
+                .orElseThrow(() -> new AssertionError("the child JVM printed no result:\n" + String.join("\n", lines)));
+        // evidence in the surefire report (the test output is kept there)
+        System.out.println("T175 facet recount: " + result);
+    }
+
     private static Optional<String> lineStartingWith(List<String> lines, String prefix) {
         return lines.stream().filter(line -> line.startsWith(prefix)).findFirst();
     }
 
     /**
-     * Entry point of the child JVM: {@code <case>}. Prints the result line, or
-     * the reason to skip; on a failure it prints the failure and exits with
-     * status 1.
+     * Entry point of the child JVM: {@code <case> [recount]}. Prints the result
+     * line of the panel comparison, or of the recount comparison with
+     * {@value #RECOUNT}, or the reason to skip; on a failure it prints the
+     * failure and exits with status 1.
      */
     static final class Child {
 
@@ -152,9 +197,11 @@ class FacetPanelParityTest {
             ICaseSessionManager manager = new CaseSessionService();
             try {
                 CaseSession session = manager.open(List.of(Path.of(args[0])));
-                out.println(new Comparison(session.getSource()).run());
+                Comparison comparison = new Comparison(session.getSource());
+                boolean recount = args.length > 1 && RECOUNT.equals(args[1]);
+                out.println(recount ? comparison.recount(manager) : comparison.run());
             } catch (Throwable e) {
-                LOGGER.error("T109 facet panel comparison failed", e);
+                LOGGER.error("Facet panel comparison failed", e);
                 out.println(FAILED_LINE + e);
                 status = 1;
             } finally {
@@ -224,6 +271,327 @@ class FacetPanelParityTest {
 
             compareReset(allIndex, size);
             return RESULT_LINE + String.join("; ", report);
+        }
+
+        // --------------------------------------------------------------
+        // T175: the recounts with values chosen
+
+        /**
+         * T175 (inventory MD-07): the recounts of the panel with values chosen
+         * and filtered, against the legacy panel. The legacy listing is
+         * {@link LegacyListing}, the case through the filter of the panel while
+         * {@code isFiltering}; the RCP side is {@link RcpPanel}, what
+         * {@code MetadataPanelPart} runs through {@link FacetRecount},
+         * {@link SearchService} and {@link FilterStateService}. After each
+         * recount ({@link #recountStep}): the same values and counts, the same
+         * rows chosen, the case listed again by both panels or by none, the
+         * same items listed, the same last action ("Update" or not), and no
+         * facet filter in the RCP while the legacy panel filters by the values
+         * it chose again, from its next listing on (DV-64). The legs:
+         * <ol>
+         * <li>nothing chosen: the categories, then "Update", list nothing
+         * again and choose nothing;</li>
+         * <li>"Update" with two categories filtered;</li>
+         * <li>another scale of {@code size} after "Update", with a range
+         * filtered;</li>
+         * <li>the categories after two extensions filtered, those with the
+         * smallest and the largest ord: their ords choose categories again,
+         * and a partial match also chooses the first row; then the next
+         * listing of each panel (DV-64);</li>
+         * <li>another scale of {@code size} after another property, with both
+         * linear ranges filtered: the distinct numbers compare with the ranges
+         * as the legacy set compares them.</li>
+         * </ol>
+         */
+        String recount(ICaseSessionManager manager) throws Exception {
+            openLegacyPanel();
+            LegacyListing listing = new LegacyListing();
+            onEdt(() -> {
+                App.get().appletListener = listing;
+                // the colors of the tabs the panel sets when values are chosen: no tab here
+                App.get().dockingControl = new CControl();
+            });
+            int allIndex = FieldGroups.GROUP_KEYS.indexOf(FieldGroups.ALL_GROUP);
+            onEdt(() -> groups.setSelectedIndex(allIndex));
+            onEdt(() -> {
+                listing.updateFileListing();
+            });
+            FilterStateService filters = new FilterStateService(manager);
+            SearchService search = new SearchService(manager, filters);
+            int all = search.runSearch("").size();
+            RcpPanel rcp = new RcpPanel(filters, search);
+            compareListing("the listing of the case", rcp);
+
+            String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+            String size = FieldGroups.labelOf(BasicProps.LENGTH);
+            String ext = FieldGroups.labelOf(BasicProps.EXT);
+            AbstractButton update = panelField("update");
+
+            // 1. nothing chosen
+            report.add(recountStep("categories, nothing chosen", listing, rcp, Trigger.PROPERTY, category,
+                    FacetScale.LINEAR, () -> props.setSelectedItem(category)));
+            report.add(recountStep("Update, nothing chosen", listing, rcp, Trigger.UPDATE, category,
+                    FacetScale.LINEAR, update::doClick));
+            check(rcp.shown.size() >= 3, "fewer than 3 categories in the case");
+
+            // 2. "Update" with two categories filtered
+            int filtered = choose("two categories", listing, rcp, 0, 2);
+            report.add(recountStep("Update with two categories filtered (" + filtered + " items)", listing, rcp,
+                    Trigger.UPDATE, category, FacetScale.LINEAR, update::doClick));
+
+            // 3. another scale after "Update"
+            recountStep(size, listing, rcp, Trigger.PROPERTY, size, FacetScale.LINEAR,
+                    () -> props.setSelectedItem(size));
+            recountStep(size + ", Update", listing, rcp, Trigger.UPDATE, size, FacetScale.LINEAR, update::doClick);
+            int range = rcp.shown.size() > 1 ? 1 : 0;
+            filtered = choose(size + " range", listing, rcp, range);
+            int log = sliderValue(FacetScale.LOG);
+            report.add(recountStep("logarithmic scale of " + size + " after Update, a range filtered (" + filtered
+                    + " items)", listing, rcp, Trigger.SCALE, size, FacetScale.LOG, () -> scale.setValue(log)));
+
+            // 4. another property
+            recountStep(ext, listing, rcp, Trigger.PROPERTY, ext, FacetScale.LOG, () -> props.setSelectedItem(ext));
+            int[] extremes = extremeOrds(rcp.shown);
+            filtered = choose("two extensions", listing, rcp, extremes);
+            report.add(recountStep("categories after the extensions of ords " + rcp.shown.get(extremes[0]).getOrd()
+                    + " and " + rcp.shown.get(extremes[extremes.length - 1]).getOrd() + " filtered (" + filtered
+                    + " items)", listing, rcp, Trigger.PROPERTY, category, FacetScale.LOG,
+                    () -> props.setSelectedItem(category)));
+            report.add(nextListing(listing, rcp, all));
+
+            // 5. another scale after another property
+            recountStep(size + " again", listing, rcp, Trigger.PROPERTY, size, FacetScale.LOG,
+                    () -> props.setSelectedItem(size));
+            int linear = sliderValue(FacetScale.LINEAR);
+            recountStep(size + ", linear scale", listing, rcp, Trigger.SCALE, size, FacetScale.LINEAR,
+                    () -> scale.setValue(linear));
+            int[] ranges = rcp.shown.size() > 1 ? new int[] { 0, 1 } : new int[] { 0 };
+            filtered = choose(size + " ranges", listing, rcp, ranges);
+            int noRanges = sliderValue(FacetScale.NO_RANGES);
+            report.add(recountStep("no ranges of " + size + " after another property, the linear ranges filtered ("
+                    + filtered + " items)", listing, rcp, Trigger.SCALE, size, FacetScale.NO_RANGES,
+                    () -> scale.setValue(noRanges)));
+            return RECOUNT_LINE + String.join("; ", report);
+        }
+
+        /**
+         * One recount in both panels: {@code legacyAction} in the legacy panel,
+         * the count of {@code label} in {@code countScale} by {@code trigger} in
+         * the RCP. Compares the values, the rows chosen, whether the case was
+         * listed again (by both when values were chosen, by none otherwise),
+         * the items listed, the last action and the filter of the panel.
+         */
+        private String recountStep(String what, LegacyListing listing, RcpPanel rcp, Trigger trigger, String label,
+                FacetScale countScale, Runnable legacyAction) throws Exception {
+            boolean chosen = onEdt(() -> !list.isSelectionEmpty());
+            boolean filtered = rcp.filters.getResultSetFilter(FilterStateService.METADATA) != null;
+            check(chosen == filtered, what + ": values chosen in the legacy panel: " + chosen
+                    + ", facet filter applied in the RCP: " + filtered);
+            int listingsBefore = listing.listings;
+            ResultSet listedBefore = rcp.search.getCurrent();
+
+            List<iped.app.metadata.ValueCount> legacy = legacyStep(what, legacyAction);
+            rcp.count(trigger, label, countScale);
+
+            compare(what, legacy, rcp.shown);
+            int[] legacyRows = onEdt(() -> list.getSelectedIndices());
+            check(Arrays.equals(legacyRows, rcp.chosen), what + ": rows " + Arrays.toString(legacyRows)
+                    + " chosen in the legacy panel, " + Arrays.toString(rcp.chosen) + " in the RCP");
+            boolean legacyUpdate = this.<Boolean> panelField("updateAction");
+            check(legacyUpdate != rcp.recount.keepsSelection(), what + ": the last action was 'Update' in the "
+                    + (legacyUpdate ? "legacy panel" : "RCP") + " only");
+            int legacyListings = listing.listings - listingsBefore;
+            check(legacyListings == (chosen ? 1 : 0),
+                    what + ": the legacy panel listed the case " + legacyListings + " times");
+            boolean listedAgain = rcp.search.getCurrent() != listedBefore;
+            check(listedAgain == chosen, what + ": the RCP " + (listedAgain ? "listed" : "did not list")
+                    + " the case again");
+            compareListing(what, rcp);
+            check(rcp.filters.getResultSetFilter(FilterStateService.METADATA) == null,
+                    what + ": the facet filter of the RCP is applied after the recount");
+            boolean legacyFilters = onEdt(() -> panel.isFiltering());
+            check(legacyFilters == (legacyRows.length > 0), what + ": the legacy panel "
+                    + (legacyFilters ? "filters" : "does not filter") + " with " + legacyRows.length + " values chosen");
+            return what + ": " + rcp.shown.size() + " values"
+                    + (chosen ? " over the " + rcp.search.getCurrent().size() + " items listed again" : "")
+                    + ", rows chosen " + Arrays.toString(legacyRows);
+        }
+
+        /**
+         * Chooses {@code rows} in both panels and filters by them: the legacy
+         * selection filters the listing at once, the RCP one on "Filter".
+         * Returns the number of items filtered.
+         */
+        private int choose(String what, LegacyListing listing, RcpPanel rcp, int... rows) throws Exception {
+            int listingsBefore = listing.listings;
+            onEdt(() -> {
+                list.setValueIsAdjusting(true);
+                list.clearSelection();
+                list.setSelectedIndices(rows);
+                list.setValueIsAdjusting(false);
+            });
+            check(listing.listings == listingsBefore + 1, what + ": choosing values in the legacy panel listed the case "
+                    + (listing.listings - listingsBefore) + " times");
+            int[] legacyRows = onEdt(() -> list.getSelectedIndices());
+            check(Arrays.equals(legacyRows, rows), what + ": rows " + Arrays.toString(legacyRows)
+                    + " chosen in the legacy panel instead of " + Arrays.toString(rows));
+            rcp.filter(rows);
+            compareListing(what + " filtered", rcp);
+            return rcp.search.getCurrent().size();
+        }
+
+        /**
+         * DV-64: the values the legacy panel chose again filter its next
+         * listing; the RCP filters only on "Filter". Then no value is chosen
+         * in either panel.
+         */
+        private String nextListing(LegacyListing listing, RcpPanel rcp, int all) throws Exception {
+            int chosenAgain = onEdt(() -> list.getSelectedIndices().length);
+            onEdt(() -> {
+                listing.updateFileListing();
+            });
+            int legacyNext = legacyResult().getLength();
+            int rcpNext = rcp.search.refresh().size();
+            check(rcpNext == all, "DV-64: the next listing of the RCP has " + rcpNext + " items, not the " + all
+                    + " of the case");
+            check(chosenAgain > 0 ? legacyNext <= all : legacyNext == all, "DV-64: the next listing of the legacy panel"
+                    + " has " + legacyNext + " items with " + chosenAgain + " values chosen again");
+            onEdt(() -> list.clearSelection());
+            rcp.unchoose();
+            compareListing("values unchosen", rcp);
+            return "DV-64: next listing of " + legacyNext + " items in the legacy panel (" + chosenAgain
+                    + " values chosen again filter it), " + rcpNext + " in the RCP";
+        }
+
+        /** The rows of the values with the smallest and the largest ord, in ascending order. */
+        private static int[] extremeOrds(List<ValueCount> shown) {
+            int smallest = 0;
+            int largest = 0;
+            for (int row = 1; row < shown.size(); row++) {
+                if (shown.get(row).getOrd() < shown.get(smallest).getOrd()) {
+                    smallest = row;
+                }
+                if (shown.get(row).getOrd() > shown.get(largest).getOrd()) {
+                    largest = row;
+                }
+            }
+            return smallest == largest ? new int[] { smallest }
+                    : new int[] { Math.min(smallest, largest), Math.max(smallest, largest) };
+        }
+
+        /** The items the legacy table lists ({@code App.ipedResult}) and the RCP lists, in the engine order. */
+        private void compareListing(String what, RcpPanel rcp) throws ReflectiveOperationException {
+            IMultiSearchResult legacy = legacyResult();
+            MultiSearchResult listed = rcp.search.getCurrent().engineOrder();
+            check(legacy.getLength() == listed.getLength(), what + ": " + legacy.getLength()
+                    + " items listed by the legacy panel, " + listed.getLength() + " by the RCP");
+            for (int i = 0; i < legacy.getLength(); i++) {
+                IItemId legacyItem = legacy.getItem(i);
+                IItemId item = listed.getItem(i);
+                check(legacyItem.getSourceId() == item.getSourceId() && legacyItem.getId() == item.getId(),
+                        what + ": item " + i + " listed is " + legacyItem + " in the legacy panel and " + item
+                                + " in the RCP");
+            }
+        }
+
+        private static IMultiSearchResult legacyResult() throws ReflectiveOperationException {
+            Field field = App.class.getDeclaredField("ipedResult");
+            field.setAccessible(true);
+            return (IMultiSearchResult) field.get(App.get());
+        }
+
+        /**
+         * The listing of the legacy application as the legacy panel drives it
+         * ({@code AppListener.updateFileListing}, run by
+         * {@code UICaseSearcherFilter} and installed by
+         * {@code UICaseSearchFilterListener}): the case, the empty query,
+         * through the filter of the panel while {@code isFiltering}, which
+         * becomes {@code App.ipedResult}. Synchronous, on the thread that asks
+         * for it: the event thread, from the listeners of the panel.
+         */
+        private final class LegacyListing extends AppListener {
+
+            volatile int listings;
+
+            @Override
+            public Future<MultiSearchResult> updateFileListing(Query query) {
+                try {
+                    MultiSearchResult result = new IPEDSearcher(source, "").multiSearch();
+                    if (panel.getFilter() instanceof IResultSetFilter filter) {
+                        result = (MultiSearchResult) filter.filterResult(result);
+                    }
+                    setLegacyResult(result);
+                    listings++;
+                    return CompletableFuture.completedFuture(result);
+                } catch (Exception e) {
+                    throw new IllegalStateException("the legacy listing failed", e);
+                }
+            }
+        }
+
+        /**
+         * The RCP panel as {@code MetadataPanelPart} runs it, without widgets:
+         * a count through {@link FacetRecount} (the rows of
+         * {@link FacetRecount#rows}; the values chosen again by
+         * {@link FacetRecount#restoredRows} unless the last action was
+         * "Update"), sorted by count, and "Filter" (a
+         * {@link ValueCountFilter} in the {@code metadata} slot, then a
+         * refresh).
+         */
+        private final class RcpPanel {
+
+            final FilterStateService filters;
+            final SearchService search;
+            final FacetRecount recount = new FacetRecount();
+            MetadataAggregator aggregator;
+            String field;
+            List<ValueCount> shown = List.of();
+            int[] chosen = new int[0];
+
+            RcpPanel(FilterStateService filters, SearchService search) {
+                this.filters = filters;
+                this.search = search;
+            }
+
+            void count(Trigger trigger, String label, FacetScale countScale) throws IOException {
+                FacetRecount.Request request = recount.start(trigger, filters);
+                MultiSearchResult rows = recount.rows(request, search, source);
+                MetadataAggregator newAggregator = new MetadataAggregator(source);
+                countScale.applyTo(newAggregator);
+                String newField = FieldGroups.fieldOf(label);
+                FacetValues counted = FacetValues.counted(newAggregator.countValues(newField, rows), newAggregator)
+                        .sortedBy(FacetSort.COUNT);
+                List<ValueCount> before = chosenValues();
+                aggregator = newAggregator;
+                field = newField;
+                shown = counted.shown();
+                chosen = recount.keepsSelection() ? FacetRecount.restoredRows(before, shown) : new int[0];
+            }
+
+            void filter(int... rows) {
+                chosen = rows.clone();
+                Set<Integer> ords = new LinkedHashSet<>();
+                for (ValueCount value : chosenValues()) {
+                    ords.add(value.getOrd());
+                }
+                filters.setResultSetFilter(FilterStateService.METADATA, new ValueCountFilter(aggregator, field, ords),
+                        field);
+                search.refresh();
+            }
+
+            void unchoose() {
+                chosen = new int[0];
+            }
+
+            List<ValueCount> chosenValues() {
+                List<ValueCount> values = new ArrayList<>(chosen.length);
+                for (int row : chosen) {
+                    if (row < shown.size()) {
+                        values.add(shown.get(row));
+                    }
+                }
+                return values;
+            }
         }
 
         // --------------------------------------------------------------
