@@ -1,7 +1,6 @@
 package iped.rcp.tests.parity;
 
 import java.awt.GraphicsEnvironment;
-import java.io.File;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -15,9 +14,7 @@ import java.util.TreeSet;
 import iped.app.ui.App;
 import iped.app.ui.ResultTableModel;
 import iped.app.ui.columns.ColumnsManager;
-import iped.data.IIPEDSource;
 import iped.engine.data.IPEDMultiSource;
-import iped.engine.data.IPEDSource;
 import iped.engine.search.LoadIndexFields;
 import iped.localization.LocalizedProperties;
 import iped.properties.ExtraProperties;
@@ -62,11 +59,8 @@ public final class LegacyColumnGroupsDump {
             out.println("DUMP_OK");
             System.exit(0);
         }
-        List<IIPEDSource> sources = new ArrayList<>();
-        for (String dir : args) {
-            sources.add(new IPEDSource(new File(dir), null, false));
-        }
-        IPEDMultiSource source = new IPEDMultiSource(sources);
+        // the engine temporary folder of this JVM is deleted once it ended (task T201)
+        IPEDMultiSource source = PlainEngineCase.open(List.of(args));
         try {
             String[][] legacy = legacyFieldGroups(source);
             List<Group> rcp = FieldGroups.of(source);

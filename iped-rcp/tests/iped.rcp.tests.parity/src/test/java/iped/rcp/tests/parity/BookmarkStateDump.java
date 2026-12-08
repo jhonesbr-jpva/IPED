@@ -123,12 +123,12 @@ public final class BookmarkStateDump {
         return result;
     }
 
+    /**
+     * Opens the cases on the plain engine; the engine temporary folder of this
+     * JVM is deleted once it ended (task T201, {@link PlainEngineCase}).
+     */
     private static CaseHandle open(String[] caseDirs) {
-        List<iped.data.IIPEDSource> sources = new ArrayList<>();
-        for (String dir : caseDirs) {
-            sources.add(new IPEDSource(new File(dir), null, false));
-        }
-        return new CaseHandle(new IPEDMultiSource(sources));
+        return new CaseHandle(PlainEngineCase.open(List.of(caseDirs)));
     }
 
     private static void dump(PrintStream out, IPEDMultiSource source, String prefix) throws Exception {

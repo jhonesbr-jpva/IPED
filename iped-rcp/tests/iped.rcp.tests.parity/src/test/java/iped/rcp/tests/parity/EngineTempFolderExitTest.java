@@ -55,6 +55,13 @@ import iped.rcp.core.session.EngineTempFolder;
  * over, so a child that ends without the exit of the UI (a second launch on a
  * locked workspace, Ctrl+C on the console launcher, a kill of the UI process
  * alone) has its folder deleted too.
+ *
+ * <p>
+ * Task T201: a child that opens the case on the plain engine, without the
+ * case session ({@link PlainEngineCase}, as the children of the bookmark round
+ * trips, of the bookmark keys and of the column groups do), hands its folder
+ * over too: it goes once that child ended, and another folder named as the
+ * engine names them stays.
  */
 class EngineTempFolderExitTest {
 
@@ -122,6 +129,39 @@ class EngineTempFolderExitTest {
                 + folder);
         LOGGER.info("T156 engine temporary folder {} of a child JVM that ended without the exit of the UI ({}) deleted",
                 folder, line(lines, READ_LINE));
+    }
+
+    /**
+     * T201: the folder of a JVM that opened the case on the plain engine
+     * ({@link PlainEngineCase}), without the case session and without the exit
+     * of the UI, goes once that JVM ended, and no other folder.
+     */
+    @Test
+    void theFolderOfAPlainEngineJvmGoesOnceItEndedAndNoOtherOne() throws Exception {
+        String caseDir = System.getProperty("case.dir");
+        assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping the temporary folder check");
+        CaseBookmarkFiles bookmarks = CaseBookmarkFiles.snapshot(List.of(Path.of(caseDir)));
+        List<String> lines;
+        try {
+            lines = ChildJvm.run(PlainEngineChild.class, CHILD_TIMEOUT, caseDir);
+        } finally {
+            bookmarks.restore();
+        }
+        Path folder = Path.of(line(lines, FOLDER_LINE));
+        Path decoy = Path.of(line(lines, DECOY_LINE));
+        try {
+            long deadline = System.currentTimeMillis() + DELETE_TIMEOUT_MILLIS;
+            while (Files.exists(folder) && System.currentTimeMillis() < deadline) {
+                Thread.sleep(250);
+            }
+            assertFalse(Files.exists(folder), "the folder of the ended plain-engine JVM is still there: " + folder);
+            assertTrue(Files.isDirectory(decoy), "another engine folder must stay: " + decoy);
+            assertTrue(Files.exists(decoy.resolve("other.txt")), "the content of another engine folder must stay");
+            LOGGER.info("T201 engine temporary folder {} of the plain-engine child JVM ({} entries, {}) deleted after "
+                    + "it ended", folder, line(lines, FILES_LINE), line(lines, READ_LINE));
+        } finally {
+            deleteTree(decoy);
+        }
     }
 
     private static String line(List<String> lines, String prefix) {
@@ -212,6 +252,44 @@ class EngineTempFolderExitTest {
                 }
             }
             return "no item of the image with content in the first " + limit;
+        }
+    }
+
+    /**
+     * Entry point of the child JVM of the plain-engine leg (task T201): opens
+     * the case given as the only argument on the plain engine
+     * ({@link PlainEngineCase}), reads an item of the image, creates a folder
+     * named as the engine names them next to its own, closes the case and
+     * ends, without asking for its folder to be deleted itself.
+     */
+    static final class PlainEngineChild {
+
+        public static void main(String[] args) {
+            PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+            int status = 0;
+            try {
+                IPEDMultiSource source = PlainEngineCase.open(List.of(args[0]));
+                try {
+                    Path folder = EngineTempFolder.ofThisJvm()
+                            .orElseThrow(() -> new AssertionError("no engine temporary folder after the case opened"));
+                    out.println(FOLDER_LINE + folder);
+                    out.println(READ_LINE + Child.readContent(source));
+                    try (Stream<Path> files = Files.walk(folder)) {
+                        out.println(FILES_LINE + (files.count() - 1));
+                    }
+                    Path decoy = Files.createTempDirectory(folder.getParent(), "iped-temp");
+                    Files.writeString(decoy.resolve("other.txt"), "another JVM", StandardCharsets.UTF_8);
+                    out.println(DECOY_LINE + decoy);
+                } finally {
+                    source.close();
+                }
+            } catch (Throwable e) {
+                LoggerFactory.getLogger(PlainEngineChild.class).error("T201 temporary folder child failed", e);
+                out.println(FAILED_LINE + e);
+                status = 1;
+            }
+            // threads of the engine would keep the JVM alive after the case closed
+            System.exit(status);
         }
     }
 }

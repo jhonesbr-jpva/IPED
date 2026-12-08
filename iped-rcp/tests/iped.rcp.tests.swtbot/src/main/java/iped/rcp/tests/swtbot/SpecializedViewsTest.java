@@ -47,7 +47,10 @@ import iped.rcp.specialized.bridge.LegacyUiBridge;
  * source reopened as the commit monitor does), whichever side made it: the
  * results table keeps its highlighted rows and publishes nothing new (task
  * T168), and the data change of the mirror model clears the selection of the
- * mirror, which the bridge applies again (review of wave 3 lane A).
+ * mirror, which the bridge applies again (review of wave 3 lane A). The reload
+ * flushes the bookmarks, which rewrites {@code iped/bookmarks.iped} of the
+ * case copy; the test puts the bookmark files back byte for byte, timestamps
+ * included ({@link CaseBookmarkFiles}, task T201).
  *
  * <p>
  * Contract of ids published by the US3 parts (this test is written first —
@@ -81,13 +84,30 @@ public class SpecializedViewsTest {
 
     private final SWTBot bot = new SWTBot();
 
-    /** Leave the Results tab selected for the next test in this workbench. */
+    /**
+     * The bookmark files of the open cases, recorded before the near-live
+     * reload: its flush rewrites {@code iped/bookmarks.iped} (the same
+     * content, a new modification time), and the test puts it back (task
+     * T201).
+     */
+    private CaseBookmarkFiles files;
+
+    /**
+     * Puts the bookmark files back as the reload found them and leaves the
+     * Results tab selected for the next test in this workbench.
+     */
     @org.junit.After
-    public void restoreResultsTab() {
+    public void restoreBookmarkFilesAndResultsTab() throws Exception {
         try {
-            bot.cTabItem(RESULTS_TAB).activate();
-        } catch (RuntimeException e) {
-            // workbench in a bad state: the test already failed elsewhere
+            if (files != null) {
+                files.restore();
+            }
+        } finally {
+            try {
+                bot.cTabItem(RESULTS_TAB).activate();
+            } catch (RuntimeException e) {
+                // workbench in a bad state: the test already failed elsewhere
+            }
         }
     }
 
@@ -180,11 +200,15 @@ public class SpecializedViewsTest {
      * (FR-029) and waits until the results table lists the refresh and the
      * mirror model took its data change, which clears the mirror selection.
      * The EDT is drained first, so the data change counted is the one of the
-     * refresh, not a late replay of a part created just before.
+     * refresh, not a late replay of a part created just before. The bookmark
+     * files of the open cases are recorded first and put back after the test
+     * ({@link CaseBookmarkFiles}): the reload flushes the bookmarks, which
+     * rewrites {@code iped/bookmarks.iped} of the case copy (task T201).
      */
     private void refreshNearLive(SWTBotTable table) throws Exception {
         ICaseSessionManager sessions = service(ICaseSessionManager.class);
         SearchService searchService = service(SearchService.class);
+        files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
         ResultSet listed = searchService.getCurrent();
         // the probe runs on the EDT after every task queued there so far
         LegacyUiBridge.probeSelectedRows();

@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
-import java.io.File;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -32,7 +31,6 @@ import org.junit.jupiter.api.TestMethodOrder;
 
 import iped.data.IMultiBookmarks;
 import iped.engine.data.IPEDMultiSource;
-import iped.engine.data.IPEDSource;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
@@ -273,10 +271,12 @@ class BookmarkKeyRoundTripTest {
             }
         }
 
+        /**
+         * Opens the case on the plain engine; the engine temporary folder of
+         * this JVM is deleted once it ended (task T201, {@link PlainEngineCase}).
+         */
         private static IPEDMultiSource open(String caseDir) {
-            List<iped.data.IIPEDSource> sources = new ArrayList<>();
-            sources.add(new IPEDSource(new File(caseDir), null, false));
-            return new IPEDMultiSource(sources);
+            return PlainEngineCase.open(List.of(caseDir));
         }
 
         private static void keys(PrintStream out, IMultiBookmarks marks, String prefix) {

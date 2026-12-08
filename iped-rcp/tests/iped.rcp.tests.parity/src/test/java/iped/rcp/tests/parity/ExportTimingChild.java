@@ -16,10 +16,8 @@ import org.apache.lucene.search.MatchAllDocsQuery;
 
 import iped.app.ui.App;
 import iped.app.ui.CopyFiles;
-import iped.data.IIPEDSource;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
-import iped.engine.data.IPEDSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.task.carver.BaseCarveTask;
@@ -64,9 +62,8 @@ public final class ExportTimingChild {
             out.println("EXPORT_OK");
             System.exit(0);
         }
-        List<IIPEDSource> sources = new ArrayList<>();
-        sources.add(new IPEDSource(new File(args[1]), null, false));
-        IPEDMultiSource source = new IPEDMultiSource(sources);
+        // the engine temporary folder of this JVM is deleted once it ended (task T201)
+        IPEDMultiSource source = PlainEngineCase.open(List.of(args[1]));
         File target = new File(args[2]);
         try {
             List<IItemId> ids = fileItems(source);

@@ -166,11 +166,14 @@ class MissingPluginLogLevelTest {
                 synchronized (events) {
                     events.forEach(event -> out.println(LOG_LINE + event));
                 }
-                EngineTempFolder.deleteAfterExit();
             } catch (Throwable e) {
                 LoggerFactory.getLogger(Child.class).error("T119 log level child failed", e);
                 out.println(FAILED_LINE + e);
                 status = 1;
+            } finally {
+                // the engine mode opens the case without the session, which hands the folder
+                // over itself: a failed run deletes its folder too (task T201)
+                EngineTempFolder.deleteAfterExit();
             }
             // threads of the engine would keep the JVM alive after the case closed
             System.exit(status);
