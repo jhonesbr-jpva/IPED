@@ -215,12 +215,24 @@ public final class FieldValueMenu {
         return switch (kind) {
             case EQUALS -> ColumnFilters.equalTo(field, chosen);
             case STARTS_WITH -> ColumnFilters.startsWith(field, chosen);
-            case CONTAINS -> ColumnFilters.contains(source, field, chosen);
-            case NOT_CONTAINS -> ColumnFilters.notContains(source, field, chosen);
-            case EMPTY -> ColumnFilters.empty(source, field);
-            case NON_EMPTY -> ColumnFilters.nonEmpty(source, field);
-            case LESS_THAN, BEFORE -> ColumnFilters.lessThan(source, field, rangeValue(chosen));
-            case GREATER_THAN, AFTER -> ColumnFilters.greaterThan(source, field, rangeValue(chosen));
+            default -> ColumnFilters.expression(source, field, expressionOf(kind, chosen));
+        };
+    }
+
+    /**
+     * The expression of a query filter of {@code kind} for {@code chosen}, as
+     * the legacy manager builds it; {@code null} for the value filters
+     * ("equals" and "starts with").
+     */
+    String expressionOf(Kind kind, String chosen) {
+        return switch (kind) {
+            case EQUALS, STARTS_WITH -> null;
+            case CONTAINS -> ColumnFilters.containsExpression(field, chosen);
+            case NOT_CONTAINS -> ColumnFilters.notContainsExpression(field, chosen);
+            case EMPTY -> ColumnFilters.emptyExpression(field);
+            case NON_EMPTY -> ColumnFilters.nonEmptyExpression(field);
+            case LESS_THAN, BEFORE -> ColumnFilters.lessThanExpression(field, rangeValue(chosen));
+            case GREATER_THAN, AFTER -> ColumnFilters.greaterThanExpression(field, rangeValue(chosen));
         };
     }
 
@@ -252,7 +264,10 @@ public final class FieldValueMenu {
         return new Entry(kind, List.of(value));
     }
 
-    /** Whether a text reads as a date ({@code :181-193}): in the pattern of the cell dates, else as a date of the index. */
+    /**
+     * Whether a text reads as a date ({@code :181-193}): in the pattern of the
+     * cell dates, else as a date of the index.
+     */
     private boolean isDate(String text) {
         try {
             cellDates.parse(text);

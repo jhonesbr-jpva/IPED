@@ -206,51 +206,76 @@ public final class ColumnFilters implements IResultSetFilter {
     /** {@code field:"value"} (legacy {@code addFilter(String, String)}, {@code :201-205}). */
     public static ColumnFilter contains(IPEDMultiSource source, String field, String value)
             throws ParseException, QueryNodeException {
-        return expression(source, field, escape(field) + ":\"" + escape(value.trim()) + "\"");
+        return expression(source, field, containsExpression(field, value));
     }
 
     /** {@code -field:"value"} (legacy {@code addNegativeFilter}, {@code :207-211}). */
     public static ColumnFilter notContains(IPEDMultiSource source, String field, String value)
             throws ParseException, QueryNodeException {
-        return expression(source, field, "-" + escape(field) + ":\"" + escape(value.trim()) + "\"");
+        return expression(source, field, notContainsExpression(field, value));
     }
 
     /** {@code field:[* TO value]} (legacy {@code addLessThanFilter}, {@code :213-217}). */
     public static ColumnFilter lessThan(IPEDMultiSource source, String field, String value)
             throws ParseException, QueryNodeException {
-        return expression(source, field, escape(field) + ":[* TO " + escape(value.trim()) + "]");
+        return expression(source, field, lessThanExpression(field, value));
     }
 
     /** {@code field:[value TO *]} (legacy {@code addGreaterThanFilter}, {@code :219-223}). */
     public static ColumnFilter greaterThan(IPEDMultiSource source, String field, String value)
             throws ParseException, QueryNodeException {
-        return expression(source, field, escape(field) + ":[" + escape(value.trim()) + " TO *]");
+        return expression(source, field, greaterThanExpression(field, value));
+    }
+
+    /** The items without the field (legacy {@code addEmptyFilter}, {@code :87-96}; {@link #emptyExpression}). */
+    public static ColumnFilter empty(IPEDMultiSource source, String field) throws ParseException, QueryNodeException {
+        return expression(source, field, emptyExpression(field));
+    }
+
+    /** The items with the field (legacy {@code addNonEmptyFilter}, {@code :98-107}; {@link #nonEmptyExpression}). */
+    public static ColumnFilter nonEmpty(IPEDMultiSource source, String field)
+            throws ParseException, QueryNodeException {
+        return expression(source, field, nonEmptyExpression(field));
+    }
+
+    /** The filter of {@code expression}, parsed by the {@code QueryBuilder} of the case of {@code source}. */
+    static ColumnFilter expression(IPEDMultiSource source, String field, String expression)
+            throws ParseException, QueryNodeException {
+        return new ColumnFilter.Expression(field, expression, new QueryBuilder(source).getQuery(expression));
+    }
+
+    // the expressions of the legacy methods: the field and the value escaped, the value trimmed
+
+    static String containsExpression(String field, String value) {
+        return escape(field) + ":\"" + escape(value.trim()) + "\"";
+    }
+
+    static String notContainsExpression(String field, String value) {
+        return "-" + containsExpression(field, value);
+    }
+
+    static String lessThanExpression(String field, String value) {
+        return escape(field) + ":[* TO " + escape(value.trim()) + "]";
+    }
+
+    static String greaterThanExpression(String field, String value) {
+        return escape(field) + ":[" + escape(value.trim()) + " TO *]";
     }
 
     /**
-     * The items without the field (legacy {@code addEmptyFilter},
-     * {@code :87-96}): {@code -field:[* TO *]} for a number,
-     * {@code -field:?*} for a text. As the legacy method, the type is the one
-     * of the escaped name of the field, so a numeric field with a character
-     * the query escapes counts as a text.
+     * {@code -field:[* TO *]} for a number, {@code -field:?*} for a text. As
+     * the legacy method, the type is the one of the escaped name of the
+     * field, so a numeric field with a character the query escapes counts as
+     * a text.
      */
-    public static ColumnFilter empty(IPEDMultiSource source, String field) throws ParseException, QueryNodeException {
-        return expression(source, field, "-" + escape(field) + presence(field));
+    static String emptyExpression(String field) {
+        return "-" + nonEmptyExpression(field);
     }
 
-    /** The items with the field (legacy {@code addNonEmptyFilter}, {@code :98-107}): as {@link #empty}, without the minus. */
-    public static ColumnFilter nonEmpty(IPEDMultiSource source, String field)
-            throws ParseException, QueryNodeException {
-        return expression(source, field, escape(field) + presence(field));
-    }
-
-    private static String presence(String field) {
-        return IndexItem.isNumeric(escape(field)) ? ":[* TO *]" : ":?*";
-    }
-
-    private static ColumnFilter expression(IPEDMultiSource source, String field, String expression)
-            throws ParseException, QueryNodeException {
-        return new ColumnFilter.Expression(field, expression, new QueryBuilder(source).getQuery(expression));
+    /** {@code field:[* TO *]} for a number, {@code field:?*} for a text, as {@link #emptyExpression}. */
+    static String nonEmptyExpression(String field) {
+        String escaped = escape(field);
+        return escaped + (IndexItem.isNumeric(escaped) ? ":[* TO *]" : ":?*");
     }
 
     private static String escape(String text) {

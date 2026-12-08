@@ -3,6 +3,8 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -11,6 +13,7 @@ import java.text.Collator;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -26,10 +29,14 @@ import org.apache.lucene.index.DocValuesType;
 import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.FieldInfos;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.index.NumericDocValues;
+import org.apache.lucene.index.SortedDocValues;
 import org.apache.lucene.index.SortedSetDocValues;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.Query;
+import org.apache.lucene.util.BytesRef;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.e4.core.contexts.IEclipseContext;
@@ -39,13 +46,19 @@ import org.eclipse.nebula.widgets.gallery.AbstractGridGroupRenderer;
 import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
+import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Menu;
+import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swt.widgets.ToolBar;
@@ -57,6 +70,8 @@ import org.eclipse.swtbot.swt.finder.results.IntResult;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotCTabItem;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotMenu;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
@@ -77,6 +92,8 @@ import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.filters.FieldValueMenu.Kind;
+import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.CellText;
 import iped.rcp.core.search.ResultSet;
@@ -85,7 +102,9 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.views.CellValueMenu;
 import iped.rcp.views.ResultColumns;
+import iped.rcp.views.filters.FiltersPanelPart;
 import iped.utils.DateUtil;
 import iped.utils.LocalizedFormat;
 
@@ -132,6 +151,7 @@ public class ResultsTableTest {
 
     private static final String RESULTS_TAB = Messages.getString("App.Table");
     private static final String GALLERY_TAB = Messages.getString("App.Gallery");
+    private static final String FILTERS_TAB = Messages.getString("App.appliedFilters");
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
     /** Data key of a gallery cell with its row ({@code ResultGallery.ROW_KEY}). */
     private static final String ROW_KEY = "iped.rcp.views.gallery.row";
@@ -192,6 +212,8 @@ public class ResultsTableTest {
     public void leaveTheCaseAsFound() throws Exception {
         List<Throwable> failures = new ArrayList<>();
         attempt(failures, this::putTheChecksBack);
+        // the column filters a failed test of the value menu left (T187)
+        attempt(failures, this::clearTheColumnFilters);
         attempt(failures, () -> {
             if (files != null) {
                 files.restore();
@@ -677,6 +699,439 @@ public class ResultsTableTest {
     /** The text of the cell of column {@code index} in {@code row}, the row filled when read (virtual table). */
     private static String cellOf(SWTBotTable table, int row, int index) {
         return UIThreadRunnable.syncExec((Result<String>) () -> table.widget.getItem(row).getText(index));
+    }
+
+    // ------------------------------------------------------------------
+    // TB-17
+
+    /**
+     * TB-17 (task T187): Ctrl and the right button on a cell of the type open
+     * the menu of its value in place of the menu of the table: the value with
+     * the copy icon, which copies it, a separator and the entries of a text of
+     * one value with the legacy texts ({@code FieldValuePopupMenu}); "Equals"
+     * lists the items of that type (counted on the doc values of the field),
+     * the column filters slot holds it with the text of the legacy filter, and
+     * the menu of the table is back once the value menu hid; "Clear" of the
+     * filters panel takes it out and the whole case is listed again. A right
+     * click without Ctrl still opens the menu of the table, and Ctrl and the
+     * right button on the row number or the score column open no menu.
+     * {@code ColumnFilterParityTest} compares every entry with the legacy
+     * menu and manager.
+     */
+    @Test
+    public void ctrlAndTheRightButtonOnACellOpenTheMenuOfItsValue() throws Exception {
+        FilterStateService filters = service(FilterStateService.class);
+        // the listing of the whole case: "Clear" lists it again
+        filters.clearAll();
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        ResultSet listed = searchService.getCurrent();
+        int total = listed.size();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        List<String> shown = liveColumns(table).fields();
+        assumeTrue("the table needs the type column", shown.contains(BasicProps.TYPE));
+        int row = aRowWithValueOf(table, listed, BasicProps.TYPE);
+        assumeTrue("the case needs an item with a type in its first " + ROWS_SEARCHED + " rows", row >= 0);
+        String type = cellOf(table, row, BasicProps.TYPE);
+        Menu tableMenu = ui(() -> table.widget.getMenu());
+
+        // the menu of the table without Ctrl, no menu outside a cell of a field
+        assertTrue("a right click without Ctrl", rightClick(table, row, column(table, BasicProps.TYPE), 0));
+        assertSame("a right click without Ctrl opens the menu of the table", tableMenu,
+                ui(() -> table.widget.getMenu()));
+        assertFalse("Ctrl and the right button on the row number column open no menu",
+                rightClick(table, row, null, SWT.MOD1));
+        if (shown.contains(ResultColumns.SCORE)) {
+            assertFalse("Ctrl and the right button on the score column open no menu",
+                    rightClick(table, row, column(table, ResultColumns.SCORE), SWT.MOD1));
+        }
+
+        // the value menu
+        Menu menu = valueMenu(table, row, BasicProps.TYPE);
+        assertNotSame("Ctrl and the right button on a cell open another menu", tableMenu, menu);
+        assertEquals("the entries of a text of one value",
+                List.of(CellValueMenu.VALUE_WIDGET_ID, "---", CellValueMenu.widgetIdOf(Kind.EQUALS),
+                        CellValueMenu.widgetIdOf(Kind.STARTS_WITH), CellValueMenu.widgetIdOf(Kind.CONTAINS),
+                        CellValueMenu.widgetIdOf(Kind.NOT_CONTAINS), CellValueMenu.widgetIdOf(Kind.EMPTY),
+                        CellValueMenu.widgetIdOf(Kind.NON_EMPTY)),
+                idsOf(menu));
+        assertEquals("the texts of the legacy menu",
+                List.of(type.replace("&", "&&"), "---", Kind.EQUALS.text(), Kind.STARTS_WITH.text(),
+                        Kind.CONTAINS.text(), Kind.NOT_CONTAINS.text(), Kind.EMPTY.text(), Kind.NON_EMPTY.text()),
+                textsOf(menu));
+        assertTrue("the value shows the copy icon",
+                ui(() -> item(menu, CellValueMenu.VALUE_WIDGET_ID).getImage() != null));
+
+        // the value goes to the clipboard
+        click(item(menu, CellValueMenu.VALUE_WIDGET_ID));
+        assertEquals("the copy of the value", type, ui(() -> {
+            Clipboard clipboard = new Clipboard(table.display);
+            try {
+                return (String) clipboard.getContents(TextTransfer.getInstance());
+            } finally {
+                clipboard.dispose();
+            }
+        }));
+        waitUntil("the menu of the table is back once the value menu hid",
+                () -> ui(() -> table.widget.getMenu()) == tableMenu, WAIT_MS);
+
+        // "Equals" lists the items of that type
+        long before = listed.generation();
+        click(item(valueMenu(table, row, BasicProps.TYPE), CellValueMenu.widgetIdOf(Kind.EQUALS)));
+        ResultSet filtered = awaitListing(table, before);
+        int expected = countWithText(source, listed, BasicProps.TYPE, IndexItem.normalize(type, true));
+        assertEquals("'Equals' lists the items of type " + type, expected, filtered.size());
+        assertTrue("fewer items than the case", filtered.size() < total);
+        assertEquals("the column filters slot shows the legacy filter", BasicProps.TYPE + "=\"" + type + "\"",
+                filters.getActiveFilters().get(FilterStateService.COLUMNS));
+        for (int i = 0; i < Math.min(filtered.size(), 20); i++) {
+            assertEquals("row " + i + " has the type", IndexItem.normalize(type, true),
+                    IndexItem.normalize(cellOf(table, i, BasicProps.TYPE), true));
+        }
+        waitUntil("the menu of the table is back", () -> ui(() -> table.widget.getMenu()) == tableMenu, WAIT_MS);
+
+        // "Clear" of the filters panel takes it out
+        ResultSet cleared = clearTheFilters(table, filtered.generation());
+        assertEquals("'Clear' lists the whole case again", total, cleared.size());
+        assertFalse("'Clear' empties the column filters slot",
+                filters.getActiveFilters().containsKey(FilterStateService.COLUMNS));
+        LOGGER.info("T187 TB-17: the value menu of type '{}' at row {}; 'Equals' listed {} of {} items", type, row,
+                filtered.size(), total);
+    }
+
+    /**
+     * TB-17 (task T187): the value menu of a number (the size: "less than" and
+     * "greater than"; "greater than" lists the items of a size from the value
+     * on, counted on the doc values), of a date (the creation date: "before"
+     * and "after") and of a field of several values (a submenu per entry with
+     * the values the cell shows; the first value of "Equals" lists the items
+     * that have it, counted on the doc values).
+     */
+    @Test
+    public void theValueMenuOfANumberADateAndAFieldOfSeveralValues() throws Exception {
+        FilterStateService filters = service(FilterStateService.class);
+        filters.clearAll();
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        ResultSet listed = searchService.getCurrent();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        List<String> shown = liveColumns(table).fields();
+        assumeTrue("the table needs the size and creation date columns",
+                shown.contains(BasicProps.LENGTH) && shown.contains(BasicProps.CREATED));
+        int row = aRowWithFileDatesSizeAndCategory(listed, source);
+        assumeTrue("the case needs an item with the four dates of a file, a size of 1000 or more and one category"
+                + " in its first " + ROWS_SEARCHED + " rows", row >= 0);
+
+        // a number
+        String size = cellOf(table, row, BasicProps.LENGTH);
+        Menu sizeMenu = valueMenu(table, row, BasicProps.LENGTH);
+        assertEquals("the entries of a number",
+                List.of(size, "---", Kind.EQUALS.text(), Kind.LESS_THAN.text(), Kind.GREATER_THAN.text(),
+                        Kind.EMPTY.text(), Kind.NON_EMPTY.text()),
+                textsOf(sizeMenu));
+        long from = LocalizedFormat.getNumberInstance().parse(size).longValue();
+        click(item(sizeMenu, CellValueMenu.widgetIdOf(Kind.GREATER_THAN)));
+        ResultSet greater = awaitListing(table, listed.generation());
+        assertEquals("'Greater than' lists the items of a size from " + size + " on",
+                countFrom(source, listed, BasicProps.LENGTH, from), greater.size());
+        assertEquals(BasicProps.LENGTH + ":[" + size + " TO *]",
+                filters.getActiveFilters().get(FilterStateService.COLUMNS));
+        filters.clear(FilterStateService.COLUMNS);
+        SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        ResultSet whole = searchService.getCurrent();
+        assertEquals("the whole case again", listed.size(), whole.size());
+
+        // a date
+        int dateRow = rowOf(whole, itemOf(listed, row));
+        String created = cellOf(table, dateRow, BasicProps.CREATED);
+        assertEquals("the entries of a date",
+                List.of(created, "---", Kind.EQUALS.text(), Kind.BEFORE.text(), Kind.AFTER.text(), Kind.EMPTY.text(),
+                        Kind.NON_EMPTY.text()),
+                textsOf(valueMenu(table, dateRow, BasicProps.CREATED)));
+        hide(table);
+
+        // a field of several values
+        SeveralValues several = aRowWithSeveralValues(whole, source);
+        assumeTrue("the case needs an item with 2 to 10 values of a text field", several != null);
+        showColumn(table, several.field());
+        String cell = cellOf(table, several.row(), several.field());
+        List<String> values = List.of(cell.split(" \\| "));
+        assertTrue("the cell shows several values: " + cell, values.size() > 1);
+        List<String> itemTexts = values.stream().map(value -> value.replace("&", "&&")).toList();
+        Menu severalMenu = valueMenu(table, several.row(), several.field());
+        for (Kind kind : List.of(Kind.EQUALS, Kind.STARTS_WITH, Kind.CONTAINS, Kind.NOT_CONTAINS)) {
+            MenuItem entry = item(severalMenu, CellValueMenu.widgetIdOf(kind));
+            assertEquals(kind + " is a submenu with the values of the cell", itemTexts,
+                    ui(() -> textsOf(entry.getMenu())));
+        }
+        assertTrue("'Empty' is an item", ui(() -> (item(severalMenu, CellValueMenu.widgetIdOf(Kind.EMPTY))
+                .getStyle() & SWT.CASCADE) == 0));
+        MenuItem firstValue = ui(
+                () -> item(severalMenu, CellValueMenu.widgetIdOf(Kind.EQUALS)).getMenu().getItem(0));
+        ResultSet current = searchService.getCurrent();
+        click(firstValue);
+        ResultSet equal = awaitListing(table, current.generation());
+        assertEquals("'Equals' " + values.get(0) + " lists the items with that value",
+                countWithText(source, whole, several.field(), IndexItem.normalize(values.get(0), true)),
+                equal.size());
+        assertEquals(several.field() + "=\"" + values.get(0) + "\"",
+                filters.getActiveFilters().get(FilterStateService.COLUMNS));
+        LOGGER.info("T187 TB-17: size {} greater than: {} items; date {}; {} = '{}': {} items", size, greater.size(),
+                created, several.field(), values.get(0), equal.size());
+    }
+
+    /** A row of the listing whose item has a value of {@code field}; -1 without one. */
+    private static int aRowWithValueOf(SWTBotTable table, ResultSet listed, String field) {
+        int rows = Math.min(listed.size(), ROWS_SEARCHED);
+        for (int row = 0; row < rows; row++) {
+            if (!cellOf(table, row, field).isEmpty()) {
+                return row;
+            }
+        }
+        return -1;
+    }
+
+    /** A row of the listing and a field of several values of its item. */
+    private record SeveralValues(int row, String field) {
+    }
+
+    /**
+     * The row of an item of the listing with 2 to 10 values of a text field
+     * of several values (sorted-set doc values; not a date of a file, the
+     * categories, the time stamps or the events), with no value repeated in
+     * another case of the letters (the legacy splits the text of the cell);
+     * {@code null} without one.
+     */
+    private static SeveralValues aRowWithSeveralValues(ResultSet listed, IPEDMultiSource source) throws IOException {
+        Map<Long, Integer> rows = new HashMap<>();
+        for (int row = 0; row < Math.min(listed.size(), ROWS_SEARCHED * 20); row++) {
+            IItemId item = listed.result().getItem(row);
+            rows.put(((long) item.getSourceId() << 32) | (item.getId() & 0xFFFFFFFFL), row);
+        }
+        IndexReader reader = source.getReader();
+        for (FieldInfo info : FieldInfos.getMergedFieldInfos(reader)) {
+            if (info.getDocValuesType() != DocValuesType.SORTED_SET || IndexItem.isNumeric(info.name)
+                    || CellText.FILE_DATES.contains(info.name) || BasicProps.CATEGORY.equals(info.name)
+                    || BasicProps.TIMESTAMP.equals(info.name) || BasicProps.TIME_EVENT.equals(info.name)
+                    || info.name.startsWith(IndexItem.GEO_SSDV_PREFIX)) {
+                continue;
+            }
+            for (LeafReaderContext leaf : reader.leaves()) {
+                SortedSetDocValues values = leaf.reader().getSortedSetDocValues(info.name);
+                if (values == null) {
+                    continue;
+                }
+                for (int doc = values.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = values.nextDoc()) {
+                    int count = 0;
+                    while (values.nextOrd() != SortedSetDocValues.NO_MORE_ORDS) {
+                        count++;
+                    }
+                    if (count < 2 || count > CellText.MAX_VALUES) {
+                        continue;
+                    }
+                    IItemId item = source.getItemId(leaf.docBase + doc);
+                    if (item.getId() < 0 || source.getLuceneId(item) != leaf.docBase + doc) {
+                        continue;
+                    }
+                    Integer row = rows.get(((long) item.getSourceId() << 32) | (item.getId() & 0xFFFFFFFFL));
+                    if (row != null) {
+                        return new SeveralValues(row, info.name);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Opens the menu of the cell of {@code field} in {@code row} as Ctrl and
+     * the right button do: the press of the right button with Ctrl, then the
+     * menu at the same point; returns the menu the table then has, as SWT
+     * shows it, notified as shown.
+     */
+    private static Menu valueMenu(SWTBotTable table, int row, String field) {
+        assertTrue("Ctrl and the right button on the cell of " + field + " in row " + row + " open a menu",
+                rightClick(table, row, column(table, field), SWT.MOD1));
+        return ui(() -> {
+            Menu menu = table.widget.getMenu();
+            menu.notifyListeners(SWT.Show, new Event());
+            return menu;
+        });
+    }
+
+    /**
+     * A right click on the cell of {@code column} in {@code row} (the row
+     * number column for {@code null}), with {@code stateMask}: the press of the
+     * right button, then the menu at the same point, as the platform sends
+     * them; the row and the column scrolled into view first.
+     *
+     * @return whether a menu shows ({@code doit} of the menu event)
+     */
+    private static boolean rightClick(SWTBotTable table, int row, TableColumn column, int stateMask) {
+        return UIThreadRunnable.syncExec((BoolResult) () -> {
+            Table widget = table.widget;
+            TableItem item = widget.getItem(row);
+            widget.showItem(item);
+            int index = column == null ? 0 : widget.indexOf(column);
+            widget.showColumn(widget.getColumn(index));
+            Rectangle cell = item.getBounds(index);
+            Point at = new Point(cell.x + Math.min(cell.width / 2, 20), cell.y + cell.height / 2);
+            Event press = new Event();
+            press.button = 3;
+            press.stateMask = stateMask;
+            press.x = at.x;
+            press.y = at.y;
+            widget.notifyListeners(SWT.MouseDown, press);
+            Point onScreen = widget.toDisplay(at);
+            Event detect = new Event();
+            detect.x = onScreen.x;
+            detect.y = onScreen.y;
+            detect.detail = SWT.MENU_MOUSE;
+            detect.doit = true;
+            widget.notifyListeners(SWT.MenuDetect, detect);
+            return detect.doit;
+        });
+    }
+
+    /** Hides the menu of the table, as the platform does when a menu closes without a choice. */
+    private static void hide(SWTBotTable table) {
+        ui(() -> {
+            Menu menu = table.widget.getMenu();
+            menu.setVisible(false);
+            menu.notifyListeners(SWT.Hide, new Event());
+        });
+    }
+
+    /** The item of {@code menu} with the SWTBot id {@code id}. UI thread or not. */
+    private static MenuItem item(Menu menu, String id) {
+        return ui(() -> {
+            for (MenuItem item : menu.getItems()) {
+                if (id.equals(item.getData(SWTBOT_KEY))) {
+                    return item;
+                }
+            }
+            throw new AssertionError("the menu has no item " + id + ": " + textsOf(menu));
+        });
+    }
+
+    /** Clicks a menu item as SWTBot does: the menus hidden, then the selection. */
+    private static void click(MenuItem item) {
+        new SWTBotMenu(item).click();
+    }
+
+    /** The SWTBot ids of the items of {@code menu}, "---" for a separator. */
+    private static List<String> idsOf(Menu menu) {
+        return ui(() -> {
+            List<String> ids = new ArrayList<>();
+            for (MenuItem item : menu.getItems()) {
+                ids.add((item.getStyle() & SWT.SEPARATOR) != 0 ? "---" : String.valueOf(item.getData(SWTBOT_KEY)));
+            }
+            return ids;
+        });
+    }
+
+    /** The texts of the items of {@code menu}, "---" for a separator. UI thread or not. */
+    private static List<String> textsOf(Menu menu) {
+        return ui(() -> {
+            List<String> texts = new ArrayList<>();
+            for (MenuItem item : menu.getItems()) {
+                texts.add((item.getStyle() & SWT.SEPARATOR) != 0 ? "---" : item.getText());
+            }
+            return texts;
+        });
+    }
+
+    /**
+     * Waits until the table lists a result set newer than {@code generation}
+     * with its columns settled, and returns it.
+     */
+    private ResultSet awaitListing(SWTBotTable table, long generation) {
+        waitUntil("the table must list a new result", () -> {
+            ResultSet current = searchService.getCurrent();
+            return current != null && current.generation() > generation && table.rowCount() == current.size()
+                    && SearchBarDriver.columnsSettled(table) >= current.generation();
+        }, SEARCH_TIMEOUT_MS);
+        return searchService.getCurrent();
+    }
+
+    /**
+     * Clicks "Clear" of the filters panel and waits until the table lists the
+     * new result; the tab the filters stack showed is selected again.
+     */
+    private ResultSet clearTheFilters(SWTBotTable table, long generation) {
+        SWTBotCTabItem filtersTab = bot.cTabItem(FILTERS_TAB);
+        CTabItem previous = UIThreadRunnable.syncExec((Result<CTabItem>) () -> filtersTab.widget.getParent()
+                .getSelection());
+        filtersTab.activate();
+        try {
+            bot.buttonWithId(FiltersPanelPart.CLEAR_ALL_WIDGET_ID).click();
+        } finally {
+            if (previous != null && previous != filtersTab.widget) {
+                new SWTBotCTabItem(previous).activate();
+            }
+        }
+        return awaitListing(table, generation);
+    }
+
+    /**
+     * The items of {@code listed} whose field has the text {@code normalized}
+     * among its text doc values (one value or several), counted on the doc
+     * values of the source, as the index keeps them.
+     */
+    private static int countWithText(IPEDMultiSource source, ResultSet listed, String field, String normalized)
+            throws IOException {
+        LeafReader reader = source.getLeafReader();
+        SortedDocValues single = reader.getSortedDocValues(field);
+        SortedSetDocValues several = single == null ? reader.getSortedSetDocValues(field) : null;
+        long ord = single != null ? single.lookupTerm(new BytesRef(normalized))
+                : several.lookupTerm(new BytesRef(normalized));
+        int count = 0;
+        for (int doc : sortedDocs(source, listed)) {
+            if (single != null) {
+                if (single.advanceExact(doc) && single.ordValue() == ord) {
+                    count++;
+                }
+            } else if (several.advanceExact(doc)) {
+                for (long next = several.nextOrd(); next != SortedSetDocValues.NO_MORE_ORDS; next = several
+                        .nextOrd()) {
+                    if (next == ord) {
+                        count++;
+                        break;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    /** The items of {@code listed} whose numeric field is {@code from} or more, counted on its doc values. */
+    private static int countFrom(IPEDMultiSource source, ResultSet listed, String field, long from)
+            throws IOException {
+        NumericDocValues values = source.getLeafReader().getNumericDocValues(field);
+        int count = 0;
+        for (int doc : sortedDocs(source, listed)) {
+            if (values.advanceExact(doc) && values.longValue() >= from) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** The documents of the items of {@code listed}, in increasing order (doc values read forwards). */
+    private static int[] sortedDocs(IPEDMultiSource source, ResultSet listed) {
+        int[] docs = new int[listed.size()];
+        for (int i = 0; i < docs.length; i++) {
+            docs[i] = source.getLuceneId(listed.result().getItem(i));
+        }
+        Arrays.sort(docs);
+        return docs;
+    }
+
+    /** Clears the column filters a failed test left, and lists the case again. */
+    private void clearTheColumnFilters() {
+        FilterStateService filters = service(FilterStateService.class);
+        if (filters.getActiveFilters().containsKey(FilterStateService.COLUMNS)) {
+            filters.clear(FilterStateService.COLUMNS);
+            searchService.refresh();
+        }
     }
 
     // ------------------------------------------------------------------
