@@ -95,4 +95,4 @@
 - `M1` = `Ctrl` no Windows/Linux (plataformas suportadas).
 - Validação manual dos atalhos por SO entra na passada de inspeção do gate
   T058 (SC-001/SC-010), salvo a dos atalhos da galeria (GA-04, KB-06), que é a
-  perna manual do T106. Os status deste mapa descrevem o mapeamento implementado; a evidência que conta no gate é a do inventário (KB-03 e KB-05 em `paridade` com o SWTBot do T151, 2026-12-07; perna Linux da KB-02 no T154; KB-07 — atalhos com o foco num `Browser` — no T128).
+  perna manual do T106 (Windows no release `rel-3` em 2026-12-07, com as teclas entregues como mensagens de janela; Linux no T154). Os status deste mapa descrevem o mapeamento implementado; a evidência que conta no gate é a do inventário (KB-03 e KB-05 em `paridade` com o SWTBot do T151, 2026-12-07; perna Linux da KB-02 no T154; KB-07 — atalhos com o foco num `Browser` — no T128).
