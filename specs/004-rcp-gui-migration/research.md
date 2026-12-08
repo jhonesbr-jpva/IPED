@@ -77,20 +77,21 @@ só-Swing e — decisão PRJ-2 (a) do usuário, de 2026-12-08 — o jar `classes
 do mapa) e, conforme o T114, `iped-bfac`, com cópias próprias dos ícones legados que a RCP
 lê (no `iped.rcp.core`, `icons/legacy/`, T207). As classes Swing/JavaFX dos módulos de que
 o engine depende (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`) seguem no
-wrapper sem ser carregadas pela UI (decisão INT-9 (a) do usuário, 2026-12-08; R17). Com a
-retirada do grafo deste release (DS-08, 2026-12-08), o cliente Bolt do Neo4j
-(`neo4j-java-driver`) e o Kharon saem do wrapper no T144; o `neo4j-graphdb-api` fica,
-dormente, enquanto o `GraphTask` do engine referenciar `org.neo4j.graphdb.Label`: a
-configuração do caso instancia as tasks do `TaskInstaller.xml` na JVM da UI
-(`Configuration.java:216-220`, `TaskInstallerConfig.java:80`), e a verificação do
-`GraphTask` carrega o tipo (`GraphTask.java:290,349`; conferido em 2026-12-08 sobre o
-`lib/` do release `rel-3`: sem o `neo4j-graphdb-api`, carregar o `GraphTask` falha no
-verificador de bytecode com `NoClassDefFoundError` de `org/neo4j/graphdb/Label`; sem o
-`neo4j-java-driver`, carrega). O jar sai com a feature 010: o alcance da DS-08, decidido
-pelo usuário na mesma data, tira o grafo só da GUI RCP e deixa o processamento como está,
-com a 010; o engine pular, com aviso no log, uma task que não carrega, para tirar o jar já
-na 004, é a linha pendente "DS-08 (jar da API)" de "Decisões pendentes do usuário" (sem
-resposta, o jar fica dormente até a 010).
+wrapper, dormentes — no máximo carregadas, nunca inicializadas nem instanciadas pela UI
+(decisão INT-9 (a) do usuário, 2026-12-08; R17). Com a retirada do grafo deste release
+(DS-08, 2026-12-08), o cliente Bolt do Neo4j (`neo4j-java-driver`) e o Kharon saem do
+wrapper no T144; o `neo4j-graphdb-api` fica, dormente, enquanto o `GraphTask` do engine
+referenciar `org.neo4j.graphdb.Label`: a configuração do caso instancia as tasks do
+`TaskInstaller.xml` na JVM da UI (`Configuration.java:216-220`,
+`TaskInstallerConfig.java:80`), e a verificação do `GraphTask` carrega o tipo
+(`GraphTask.java:290,349`; conferido em 2026-12-08 sobre o `lib/` do release `rel-3`: sem
+o `neo4j-graphdb-api`, carregar o `GraphTask` falha no verificador de bytecode com
+`NoClassDefFoundError` de `org/neo4j/graphdb/Label`; sem o `neo4j-java-driver`, carrega).
+O jar sai com a feature 010: o alcance da DS-08, decidido pelo usuário na mesma data, tira
+o grafo só da GUI RCP e deixa o processamento como está, com a 010; o engine pular, com
+aviso no log, uma task que não carrega, para tirar o jar já na 004, é a linha pendente
+"DS-08 (jar da API)" de "Decisões pendentes do usuário" (sem resposta, o jar fica dormente
+até a 010).
 
 ## R4. Estratégia de widgets: **somente SWT/JFace** (decisão do usuário, 2026-11-30)
 

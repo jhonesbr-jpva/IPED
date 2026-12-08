@@ -218,9 +218,10 @@ base.
   `GraphTask` ao abrir o caso (`Configuration.java:216-220` instancia todas as tasks do `TaskInstaller.xml`, também na
   UI; o `GraphTask` passa um `DynLabel`, que implementa `org.neo4j.graphdb.Label`, a `NodeValues(Label, …)`, e o
   verificador de bytecode resolve o `Label` ao ligar o `GraphTask`), e sai com a 010. A variante C ficou fora pela
-  resposta do usuário: o Out of Scope e o FR-028 não mudam. A variante A+ (o engine pular, com aviso no log, uma task
-  que não carrega, para tirar o jar dormente já na 004) é a linha "DS-08 (jar da API)" do [tasks.md](tasks.md),
-  pendente; sem resposta, o jar fica dormente até a 010.
+  resposta do usuário, e por ela não se emendam o FR-028 nem o item do Out of Scope das mudanças no pipeline de
+  processamento; pela variante A, o Out of Scope ganha só o item da análise de vínculos. A variante A+ (o engine pular,
+  com aviso no log, uma task que não carrega, para tirar o jar dormente já na 004) é a linha "DS-08 (jar da API)" do
+  [tasks.md](tasks.md), pendente; sem resposta, o jar fica dormente até a 010.
 - Q: O registro destas decisões deixou pendentes seis propostas, perguntadas juntas
   ("Aprova as propostas (a) a (f) do item 6?"): (a) mapa escuro sem inverter as imagens de satélite; (b) no Linux,
   dados e cache do `Browser` nas pastas XDG padrão; (c) 110% do tempo da UI Swing como limite da primeira abertura da
@@ -767,12 +768,14 @@ bancada sem alteração no produto base.
   a reescrita SWT/JFace (FR-028/FR-031).
 - Completar o registro de licenças das dependências redistribuídas antes do merge do
   upstream (mplayer, python-jep-dlib, RegRipper, libfqlite, Bouncy Castle, Stanford
-  CoreNLP, jars de `lib/` sem entrada, DLLs de terceiros do GraphViz 2.38) e do ícone
-  de telefone do grafo legado (`PhoneNodeRenderer`, licença não conferida): ficam
-  listadas na linha de base do T161 e no `ReleaseNotes.txt` (DS-12 (b), Clarifications
-  2026-12-08) — o ícone, só no `ReleaseNotes.txt` e enquanto o código Swing do grafo
-  seguir no release; as DLLs do GraphViz, até o cut-over, que tira o `tools/graphviz`
-  do release (aprovação do usuário de 2026-12-08).
+  CoreNLP, jars de `lib/` sem entrada, DLLs de terceiros do GraphViz 2.38) e do ícone de
+  telefone do grafo legado (`PhoneNodeRenderer`, licença não conferida): o
+  `ReleaseNotes.txt` cita todas essas lacunas, e a linha de base do T161, que só
+  encolhe, lista só as que a guarda enxerga — jars e BSNs do produto RCP, como
+  libfqlite, Bouncy Castle e os jars de `lib/` sem entrada que o wrapper embute
+  (DS-12 (b), Clarifications 2026-12-08). O ícone fica citado enquanto o código Swing do
+  grafo seguir no release, e as DLLs do GraphViz, até o cut-over, que tira o
+  `tools/graphviz` do release (aprovação do usuário de 2026-12-08).
 - Análise de vínculos (grafo de comunicações, aba "Vínculos"/"Links") neste release
   (decisão do usuário de 2026-12-08, DS-08: incompatibilidade de licença do Neo4j): a
   UI de análise sai sem ela, que volta depois como plugin opcional da RCP, numa
