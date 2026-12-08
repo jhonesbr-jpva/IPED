@@ -19,13 +19,15 @@ elas referenciam o modelo do engine.
 | `IResultSetFilter(er)` | iped-engine | Filtros combináveis (FR-016). |
 | Eventos de processamento | `UIPropertyListenerProvider` | Consumidos pela janela de progresso (contrato `progress-ui-events`). |
 
-**Regra de validação global**: nenhuma escrita fora de `IMultiBookmarks`,
-filtros salvos e preferências de UI (FR-004). Escritas no caso que hoje fogem a
-essa regra — schema do `sleuth.db` 9.3 → 9.6 em casos do TSK 4.12, migração de
-senhas de imagem de casos anteriores ao merge, store/lock/logs do Neo4j em
-`iped/neo4j` quando o grafo carrega; o `timecache` da timeline sai com o T140 —
-estão na linha CI-02 do inventário (decisão do usuário I1 pendente); a relocação
-de contêiner movido (CI-01) depende da decisão DS-11.
+**Regra de validação global**: nenhuma escrita fora de `IMultiBookmarks`, filtros
+salvos e preferências de UI (FR-004). As escritas no caso que hoje fogem a essa
+regra — schema do `sleuth.db` 9.3 → 9.6 em casos do TSK 4.12 e migração de senhas
+de imagem de casos anteriores ao merge — estão na linha CI-02 do inventário
+(decisão do usuário I1 pendente); o store/lock/logs do Neo4j em `iped/neo4j` saem
+com o grafo da RCP (T206, DS-08) e o `timecache` da timeline com o T140. A
+relocação de contêiner movido (CI-01) grava `iped/data/newDataSourceLocations.txt`
+como a UI atual (DS-11 (b), decisão do usuário de 2026-12-08; T125): escrita
+aprovada, fora do I1.
 
 ## Entidades próprias da camada RCP
 
@@ -136,12 +138,35 @@ sobre as APIs headless do engine) e convertido para `ImageData` do SWT em
 
 ### GeoIndex (`iped.rcp.core.geo`, T137)
 
-Índice por sessão dos itens georreferenciados: `(ItemId, localização, lat, lon)`
-de `common:geo:locations`, na ordem da tabela ("tour"). Montado em Job sem os
-filtros da UI (como a primeira carga do legado), acrescido só dos itens novos no
-`case/RELOADED` e descartado no `case/CLOSED`. Nunca persistido.
+Índice por sessão dos itens georreferenciados: uma entrada `(ItemId, n, lat, lon)`
+por localização de `common:geo:locations`, com id de marcador próprio
+(`<fonte>_<id>_<n>`; item de uma localização: `<fonte>_<id>`) e índice de tour
+consecutivo — o defeito D-1 do legado corrigido (decisão DS-06(e) do usuário,
+2026-12-08). Montado em Job sem os filtros da UI (como a primeira carga do
+legado), acrescido só dos itens novos no `case/RELOADED` e descartado no
+`case/CLOSED`. O conjunto plotado é o dos itens do resultado ativo, com os filtros
+da UI, na ordem da tabela ("tour"), desde a primeira exibição (D-3 corrigido).
+Nunca persistido.
 
-### GraphDocument e GraphAnalysisService (`iped.rcp.core.graph`, T138)
+### BrowserDataFolder (`iped.rcp.core.web`, T128 e T208)
+
+Pasta por usuário dos dados e do cache do widget `Browser` (DS-06(d), decisão do
+usuário de 2026-12-08): `~/.iped/webview/` no Windows
+(`org.eclipse.swt.browser.EdgeDataDir`, definida antes do primeiro `Browser`; o
+WebView2 cria nela a `EBWebView`); no Linux, as pastas XDG padrão do WebKitGTK do
+programa (`$XDG_DATA_HOME/<programa>` e `$XDG_CACHE_HOME/<programa>`), que o
+SWT 3.126 não deixa trocar (aprovado pelo usuário na mesma data). Nunca dentro do
+caso e sem conteúdo de evidência (a
+entrega local manda `Cache-Control: no-store`): guarda os tiles do mapa e os
+recursos do Google. Limpeza opcional ao sair (T208), com a preferência em
+`~/.iped/UiBrowserData.txt`, no estilo do `UiTheme.txt`.
+
+### GraphDocument e GraphAnalysisService (`iped.rcp.core.graph`) — fora deste release
+
+> Retirado em 2026-12-08 (decisão do usuário DS-08: grafo fora deste release; T138
+> superado). O texto abaixo fica como registro para o plugin opcional do grafo,
+> fora da 004; o override `iped.neo4j.lib.dir` que ele cita sai do engine no T206,
+> que desfaz a costura do T082 (aprovado pelo usuário na mesma data).
 
 - `GraphDocument`: nós, arestas, pares agregados (contagem e direção) e seleção da
   vista; histórico (`GraphHistory`) de 50 ações. Mutado só na UI thread.
@@ -155,6 +180,11 @@ filtros da UI (como a primeira carga do legado), acrescido só dos itens novos n
 
 Por sessão, nunca persistido: unidade (Ano…Segundo), fuso do gráfico, faixa
 visível, intervalos definidos, eventos excluídos e ocultos, divisão por bookmark.
+O fuso do gráfico rege o agrupamento dos períodos, os limites dos intervalos e os
+rótulos (`java.time`, com horário de verão — DS-07(a), decisão do usuário de
+2026-12-08); o intervalo do "antes" tem o início aberto (DS-07(b)). Sem cache
+persistido (DS-07(g)): os agregados ficam em memória, por geração do índice, e são
+descartados no `case/RELOADED` e no `case/CLOSED`.
 Os intervalos e eventos excluídos viram o slot `iped.rcp.specialized.timeline` do
 `FilterState`. A agregação lê doc values do resultado-base (o corrente, ou a
 busca excluindo esse slot) e **não grava nada no caso**.
@@ -165,7 +195,7 @@ busca excluindo esse slot) e **não grava nada no caso**.
 |---|---|
 | Modelo e4 persistido (`workbench.xmi`) | Em `~/.iped/ui-workspaces/<case-id>/`; `case-id` = hash do path canônico do caso. |
 | Versão de layout | Incompatível ou corrompido → reset silencioso para o modelo padrão + log. |
-| Preferências | Escopo usuário (não viajam com o caso): colunas e histórico de buscas nas preferências e4 do workspace; escala em `~/.iped/UiScale.txt`, o mesmo arquivo e formato da UI Swing (WS-04; o T124 porta o leitor), e tema em `~/.iped/UiTheme.txt`, arquivo próprio da RCP no estilo do `UiScale.txt` (a UI Swing guarda o tema em `~/.iped/theme.dat`, `iped-app/src/main/java/iped/app/ui/themes/ThemeManager.java:129-130`; WS-03). |
+| Preferências | Escopo usuário (não viajam com o caso): colunas e histórico de buscas nas preferências e4 do workspace; escala em `~/.iped/UiScale.txt`, o mesmo arquivo e formato da UI Swing (WS-04; o T124 porta o leitor), e tema em `~/.iped/UiTheme.txt`, arquivo próprio da RCP no estilo do `UiScale.txt` (a UI Swing guarda o tema em `~/.iped/theme.dat`, `iped-app/src/main/java/iped/app/ui/themes/ThemeManager.java:129-130`; WS-03); configurações do Hex em `~/.iped/hexviewer.properties`, arquivo próprio da RCP em texto UTF-8 (a UI Swing guarda as dela em `~/.iped/iped.hvp`, objeto Java serializado, que a RCP não lê — DS-09 (a), VW-02); preferência da limpeza dos dados do `Browser` em `~/.iped/UiBrowserData.txt` (T208, DS-06(d)). |
 
 **Fronteira com o Princípio III (Configuração antes de Código)** — regra para
 PRs: é **estado de workspace** (este escopo, perfil do usuário) o que só afeta
@@ -204,7 +234,7 @@ ResultSetModel *—1 FilterState (resultado corrente deriva da composição)
 SelectionContext —→ ItemId* (referencia itens da CaseSession)
 WorkspaceState —(por usuário+caso)— CaseSession
 ExtensionContribution —consome→ iped.rcp.api (CaseSession/Selection somente leitura)
-CaseSession 1—1 GeoIndex | GraphAnalysisService | TimelineState (descartados no case/CLOSED)
+CaseSession 1—1 GeoIndex | TimelineState (descartados no case/CLOSED)
 SelectionContext —→ ViewerInput (uma carga por estampa) —→ ArgbImage (imagens)
 TimelineState —→ FilterState (slot iped.rcp.specialized.timeline)
 ```

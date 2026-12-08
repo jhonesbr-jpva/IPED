@@ -68,16 +68,29 @@ comportamento atual do engine.
 - *`pomDependencies=consider` para tudo* — parcialmente usado (para jars já
   OSGi), mas não como estratégia única: muitos jars não têm manifesto OSGi.
 
-**Atualização (2026-11-30, achado I9)**: o reactor ganhou, além do wrapper único, o
-bundle host `iped.rcp.sleuthkit` (o `org.sleuthkit.datamodel` num class space próprio,
-construído também pelo Felix `maven-bundle-plugin`; T091) e o bundle de UI
-`iped.rcp.casecreation` (feature 005). Com a decisão SWT/JFace-only (R4), o wrapper
-deixa de embutir os jars só-Swing e — escolha de projeto PRJ-2, corrigível pelo usuário —
-o jar `classes` do `iped-app` (T144): passa a depender explicitamente de `iped-engine`,
-`iped-geo` (parsers e recursos do mapa) e, conforme o T114, `iped-bfac`, com cópias
-próprias dos ícones legados que a RCP lê. As classes Swing/JavaFX dos módulos de que o
-engine depende (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`) seguem no
-wrapper sem ser carregadas pela UI (interpretação/proposta INT-9).
+**Atualização (2026-11-30, achado I9)**: o reactor ganhou, além do wrapper único, o bundle
+host `iped.rcp.sleuthkit` (o `org.sleuthkit.datamodel` num class space próprio, construído
+também pelo Felix `maven-bundle-plugin`; T091) e o bundle de UI `iped.rcp.casecreation`
+(feature 005). Com a decisão SWT/JFace-only (R4), o wrapper deixa de embutir os jars
+só-Swing e — decisão PRJ-2 (a) do usuário, de 2026-12-08 — o jar `classes` do `iped-app`
+(T144): passa a depender explicitamente de `iped-engine`, `iped-geo` (parsers e recursos
+do mapa) e, conforme o T114, `iped-bfac`, com cópias próprias dos ícones legados que a RCP
+lê (no `iped.rcp.core`, `icons/legacy/`, T207). As classes Swing/JavaFX dos módulos de que
+o engine depende (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`) seguem no
+wrapper sem ser carregadas pela UI (decisão INT-9 (a) do usuário, 2026-12-08; R17). Com a
+retirada do grafo deste release (DS-08, 2026-12-08), o cliente Bolt do Neo4j
+(`neo4j-java-driver`) e o Kharon saem do wrapper no T144; o `neo4j-graphdb-api` fica,
+dormente, enquanto o `GraphTask` do engine referenciar `org.neo4j.graphdb.Label`: a
+configuração do caso instancia as tasks do `TaskInstaller.xml` na JVM da UI
+(`Configuration.java:216-220`, `TaskInstallerConfig.java:80`), e a verificação do
+`GraphTask` carrega o tipo (`GraphTask.java:290,349`; conferido em 2026-12-08 sobre o
+`lib/` do release `rel-3`: sem o `neo4j-graphdb-api`, carregar o `GraphTask` falha no
+verificador de bytecode com `NoClassDefFoundError` de `org/neo4j/graphdb/Label`; sem o
+`neo4j-java-driver`, carrega). O jar sai com a feature 010: o alcance da DS-08, decidido
+pelo usuário na mesma data, tira o grafo só da GUI RCP e deixa o processamento como está,
+com a 010; o engine pular, com aviso no log, uma task que não carrega, para tirar o jar já
+na 004, é a linha pendente "DS-08 (jar da API)" de "Decisões pendentes do usuário" (sem
+resposta, o jar fica dormente até a 010).
 
 ## R4. Estratégia de widgets: **somente SWT/JFace** (decisão do usuário, 2026-11-30)
 
@@ -90,20 +103,23 @@ componentes legados não podem ser hospedados, porque são Swing/JavaFX por cons
 `AbstractViewer` guarda um `JPanel` (`iped-viewers/iped-viewers-api/src/main/java/iped/viewers/api/AbstractViewer.java:40-68`),
 o `HtmlViewer` cria um `JFXPanel` no construtor (`HtmlViewer.java:102-103`), o mapa é um
 `WebView` JavaFX dentro de Swing (`iped-geo`), o grafo desenha com Kharon/Java2D e a
-timeline com JFreeChart. Eles são **reescritos em `iped-rcp/`**: a lógica sem toolkit do
-upstream é reaproveitada por chamada, e a lógica presa a classes Swing (métodos
-privados, classes internas, workers `SwingWorker`) é portada com teste de equivalência
-ou golden. `iped-viewers`, `iped-geo` e as UIs de `iped-app` não são modificados (FR-028).
+timeline com JFreeChart. Eles são **reescritos em `iped-rcp/`** (o grafo, não: saiu deste
+release, decisão DS-08 de 2026-12-08): a lógica sem toolkit do upstream é reaproveitada
+por chamada, e a lógica presa a classes Swing (métodos privados, classes internas, workers
+`SwingWorker`) é portada com teste de equivalência ou golden. `iped-viewers`, `iped-geo` e
+as UIs de `iped-app` não são modificados (FR-028).
 
 Camadas:
 1. **SWT/JFace nativos** — workbench, menus, toolbars, diálogos e wizards, tabelas,
    árvores, galeria (Nebula), painéis, progresso, splash e, agora, Texto (`StyledText`),
-   Hex, Imagem/TIFF, grafo e timeline (`Canvas` próprios — R16/R17).
-2. **Widget `Browser` do SWT** (Edge/WebView2 no Windows, WebKitGTK no Linux) só para
-   conteúdo inerentemente web: HTML, e-mail, chats, áudio e metadados do item (HTML
-   gerado), a página Leaflet do mapa, o PDF (pdf.js, se o DS-01(a) for aprovado) e o
-   Office convertido (se o DS-02(b) for aprovado), com bloqueio de rede para conteúdo de
-   evidência (R15).
+   Hex, Imagem/TIFF e timeline (`Canvas` próprios — R16/R17), metadados do item
+   (`TableViewer` JFace por aba — DS-10 (b), decisão do usuário de 2026-12-08) e o Office
+   (janela do LibreOffice embutida num `Composite` SWT pelo UNO — DS-02 (a), mesma data;
+   R15.9); o grafo saiu deste release (DS-08, mesma data).
+2. **Widget `Browser` do SWT** (Edge/WebView2 no Windows, WebKitGTK no Linux;
+   pré-requisitos do sistema — DS-03 (a)) só para conteúdo inerentemente web: HTML,
+   e-mail, chats e áudio, a página Leaflet do mapa e o PDF (pdf.js, DS-01 (a)), com
+   bloqueio de rede para conteúdo de evidência (R15).
 3. **Fronteira headless única** — `iped.rcp.core.awt`: as APIs de imagem do engine
    devolvem `BufferedImage` (headless) e o modelo de bookmarks usa `java.awt.Color` e
    `javax.swing.KeyStroke` como valores (`iped-api/src/main/java/iped/data/IMultiBookmarks.java:8,17,86-106`);
@@ -117,24 +133,24 @@ Camadas:
 | Bridge `SWT_AWT` (`SwtAwtBridgeHost`, `UiThreads`, `AbstractBridgedViewerPart`, `AbstractBridgedPart`, `LegacyUiBridge`, `MirrorResultsModel`, `RcpLegacyProviders`, `LegacyApp`) | removido | — | estampas de seleção, gating por visibilidade, construção no READY, deduplicação por geração, `resolveRows` → bases SWT | T126, T143 |
 | `MultiViewer` + `ViewerController` + `FileProcessor` | `SwtMultiViewer` (`StackLayout`, ordem legada, último compatível) + `ViewerLoadCoordinator` | `MediaTypes`, `IndexItem.getItem(doc, case, true)` | `MultiViewer.getSupportedViewer`, subida de tipo pai do `AbstractViewer`, `ViewerController.loadInViewer/updateViewer`, efeitos do `FileProcessor` | T126, T127 |
 | `TextViewer`/`ATextViewer`/`TextParser`/`TextHighlighter` e o `RcpTextViewer` (Swing) | `StyledText` com `StyledTextContent` em arquivo temporário; Ocorrências em `TableViewer` virtual | `ParsingTask`, `ParsingReader`, `StandardParser`, `Highlighter`/`QueryScorer` do Lucene | paginação de 1M do `TextParser`, fragmentos de 100 caracteres e teto de 10.000 do `TextHighlighter` | T129 |
-| `HexViewerPlus` (DeltaHex Swing) + `RcpHexSearcher` | `Canvas` SWT próprio (`iped.rcp.viewers.hex.HexCanvas`; o spike S5 descartou o `bined-swt`, ver **Hex** no R17) + diálogos JFace | — | `ByteArraySeekData`, KMP e laço de buffer deslizante do `HexSearcherImpl`, semântica das configurações, formatos do `CodeAreaUtils` do DeltaHex | T130 |
-| `MetadataViewer` (JavaFX `TabPane` + 3 `HtmlViewer`) | `Browser` com o HTML gerado (DS-10(a)) ou tabelas JFace (DS-10(b)) | `LocalizedProperties`, `DateUtil`, `EmojiUtil` | `MetadataViewer.generatePreview` e `fill*` | T131 |
+| `HexViewerPlus` (DeltaHex Swing) + `RcpHexSearcher` | `Canvas` SWT próprio (`iped.rcp.viewers.hex.HexCanvas`; o spike S5 descartou o `bined-swt`, ver **Hex** no R17) + diálogos JFace | — | `ByteArraySeekData`, KMP e laço de buffer deslizante do `HexSearcherImpl`, semântica das configurações, formatos do `CodeAreaUtils` do DeltaHex; configurações num arquivo próprio, `~/.iped/hexviewer.properties`, sem ler o `iped.hvp` (DS-09 (a), decisão do usuário de 2026-12-08) | T130 |
+| `MetadataViewer` (JavaFX `TabPane` + 3 `HtmlViewer`) | `TableViewer` JFace por aba, abas à direita num `ToolBar` vertical e painel de detalhe (DS-10 (b), decisão do usuário de 2026-12-08) | `LocalizedProperties`, `DateUtil`, `LocalizedFormat`, `IndexItem.isNumeric`, `MetadataUtil.ignorePreviewMetas` | `MetadataViewer.generatePreview` e `fill*` (como linhas), `FieldComparator`, emoji do `EmojiUtil` (chamado ou portado, T131) | T131 |
 | `ImageViewer`/`TiffViewer`/`ImageViewPanel` | `Canvas` SWT + decodificação pela fronteira | `ImageUtil`, `ExternalImageConverter`, `ImageMetadataUtil`, `SimilarFacesSearch.getMatchLocations` | zoom/pan, filtros, sobreposição de faces, mosaico de vídeo, páginas TIFF | T132 |
 | `HtmlViewer` (JavaFX WebView) | `Browser` + entrega local + CSP | HTML que os parsers gravaram no caso | realce e rolagem (JS), página > 10 MB | T128, T133 |
 | `HtmlLinkViewer` + `AudioViewer` | `Browser` + shims `app`/`msgApp` (`BrowserFunction`) + shim de user agent | `AttachmentSearcher`, `MessageSelector` (`iped-viewers-api`), `chat.js`/`threema.js` gravados no caso | scripts/ponte do `HtmlLinkViewer`, `AudioViewer.generatePreview` | T134 |
 | `EmailViewer`/`MsgViewer` | `Browser` + rotas `att/` da entrega local | mime4j, POI HSMF, `RTFParser` do Tika | `EmailViewer.MailContentHandler`, `MsgViewer.createEmailHtml/parseMsg` | T135 |
-| `IcePDFViewer` | pdf.js no `Browser` (DS-01(a)) ou raster PDFBox (DS-01(b)) | PDFBox (modo degradado) | realce e navegação por termo | T136 |
-| `LibreOfficeViewer` (NOA `NativeView` AWT + UNO) | conforme DS-02 | `LibreOfficeFinder.getLOPath(true)` | padrão do `DocThumbTask` (conversão) ou UNO | T095 |
+| `IcePDFViewer` | pdf.js no `Browser` (DS-01 (a), 2026-12-08) | PDFBox (raster da primeira página no modo degradado) | ajuste à largura, realce e navegação por termo, mensagem de PDF inválido, links de URI externa ao navegador do sistema (`MyAnnotationCallback` do icepdf-viewer) | T136 |
+| `LibreOfficeViewer` (NOA `NativeView` AWT + UNO) | janela do LibreOffice num `Composite` SWT (`SWT.EMBEDDED`) pelo UNO, sem NOA nem officebean (DS-02 (a), decisão do usuário de 2026-12-08; R15.9) | `LibreOfficeFinder.getLOPath(true)`, `UNOLibFinder.addUNOJars` (class loader filho, S3), runtime UNO `libreoffice-7.2.2` | argumentos de partida, carga, realce e navegação Writer/Calc/Impress, PPS/PPSX, vigia de travamento e cópia de tela do `LibreOfficeViewer`; quadro UNO como o `LocalOfficeConnection.getOfficeFrame` do NOA | T095 |
 | `CADViewer` | botão SWT + CaffViewer em outro processo | — | localização do jar | T095 |
 | `ReferencedFileViewer` | delegação no `SwtMultiViewer` | `AttachmentSearcher`, `PreviewStreamSource` | `loadFile`/`detect*` | T095 |
-| Mapa: `MapViewer`/`AppMapPanel`/`MapCanvasOpenStreet` (JavaFX WebView, Swing) | `Browser` com o mesmo `main.html` + shim `window.app` + `BrowserFunction` | recursos web do `iped-geo` (`main.html`, `L.KML.js`, plugins, `toolbar.html`, ícones), `iped.geo.localization.Messages`, `MapPanelConfig` | lotes de marcadores, KML, regras de seleção, arquivos das fontes de tiles (~300 linhas) | T137 |
-| Grafo: `AppGraphAnalytics` + Kharon | `Canvas` SWT próprio sobre núcleo sem toolkit (`iped.rcp.core.graph`) | `iped.engine.graph.*` (`GraphService`, consultas, multicaso, `Neo4jChildLauncher`) | `GraphModel`, `FilterSelectedEdges`, `LoadGraphDatabaseWorker`, layout GraphViz do Kharon (MIT), formatos CSV | T138, T139 |
+| Mapa: `MapViewer`/`AppMapPanel`/`MapCanvasOpenStreet` (JavaFX WebView, Swing) | `Browser` com o mesmo `main.html` + shim `window.app` + `BrowserFunction`, com o Leaflet 1.9.4 e o GoogleMutant 0.15.0 embutidos (DS-06(a), 2026-12-08) | recursos web do `iped-geo` (`main.html`, `L.KML.js`, plugins, `toolbar.html`, ícones), `iped.geo.localization.Messages`, `MapPanelConfig` | lotes de marcadores, KML, regras de seleção, arquivos das fontes de tiles (~300 linhas); correções dos defeitos D-1..D-5, D-8 e D-9 (DS-06(e)) | T137 |
+| Grafo: `AppGraphAnalytics` + Kharon | **fora deste release** (decisão do usuário DS-08, 2026-12-08); volta como plugin opcional da RCP (Draw2D 3.16, PRJ-1 (b)) | — | — | T206 (T138 e T139 superados) |
 | Timeline: `IpedChartsPanel` (JFreeChart, jcalendar) | `Canvas` SWT próprio + núcleo `iped.rcp.core.timeline` | `TimelineResults`, `QueryBuilder`, `LoadIndexFields`, `MultiBitmapBookmarks` | contagem por período/evento (doc values), eixo de datas, regras de zoom, consultas de intervalo | T140, T141 |
 | BFAC: `BfacDialog` | JFace (T114 (a′)/(b′)) | `BfacApiClient` + DTOs, `BfacConfig`, `FileUploadTask`, `Messages` | `SubmissionWorker` | T114 |
 | Galeria/ícones: `SwtImages` (`Graphics2D`) | `SwtImageData` (puro Java) + fronteira `iped.rcp.core.awt` | APIs de imagem do engine (headless) | — | T122 |
 | `ProgressWindow` (sonda `GraphicsEnvironment`) | sonda SWT de display | — | — | T123 |
 | `UiScale` (`iped-app`) | leitor/gravador próprio | — | formato de `~/.iped/UiScale.txt` | T124 |
-| Prompt de contêiner movido (`SelectImagePathWithDialog`) | conforme DS-11 | — | — | T125 |
+| Prompt de contêiner movido (`SelectImagePathWithDialog`) | pré-checagem na abertura pela RCP + `FileDialog`/`DirectoryDialog` SWT; mapeamento do engine gravado no caso como o legado (DS-11 (b), 2026-12-08) | `IndexItem.SOURCE_PATH`/`SOURCE_DECODER`, fábricas do engine, `Util.getRelativePath`, `UTF8Properties` | regra, chave e formato do `checkIfExistsAndAsk`/`saveDataSourcePath`/`loadDataSourcePath` (`data/newDataSourceLocations.txt`) | T125 |
 | Abertura externa (`IOUtil.confirmOpenDialog`, `Desktop`) | `MessageDialog` + `Program.launch` | `IOUtil.isDangerousExtension`, `Util.getFileWithRightExt` | política `openWithDoubleClick` | T127 |
 
 **Livro-razão de portes** (custo do FR-028: a cada re-baseline do upstream, a triagem
@@ -146,32 +162,50 @@ estilo T090 confere estes arquivos; mudança em qualquer um exige porte manual n
   `ReferencedFileViewer.java`, `CADViewer.java`, `MultiViewer.java`,
   `ATextViewer.java` + `components/HitsTableModel.java` (Ctrl+C das linhas inteiras,
   anterior/próxima sem dar a volta, cores do realce e linhas das Ocorrências; T129),
-  `LibreOfficeViewer.java` (só no DS-02(a));
+  `IcePDFViewer.java` (ajuste à largura e coluna única, realce dos termos, mensagem de PDF
+  inválido e links de URI externa; porte de comportamento no T136, DS-01 (a)),
+  `LibreOfficeViewer.java` (DS-02 (a): processo, carga, realce, navegação, vigia, PPS/PPSX
+  e cópia de tela; T095);
 - `iped-app/src/main/java/iped/app/ui/`: `ViewerController.java`, `FileProcessor.java`,
   `TextParser.java`, `TextHighlighter.java`, `TextParserListener.java`,
   `HitsTableListener.java`, `viewers/HexSearcherImpl.java`,
   `viewers/AttachmentSearcherImpl.java`, `MessageSelectorImpl.java`, `App.java` (ações dos
   docks de viewer e atalhos);
-- `iped-app/src/main/java/iped/app/graph/**` (em especial `GraphModel`,
-  `FilterSelectedEdges`, `LoadGraphDatabaseWorker`, `AppGraphAnalytics`, os diálogos e
-  `renderers/*`) e `iped-app/src/main/java/iped/app/timelinegraph/**` (em especial
-  `IpedChartsPanel`, `IpedDateAxis`, `DateUtil`, `ChartTimePeriodConstraint`,
-  `datasets/IpedTimelineDataset`, `popups/*`, `dialog/IntervalDefinitionDialog`);
+- `iped-app/src/main/java/iped/app/timelinegraph/**` (em especial `IpedChartsPanel`,
+  `IpedDateAxis`, `DateUtil`, `ChartTimePeriodConstraint`, `datasets/IpedTimelineDataset`,
+  `popups/*`, `dialog/IntervalDefinitionDialog`) — depois do T143, o fork mantém em
+  `timelinegraph` só a espera guardada e a população síncrona dos nomes de evento
+  (T076/T077) e as mudanças da migração Java 21 (DS-07(h), decisão do usuário de
+  2026-12-08), e o resto volta ao upstream; o `iped-app/src/main/java/iped/app/graph/**`
+  saiu deste livro-razão com a DS-08 (2026-12-08), e o plugin opcional do grafo o retoma
+  (o T206 devolve o `LoadGraphDatabaseWorker` ao texto do upstream ao desfazer a costura
+  do T082, aprovado pelo usuário na mesma data);
 - `iped-geo/src/main/java/iped/geo/`: `openstreet/MapCanvasOpenStreet.java`,
   `js/GetResultsJSWorker.java`, `kml/GetResultsKMLWorker.java`, `kml/KMLResult.java`,
   `impl/{MapViewer,AppMapPanel,AppMapMarkerEventListener,AppMapSelectionListener,AppMarkerCheckBoxListener,JMapOptionsPane}.java`,
   `AbstractMapCanvas.java`; os recursos (`main.html`, `L.KML.js`, `toolbar.html`, plugins)
   entram sozinhos, mas uma chamada `window.app.*` ou um `{{placeholder}}` novo exige
-  mudar o shim (o teste de contrato do T137 acusa);
-- `iped-utils/src/main/java/iped/utils/UiUtil.java` (CSS do tema) e `IOUtil.java`
-  (política de abertura externa e extensões perigosas);
+  mudar o shim (o teste de contrato do T137 acusa); uma troca de versão do Leaflet, do
+  markercluster ou do GoogleMutant no `main.html` (`:6-23`) ou no
+  `MapCanvasOpenStreet.java` (`:257-261`) exige trocar as cópias embutidas na RCP
+  (DS-06(a); o teste de SHA-256 do T137 acusa a do Leaflet, cujo `integrity` muda);
+- `iped-engine/src/main/java/iped/engine/task/index/IndexItem.java`:
+  `checkIfExistsAndAsk`, `saveDataSourcePath`, `loadDataSourcePath` e
+  `NEW_DATASOURCE_PATH_FILE` (`:120,852-883,1035-1076`; regra da pergunta, chave e formato
+  do mapeamento de contêiner movido que a pré-checagem do T125 reproduz, DS-11 (b));
+- `iped-utils/src/main/java/iped/utils/UiUtil.java` (CSS do tema), `IOUtil.java` (política
+  de abertura externa e extensões perigosas) e `EmojiUtil.java` (casamento de sequências
+  dos emoji, se o T131 o portar — DS-10 (b));
 - `iped-bfac/src/main/java/iped/bfac/SubmissionWorker.java` (se o T114 portar);
-- recursos copiados do `iped-app` para os bundles da RCP (T144 e as tarefas que passarem a
-  usar ícone legado depois dele): `iped/app/icon/*`, `iped/app/ui/cat/*`,
-  `iped/app/ui/{time,timeon,down}.png`, os ícones de chrome do T126 (`pin`, `prev`, `next`,
-  `search`, `copy`, `up`) e da galeria do T105 (`video`, `gray-scale`, `blur-image`) e
-  `iped/app/graph/*-2x.png` (T139) — o upstream os redesenha (#3070, linha WS-07): mudança
-  em qualquer um exige recopiar.
+- recursos copiados do `iped-app` para o `iped.rcp.core` (`icons/legacy/`; decisão
+  PRJ-2 (a) do usuário, 2026-12-08; T207 e as tarefas que passarem a usar ícone legado
+  depois dele): `iped/app/icon/search*.png`, `iped/app/ui/cat/*`,
+  `iped/app/ui/{file,mime,tree}/*` (T110), `iped/app/ui/{time,timeon}.png`, os ícones de
+  chrome do T126 (`pin`, `prev`, `next`, `search`, `copy`, `up`, `down` — o `down.png`
+  vale também para a timeline do T141) e os da galeria do T105 (`video`, `gray-scale`,
+  `blur-image`) — o upstream os redesenha (#3070, linha WS-07): mudança em qualquer um
+  exige recopiar. Os `iped/app/graph/*-2x.png` do T139 saíram da lista com o grafo
+  (DS-08).
 Fluem sem porte: HTML gerado pelos parsers (inclusive `chat.js`/`threema.js` — mas uma
 mudança na checagem de user agent exige reconferir o shim), arquivos de visualização e
 preview, `ImageUtil` e as classes de parsing.
@@ -182,7 +216,9 @@ preview, `ImageUtil` e as classes de parsing.
 - *`FXCanvas` (javafx-swt)* — rejeitada: JavaFX vetado pelo FR-031.
 - *Zest 1.12 / GEF MVC 3.18* — rejeitadas: exigem `org.eclipse.ui`/`org.eclipse.ui.workbench`
   (camada 3.x), incompatível com o produto e4 puro; GEF 5 (`zest.fx`) é JavaFX (R16).
-- *Draw2D 3.16* — fallback documentado do grafo (EPL-2.0, +1 bundle; R16).
+- *Draw2D 3.16* — escolhido pelo usuário para o grafo (PRJ-1 (b), 2026-12-08; R16), que
+  saiu deste release (DS-08): vale para o plugin opcional futuro; o produto da 004 não o
+  leva.
 - *SWTChart 0.14/1.0 e Nebula XYGraph* para a timeline — rejeitadas (R16).
 - *Extrair a lógica sem toolkit para o engine/upstream* (ex.: `GraphModel`,
   `MailContentHandler`) — rejeitada agora (exigiria PR no upstream, FR-028); fica como
@@ -190,28 +226,39 @@ preview, `ImageUtil` e as classes de parsing.
 - *Atualizar a target platform para Eclipse ≥ 4.35* (Edge como padrão, `setText` por
   arquivo, menu de contexto do Edge mapeado) — fora do escopo; risco registrado em R15.
 
-**Riscos**: runtime WebView2 ausente em estações isoladas (DS-03); reentrância do Edge
-(`evaluate` dentro de callback trava); limite de 2 MB do `setText` no Edge; CSP e
-entrega local (DS-04); WebKitGTK no CI e em distribuições antigas; deriva do upstream
-(livro-razão); SWTBot não enxerga desenho de `Canvas` (sondas nas parts); paridade
-visual (SC-010, screenshots); XOR indisponível no GTK3/Cocoa; HiDPI; desempenho da
-agregação da timeline em ≥ 1 M itens (T056); matemática de fuso horário do legado (DS-07(a)).
+**Riscos**: runtime WebView2 ausente em estações isoladas (pré-requisito documentado, sem
+redistribuição — DS-03 (a); modo degradado); reentrância do Edge (`evaluate` dentro de
+callback trava); limite de 2 MB do `setText` no Edge; CSP e o servidor de loopback
+(DS-04 (a): token, `Host`, `Range`, estampas); ações do menu padrão e do DevTools mantidos
+nos viewers de evidência que saem da CSP da página (DS-05 (b); linha "DS-05 (rede)");
+WebKitGTK no CI e em distribuições antigas; deriva do upstream (livro-razão); SWTBot não
+enxerga desenho de `Canvas` (sondas nas parts); paridade visual (SC-010, screenshots); XOR
+indisponível no GTK3/Cocoa; HiDPI; desempenho da agregação da timeline em ≥ 1 M itens sem
+cache persistido (T056, DS-07(g)); matemática de fuso horário do legado (corrigida com
+`java.time`, DS-07(a); comparação com o Swing só num fuso de offset fixo); embutir a
+janela de outro processo (LibreOffice, DS-02 (a)): UNO sob OSGi (nativa `jpipe`), chamadas
+UNO fora da UI thread, filas de entrada acopladas no Win32, reparentar a part e Wayland
+nativo — spike S3.
 
 **Estimativa** (uma pessoa experiente, com testes): viewers ~35–50 pessoas-semana; mapa
-~10–15 pessoas-dia; grafo ~40–55 pessoas-dia; timeline ~6–8 pessoas-semana; infraestrutura,
-remoção do bridge, poda e guardas ~3–5 pessoas-semana — **~55–80 pessoas-semana**, a
-confirmar depois dos spikes S1–S5 (R15, R17).
+~12–18 pessoas-dia com a DS-06 decidida (a limpeza opcional da pasta do `Browser`, T208,
+~1–2 pessoas-dia); grafo fora deste release (DS-08; os ~40–55 pessoas-dia passam ao
+plugin); timeline ~6–8 pessoas-semana; infraestrutura, remoção do bridge, poda e guardas
+~3–5 pessoas-semana — **~47–70 pessoas-semana**, a confirmar depois dos spikes S1–S5 (R15,
+R17; o embutimento do Office, DS-02 (a), pode pesar mais que a conversão estimada antes).
 
 **Sequência** (tudo antes do T058; o grafo de dependências é o do `tasks.md`, seção
 Dependencies): (1) guarda de toolkit, fronteira headless, sondas e base do pipeline
-(T121–T127); (2) Texto e Hex, sem `Browser` (T129, T130), em paralelo com (3) spike S1 +
-infraestrutura do `Browser` (T128) — os três dependem só do T126; (4) HTML, chats,
-e-mail, metadados e áudio (T131, T133–T135), depois do T128; (5) imagem (T132), depois do
-T122 e do T126, em paralelo com (2)–(4); (6) PDF (T136); (7) Office, CAD e referenciado
-(T095); (8) mapa (T137), grafo (T138 → T139) e timeline (T140 → T141), paralelizáveis (os
-núcleos T138 e T140 podem começar logo depois do T121); (9) suítes sem bridge, remoção,
-poda e catraca (T142–T145); (10) passada do inventário (T146). As medições T056/T057 vêm
-depois do T145 (o produto do gate).
+(T121–T127); (2) Texto e Hex, sem `Browser` (T129, T130), e metadados (T131, tabelas JFace
+— DS-10 (b)), em paralelo com (3) spike S1 + infraestrutura do `Browser` (T128) — dependem
+só do T126; (4) HTML, chats, e-mail e áudio (T133–T135), depois do T128; (5) imagem
+(T132), depois do T122 e do T126, em paralelo com (2)–(4); (6) PDF (T136); (7) Office
+(LibreOffice embutido — DS-02 (a); o spike S3 pode começar logo depois do T126), CAD e
+referenciado (T095); (8) mapa (T137) e timeline (T140 → T141), paralelizáveis (o núcleo
+T140 pode começar logo depois do T121); a retirada do grafo da RCP (T206) a qualquer
+momento antes do T142; (9) suítes sem bridge, remoção, poda e catraca (T142–T145); (10)
+passada do inventário (T146). As medições T056/T057 vêm depois do T145 (o produto do
+gate).
 
 ## R5. Docking, perspectivas e persistência de layout
 
@@ -279,12 +326,15 @@ modo escuro do SO (Windows dark mode / GTK dark variant), com CSS e4 mínimo
 apenas para superfícies não-nativas (galeria, statusline). Toggle manual
 claro/escuro exposto em preferência (FR-018).
 
-**Atualização (2026-11-30, FR-031)**: o tema do FR-018 vale também para o conteúdo gerado
-pela aplicação que o `Browser` do SWT mostra — elementos `.ipedtheme` pelo CSS do
-`ViewerTheme` (T128, nos viewers HTML dos T133–T135), HTML de metadados (T131, conforme
-o DS-10), páginas de Ajuda (T127, no viewer HTML do T133), cartão do áudio (T134),
-cabeçalhos de e-mail/MSG (T135) e moldura do pdf.js (T136, conforme o DS-01) —, e o
-conteúdo de evidência é mostrado como está, como na UI atual.
+**Atualização (2026-11-30, FR-031; revista em 2026-12-08)**: o tema do FR-018 vale também
+para o conteúdo gerado pela aplicação que o `Browser` do SWT mostra — elementos
+`.ipedtheme` pelo CSS do `ViewerTheme` (T128, nos viewers HTML dos T133–T135), páginas de
+Ajuda (T127, no viewer HTML do T133), cartão do áudio (T134), cabeçalhos de e-mail/MSG
+(T135), moldura do pdf.js (T136, DS-01 (a): `viewerCssTheme`; as barras do pdf.js são
+conteúdo, INT-8 (a)) e a página do mapa, escura no tema escuro (T137, DS-06(c)) —, e para
+as tabelas de metadados do item (T131, em SWT desde a DS-10 (b), com as cores das células
+tiradas do widget sob o tema, como a paleta do Hex do T130). O conteúdo de evidência é
+mostrado como está, como na UI atual.
 
 **Alternatives considered**: tema CSS completo estilo IDE — rejeitado:
 descaracteriza a aparência nativa que motivou a migração.
@@ -299,7 +349,9 @@ passa a copiar também `ui/` para `<caso>/iped/ui/`; o launcher da raiz do caso
 (`IPED-SearchApp.exe`, contrato do fix `b8b15735a`) passa a delegar para
 `<caso>/iped/ui/<launcher equinox>` com `-vm <caso>/iped/jre/bin` e
 `-data` apontando para a área de workspace do usuário. `BootstrapUI`/
-`AppMain`/`iped-search-app.jar` são **aposentados no cut-over** (FR-023).
+`AppMain`/`iped-search-app.jar` são **aposentados no cut-over** (FR-023), e o
+`tools/graphviz`, que só o grafo da UI Swing usa, sai do release no mesmo cut-over
+(decisão do usuário de 2026-12-08; T059).
 
 **Rationale**: Preserva o modelo autocontido (Clarifications 003 + 004) e o
 hábito do usuário (duplo clique na raiz do caso). `-vm` para a JRE embarcada
@@ -402,28 +454,39 @@ licenciamento e CI no mesmo PR).
   + W3C). Entradas aplicadas; a entrada do Felix foi corrigida (o produto distribui o
   SCR e o Gogo, e o `org.eclipse.osgi` embute o resolvedor do Felix). O `iped.rcp.libs`
   ainda embute `junit-4.10` e `hamcrest-core-1.1` (bibliotecas de teste; saem no T144).
-  Os textos de licença que faltam entram no T159 (pré-requisito do T058; fecha a parte
-  de licenças do Aceite do T090); a guarda automática `ui/plugins` + `Bundle-ClassPath`
-  × `ThirdParty.txt` é o T161 (pré-requisito do T059, depois do T144), com uma linha de
-  base das lacunas anteriores ao merge que só encolhe, conforme a decisão DS-12, e é
-  citada no Aceite do T059 e do T061.
-- **Reescrita SWT/JFace-only**: o grafo e a timeline em `Canvas` próprio não acrescentam
-  dependência (R16); o layout GraphViz portado do Kharon mantém o aviso MIT (entrada do
-  Kharon aplicada, por estar redistribuído hoje no `lib/` e no `iped.rcp.libs`); os ícones
-  de nós do grafo trazem atribuições próprias (Open Iconic; CC BY 3.0 para dois deles),
-  conferidas no T159. Dependências novas só se aprovadas e no mesmo PR que as introduzir:
-  pdf.js 6.5.438 (Apache-2.0, com CMaps, fontes e decoders sob BSD, MIT, GPL com exceção
-  de fonte e CC0 — DS-01(a)); núcleo do Leaflet 1.9.4 (BSD-2 — DS-06(a)); Draw2D
-  (EPL-2.0) só no fallback do R16; `bined-swt` (Apache-2.0; fora do p2, exigiria
-  wrapping como bundle) só se o spike S5 o escolher, com entrada no `ThirdParty.txt`,
-  texto em `licenses/` e wrapping no mesmo PR do T130. Os plugins Leaflet já
-  redistribuídos no `iped-geo` (markercluster, GeometryUtil, arrowheads, L.KML) ganharam
-  entrada. O fragmento SWT do Windows redistribui o `WebView2Loader.dll` (licença do
-  tipo BSD da Microsoft) — citado na entrada da Eclipse Platform; o runtime WebView2 não
-  é redistribuído na opção (a) do DS-03; nas opções (b) (Fixed Version) e (c)
-  (instalador offline do Evergreen) o release passaria a redistribuir binários da
-  Microsoft, com entrada no `ThirdParty.txt` e conferência dos termos de redistribuição
-  da Microsoft no mesmo PR.
+  Os textos de licença que faltam entram no T159 (pré-requisito do T058; fecha a parte de
+  licenças do Aceite do T090); a guarda automática `ui/plugins` + `Bundle-ClassPath` ×
+  `ThirdParty.txt` é o T161 (pré-requisito do T059, depois do T144), com uma linha de base
+  das lacunas anteriores ao merge que só encolhe — decisão DS-12 (b) do usuário,
+  2026-12-08: elas ficam fora da 004; a linha de base guarda as que a guarda enxerga (jars
+  e BSNs do produto RCP), e o `ReleaseNotes.txt` (T060(a)) cita todas, inclusive as DLLs
+  de terceiros do GraphViz 2.38 (até o cut-over, que tira o `tools/graphviz` do release —
+  decisão do usuário de 2026-12-08), as de `tools/` e da pasta `plugins/` e o ícone de
+  telefone do grafo legado (`PhoneNodeRenderer`, enquanto o código Swing do grafo viajar no
+  release; aprovado pelo usuário na mesma data), fora do alcance da guarda; a guarda cobre
+  também as pastas de terceiros embutidas nos bundles (pdf.js do
+  DS-01 (a), Leaflet do DS-06 (a)) — e é citada no Aceite do T059 e do T061.
+- **Reescrita SWT/JFace-only**: a timeline em `Canvas` próprio não acrescenta dependência
+  (R16); o grafo saiu deste release (DS-08, 2026-12-08), sem porte do Kharon nem ícones de
+  nós na RCP; o `Kharon.txt` e as atribuições dos ícones seguem enquanto o código legado
+  viajar no `lib/` e no `iped.jar` (o ícone de telefone, sem licença conferida, fica pelo
+  mesmo tempo na lista do `ReleaseNotes.txt`, acima). Dependências novas, só no mesmo PR
+  que as introduzir:
+  pdf.js 6.5.438, adotado pelo DS-01 (a) (Apache-2.0, com CMaps, fontes padrão, decoders
+  wasm e perfis ICC sob BSD, MIT, GPL com exceção de fonte e CC0, conferidos arquivo a
+  arquivo no PR do T136); núcleo do Leaflet 1.9.4 (`leaflet.js`, `leaflet.css` e as
+  imagens de `dist/images`; BSD-2-Clause) e Leaflet.GridLayer.GoogleMutant 0.15.0
+  (Beerware, com o js-lru MIT embutido), aprovados no DS-06(a) e embutidos no
+  `iped.rcp.specialized`, com entradas no `ThirdParty.txt` e textos em `licenses/` no PR
+  do T137 (os CSS do markercluster vêm das cópias que o `iped-geo` já distribui); recurso
+  de terceiros embutido em bundle fica numa pasta `vendor/` e é conferido pela guarda do
+  T161 (`asset:`); Draw2D (EPL-2.0) só no plugin opcional do grafo (PRJ-1 (b)), fora da
+  004; `bined-swt` descartado pelo spike S5. Os plugins Leaflet já redistribuídos no
+  `iped-geo` (markercluster, GeometryUtil, arrowheads, L.KML) ganharam entrada. O
+  fragmento SWT do Windows redistribui o `WebView2Loader.dll` (licença do tipo BSD da
+  Microsoft), citado na entrada da Eclipse Platform; o runtime WebView2 não é
+  redistribuído (DS-03 (a), 2026-12-08), e o release não traz binário da Microsoft além
+  desse loader.
 - **CI**: o `rcp.yml` passa a instalar o `libwebkit2gtk-4.1-0` (T128; regra da
   constituição: dependência nativa nova no mesmo PR).
 
@@ -569,9 +632,18 @@ nos fontes do SWT 3.126 pelos leitores de 2026-11-30):
   identificadores simples; as funções são reinjetadas em cada navegação.
 - `KeyListener`/`MouseListener` não funcionam no Edge (bindings e4 não disparam com o foco
   dentro do `Browser`); `ProgressListener.completed` = `DOMContentLoaded`.
-- A pasta de dados do Edge é `%LOCALAPPDATA%\<AppName>` por padrão
-  (`org.eclipse.swt.browser.EdgeDataDir` a troca) — nunca dentro do caso; o WebKitGTK usa o
-  `WebKitWebContext` padrão, com cache persistente.
+- A pasta de dados do Edge é `%LOCALAPPDATA%\<AppName>` por padrão (`Edge.java:316-322` e
+  `Display.java:2865` do SWT 3.126; o WebView2 acrescenta `\EBWebView`), e a property
+  `org.eclipse.swt.browser.EdgeDataDir` a troca — nunca dentro do caso; o WebKitGTK usa o
+  `WebKitWebContext` padrão (`WebKit.java:217-219,646`), com cache persistente nas pastas
+  XDG do programa (`$XDG_CACHE_HOME/<programa>` e `$XDG_DATA_HOME/<programa>`), sem
+  property no SWT 3.126 para trocá-las. **DS-06(d)** (decisão do usuário, 2026-12-08):
+  `EdgeDataDir` = `~/.iped/webview`, definida no `LifeCycle` antes do primeiro `Browser`
+  (T128); no Linux, as pastas XDG padrão do programa, documentadas e cobertas pela
+  limpeza opcional do T208 (aprovado pelo usuário na mesma data); a entrega local manda
+  `Cache-Control: no-store` (R15.2), então nada do conteúdo de evidência fica nessas
+  pastas — ficam os tiles do mapa e os recursos do Google; o WebView2 só divide a pasta
+  entre processos com as mesmas opções de ambiente (`EdgeArgs`, `EdgeLanguage`).
 - O WebKitGTK do SWT liga `allow-universal-access-from-file-urls` (`WebKit.java:740-756`).
 
 **R15.1 Criação e degradação** (T128): `BrowserFactory` cria com `SWT.EDGE` no Windows e
@@ -579,45 +651,71 @@ nos fontes do SWT 3.126 pelos leitores de 2026-11-30):
 viewer degradado (texto + "abrir externamente" + aviso localizado único sobre o runtime
 ausente — VW-10). O produto e o `<argLine>` do SWTBot ganham
 `-Dorg.eclipse.swt.browser.DefaultType=edge` (efeito só no Windows). Política de
-distribuição do runtime: **DS-03** (pendente) — (a) exigir o WebView2 Evergreen e o
-WebKitGTK 4.1 do sistema como pré-requisitos documentados, com o modo degradado
-(proposta); (b) distribuir o WebView2 Fixed Version (> 250 MB, via
-`org.eclipse.swt.browser.EdgeDir`; não roda de caminho UNC); (c) distribuir o instalador
-offline do Evergreen junto do release. (b) e (c) redistribuem binários da Microsoft:
-entrada no `ThirdParty.txt` e conferência dos termos de redistribuição da Microsoft no
-mesmo PR.
+distribuição do runtime: **DS-03** — decidido (a) pelo usuário em 2026-12-08: o WebView2
+Evergreen e o WebKitGTK 4.1 do sistema são pré-requisitos documentados (notas de release
+do T060(a), quickstart, contrato de empacotamento; no Windows 10 e em estações isoladas, o
+administrador instala o Evergreen pelo bootstrapper ou pelo instalador standalone da
+Microsoft), com o modo degradado (divergência DV-85 do inventário, aprovada pela decisão);
+o release não redistribui binários da Microsoft além do `WebView2Loader.dll` do fragmento
+SWT (entrada da Eclipse Platform no `ThirdParty.txt`). O user agent do motor vai ao log; o
+PDF que o pdf.js não abre no motor (runtime abaixo da versão mínima da R15.8) cai no
+raster da primeira página, e uma falha ao subir a entrega local cai no mesmo viewer
+degradado. Descartadas: (b) WebView2 Fixed Version (> 250 MB, via
+`org.eclipse.swt.browser.EdgeDir`; não roda de caminho UNC) e (c) instalador offline do
+Evergreen no release. O SWT cria uma só `WebViewEnvironment` por `Display`
+(`Edge.java:47-53,309-351`): `EdgeArgs` e pasta de dados (`EdgeDataDir`, DS-06(d)) valem
+para todos os `Browser`; duas UIs com `EdgeArgs` diferentes na mesma pasta de dados podem
+não abrir o segundo ambiente — conferir no S1.
 
-**R15.2 Entrega do conteúdo local** — **DS-04** (pendente): (a) **servidor HTTP de
-loopback** no processo da UI (`com.sun.net.httpserver.HttpServer`, alcançável sob OSGi
-pelo boot delegation `com.sun.*`, `iped-ui.product:53`), em `127.0.0.1` com porta aleatória
-e token aleatório de 128 bits no caminho, só GET/HEAD, `Range`/206, rotas por estampa
-(`doc/`, `res/`, `att/`, `item/`, `pdfjs/`), sobe sob demanda e para no fim do workbench
-(proposta: mesma origem para o viewer e o PDF, sem limite de 2 MB, sem extrair recursos
-de jars); (b) arquivos temporários `file://` + `EdgeArgs=--allow-file-access-from-files`
-(afrouxa todo o processo; módulos ES do pdf.js podem falhar); (c) só `setText` (≤ 2 MB;
-inviabiliza pdf.js e HTML grande). A página do mapa (~317 KB, recursos embutidos) usa
-`setText` em qualquer opção.
+**R15.2 Entrega do conteúdo local** — **DS-04** — decidido (a) pelo usuário em 2026-12-08:
+**servidor HTTP de loopback** no processo da UI (`com.sun.net.httpserver.HttpServer`,
+módulo `jdk.httpserver`, alcançável sob OSGi pelo boot delegation `com.sun.*`,
+`iped-ui.product:55`; o S1 confere no produto e no SWTBot), em `127.0.0.1` com porta
+aleatória e token aleatório de 128 bits no caminho, só GET/HEAD, `Range`/206, rotas por
+estampa (`doc/`, `res/`, `att/`, `item/`, `pdfjs/`), sobe sob demanda e para no fim do
+workbench: mesma origem para o viewer e o PDF, sem limite de 2 MB, sem extrair recursos de
+jars nem gravar temporários para o `Browser`. Endurecimento (T128, sem decisão do
+usuário): `Host` conferido (`127.0.0.1:<porta>`, contra DNS rebinding), caminhos opacos
+(sem nome de item, hash ou caminho do caso), estampas retiradas quando o coordenador dos
+viewers libera a entrada, `Cache-Control: no-store`, charset e MIME explícitos (`.mjs`,
+`.wasm`), handlers em threads daemon fora da UI thread, URLs no log só em DEBUG e sem o
+token. Descartadas: (b) arquivos temporários `file://` +
+`EdgeArgs=--allow-file-access-from-files` (afrouxa todo o processo; módulos ES do pdf.js
+podem falhar); (c) só `setText` (≤ 2 MB; inviabiliza pdf.js e HTML grande). A página do
+mapa (≈ 480–500 KB com os recursos embutidos do DS-06(a)) usa `setText` (R15.7); o spike
+S1 confere a origem que o `setText` lhe dá no WebKitGTK, onde o SWT liga o acesso
+universal às URLs `file://` (`WebKit.java:750`), e a entrega local é o plano B.
 
 **R15.3 Bloqueio de rede do conteúdo de evidência**: o legado bloqueava a rede dos viewers
 HTML por `SecurityManager` + `DefaultPolicy` sobre o code source do `HtmlViewer`
-(`Configuration.java:226,236`), que **não alcança** motores nativos. Camadas novas
-(T128): CSP enviada como cabeçalho HTTP (opção (a) do DS-04) ou `<meta>`; veto em
-`LocationListener.changing` de toda navegação fora da origem própria e de fragmentos do
-mesmo documento; `OpenWindowListener` com `required=true` sem browser; cabeçalhos
-`X-DNS-Prefetch-Control: off`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`;
-opcional (spike): `EdgeArgs=--host-resolver-rules=…`. CSP dos viewers sem JS de página
-(HTML simples, Ajuda, metadados): `default-src 'none'; img-src 'self' data:; style-src
-'self' 'unsafe-inline' data:; font-src 'self' data:; script-src 'nonce-<n>'; connect-src
-swt:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`; dos
-viewers com JS (chats, e-mail, MSG, áudio): igual, com `script-src 'self'
-'unsafe-inline'` (nonce desligaria os handlers inline e os `javascript:` dos chats). O
+(`Configuration.java:226,236`), que **não alcança** motores nativos. Camadas novas (T128):
+CSP enviada como cabeçalho HTTP pela entrega local (DS-04 (a)) e em `<meta>` só na página
+do mapa, que vai por `setText` (R15.7); veto em `LocationListener.changing` de toda
+navegação que a aplicação não iniciou — passam só a URL exata do último `setUrl` (o
+Recarregar e o `href=""` dos geradores de e-mail recarregam o mesmo item), a do `setText`,
+marcada antes da chamada, e os fragmentos do mesmo documento; com o menu padrão mantido
+pela DS-05 (b), é o veto que impede Voltar/Avançar de mostrar a página de outro item da
+mesma origem fora da seleção (regra apertada em 2026-12-08; o SWT 3.126 só preenche o
+`LocationEvent.top` no Edge, e a regra não depende dele); `OpenWindowListener` com
+`required=true` sem browser; cabeçalhos `X-DNS-Prefetch-Control: off`,
+`Referrer-Policy: no-referrer`, `Cache-Control: no-store`; opcional (spike):
+`EdgeArgs=--host-resolver-rules=…`. CSP dos viewers sem JS de página (HTML simples,
+Ajuda): `default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline' data:;
+font-src 'self' data:; script-src 'nonce-<n>'; connect-src swt:; object-src 'none';
+frame-src 'none'; form-action 'none'; base-uri 'none'`; dos viewers com JS (chats, e-mail,
+MSG, áudio): igual, com `script-src 'self' 'unsafe-inline'` (nonce desligaria os handlers
+inline e os `javascript:` dos chats). CSP da página do pdf.js (T136, a confirmar no S2):
+`default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src
+'self' swt:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'
+data:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`. O
 `connect-src swt:` é obrigatório no Linux (ponte `BrowserFunction`). O mapa é a exceção:
 busca tiles por projeto. **Critério verificável**: nenhuma requisição **originada pela
-página** (zero), conferido pelos eventos `securitypolicyviolation` repassados ao teste
+página** (zero), com o DevTools fechado (DS-05 (b); ações explícitas do menu mantido e o
+DevTools na R15.10), conferido pelos eventos `securitypolicyviolation` repassados ao teste
 (o `PerformanceObserver` não vê o que a CSP bloqueia nem o prefetch de DNS) e pelo log de
 requisições da entrega local e do `LocationListener`; o tráfego de fundo do próprio
-runtime (SmartScreen, atualização e telemetria do WebView2) não é originado pela página:
-o spike S1 o documenta e o desliga por `EdgeArgs` onde for possível.
+runtime (SmartScreen, atualização e telemetria do WebView2) não é originado pela página: o
+spike S1 o documenta e o desliga por `EdgeArgs` onde for possível.
 
 **R15.4 Política de JavaScript**: o JavaScript do widget fica **ligado** (senão
 `execute`/`evaluate` param) e o da página é contido pela CSP; o HTML simples continua
@@ -631,14 +729,18 @@ primeiros 1024 bytes, nunca antes do doctype; UTF-16 recodificado em UTF-8); obj
 `__ipedCheck`, `__ipedCheckedOf`, `__ipedOpenExternal`, `__ipedSelectMsg`,
 `__ipedSelectedOf`); callbacks só registram e fazem `Display.asyncExec`; código de
 produção usa `execute`, nunca `evaluate` em callback; argumentos grandes fatiados (GTK).
-**Shim de teclado** (T128): o Edge não entrega `KeyListener` e os bindings e4 não
-disparam com o foco dentro do `Browser`; um `keydown` em captura repassa a uma
-`BrowserFunction` de nome simples (`__ipedKey`) os atalhos de janela — `M1+B` (gerenciador
-de bookmarks, KB-02), `M1+Q` (File ▸ Exit, ou o blur conforme a decisão do T105), `M1+W`
-(cinza, T105) e os demais bindings de janela do `Application.e4xmi` (`:97-99`) —, e o
-host executa o comando e4 por `Display.asyncExec`. No legado esses atalhos são globais
-(`KeyEventDispatcher`, `App.java:899-929`) e valem com o foco nos viewers (linha KB-07).
-Vale para todo viewer com `Browser` e para o mapa.
+**Shim de teclado** (T128): o Edge não entrega `KeyListener` e os bindings e4 não disparam
+com o foco dentro do `Browser`; um `keydown` em captura repassa a uma `BrowserFunction` de
+nome simples (`__ipedKey`) os atalhos de janela — `M1+B` (gerenciador de bookmarks,
+KB-02), `M1+Q` (File ▸ Exit, ou o blur conforme a decisão do T105), `M1+W` (cinza, T105) e
+os demais bindings de janela do `Application.e4xmi` (`iped.rcp.app.bindingtable.window`:
+hoje `M1+B` e `M1+Q`, `:105-107`) —, e o host executa o comando e4 por
+`Display.asyncExec`. No legado esses atalhos são globais (`KeyEventDispatcher`,
+`App.java:899-929`) e valem com o foco nos viewers (linha KB-07). Vale para todo viewer
+com `Browser` e para o mapa. Com a DS-05 (b) (2026-12-08), o shim repassa só esses
+bindings e não engole as teclas que o motor mantém nos viewers de evidência
+(F12/Ctrl+Shift+I, F5/Ctrl+R, Ctrl+P, Ctrl+S; Alt+←/→ caem no veto da R15.3); na página do
+mapa, as teclas de recarga seguem suprimidas (R15.7).
 
 **R15.6 Shim de user agent dos chats**: `chat.js`/`threema.js`, gravados no HTML dos chats
 dos casos existentes, trocam de comportamento por `navigator.userAgent.search("JavaFX")`
@@ -647,62 +749,218 @@ dos casos existentes, trocam de comportamento por `navigator.userAgent.search("J
 casos e os parsers não mudam (FR-028), o shim acrescenta ` JavaFX` ao `userAgent` antes
 dos scripts da página (T128/T134).
 
-**R15.7 Página do mapa** (T137): mesma montagem do `MapCanvasOpenStreet.getMainHtml`
-(placeholders `{{…}}`, recursos do `iped-geo` lidos por classe-âncora sem toolkit), shim
-`window.app` com os 8 métodos chamados pelas páginas + `getMap().fireChangeTileServer()`,
-override de `alert`, menu de contexto e teclas de recarga suprimidos, sinal de pronto no
-`load`, fila de comandos Java → JS só com `execute` e literais em JSON. **Sem** o script
-`ipedgoogletile:` do legado (`MapCanvasOpenStreet.java:259`): o Edge e o WebKitGTK
-decodificam WebP e buscam tiles pela própria pilha — o T117 fica sem objeto. O núcleo do
-Leaflet e o CSS do markercluster vêm do CDN unpkg no legado (`main.html:6,16,22-23`):
-offline o mapa fica em branco (MP-12); embutir é o **DS-06(a)**. Scripts do Google sempre
-carregados no legado (`MapCanvasOpenStreet.java:260-261`) — carregar sob demanda é o
-**DS-06(b)**; mapa escuro (`applyDarkTheme`) é o **DS-06(c)** (padrão: claro, paridade);
-pasta de dados/cache persistente dos tiles é o **DS-06(d)** (vale para todo `Browser`:
-proposta `~/.iped/webview/` com limpeza opcional); corrigir os defeitos legados D-1..D-5,
-D-8 e D-9 do mapa (marcadores de multi-localização somem após recarregar, destaque por
-faixa, primeira exibição ignora filtros, chave nova do Google ignorada até reconstruir,
-rótulo de ordenação `none`/atrasado, KML no charset padrão, feição GeoJSON que fica) é o
-**DS-06(e)** (padrão até a decisão: paridade). Fora do DS-06(e): o **D-6** (exceção benigna
-do `applyLightTheme` na inicialização) vai ao log em DEBUG; o **D-7** (strings da evidência
-executadas como código — o rótulo de ordenação entra em `innerHTML`, `main.html:189`, e o
-`geo:featureString` é concatenado como código, `MapCanvasOpenStreet.java:645`; URLs entre
-aspas simples, `:263,556`) é corrigido como endurecimento e não como paridade (divergência
-DV-23 do inventário, a aprovar no T058): o
-rótulo é escapado para HTML antes do `innerHTML`, o `geo:featureString` vai como string
-JSON a `JSON.parse` e todo literal Java → JS é codificado em JSON (a página do mapa é a
-única com acesso à rede e com as `BrowserFunction`s `__ipedMap*`). O shim de teclado do
-T128 vale também nela.
+**R15.7 Página do mapa** (T137; **DS-06 decidida pelo usuário em 2026-12-08** — "Mapa
+(137) - implementar suas propostas": (a)–(e) como propostos; divergências DV-88..DV-98 do
+§18 do inventário, aprovadas pela decisão): mesma montagem do
+`MapCanvasOpenStreet.getMainHtml` (placeholders `{{…}}`, recursos do `iped-geo` lidos por
+classe-âncora sem toolkit), shim `window.app` com os 8 métodos chamados pelas páginas +
+`getMap().fireChangeTileServer()`, override de `alert`, menu de contexto e teclas de
+recarga suprimidos (a página do mapa não é viewer de evidência: o DS-05(b) não vale nela —
+no legado, o menu padrão do `WebView` JavaFX ficava ligado, salvo onde o `L.KML.js` o
+barra (`:155,212`): divergência DV-99, a aprovar —; a barra `toolbar.html` fica com a
+aparência da página (INT-8 (a))), sinal de pronto no `load`, fila de comandos Java → JS só
+com `execute` e literais em JSON, entrega por `setText` (≈ 480 KB com o Leaflet embutido,
+≈ 500 KB com o GoogleMutant; abaixo dos 2 MB do Edge; o spike S1 confere a origem que o
+`setText` dá à página no WebKitGTK, onde o SWT liga o acesso universal às URLs `file://`
+(`WebKit.java:750`); se for `file:///`, a entrega local do T128 é o plano B). **Sem** o
+script `ipedgoogletile:` do legado (`MapCanvasOpenStreet.java:259`): o Edge e o WebKitGTK
+decodificam WebP e buscam tiles pela própria pilha — o T117 fica sem objeto.
 
-**R15.8 PDF** — **DS-01** (pendente): (a) pdf.js 6.5.438 (*legacy build*, Apache-2.0,
-~10,7 MB sem `*.map` nem o PDF de exemplo; exige motor de classe Chrome 125+/Safari 18 —
-WebView2 Evergreen e WebKitGTK 2.50+ atendem) pela entrega local, com
-`isEvalSupported:false` (CVE-2024-4367), `enableScripting:false`, editor de anotações
-desligado, download/abrir ocultos (Salvar cópia em Java), raster PDFBox da primeira página
-como modo degradado (proposta); (b) raster PDFBox (`BufferedImage` headless na fronteira)
-num `Canvas` com seleção, sumário, miniaturas e impressão próprios.
+- **(a) Recursos embutidos**: o legado busca no CDN unpkg, a cada exibição, o núcleo do
+  Leaflet 1.9.4 (`main.html:6-8,16-18`, com SRI), os dois CSS do markercluster 1.4.1
+  (`main.html:22-23`) e o GoogleMutant 0.15.0 (`MapCanvasOpenStreet.java:261`) — offline o
+  mapa fica em branco (MP-12). Na RCP eles vão nos recursos do `iped.rcp.specialized`,
+  numa pasta `…/map/vendor/` (convenção do T161), com os bytes dos pacotes npm: de
+  `leaflet@1.9.4` (BSD-2-Clause), o `leaflet.js` (147.552 bytes) e o `leaflet.css`
+  (14.806 bytes) — os SHA-256 são os do `integrity` do `main.html:7,17` — e as 5 imagens
+  de `dist/images` (os `url(images/…)` do CSS e os ícones padrão viram `data:`, com
+  `L.Icon.Default.imagePath = ''`: os pontos das feições GeoJSON do líder usam o ícone
+  padrão, `L.KML.js:278-284`); de `leaflet.gridlayer.googlemutant@0.15.0` (Beerware, com o
+  js-lru do Rasmus Andersson, MIT, embutido), o `dist/Leaflet.GoogleMutant.js`
+  (23.080 bytes). Os dois CSS do markercluster saem das cópias que o `iped-geo` já
+  distribui (`iped/geo/openstreet/MarkerCluster{,.Default}.css`, iguais às do CDN a menos
+  do fim de linha; o `layers.png` do `iped-geo` também é o do Leaflet 1.9.4). Cada
+  `<link>`/`<script src>` do unpkg vira `<style>`/`<script>` na mesma posição, para o
+  `document.styleSheets[2]` do `applyDarkTheme`/`applyLightTheme`
+  (`main.html:40-51,70-80`) seguir sendo o `MarkerCluster.css`, e o shim injetado no
+  começo do `<head>` não traz folha de estilo. A Maps JavaScript API do Google não pode
+  ser embutida (termos do Google Maps Platform) e segue no `maps.googleapis.com`.
+- **(b) Google sob demanda**: o legado sempre põe na página a API, com a chave salva ou
+  vazia, e o GoogleMutant (`MapCanvasOpenStreet.java:257-261`); na RCP o
+  `{{googlemaps_scripts}}` só os leva com uma fonte do Google escolhida (a chave
+  codificada na URL), só então a CSP da página lista os hosts do Google (a CSP que o
+  Google documenta para a API), e entrar ou sair do Google, ou trocar a chave, remonta a
+  página com o item líder e a seleção; entre fontes que não são do Google a troca segue
+  pelo `setTileServerUrl` da página, como no legado.
+- **(c) Mapa escuro**: o legado deixa o mapa sempre claro (chamadas do tema escuro
+  comentadas, `MapCanvasOpenStreet.java:265-271,473-481`; upstream issue #1443); na RCP,
+  com o tema escuro efetivo, `applyDarkTheme()` (`main.html:35-65`) depois do `load` e, na
+  troca de tema em runtime, `applyDarkTheme()` ou `applyLightTheme()`. O filtro de
+  inversão alcança só os tiles `img.leaflet-tile`: os do GoogleMutant são `div`s com as
+  `img` do Google clonadas sem a classe e ficam claros; as fontes de imagem de satélite
+  (ex.: `Esri_WorldImagery`, `GEOConfig.txt:9`), reconhecidas pela URL, ficam sem o filtro
+  de inversão, com toolbar e fundo escuros (aprovado pelo usuário em 2026-12-08).
+- **(d) Pasta de dados/cache**: a de todo `Browser` (R15, contexto; T128):
+  `~/.iped/webview/` no Windows (`EdgeDataDir`) e, no Linux, as pastas XDG padrão do
+  WebKitGTK do programa, documentadas (aprovado pelo usuário em 2026-12-08); limpeza
+  opcional (T208).
+- **(e) Defeitos legados corrigidos** (âncoras lidas no código em `398d3850f`): **D-1** —
+  itens de várias localizações: o índice da localização não avança
+  (`GetResultsJSWorker.java:212,222,224,430,440,453`), e as localizações dividem o id
+  `…_-1`, de que o `L.KML.js:739` guarda só o último; o índice de tour é o do item, igual
+  nas localizações, que se sobrepõem no `orderedVisiblePlacemarks`/`visibleMarkerCoords`
+  (`L.KML.js:837-841`), e a navegação e a trilha (`L.KML.js:438-473,777-780`) acham
+  posições vazias; o recarregamento põe o prefixo `marker_` no id
+  (`GetResultsJSWorker.java:222`), que o `showMarkers` acrescenta de novo
+  (`L.KML.js:921`), e os marcadores somem; a entrada recarregada não leva a marcação
+  (`GetResultsJSWorker.java:227` × `:210`); a marcação vinda da tabela e o item líder usam
+  o id sem a localização (`MapViewer.java:177,193`), que não existe, e o erro no laço do
+  `checkMarcador` (`L.KML.js:354-364`) interrompe a marcação dos outros itens do lote
+  (`MapCanvasOpenStreet.java:411-436`); **D-2** — destaque por faixa: o mapa destaca as
+  linhas da faixa do evento de seleção da tabela, selecionadas ou não, e tira o destaque
+  das selecionadas fora dela (`MapViewer.java:213-227`, o `selected` da linha 216 não é
+  usado; `MapCanvasOpenStreet.java:362-385`); **D-3** — a primeira exibição mostra todos
+  os itens geo do caso, sem os filtros da UI (`GetResultsJSWorker.java:343-348`;
+  `App.java:1713-1719`), na ordem da busca, não na da tabela; só a recarga usa o resultado
+  ativo na ordem da tabela (`GetResultsJSWorker.java:133-182`); **D-4** — uma chave nova
+  do Google, ou a primeira escolha do Google numa sessão aberta com outra fonte, só
+  devolve `true`, sem trocar a camada (`MapCanvasOpenStreet.java:58-64,546-551`), e o
+  `AppMapPanel.java:176-194` só recarrega os marcadores (`GetResultsJSWorker.java:89-96`):
+  a página, montada com a chave da abertura (`MapCanvasOpenStreet.java:257-261`), não é
+  refeita na sessão; **D-5** — o rótulo de ordenação mostra `none` na primeira exibição
+  (`L.KML.js:254`; a primeira carga não manda a ordenação à página,
+  `GetResultsJSWorker.java:330-334`, `MapCanvasOpenStreet.java:598-618`) e a ordenação
+  anterior nos recarregamentos (o `track.tourOrder` é atribuído depois do
+  `orderVisibleMarkers()`, que já disparou o `doFullyLoaded`:
+  `MapCanvasOpenStreet.java:580,584`, `L.KML.js:874-878`, `main.html:188-191`); **D-8** —
+  o KML é gravado no charset padrão da JVM (`KMLResult.java:63-65`) com o cabeçalho
+  `encoding="UTF-8"` (`GetResultsKMLWorker.java:73`; no Java 21 o padrão já é o UTF-8,
+  salvo outro `-Dfile.encoding`); **D-9** — a feição GeoJSON do líder anterior fica no
+  mapa quando o novo líder não tem `geo:featureString`
+  (`AppMapMarkerEventListener.java:54-57`; o ramo que a esconde,
+  `MapCanvasOpenStreet.java:646-647`, não é alcançado).
 
-**R15.9 Office** — **DS-02** (pendente; reformula a decisão LibreOffice do T095): (a)
-embutir o LibreOffice num `Composite` SWT via UNO `XToolkit2.createSystemChild` (Win32/X11;
-sem Wayland); (b) converter com LibreOffice headless (`soffice --headless --convert-to
-pdf|html`, perfil isolado, ajustes do `DocThumbTask`) e mostrar no viewer de PDF ou de HTML
-(proposta; divergências: renderização estática, latência); (c) sem pré-visualização Office.
+Fora do DS-06(e): o **D-6** (exceção benigna do `applyLightTheme` na inicialização: o
+`{{applyTheme}}` roda no `<head>`, `main.html:136`, antes de existir o `barra_content`,
+`:81`) vai ao log em DEBUG; o **D-7** (strings da evidência executadas como código — o
+rótulo de ordenação entra em `innerHTML`, `main.html:189`, e o `geo:featureString` é
+concatenado como código, `MapCanvasOpenStreet.java:645`; URLs entre aspas simples,
+`:263,556`) é corrigido como endurecimento e não como paridade (divergência DV-23 do
+inventário, a aprovar no T058): o rótulo é escapado para HTML antes do `innerHTML`, o
+`geo:featureString` vai como string JSON a `JSON.parse` e todo literal Java → JS é
+codificado em JSON (a página do mapa é a única com acesso à rede e com as
+`BrowserFunction`s `__ipedMap*`). O shim de teclado do T128 vale também nela, e o veto de
+navegação deixa passar o fragmento do próprio documento (o `<a href="#">` da toolbar,
+`toolbar.html:32`).
 
-**R15.10 Menu de contexto do Edge** — **DS-05** (pendente): (a) suprimir o menu padrão
-(Voltar/Recarregar/Inspecionar/Salvar como) nos viewers de evidência via shim e aceitar o
-F12/DevTools, que o SWT 4.32 não bloqueia (proposta); (b) manter o padrão.
+**R15.8 PDF** — **DS-01** — decidido (a) pelo usuário em 2026-12-08: pdf.js 6.5.438
+(*legacy build*, Apache-2.0, ~10,7 MB sem `*.map` nem o PDF de exemplo; exige motor de
+classe Chrome 125+/Safari 18 — WebView2 Evergreen e WebKitGTK 2.50+ atendem; a versão
+mínima exata sai do S2) pela entrega local, com `isEvalSupported:false` (CVE-2024-4367),
+`enableScripting:false`, editor de anotações desligado, `disableAutoFetch`/`disableStream`
+(só as faixas pedidas), botão de download religado por `BrowserFunction` ao salvar cópia
+em Java (`FileDialog` SWT; nenhum download do runtime), abrir arquivo oculto, links de URI
+externa repassados ao navegador do sistema como no legado
+(`MyAnnotationCallback.java:80-82,112-114` do icepdf-viewer 7.0.0, ligado em
+`IcePDFViewer.java:123-124`) e raster PDFBox da primeira página como modo degradado — sem
+`Browser` ou quando o pdf.js não carrega no motor (falha detectada pela página, repassada
+por `BrowserFunction`). As barras do pdf.js são conteúdo (INT-8 (a)), com o tema do
+`ViewerTheme` por `viewerCssTheme`; CSP própria na R15.3; as diferenças para o IcePDF são
+a DV-82 do inventário, a aprovar no T058. A (b), raster PDFBox num `Canvas` com seleção,
+sumário, miniaturas e impressão próprios, foi descartada.
+
+**R15.9 Office** — **DS-02** — decidido (a) pelo usuário em 2026-12-08 (reformula a
+decisão LibreOffice do T095): a janela do LibreOffice é embutida num `Composite` SWT pelo
+UNO. Saem do plano a conversão headless (b), proposta anterior, e a falta de
+pré-visualização (c). **Sem NOA nem officebean**: o `LocalOfficeApplication` do NOA chama
+`java.awt.Toolkit.getDefaultToolkit()` e carrega o `jawt` no inicializador estático, e o
+`LocalOfficeConnectionGhost` carrega o `jawt` no construtor; o FR-031 e a JVM headless do
+T145 proíbem as duas coisas. O caminho SWT do NOA
+(`IDesktopService.constructNewOfficeFrame(Composite)`) lê `Composite.handle` com
+`SystemDependent.SYSTEM_WIN32` fixo, então só serve ao Windows, e resolveria o `Composite`
+no `swt-4.527.jar` embutido no wrapper. **Janela**: `Composite` com `SWT.EMBEDDED` e
+`XSystemChildFactory.createSystemChild` (estendida pelo `XToolkit2`). O parâmetro é o HWND
+(`Control.handle`, `SYSTEM_WIN32`) ou o XID do `GtkSocket` (`Composite.embeddedHandle`, só
+X11; `SYSTEM_XWINDOW`, com os `NamedValue`s `WINDOW`/`XEMBED`); depois vêm
+`Frame.initialize` e `Desktop.getFrames().append`. O LibreOffice ignora o `ProcessId` e
+exige o tipo da plataforma (`VCLXToolkit::createSystemChild`). No Windows, o SWT
+redimensiona sozinho, em pixels físicos e sem bloquear, a primeira janela filha de outro
+processo (`Composite.resizeEmbeddedHandle`, `SWP_ASYNCWINDOWPOS`). **Threads**: toda
+chamada UNO fica fora da UI thread. No Win32, a janela filha criada pelo `soffice` manda
+mensagens síncronas à thread dona da janela pai, que no SWT é a UI thread (no legado era a
+`AWT-Windows`). Um vigia por *heartbeat* da UI thread (5 s, como o
+`monitorEventThreadBlocking` legado) mata o `soffice` e reinicia. **Processo**: a UI lança
+e encerra o `soffice` (árvore do `ProcessHandle`, sem `wmic`), com perfil próprio (o
+LibreOffice tem instância única por perfil) e `SAL_USE_VCLPLUGIN=gen` no Linux; processo
+gerido pela UI: DV-84 do inventário. **Conexão**: `pipe`, como no legado. O
+`NativeLibraryLoader` só acha a nativa `jpipe` como recurso ou ao lado dos jars de um
+`URLClassLoader`, e o class loader do bundle não é um. Proposta: o código UNO num
+`URLClassLoader` filho sobre o `libreoffice-7.2.2.jar` do wrapper e o `program` da
+instalação (as entradas do `unoinfo java`), como o classpath plano do legado; as
+alternativas vão para o S3. **Wayland**: no Wayland nativo, o `SWT.EMBEDDED` não cria o
+socket, e o viewer degrada (aviso e "abrir externamente"; DV-83 do inventário). O SWT
+3.126 não tem chave para forçar o X11, e o launcher do Equinox 4.32 não define o
+`GDK_BACKEND`; só resta a variável de ambiente antes de o GTK iniciar. Exportá-la no shim
+Linux numa sessão com XWayland é a proposta da linha "DS-02 (Wayland)" de
+"Decisões pendentes do usuário". **Rede e macros**: o LibreOffice é outro processo, e o
+bloqueio de rede do FR-011 vale só para o `Browser`. O descritor de carga leva
+`MacroExecutionMode.NEVER_EXECUTE` e `UpdateDocMode.NO_UPDATE`; o S3 confere o que o
+`DocumentDescriptor.DEFAULT` do NOA usava.
+
+**R15.10 Menu de contexto do Edge** — **DS-05** — decidido (b) pelo usuário em 2026-12-08:
+os viewers de evidência (HTML simples e Ajuda, chats e prévias com links, áudio, e-mail,
+MSG e o visualizador de PDF) mantêm o menu padrão do motor — no Edge,
+Voltar/Avançar/Recarregar/Salvar como/Imprimir/Inspecionar e os itens de link, imagem e
+seleção; no WebKitGTK, o padrão dele, com "Inspecionar elemento", que o SWT liga
+(`enable_developer_extras`, `WebKit.java:743`) — e o F12/DevTools, que o SWT 4.32 não
+bloqueia (não mexe em `AreDefaultContextMenusEnabled`/`AreDevToolsEnabled`): divergência
+DV-86 do inventário, aprovada pela decisão. A proposta (a), suprimir o menu nesses
+viewers, saiu. Consequências, no T128: (i) veto apertado (R15.3), para Voltar/Avançar e
+links da página não trocarem o item mostrado (DV-87); (ii) "Abrir link em nova janela" cai
+no `OpenWindowListener` com `required=true` sem browser; (iii) o shim de teclado não
+engole as teclas do motor (R15.5); (iv) o "Salvar como" da página completa, os itens de
+download sobre links e mídia de rede (no WebKitGTK, pela janela de download do SWT,
+`WebKit.java:1833`) e o DevTools aberto (mapas de fonte, `sourceMappingURL`, citados no
+conteúdo) saem da CSP da página — o S1 mede cada um, e a forma fica conforme a linha
+"DS-05 (rede)" de "Decisões pendentes do usuário" (proposta: limitação conhecida, DV-87; o
+critério de zero requisições da R15.3 vale para o que a página origina, com o DevTools
+fechado). A página do mapa não é viewer de evidência: mantém a supressão do menu e das
+teclas de recarga da R15.7 (DV-99); nela, o F12 segue abrindo o DevTools.
 
 **R15.11 Spikes** antes de fechar as estimativas: **S1** (Edge + WebKitGTK: CSP bloqueia
 rede e prefetch; `execute`/`evaluate`/`BrowserFunction` sob CSP, inclusive o XHR `swt:` no
 GTK; shim de user agent antes dos scripts inline; veto e pop-ups; momento do `completed`;
 memória de 3 instâncias; shim de teclado com o foco no `Browser`, no Edge e no WebKitGTK;
 tráfego de fundo do runtime — SmartScreen, atualização, telemetria — documentado e, onde
-possível, desligado por `EdgeArgs`; SWTBot sob Xvfb); **S2**
-(pdf.js pela entrega local: `find` multi-termo com `entireWord`, contagens, impressão nos
-dois motores, supressão de download, locales pt-BR/es/de/fr/it, tema escuro, cópia da página,
-PDF de 500 MB por `Range`); **S3** (conversão LibreOffice: latência fria/quente, fidelidade
-Calc→HTML com todas as planilhas, matar processo e limpar; Windows com LO extraído, Linux com
-LO do sistema).
+possível, desligado por `EdgeArgs`; SWTBot sob Xvfb; desde 2026-12-08, também o veto
+apertado — Voltar/Avançar pelo menu mantido, Alt+←/→, botões do mouse, gestos do WebKitGTK
+e cache de voltar/avançar —; os itens do menu padrão nas duas plataformas e o tráfego de
+cada um ("Salvar como" da página completa, downloads de link e de imagem, DevTools aberto
+sobre `sourceMappingURL`); token, `Host` e DNS rebinding; proxy do sistema no Linux com
+`127.0.0.1`; SmartScreen e telemetria sobre as URLs da entrega (caminhos opacos);
+resolução do `com.sun.net.httpserver` no produto e no SWTBot; duas UIs com a mesma pasta
+de dados do WebView2; e a origem que o `setText` dá à página do mapa no WebKitGTK, com a
+entrega local do T128 como plano B, R15.7); **S2** (pdf.js pela entrega local: `find`
+multi-termo com `entireWord`, contagens, impressão nos dois motores, botão de download
+religado ao salvar em Java, sem download do runtime, locales pt-BR/es/de/fr/it, tema
+escuro, cópia da página, PDF de 500 MB por `Range`; desde 2026-12-08, também a CSP da
+página (`'wasm-unsafe-eval'`, worker), `disableAutoFetch`/`disableStream` com o PDF de
+500 MB, links externos ao navegador do sistema, modo de apresentação no `Browser`
+embutido, versão mínima do motor e modo degradado); **S3** (LibreOffice embutido,
+DS-02 (a); no Windows, o LibreOffice 6.1.5 extraído do `tools/libreoffice.zip`; no Linux,
+o do sistema, em X11 e no XWayland). Pontos a conferir no S3: partida e conexão sob OSGi
+(`pipe` com a `jpipe` por um `URLClassLoader` filho, a proposta, contra uma JVM auxiliar;
+`socket` em loopback só se o `pipe` falhar); runtime UNO 7.2.2 contra o LibreOffice 6.1.5
+do release e o do sistema; `createSystemChild` com HWND e XID, chamado com a UI thread
+livre; carga somente leitura de DOCX, XLSX, PPTX, PPS/PPSX, ODS, CSV, DBF, DXF e CDR, sem
+arquivo de trava ao lado; foco (clique dentro e fora, atalhos de janela);
+redimensionamento e HiDPI (100/150/200%); mover a part para outra pilha ou janela e
+maximizar (no GTK, reparentar um `GtkSocket` pode desfazer o XEmbed, e o frame tem de ser
+reconstruído); latência fria e quente; `soffice` suspenso, que não pode segurar a UI
+thread além do vigia; `soffice` morto, que reinicia; perfil por processo contra perfil por
+usuário; lançar o `soffice.bin` direto ou guardar o PID dele; macros e vínculos externos
+com o descritor endurecido (um DOCX com imagem vinculada por `http` não pode gerar
+requisição); sessão Wayland nativa (degradação) e `GDK_BACKEND=x11`.
 
 **Alternatives considered**: hospedar o `WebView` JavaFX (vetado); IE/MSHTML (não roda
 `L.KML.js` nem pdf.js); motor embutido de terceiros (JxBrowser, CEF) — licença e tamanho,
@@ -710,10 +968,15 @@ sem ganho sobre WebView2/WebKitGTK.
 
 ## R16. Desenho nativo: grafo e timeline (decisão SWT/JFace-only)
 
-**Decision (de projeto; o usuário pode corrigir — linha PRJ-1 de "Decisões pendentes do
-usuário" do `tasks.md`)**: `Canvas` SWT próprio sobre núcleos sem toolkit em
-`iped.rcp.core.graph` e `iped.rcp.core.timeline`, testáveis pelo harness headless;
-nenhuma biblioteca nova.
+**Decision (PRJ-1, decidida pelo usuário em 2026-12-08: opção (b))**: a timeline em
+`Canvas` SWT próprio sobre o núcleo sem toolkit `iped.rcp.core.timeline`, testável pelo
+harness headless, sem biblioteca nova no produto desta feature, com os defeitos e o
+comportamento do legado tratados como o DS-07 decidiu na mesma data (texto **Timeline**
+abaixo); o grafo com o Draw2D 3.16 (GEF Classic 3.20, EPL-2.0, só `org.eclipse.swt`;
+permitido pelo FR-031) sobre um núcleo sem toolkit. Pelo DS-08 (mesma data), o grafo sai
+deste release e volta como plugin opcional da RCP: o Draw2D vai com esse plugin (bundle e
+entrada no `ThirdParty.txt` com ele), e o texto **Grafo** abaixo fica como registro para
+ele.
 
 **Grafo** (T138/T139): nada de `iped.app.graph` é chamável sem toolkit — até o
 `GraphModel` devolve `org.kharon.Node` —, e o Kharon 0.1.6 (MIT, "simple Swing graph
@@ -740,39 +1003,96 @@ da carga (**DS-08(d)**). Demais decisões: marcador "filtro ativo" na aba (**DS-
 exportar links sem escolha de pasta (**DS-08(f)**), copiar propriedades como TSV
 (**DS-08(g)**), cache do grafo multicaso (**DS-08(h)**).
 
+**Nota (2026-12-08, decisão do usuário DS-08)**: o grafo saiu deste release por
+incompatibilidade de licença do Neo4j e volta como plugin opcional da RCP; o alcance,
+decidido pelo usuário na mesma data, tira o grafo só da GUI RCP e deixa o processamento
+como está, com a feature 010 (R3). O T138 e o T139 foram superados pelo T206, que tira a
+`GraphPart` bridgeada e, por aprovação do usuário da mesma data, desfaz a costura do T082
+(o `ensureNeo4jLibDir` do `LoadGraphDatabaseWorker` e o override `iped.neo4j.lib.dir` do
+`Neo4jChildLauncher`, achado F12); o parágrafo acima (comportamentos do Kharon, F1..F13,
+DS-08(a)–(h)) fica como registro para o plugin. **Encaixe proposto para o plugin (fora da
+004)**: (1) a parte do engine é a da feature 010: SPI
+`iped.engine.graph.GraphServiceProvider` (`CURRENT_SPI_VERSION = 1`; o plugin declara
+`IPED-Graph-SPI-Version` e só carrega com versão igual), registro `GraphPluginRegistry`
+(ABSENT/AVAILABLE/REJECTED) e pacote `iped-graph-neo4j` extraído na pasta de plugins
+(`LocalConfig.txt` → `pluginFolder`) e copiado para `<caso>/plugins/`. Na RCP ela chega
+pelo `EnginePlugins` do T119, que anexa os jars dessa pasta ao class loader do
+`iped.rcp.libs`; a conferir: o `ServiceLoader` do registro com o class loader do wrapper,
+e o `pluginHome()` do provedor quando o jar vem de uma entrada `external:` do
+`Bundle-ClassPath`. (2) A UI vem num bundle SWT/JFace próprio, com o Draw2D 3.16
+(PRJ-1 (b)), instalado por drop-in em `ui/plugins-ext/` (copiado para o caso com o `ui/`,
+T053) e contribuído por `fragment.e4xmi` em `ModelAnchors.PART_STACK_CENTER`, como a
+extensão de exemplo (`iped.rcp.sample.view`, `DropinExtensionTest`). Sem o plugin não há
+aba, como a 010 faz na UI Swing: lá o `App` só cria o `graphDock`, o `AppGraphAnalytics` e
+o `FilterSelectedEdges` com o plugin disponível, e mostra um aviso único e não modal
+quando o caso tem `iped/neo4j/data` (010 FR-006/FR-007). (3) Compatibilidade: valem a
+versão do SPI do engine e a faixa de versão do `iped.rcp.api` no `Require-Bundle` do
+bundle; fora da faixa, o bundle não resolve e o `DropinBundleLoader` loga e segue
+(critério 4 do contrato de empacotamento). (4) O `iped.rcp.api` provisório ainda não dá ao
+plugin o slot de filtro de result set (GR-04, GR-18), o item no menu de contexto da tabela
+(GR-17), o aviso do "limpar todos os filtros" nem o rótulo no painel de filtros; são
+acréscimos da feature do plugin, sem ciclo de deprecação enquanto a API for provisória
+(FR-022). (5) Licença: com a 010, a JVM da UI só carrega o driver Bolt (Apache-2.0,
+sombreado no jar do plugin) e os tipos neutros do IPED, e o motor GPL roda em outro
+processo — a conferir na feature do plugin; a análise jurídica fica fora, como na 010.
+
 **Timeline** (T140/T141): nada de `iped.app.timelinegraph` é chamável — tudo estende
 JFreeChart/Swing ou alcança `App.get()`, e o `App` é um `JFrame` que lança sob headless.
 Comportamento a reproduzir: o gráfico conta itens **distintos** por (período, evento) do
-**resultado corrente menos os filtros da própria timeline** (`IpedTimelineDataset.java:162,333-345`);
-o bridge atual conta o caso inteiro (`CaseSearcherFilter.java:70-77,111-118,189-193,205-209`),
-não chega ao "limpar tudo" e mantém o cache do primeiro caso. Agregação nova por doc values
-de cada campo de evento, em Job com `SourceSnapshot`, **sem gravar no caso** (tira a
-timeline do I1; o `timecache` legado nunca é lido). Divisão só por bookmark: a por categoria
-é inalcançável no legado (`SeriesAxisPopupMenu.java:38-50`). Defeitos de tempo do legado
-(**DS-07(a)**): offset bruto sem horário de verão, horas corrompidas a leste de UTC
-(`DateUtil.java:82-85`), troca de fuso que só re-rotula, consultas de intervalo 1 h fora no
-horário de verão; proposta: corrigir com `java.time` e registrar como divergência
-(correção), comparando com o Swing só num fuso sem DST e com um oráculo de força bruta.
-Demais decisões da timeline: **DS-07(b)–(k)** (limites de filtrar/destacar antes/depois —
-1970 e `Long.MAX_VALUE` — e o rótulo da data em `dd/MM/YYYY`, com o ano da semana,
-`PlotPopupMenu.java:22,35-99`; escopo de
-"itens no intervalo"; janela de 1 dia do destacar; alternância do marcar; bug de 12 h do
-diálogo; cache persistido opcional fora do caso; destino das costuras e correções do fork
-em `iped-app/timelinegraph` depois da reescrita; menus também no clique esquerdo; legenda em
-`Table` vertical; resíduo do T081 — auto-ordenação por `timeStamp` e desligar no "limpar
-tudo").
+**resultado corrente menos os filtros da própria timeline**
+(`IpedTimelineDataset.java:162,333-345`); o bridge atual conta o caso inteiro
+(`CaseSearcherFilter.java:70-77,111-118,189-193,205-209`), não chega ao "limpar tudo" e
+mantém o cache do primeiro caso. Agregação nova por doc values de cada campo de evento, em
+Job com `SourceSnapshot`, **sem gravar no caso** (tira a timeline do I1; o `timecache`
+legado nunca é lido). Divisão só por bookmark: a por categoria é inalcançável no legado
+(`SeriesAxisPopupMenu.java:38-50`). Defeitos de tempo do legado (**DS-07(a)**): offset
+bruto do fuso da JVM sem horário de verão (`DateUtil.java:57,82`), horas corrompidas a
+leste de UTC (`DateUtil.java:82-85`), troca de fuso que só re-rotula, consultas de
+intervalo 1 h fora no horário de verão (`IpedDateAxis.java:306-322`) e, achado de
+2026-12-08, rótulos do menu do gráfico e diálogo de intervalos no fuso da JVM, não no do
+gráfico (`PlotPopupMenu.java:22`; no diálogo de intervalos, os formatadores de data e hora
+usam o fuso da JVM, `IntervalDefinitionDialog.java:327-328`, embora o calendário use o do
+gráfico, `:325`). **Decidido pelo usuário em 2026-12-08** (recomendações do DS-07
+aprovadas): (a) corrigir com `java.time` no fuso do gráfico, como divergência aprovada
+(DV-100 do §18 do inventário), comparando com o Swing só num fuso de offset fixo (UTC, com
+a JVM e o gráfico do Swing no mesmo fuso) e com um oráculo de força bruta nos demais; (b)
+corrigir o "filtrar/destacar antes", que deixa de cortar em 1970 (`new Date(0)`,
+`PlotPopupMenu.java:63,79`: início aberto), e o rótulo da data, que passa ao ano civil
+(`dd/MM/yyyy`; o legado usa `dd/MM/YYYY`, o ano da semana, `PlotPopupMenu.java:22`;
+DV-101); o "depois" segue até `Long.MAX_VALUE`; (c) "itens no intervalo" = os períodos
+desenhados (faixa visível e séries visíveis), como as entidades da renderização que o
+`HighlightWorker` percorre (`HighlightWorker.java:52-63`) — paridade; (d) janela de 1 dia
+do destacar, como no Swing (`DataItemPopupMenu.java:89-94`); (e) o marcar alterna, como no
+Swing (`CheckWorker.java:26-28`); (f) corrigir o bug de 12 h do diálogo (`Calendar.HOUR`
+no lugar do `HOUR_OF_DAY`, `IntervalDefinitionDialog.java:100`; DV-102); (g) sem cache
+persistido: a agregação fica em memória, por geração do índice, e um cache fora do caso só
+entra se a medição do T056 (item 7) mostrar a primeira exibição lenta, acima de 110% do
+tempo da UI Swing na primeira sessão dela, sem `timecache` (limite aprovado pelo usuário
+na mesma data; DV-103); (h) as costuras e
+correções do fork em `iped-app/timelinegraph` que só existem para o bridge (`GUIHost`, as
+leituras mortas do `IpedTimelineDataset`, o clamp de cor do hover) e as guardas de
+`filterManager` nulo do `CaseSearcherFilter` saem com ele no T143; ficam a espera guardada
+e a população síncrona dos nomes de evento (T076/T077), que corrigem corridas do legado
+alcançáveis no Swing, e as mudanças da migração Java 21; (i) menus também no clique
+esquerdo, como no Swing (`IpedChartPanel.java:229-287`); (j) legenda como no Swing: lista
+em fluxo horizontal com quebra sob o gráfico (`IpedChartsPanel.java:291-298`), num painel
+de peso 0,85 com Shift+clique no divisor alternando a orientação; (k) resíduo do T081 como
+no Swing — ao ligar a visão de timeline da tabela, ordenação por `timeStamp` crescente com
+a anterior guardada; ao desligar, a anterior devolvida se o `timeStamp` ainda for a
+primeira chave; a visão desligada pelo "limpar todos os filtros"
+(`TimelineListener.java:41-44,71-96`; T153).
 
 **Bibliotecas avaliadas**:
 
 | Opção | Disponibilidade (2024-06) | Bloqueio | Veredito |
 |---|---|---|---|
-| Draw2D 3.16.0 (GEF Classic 3.20) | no train pinado; requer só `org.eclipse.swt`; EPL-2.0; sem AWT | ainda exige pan, retângulo com fallback para arestas, agregação e rótulos próprios | **fallback do grafo** (+1 bundle, entrada no `ThirdParty.txt`) |
+| Draw2D 3.16.0 (GEF Classic 3.20) | no train pinado; requer só `org.eclipse.swt`; EPL-2.0; sem AWT | ainda exige pan, retângulo com fallback para arestas, agregação e rótulos próprios | **escolhido pelo usuário para o grafo** (PRJ-1 (b), 2026-12-08); como o grafo saiu deste release (DS-08), vale para o plugin opcional — o produto da 004 não leva o bundle |
 | Zest core 1.12 / GEF MVC 3.18 | no train | exigem `org.eclipse.ui`/`org.eclipse.ui.workbench` (3.x) | rejeitado (e4 puro) |
 | Zest core 1.19 (GEF Classic 3.29) | repositório próprio | `org.eclipse.ui` opcional; compatibilidade com o 4.32 não verificada | só com spike |
 | GEF 5 (`zest.fx`) | — | JavaFX | vetado |
 | SWTChart 0.14 (no train) / 1.0 | core só com SWT; EPL-2.0; sem AWT | sem eixo de datas alinhado ao calendário, sem barras empilhadas por período, um gráfico por `Chart`; extensões 1.1 exigem `org.eclipse.ui` | rejeitado (fallback só para eixos, se um spike de 1 dia mostrar ticks aceitáveis) |
 | Nebula XYGraph 3.1.1 | Nebula 3.1.1; requer Draw2D | sem barras empilhadas; toolbar não localizada | rejeitado |
-| `Canvas` próprio | — | mais código (~3–4k linhas cada, com testes); cuidados de plataforma | **escolhido** |
+| `Canvas` próprio | — | mais código (~3–4k linhas, com testes); cuidados de plataforma | **escolhido para a timeline** |
 
 **Cuidados de plataforma**: sem `GC.setXORMode` no GTK3/Cocoa (cursor e faixas por buffer
 duplo + sobreposição); texto girado por `Transform`; métricas de fonte por SO; HiDPI por
@@ -834,6 +1154,20 @@ delegation e o `sun.awt.xembedserver`, e a catraca final (T145) liga `-Djava.awt
 e o modo estrito. Os `--add-exports` do leitor PNG corrigido **ficam**: a decodificação
 headless da galeria e dos viewers de imagem os exige (`iped-ui.product:50-51`).
 
+**Classes dormentes (INT-9 (a), decisão do usuário de 2026-12-08)**: as classes
+Swing/JavaFX dos módulos de que o engine depende (`iped-viewers-api`/`-impl`,
+`iped-utils`, `iped-geo` e, conforme o T114, `iped-bfac`) seguem embutidas no
+`iped.rcp.libs`; a garantia de que a UI não as usa é a varredura (regras de UI legada, que
+negam referências da RCP a elas) e a JVM headless (qualquer caminho do engine que as
+acorde falha de imediato). Caminhos do engine conhecidos que as tocam na JVM da UI: o
+`DefaultPolicy` carrega, sem inicializar, o `iped.viewers.HtmlViewer` para obter a origem
+do código dele (`Configuration.java:226`, `DefaultPolicy.java:28-34`) — o
+`-Xlog:class+load` opcional do T145 aceita essa classe e nega só tipos de toolkit —; o
+`SelectImagePathWithDialog` do contêiner movido deixa de ser alcançado com o T125
+(DS-11 (b)); o `IPEDSource` abre sempre com `askImagePathIfNotFound=false`. Os jars
+só-Swing de terceiros desses módulos saem do wrapper no T144 sem filtrar classes do
+upstream.
+
 **Texto** (T129; de projeto): `StyledText` com `StyledTextContent` próprio sobre arquivo
 temporário (índice de linhas `long[]`, quebras virtuais). Ocorrência = **fragmento**, como no
 legado (`TextParser.java:285,333-336`): porte do `TextFragmenter(100)` e do
@@ -857,6 +1191,14 @@ fontes) e as fontes do módulo SWT referenciam `java.awt.Toolkit`, `java.awt.dat
 negam; adotá-lo exigiria um fork. Nenhuma dependência nova entrou (sem `ThirdParty.txt` nem
 `licenses/`).
 
+**Configurações (DS-09 (a), decisão do usuário de 2026-12-08)**: arquivo novo, próprio da
+RCP: `~/.iped/hexviewer.properties`, em texto UTF-8, com chaves próprias e `version`. As
+cores entram só quando o usuário as escolhe; senão, seguem o tema. O arquivo é lido no
+primeiro uso do viewer e gravado pelo "salvar padrão", e "carregar/salvar arquivo" usam o
+mesmo formato. Nenhum `.hvp` é lido: são objetos Java serializados de
+`iped.viewers.HVPSettings` com `java.awt.Color`, que a fronteira do T122 não admite.
+Divergências DV-105 e DV-106 no §18 do inventário (VW-02).
+
 **Imagem** (T132): `Canvas` com buffer duplo e decodificação pela fronteira
 `iped.rcp.core.awt` (cadeia do `ImageViewer`: subamostragem, ImageMagick, miniatura EXIF,
 TwelveMonkeys). O `ImageLoader` do SWT não basta (sem WebP, PSD, JBIG2, CMYK, ImageMagick nem
@@ -871,7 +1213,7 @@ subamostragem na decodificação), mas decodifica as miniaturas JPEG do índice 
 | Versão da plataforma RCP | R1 — e4 puro, train corrente (≥ 4.32, Java 21) |
 | Sistema de build | R2 — Tycho 4.x, reactor dedicado por perfil |
 | Convivência OSGi × engine não-OSGi | R3 — bundle wrapper único |
-| Destino dos viewers Swing/JavaFX/LibreOffice, do mapa, do grafo e da timeline | R4 — **somente SWT/JFace** (decisão do usuário, 2026-11-30): reescrita em `iped-rcp/` planejada (T121–T146), bridge a remover no T143 |
+| Destino dos viewers Swing/JavaFX/LibreOffice, do mapa, do grafo e da timeline | R4 — **somente SWT/JFace** (decisão do usuário, 2026-11-30): reescrita em `iped-rcp/` planejada (T121–T146), bridge a remover no T143; o grafo saiu deste release (DS-08, 2026-12-08) |
 | Docking e persistência de layout | R5 — modelo e4, persistência no perfil do usuário |
 | Mecanismo de extensão (FR-022) | R6 — `iped.rcp.api` + model fragments + DS |
 | Estratégia i18n | R7 — adaptador sobre bundles atuais |
@@ -882,6 +1224,6 @@ subamostragem na decodificação), mas decodifica as miniaturas JPEG do índice 
 | Escala da tabela/galeria | R12 — SWT.VIRTUAL/Nebula; fallback NatTable |
 | Licenças/CI | R13 — EPL-2.0 em ThirdParty.txt, mais as entradas não-EPL de 2026-11-30 (dependências do merge e bundles do produto, C2/C3); textos de licença que faltam no T159 e guarda automática no T161; workflow CI dedicado (`rcp.yml`) |
 | Modo interativo (UI durante processamento) | R14 — quase-ao-vivo cross-process com spike de contenção |
-| Conteúdo web na UI (HTML, e-mail, chats, mapa, PDF) | R15 — `Browser` do SWT (Edge/WebKitGTK), entrega local (DS-04), CSP, veto de navegação e shims |
-| Grafo e timeline nativos | R16 — `Canvas` SWT próprio sobre núcleos sem toolkit |
+| Conteúdo web na UI (HTML, e-mail, chats, mapa, PDF) | R15 — `Browser` do SWT (Edge/WebKitGTK, pré-requisitos do sistema — DS-03 (a)), servidor de loopback (DS-04 (a)), CSP, veto de navegação apertado, menu padrão e DevTools nos viewers de evidência (DS-05 (b)), pdf.js (DS-01 (a)) e shims |
+| Grafo e timeline nativos | R16 — timeline em `Canvas` SWT próprio sobre núcleo sem toolkit (DS-07 decidida em 2026-12-08); grafo fora deste release (DS-08), com o Draw2D no plugin opcional futuro (PRJ-1 (b)) |
 | Garantia do FR-031 | R17 — varredura de bytecode + JVM headless + sonda de runtime |

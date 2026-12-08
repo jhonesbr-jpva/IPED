@@ -80,7 +80,10 @@ iped-<ver>/
 | Workspace e4 (`-data`) | SEMPRE em `~/.iped/ui-workspaces/<case-id>/` — nunca dentro do caso (suporta mídia somente leitura; caso imutável). |
 | Caso em mídia somente leitura | Produto abre; escrita de bookmarks desabilitada com aviso claro (edge case da spec). |
 | `--nogui` no processamento | Sem UI alguma; `ProgressConsole` em modo texto (FR-026). |
-| Runtimes do `Browser` (pré-visualização HTML/e-mail/chat, mapa, PDF) | Windows: Microsoft Edge WebView2 (Evergreen; parte do Windows 11); Linux: WebKitGTK 4.1 do sistema (`libwebkit2gtk-4.1-0`). Ausente → as parts web mostram mensagem localizada e o resto da UI funciona (VW-10). A distribuição do runtime no Windows é a decisão DS-03. |
+| Runtimes do `Browser` (pré-visualização HTML/e-mail/chat, mapa, PDF) | Windows: Microsoft Edge WebView2 (Evergreen; parte do Windows 11); Linux: WebKitGTK 4.1 do sistema (`libwebkit2gtk-4.1-0`). Ausente → as parts web mostram mensagem localizada e o resto da UI funciona (VW-10). O release não redistribui o runtime (DS-03 (a), 2026-12-08): pré-requisito documentado; sem ele, o PDF mostra o raster da primeira página. |
+| Porta local da UI de análise | Enquanto houver conteúdo web aberto, a UI escuta só em `127.0.0.1`, numa porta aleatória, com token aleatório de 128 bits no caminho (servidor de loopback do DS-04 (a), T128); nenhuma porta em outra interface; para no fim do workbench. |
+| LibreOffice (pré-visualização Office) | Windows: o do `tools/libreoffice.zip` do release, extraído uma vez em `~/.iped/libreoffice6` (como no legado); Linux: o do sistema, numa sessão X11 ou XWayland (`GDK_BACKEND=x11`; exportá-lo no shim é a linha "DS-02 (Wayland)" do [tasks.md](../tasks.md)). Ausente ou numa sessão Wayland nativa → a pré-visualização Office mostra mensagem localizada e o resto da UI funciona (VW-10; DS-02 (a)). |
+| Dados e cache do `Browser` | `~/.iped/webview/` no Windows (`org.eclipse.swt.browser.EdgeDataDir`); no Linux, as pastas XDG padrão do WebKitGTK do programa (`$XDG_DATA_HOME/<programa>` e `$XDG_CACHE_HOME/<programa>`), que o SWT 3.126 não deixa trocar (decisão do usuário de 2026-12-08) — nunca dentro do caso; sem conteúdo de evidência (entrega local com `Cache-Control: no-store`); limpeza opcional (DS-06(d), T208). |
 
 ## Aposentadorias no cut-over (FR-023)
 
@@ -95,13 +98,14 @@ Semântica do FR-023 (proposta): a partir do release de cut-over a UI antiga
 caso) e **deixa de ser mantida como UI** (sem features nem correções de UI).
 Com a decisão SWT/JFace-only (FR-031, Clarifications 2026-11-30), a RCP deixa de
 usar o código de `iped-app/src/main/java/iped/app/{ui,graph,timelinegraph}`: o
-uso do `UiScale` sai no T124, o bridge no T143 e, pela proposta PRJ-2 (pendente de
-aprovação do usuário), o `iped.rcp.libs` deixa de embutir o jar `classes` do
-`iped-app` no T144. Depois do T059 (`AppMain`, `BootstrapUI` e o splash apagados), esse
-código só viaja no `iped.jar` e no jar portador até a poda, a menos que essas
-executions excluam `iped/app/{ui,graph,timelinegraph,metadata}/**` (exceto
-`iped/app/ui/utils/UiScale*`, a única classe desses pacotes que o processamento
-usa depois do T059) — exclusão proposta no T059, item (2). Etapas em
+uso do `UiScale` sai no T124, a aba do grafo no T206 (DS-08), o bridge no T143 e,
+pela decisão PRJ-2 (a) do usuário (2026-12-08), o `iped.rcp.libs` deixa de embutir o
+jar `classes` do `iped-app` no T144, com cópias próprias dos ícones legados no
+`iped.rcp.core` (T207). Depois do T059 (`AppMain`, `BootstrapUI` e o splash
+apagados), esse código só viaja no `iped.jar` e no jar portador até a poda, a menos
+que essas executions excluam `iped/app/{ui,graph,timelinegraph,metadata}/**` (exceto
+`iped/app/ui/utils/UiScale*`, a única classe desses pacotes que o processamento usa
+depois do T059) — exclusão proposta no T059, item (2). Etapas em
 [tasks.md](../tasks.md): cut-over de distribuição (T059) e poda (T101 no mesmo
 release ou T103 pós-cut-over, decisão do usuário pendente); o T102 foi superado.
 
@@ -115,9 +119,12 @@ release ou T103 pós-cut-over, decisão do usuário pendente); o T102 foi supera
 | `iped-app/src/main/java/iped/app/{ui,graph,timelinegraph,metadata}/**` fora do fecho transitivo do que o processamento usa (a RCP deixa de ser raiz com o T143/T144) | Poda (T101, mesmo release — **proposta**; alternativa: T103 pós-cut-over, decisão do usuário pendente) | Removido do repositório, com os recursos Swing sem uso e as dependências só-Swing do `iped-app/pom.xml`; listas medidas com `jdeps` e registradas em `prune-report.md`. |
 | O fecho do processamento nesses pacotes (esperado: `ui/utils/UiScale` e o que ele puxa) | Mantido | O T102 (desacoplar as views bridgeadas do singleton `App`) foi superado pela decisão SWT/JFace-only: sem views bridgeadas, não há o que desacoplar. |
 | DockingFrames | Antes do gate (T144) no `iped.rcp.libs`; nos poms do upstream, pós-cut-over (T103) e **condicional** à decisão do usuário sobre o DockingFrames (linha T101/T103 de "Decisões pendentes do usuário" do [tasks.md](../tasks.md); proposta: não divergir; o T102 foi superado) | Sai do `iped.rcp.libs` no T144 (a RCP não o carrega). Segue dependência de `iped-viewers-api` (`ResultSetViewer.setDockableContainer`, contrato de plugins) e de `iped-geo` (`MapViewer`) do upstream — **proposta pendente de confirmação do usuário**: não divergir. Se o usuário preferir divergir, vale o ciclo de deprecação (`@Deprecated` + `ReleaseNotes.txt` por ≥ 1 release, Princípio I) antes de tirá-lo dos poms (T103). |
-| Kharon, JFreeChart (+ jfreechartextensions), jcalendar, viewer do IcePDF, `deltahex-swing` | Antes do gate (T144) no `iped.rcp.libs`; poda (T101/T103) no `iped-app/pom.xml` | Saem do wrapper da RCP com o grafo, a timeline e os viewers SWT (T129–T141); seguem para a UI Swing até o cut-over. O `icepdf-core` fica (extração de texto e miniaturas de PDF). |
+| Kharon, JFreeChart (+ jfreechartextensions), jcalendar, viewer do IcePDF, `deltahex-swing` | Antes do gate (T144) no `iped.rcp.libs`; poda (T101/T103) no `iped-app/pom.xml` | Saem do wrapper da RCP com a timeline e os viewers SWT (T129–T137, T140, T141) e com a retirada do grafo deste release (DS-08, 2026-12-08; T206/T144); seguem para a UI Swing até o cut-over. O `icepdf-core` fica (extração de texto e miniaturas de PDF). |
 | Bridge `SWT_AWT` (`SwtAwtBridgeHost`, `UiThreads`, `AbstractBridgedViewerPart`, `AbstractBridgedPart`, `LegacyApp`, `LegacyUiBridge`, `MirrorResultsModel`, `RcpLegacyProviders`) | Antes do gate (T143) | Apagado; varredura estrita e sonda de runtime verdes (T145, FR-031). |
 | `vmArgs` de toolkit do produto: `javafx.*` no `-Dorg.osgi.framework.bootdelegation` e `-Dsun.awt.xembedserver=true` (Linux) | Antes do gate (T143) | Retirados; o produto ganha `-Djava.awt.headless=true` (T145) e, no Windows, `-Dorg.eclipse.swt.browser.DefaultType=edge` (T128). Os `--add-exports` de `java.desktop` ficam (decodificação headless do ImageIO). |
+| Aba Vínculos/Links da RCP (`GraphPart` bridgeada, `_partGraph` do `Application.e4xmi`) | Antes do gate (T206) | Apagada: este release não tem grafo na UI de análise (decisão do usuário DS-08, 2026-12-08); volta como plugin opcional da RCP, fora da 004. |
+| Neo4j no produto RCP: zip `iped-graph-server-*-neo4j` (servidor Neo4j CE, via `iped-app:classes`), `neo4j-java-driver` com as dependências só dele (`reactive-streams`, `reactor-core`, `netty-*`) e os jars GPL-3.0-or-later da API (`neo4j-graphdb-api` e dependências) | Antes do gate (T144); a API, com a feature 010 | O zip sai com o `iped-app:classes` (PRJ-2 (a)), e o cliente Bolt (`neo4j-java-driver`) sai com o Kharon no T144: a RCP deste release não tem grafo (DS-08). Os jars da API ficam, dormentes, no `iped.rcp.libs` enquanto o `GraphTask` do engine referenciar `org.neo4j.graphdb.Label` (a configuração do caso instancia as tasks na JVM da UI, `Configuration.java:216-220`), e saem com a feature 010 (alcance da DS-08, variante A, decidido pelo usuário em 2026-12-08); tirá-los já na 004, com o engine pulando, com aviso no log, uma task que não carrega, é a proposta A+, pendente (linha "DS-08 (jar da API)" do [tasks.md](../tasks.md)). Guarda `RcpGraphFreeProductTest` (T206), com linha de base que só encolhe. O release mantém o `lib/neo4j/` e os jars do Neo4j do processamento como estão. |
+| `tools/graphviz` (GraphViz 2.38) | Cut-over (T059) — decisão do usuário de 2026-12-08 | Sem consumidor depois do cut-over (só o layout do grafo da UI Swing o usa: `GraphVizIpedResolver`, `GraphVizLayoutUniqueEdges`, `GraphToolBar` e `AppGraphAnalytics`); execution `unpack-graphviz` (`iped-app/pom.xml:215-233`) fora do build default; entrada do `ThirdParty.txt` retirada no mesmo PR. |
 
 ## Critérios de aceitação do contrato
 
@@ -130,8 +137,9 @@ release ou T103 pós-cut-over, decisão do usuário pendente); o T102 foi supera
 5. O produto sobe com `-Djava.awt.headless=true` em Windows e Linux, sem
    thread AWT/JavaFX depois de exercitar todas as parts e diálogos (FR-031,
    T145).
-6. Sem o runtime do `Browser` (WebView2 no Windows, WebKitGTK no Linux), o
-   produto abre o caso e degrada só as parts web, com mensagem localizada (T128).
+6. Sem o runtime do `Browser` (WebView2 no Windows, WebKitGTK no Linux), o produto
+   abre o caso e degrada só as parts web, com mensagem localizada (T128); o PDF
+   mostra o raster da primeira página com aviso (DS-01 (a), T136).
 7. O release `mvn -P rcp clean install` contém `ui/progress/` com os 2 jars do
    layout acima (Windows e Linux), e processar uma pasta pequena **sem**
    `IPED_PROGRESS_UI_DIR` abre a janela de progresso SWT (log

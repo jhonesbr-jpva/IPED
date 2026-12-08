@@ -217,7 +217,7 @@ App.get().init(...)
 
 Renderização interativa via **Kharon** (`com.github.filipesimoes:kharon:0.1.6`).
 
-O Neo4j 5 roda **out-of-process** (servidor Bolt em JVM filha, classpath `lib/neo4j/` do módulo [`iped-graph-server`](../iped-graph-server/)). A UI fala com ele via `GraphService` do engine (`neo4j-java-driver`). `LoadGraphDatabaseWorker.ensureNeo4jLibDir` seta `Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY` para `<caso>/iped/lib/neo4j` quando a propriedade não está definida. No Swing é no-op (o jar do engine já está em `lib/`), mas sob OSGi/RCP é obrigatório.
+O Neo4j 5 roda **out-of-process** (servidor Bolt em JVM filha, classpath `lib/neo4j/` do módulo [`iped-graph-server`](../iped-graph-server/)). A UI fala com ele via `GraphService` do engine (`neo4j-java-driver`). `LoadGraphDatabaseWorker.ensureNeo4jLibDir` seta `Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY` para `<caso>/iped/lib/neo4j` quando a propriedade não está definida. No Swing é no-op (o jar do engine já está em `lib/`), mas sob OSGi/RCP é obrigatório. Planejado: o T206 tira o grafo da GUI RCP e desfaz esse hook, com o `LoadGraphDatabaseWorker` de volta ao texto do upstream (decisão do usuário de 2026-12-08).
 
 Classes-chave:
 - `AppGraphAnalytics` — componente Swing principal; integra com Neo4j via `GraphService` (engine). Também é hospedado **sem reescrita** pela GUI RCP (`iped.rcp.specialized/parts/GraphPart`).
@@ -251,10 +251,10 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 ### 5.1 Relação com a nova GUI RCP (`iped-rcp`, features 004/005)
 
 Este módulo é, ao mesmo tempo, **fonte** da GUI RCP e **dependência** dela:
-- O jar **`classes`** (execution `attach-classes-jar`, todas as classes) é embutido no wrapper OSGi `iped.rcp.libs`. Assim a GUI RCP carrega **todo** o `iped-app`, inclusive a UI Swing, no mesmo class space. O jar sem classifier é sobrescrito pelo subset do hashdb, e por isso o wrapper usa o classifier.
+- O jar **`classes`** (execution `attach-classes-jar`, todas as classes) é embutido no wrapper OSGi `iped.rcp.libs`. Assim a GUI RCP carrega **todo** o `iped-app`, inclusive a UI Swing, no mesmo class space. O jar sem classifier é sobrescrito pelo subset do hashdb, e por isso o wrapper usa o classifier. Pela decisão PRJ-2 (a) do usuário (2026-12-08), o jar `classes` sai do wrapper no T144; depois dele serve só ao harness de paridade (dependência de teste, oráculos legados) até a poda, e a RCP lê cópias próprias dos ícones (T207).
 - Classes legadas **hospedadas sem reescrita** via `SWT_AWT`: `graph/AppGraphAnalytics`, `timelinegraph/IpedChartsPanel` (e o `MapViewer` de `iped-geo`). Para isso o RCP preenche campos do singleton `App.get()` (`appCase`, `casesPathFile`) sem chamar `App.init` (`iped.rcp.specialized.bridge.LegacyApp`). **Não** acrescente dependências novas de `App` nessas classes: cada leitura de `App` é um ponto que o bridge precisa simular.
 - Também usados pela RCP: `processing/ui/{ProgressUiChooser,SwtProgressBridge,ProgressWindowClassLoader}` (janela de progresso SWT na JVM de processamento, §3.3). O `~/.iped/UiScale.txt` é compartilhado, mas desde o T124 (2026-12-01) a RCP o lê e grava com o próprio `UiScaleSettings` (`iped.rcp.app.settings`, mesmo formato), sem a classe `ui/utils/UiScale`.
-- A UI Swing continua sendo o **default** do build até o cut-over (**T059**: remover `ui/**`, `BootstrapUI`/`AppMain`, `create-search-jar` e deps exclusivas, realocando os pacotes bridgeados). Mudanças em `ui/`, `graph/` e `timelinegraph/` devem ser testadas **nas duas UIs** enquanto elas coexistem.
+- A UI Swing continua sendo o **default** do build até o cut-over (**T059**: remover `ui/**`, `BootstrapUI`/`AppMain`, `create-search-jar` e deps exclusivas, realocando os pacotes bridgeados; pela decisão do usuário de 2026-12-08, sai também o `tools/graphviz`, execution `unpack-graphviz`, que só o grafo da UI Swing usa). Mudanças em `ui/`, `graph/` e `timelinegraph/` devem ser testadas **nas duas UIs** enquanto elas coexistem.
 - Mapa completo do acoplamento: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
 
 ## 6. Build e empacotamento

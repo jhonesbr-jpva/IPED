@@ -18,10 +18,12 @@ dockáveis, perspectivas e um modelo de componentes de primeira classe.
 
 A migração é **preservadora de comportamento**: o objetivo é que o perito reencontre
 na nova UI todas as funções de análise que usa hoje — busca, tabela de resultados,
-galeria, árvores, facetas de metadados, viewers, mapa, grafo, timeline, bookmarks,
-filtros, exportação e relatório — sem alteração de resultado forense. Nenhuma
-funcionalidade nova de análise faz parte do escopo; o ganho está na plataforma
-(extensibilidade, manutenibilidade, ergonomia de janelas).
+galeria, árvores, facetas de metadados, viewers, mapa, timeline, bookmarks, filtros,
+exportação e relatório — sem alteração de resultado forense; a análise de vínculos
+(grafo) fica fora deste release por decisão do usuário e volta depois como plugin
+opcional (Clarifications 2026-12-08). Nenhuma funcionalidade nova de análise faz
+parte do escopo; o ganho está na plataforma (extensibilidade, manutenibilidade,
+ergonomia de janelas).
 
 A motivação é dupla (ver Clarifications): (1) **experiência nativa** — eliminar a
 aparência "de aplicação Java" e adotar os widgets nativos do sistema operacional
@@ -104,11 +106,11 @@ base.
   processamento seguem o FR-024 e o T059 (splash e `ProgressFrame`), e o aviso de memória baixa do processamento fica na
   linha PG-16 do inventário (**interpretação/proposta, pendente de confirmação — INT-7**); (8) o conteúdo renderizado no
   widget `Browser` (páginas de evidência, página do mapa, visualizador de PDF) é conteúdo, não chrome: o FR-025 vale para
-  janelas, menus, diálogos, seletores de arquivo e barras das parts (**interpretação/proposta, pendente de confirmação —
-  INT-8**); (9) o wrapper `iped.rcp.libs` continua embutindo as classes Swing/JavaFX dos módulos de que o engine depende
-  (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`; `iped-utils`, `iped-geo`, `iped-bfac`), que a UI não carrega
-  — garantido pela varredura e pela JVM headless —, porque tirá-las mudaria dependências do upstream (FR-028)
-  (**interpretação/proposta, pendente de confirmação — INT-9**).
+  janelas, menus, diálogos, seletores de arquivo e barras das parts (**confirmado pelo usuário em 2026-12-08 —
+  INT-8 (a); Session 2026-12-08**); (9) o wrapper `iped.rcp.libs` continua embutindo as classes Swing/JavaFX dos módulos
+  de que o engine depende (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`; `iped-utils`, `iped-geo`,
+  `iped-bfac`), que a UI não carrega — garantido pela varredura e pela JVM headless —, porque tirá-las mudaria
+  dependências do upstream (FR-028) (**confirmada pelo usuário em 2026-12-08 — INT-9 (a)**; Session 2026-12-08).
 - Resolvido por esta decisão — achado I4 do `/speckit-analyze` de 2026-11-29 (FR-025/SC-010 × diálogos, menus e seletor
   de arquivos Swing abertos pelo grafo e pela timeline bridgeados): o FR-025 e o SC-010 cobrem também os diálogos, menus
   pop-up e seletores de arquivo abertos a partir dos viewers e das views especializadas; com o FR-031 todos passam a
@@ -116,9 +118,9 @@ base.
 - Superado por esta decisão — achado G12 (tema escuro do conteúdo bridgeado): o tema claro/escuro vale para o chrome dos
   viewers e para o conteúdo gerado pela aplicação, em SWT ou no `Browser` (HTML de metadados e de áudio, cabeçalhos de
   e-mail/MSG, páginas de Ajuda, elementos `.ipedtheme`, áreas de texto, hex, imagem, grafo e timeline, moldura do
-  visualizador de PDF e, conforme o DS-06(c), a do mapa); o conteúdo de evidência é renderizado como está, como na UI
-  atual, que só tematiza os elementos `.ipedtheme` (`UiUtil.java:42-64`, `HtmlViewer.java:149`) — critério de aceite das
-  tarefas de reescrita (linha AN-06 do inventário).
+  visualizador de PDF e a do mapa — escuro no tema escuro, DS-06(c), decidido pelo usuário em 2026-12-08); o conteúdo de
+  evidência é renderizado como está, como na UI atual, que só tematiza os elementos `.ipedtheme` (`UiUtil.java:42-64`,
+  `HtmlViewer.java:149`) — critério de aceite das tarefas de reescrita (linha AN-06 do inventário).
 - Critérios objetivos (achado A6): o SC-008 recebe os limites que já estavam no T057 e o FR-003 é qualificado por SO; os
   números novos — amostra mínima de 20 reinícios no SC-005, contraste ≥ 4,5:1 no FR-018/US5-2 (só nas superfícies do
   FR-018) e fatores 100/150/200% no FR-019/US5-4 — são **propostas ajustáveis pelo usuário** (linha A6 de "Decisões
@@ -126,6 +128,123 @@ base.
   re-escala por monitor em runtime só existe atrás da property `swt.autoScale.updateOnRuntime`, desligada por padrão;
   o comportamento é registrado na inspeção AN-07 e o tratamento (ligar a property ou registrar divergência) é proposta da
   mesma linha A6.
+
+### Session 2026-12-08
+
+- Q: Como fica o PDF na UI só SWT/JFace (linha DS-01 de "Decisões pendentes do usuário" do [tasks.md](tasks.md))? → A
+  (decisão do usuário, literal: `DS-01 - vamos de "a"`): pdf.js (*legacy build*, Apache-2.0) no `Browser`, servido pela
+  entrega local, com o raster PDFBox da primeira página como modo degradado (sem `Browser`, ou quando o pdf.js não
+  carrega no motor). FR-031 ajustado; research R15.8; T136; diferenças para o IcePDF na DV-82 do §18 do
+  [inventário](parity-inventory.md), a aprovar no T058.
+- Q: Como fica a pré-visualização Office sem o `NativeView` AWT do NOA (DS-02)? → A (literal: `DS-02 - vamos de "a"`): a
+  janela do LibreOffice é embutida num `Composite` SWT pelo UNO (`createSystemChild`; Win32 e X11), sem NOA nem
+  officebean; a conversão headless, proposta anterior, sai do plano. Numa sessão Wayland nativa a pré-visualização
+  Office degrada (DV-83), e o processo do LibreOffice passa a ser gerido pela UI (DV-84), as duas a aprovar no T058;
+  exportar `GDK_BACKEND=x11` no shim Linux é a linha "DS-02 (Wayland)", pendente. FR-031 e Assumptions ajustados;
+  research R15.9; T095 e T144.
+- Q: O release redistribui os runtimes do `Browser` (DS-03)? → A (literal: `DS-03 - vamos de opção "a"`): não. O
+  WebView2 Evergreen (Windows) e o WebKitGTK 4.1 (Linux) são pré-requisitos documentados, e o release não traz binário
+  da Microsoft além do `WebView2Loader.dll` do SWT. Sem eles, as superfícies web mostram o viewer degradado (texto,
+  "abrir externamente" e um aviso localizado), e o PDF, o raster da primeira página (Assumptions, Out of Scope; DV-85,
+  aprovada por esta decisão; T128).
+- Q: Como o conteúdo local chega ao `Browser` (DS-04)? → A (literal: `DS-04 - vamos de opção "a"`): por um servidor HTTP
+  de loopback no processo da UI (`127.0.0.1`, porta aleatória, token aleatório de 128 bits no caminho, só GET/HEAD,
+  `Range`/206), com a CSP por cabeçalho (research R15.2; T128, T133–T136).
+- Q: O menu de contexto padrão e o DevTools do Edge ficam nos viewers de evidência (DS-05)? → A (literal:
+  `DS-05 - vamos de "b"`): ficam (Voltar/Avançar/Recarregar/Salvar como/Imprimir/Inspecionar e F12). O veto de navegação
+  aceita só a URL que a aplicação definiu e os fragmentos do mesmo documento, para Voltar/Avançar não mostrarem a página
+  de outro item fora da seleção. A página do mapa, que não é viewer de evidência, mantém a supressão (research R15.7 e
+  R15.10; DV-86, aprovada por esta decisão; DV-87 e DV-99, a aprovar). As ações do menu que saem da CSP da página,
+  frente ao FR-011, ficam na linha "DS-05 (rede)", pendente.
+- Q: Mapa (DS-06, T137)? → A (literal: `Mapa (137) - implementar suas propostas.`): (a) Leaflet 1.9.4 e GoogleMutant
+  0.15.0 embutidos no produto RCP — o mapa abre sem rede, só sem os tiles; a Maps JavaScript API do Google segue no
+  `maps.googleapis.com`; (b) scripts do Google só com uma fonte do Google; (c) mapa escuro no tema escuro (FR-018); (d)
+  dados e cache do `Browser` em `~/.iped/webview/`, fora do caso, com limpeza opcional (T208); (e) os defeitos D-1..D-5,
+  D-8 e D-9 do mapa legado corrigidos, não reproduzidos. O D-6 vai ao log, e o D-7 segue como endurecimento (DV-23, a
+  aprovar). Divergências DV-88..DV-98, aprovadas por esta decisão. Os dois detalhes que ficaram (imagens de satélite no
+  tema escuro e pasta do `Browser` no Linux) foram aprovados pelo usuário na mesma data (item da aprovação das
+  propostas, no fim desta sessão).
+- Q: Timeline (DS-07)? → A (literal: `DS-07 - pode implementas as suas propostas`): ficam corrigidos os defeitos de
+  tempo, com `java.time` no fuso do gráfico (a); o "filtrar/destacar antes" deixa de cortar em 1970, e o rótulo passa ao
+  ano civil (b); sai o bug de 12 h do diálogo (f); não há cache persistido, só em memória, e um cache fora do caso só
+  entra se a medição do T056 mostrar lentidão (g; o limite, 110% do tempo da UI Swing, foi aprovado pelo usuário na
+  mesma data — item da aprovação das propostas, no fim desta sessão) — DV-100..DV-103, aprovadas por esta decisão. (c)
+  faixa visível, (d) janela de 1 dia, (e) alternância do marcar, (i) menus também no clique esquerdo, (j) legenda e (k)
+  resíduo do T081 ficam como no Swing. (h) as costuras e correções do fork no `iped-app/timelinegraph` que só servem ao
+  bridge saem com ele no T143. US3-AS3 qualificado; T140, T141, T143, T153 e T056.
+- Q: Grafo (DS-08)? → A (literal:
+  `DS-08 - quero retirar o suporte a grafo desse release, devido a incompatibilidade de licença do componente. Depois ele vai virar um plugin opcional RCP.`):
+  a análise de vínculos (aba "Vínculos"/"Links") sai deste release e volta como plugin opcional da RCP, fora da 004,
+  alinhada à feature 010. O FR-012 deixa o grafo de fora, e a UI de análise não tem a view, as ações, os diálogos nem o
+  filtro de arestas (T206; T099, T113, T138 e T139 superados). As linhas GR-01..GR-18 ficam com a DV-104, aprovada por
+  esta decisão; o US3-AS2 sai; as sub-decisões DS-08(a)–(h) passam ao plugin. O alcance da retirada está no item
+  "Até onde vai a retirada do grafo" desta sessão.
+- Q: Onde o Hex guarda as configurações (DS-09)? → A (literal: `DS-09 - "a"`): num arquivo novo, próprio da RCP,
+  `~/.iped/hexviewer.properties`; o `iped.hvp` do legado não é importado (DV-105, aprovada por esta decisão; as cores do
+  Hex que seguem o tema, DV-106, a aprovar; T130).
+- Q: Como é o visualizador de metadados do item (DS-10)? → A (literal: `DS-10 - "b"`): um `TableViewer` JFace por aba
+  (Básicas, Avançadas, Metadados), não o `Browser` com o HTML legado. Critério de aceite: os mesmos campos, valores e
+  formatação por aba do legado, com as abas à direita (a DV-21 fica sem objeto); o valor inteiro aparece num painel de
+  detalhe e a cópia é por linha (DV-107 e DV-108, a aprovar; T131).
+- Q: Contêiner de fonte de dados movido (DS-11)? → A (literal: `DS-11 - "b"`): ao abrir o caso, a UI confere as fontes,
+  pergunta em SWT pelas ausentes e grava o mapeamento do engine no caso, como a UI atual
+  (`iped/data/newDataSourceLocations.txt`). Essa escrita fica aprovada (FR-004), e o I1 segue para as demais. Sem nova
+  localização, a proposta é recusar a abertura (DV-109, a aprovar; o seletor em dois passos, DV-110, também a aprovar;
+  T125). A imagem TSK movida é a linha CI-09, pendente.
+- Q: Lacunas de licença anteriores ao merge (DS-12)? → A (literal: `DS-12 - "b"`): ficam fora desta feature — mplayer,
+  python-jep-dlib, RegRipper, libfqlite, Bouncy Castle, Stanford CoreNLP, jars de `lib/` sem entrada e as DLLs de
+  terceiros do GraphViz 2.38. A guarda do T161 pega só dependência nova, com linha de base que só encolhe, e o
+  `ReleaseNotes.txt` cita as lacunas (T060(a); Out of Scope).
+- Q: O conteúdo do `Browser` é conteúdo ou chrome no FR-025 (INT-8)? → A (literal: `INT-8 - vamos de "a"`): é conteúdo.
+  As barras do pdf.js e do mapa ficam com a aparência da página, e os diálogos SWT/JFace abertos a partir delas seguem o
+  FR-025 (item (8) da Session 2026-11-30 confirmado; FR-025; nota do §16 do inventário).
+- Q: As classes Swing/JavaFX dos módulos de que o engine depende seguem no `iped.rcp.libs` (INT-9)? → A (literal:
+  `INT-9 (T144) - "a"`): seguem, embutidas e dormentes — no máximo carregadas, nunca inicializadas nem instanciadas pela
+  UI. A garantia é a varredura de bytecode (T121/T145) e a JVM headless (T145) (item (9) da Session 2026-11-30 e FR-031
+  confirmados).
+- Q: Com que biblioteca o grafo é desenhado (PRJ-1)? → A (literal: `PRJ1 - "b"`): com o Draw2D 3.16 (GEF Classic,
+  EPL-2.0), que, pela DS-08, fica para o plugin opcional; a timeline segue em `Canvas` SWT próprio.
+- Q: O `iped-app:classes` sai do `iped.rcp.libs` (PRJ-2)? → A (literal: `PRJ-2  (T144) - "a"`): sai no T144. Os ícones
+  legados que a RCP lê são copiados para o `iped.rcp.core` (T207) e recopiados a cada redesenho do upstream (livro-razão
+  da research R4).
+- Q: Até onde vai a retirada do grafo (alcance da DS-08)? Só a UI RCP (A); a UI e mais um ajuste no engine, que tira da
+  UI o jar da API do Neo4j (A+); ou o release inteiro sem o Neo4j, com a feature 010 (Neo4j como plugin opcional)
+  trazida para a 004 antes do cut-over (C)? → A (decisão do usuário, literal:
+  `Sim, pode tirar o grafo só do RCP e deixar o processamento como está na feature 010.`): variante A. Só a UI RCP perde
+  o grafo — a aba Vínculos/Links e todas as ações dele (menus, menu de contexto, toolbar, atalhos e o filtro de arestas)
+  — no T206. O processamento (`GraphTask`, `lib/neo4j/`, `iped-graph-server`) e os jars do Neo4j que o release distribui
+  para ele ficam como estão; a feature 010 cuida deles. O cliente Bolt (`neo4j-java-driver`) e o Kharon saem do
+  `iped.rcp.libs` na poda do T144. O `neo4j-graphdb-api` fica dormente no `iped.rcp.libs` enquanto o engine instanciar o
+  `GraphTask` ao abrir o caso (`Configuration.java:216-220` instancia todas as tasks do `TaskInstaller.xml`, também na
+  UI; o `GraphTask` passa um `DynLabel`, que implementa `org.neo4j.graphdb.Label`, a `NodeValues(Label, …)`, e o
+  verificador de bytecode resolve o `Label` ao ligar o `GraphTask`), e sai com a 010. A variante C ficou fora pela
+  resposta do usuário: o Out of Scope e o FR-028 não mudam. A variante A+ (o engine pular, com aviso no log, uma task
+  que não carrega, para tirar o jar dormente já na 004) é a linha "DS-08 (jar da API)" do [tasks.md](tasks.md),
+  pendente; sem resposta, o jar fica dormente até a 010.
+- Q: O registro destas decisões deixou pendentes seis propostas, perguntadas juntas
+  ("Aprova as propostas (a) a (f) do item 6?"): (a) mapa escuro sem inverter as imagens de satélite; (b) no Linux,
+  dados e cache do `Browser` nas pastas XDG padrão; (c) 110% do tempo da UI Swing como limite da primeira abertura da
+  timeline sem cache persistido; (d) desfazer no T206 a costura do T082; (e) o ícone de telefone do grafo como as
+  lacunas de licença anteriores ao merge; (f) o `tools/graphviz` fora do release no cut-over. → A (decisão do usuário,
+  literal: `Sim, aprovo todas as propostas.`): (a) no tema escuro, as fontes de imagem de satélite, reconhecidas pela
+  URL, ficam sem o filtro de inversão, com toolbar e fundo escuros (FR-018; T137; DV-90); (b) no Linux, dados e cache
+  do `Browser` ficam nas pastas XDG padrão do WebKitGTK do programa (`$XDG_DATA_HOME/<programa>` e
+  `$XDG_CACHE_HOME/<programa>`), que o SWT 3.126 não deixa trocar, documentadas e cobertas pela limpeza do T208 (T128;
+  DV-91); (c) o limite do gate T056 para a primeira abertura da timeline sem cache persistido é 110% do tempo da UI
+  Swing na primeira sessão dela, sem `timecache` (a regra do SC-003; item (7) do T056; DV-103); (d) o T206 desfaz o
+  ajuste que o T082 fez só para a RCP achar o `lib/neo4j` — a propriedade `iped.neo4j.lib.dir` do `Neo4jChildLauncher`
+  (engine) e o `ensureNeo4jLibDir` do `LoadGraphDatabaseWorker` (`iped-app`) —, com as linhas do `iped-app/CLAUDE.md`,
+  do `iped-engine/CLAUDE.md` e do `iped-graph-server/CLAUDE.md` no mesmo PR; (e) o ícone de telefone do grafo legado
+  (`PhoneNodeRenderer`, licença não conferida) fica como as lacunas de licença anteriores ao merge do DS-12 (b) —
+  citado na lista do `ReleaseNotes.txt` (T060(a)), sem registro e fora da linha de base do T161, que só vê jars e BSNs
+  do produto RCP — enquanto o código Swing do grafo (`iped/app/graph/**`) seguir no release (T159, T101); (f) o
+  `tools/graphviz` sai do release no cut-over, porque só a UI Swing do grafo o usa (`GraphVizIpedResolver`,
+  `GraphVizLayoutUniqueEdges`, `GraphToolBar` e `AppGraphAnalytics`): a execution `unpack-graphviz` e a entrada do
+  Graphviz no `ThirdParty.txt` saem no PR do T059. As linhas "DS-06 (detalhes)" e "T159 (ícone)" saíram de
+  "Decisões pendentes do usuário" do [tasks.md](tasks.md), e as linhas A6 e T059 ficaram só com o que segue pendente.
+  A resposta não tratou da linha "DS-08 (jar da API)" (sem resposta, o jar fica dormente até a feature 010), das
+  linhas "DS-05 (rede)", "DS-02 (Wayland)" e "CI-09" nem da recusa do DS-11 (DV-109, a aprovar no T058), que seguem
+  pendentes.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -197,30 +316,31 @@ resultantes em cada passo.
 
 ---
 
-### User Story 3 - Views especializadas: mapa, grafo e timeline (Priority: P3)
+### User Story 3 - Views especializadas: mapa e timeline (Priority: P3)
 
 O perito usa as views especializadas para análise contextual: itens
-georreferenciados no mapa, grafo de comunicações entre entidades e linha do tempo
-de eventos.
+georreferenciados no mapa e linha do tempo de eventos. O grafo de comunicações entre
+entidades saiu deste release (Clarifications 2026-12-08).
 
 **Why this priority**: São diferenciais de análise importantes, porém usados em um
 subconjunto dos casos; dependem do núcleo (P1/P2) estar estável.
 
-**Independent Test**: Abrir o caso de referência (que contém itens com coordenadas,
-comunicações e eventos datados) e validar que cada view exibe os mesmos dados da UI
-atual.
+**Independent Test**: Abrir o caso de referência (que contém itens com coordenadas e
+eventos datados) e validar que cada view exibe os mesmos dados da UI atual.
 
 **Acceptance Scenarios**:
 
 1. **Given** itens com coordenadas geográficas, **When** o perito abre a view de
    mapa, **Then** os mesmos itens georreferenciados da UI atual são plotados e a
    seleção no mapa sincroniza com a tabela de resultados.
-2. **Given** um caso com dados de comunicação, **When** o perito abre a view de
-   grafo, **Then** entidades e ligações exibidas correspondem às da UI atual,
-   incluindo expansão de nós e busca de caminhos.
+2. *(Retirado em 2026-12-08 — decisão do usuário DS-08: o grafo sai deste release e
+   volta como plugin opcional da RCP; a numeração dos cenários fica, porque o
+   inventário cita US3-AS1 e US3-AS3.)*
 3. **Given** itens com eventos datados, **When** o perito abre a timeline, **Then**
-   a distribuição temporal exibida corresponde à da UI atual e o zoom/seleção de
-   intervalo filtra a tabela de resultados.
+   a distribuição temporal exibida corresponde à da UI atual num fuso de offset fixo
+   (nos demais, à de um oráculo `java.time`, com as correções de tempo aprovadas
+   pelo usuário em 2026-12-08, DS-07(a)) e o zoom/seleção de intervalo filtra a
+   tabela de resultados.
 
 ---
 
@@ -317,6 +437,10 @@ bancada sem alteração no produto base.
 - Ferramentas externas de visualização indisponíveis na máquina: o viewer
   correspondente deve degradar graciosamente (mensagem clara), sem derrubar a
   aplicação.
+- Estação sem acesso à internet (rede isolada, comum em laboratório forense): o mapa
+  abre com os marcadores, a toolbar, a seleção e a exportação KML, só sem os tiles
+  (Leaflet embutido, DS-06(a)); com uma fonte que não é do Google, a página do mapa
+  não faz requisição ao Google nem a CDNs (DS-06(b)).
 - Idioma do sistema sem tradução disponível: fallback para inglês, sem chaves de
   mensagem cruas na tela.
 - Abertura da UI durante um processamento em andamento (modo interativo,
@@ -348,7 +472,11 @@ bancada sem alteração no produto base.
   caso; no Linux, com o Java 21 do sistema, como no modelo de distribuição atual.
 - **FR-004**: A nova UI MUST NOT modificar os dados de evidência do caso (índice,
   dados extraídos); apenas artefatos do usuário (bookmarks, filtros salvos,
-  preferências de layout) podem ser gravados, nas áreas designadas atuais.
+  preferências de layout) podem ser gravados, nas áreas designadas atuais. Exceção
+  aprovada pelo usuário (Clarifications 2026-12-08, DS-11 (b)): o mapeamento de
+  contêiner de fonte movido, gravado como na UI atual em
+  `iped/data/newDataSourceLocations.txt`; as demais escritas no caso seguem a decisão
+  I1.
 - **FR-005**: Bookmarks e filtros salvos gravados pela nova UI MUST permanecer no
   formato atual do caso, legíveis por qualquer ferramenta que hoje os consome (e
   vice-versa).
@@ -376,8 +504,11 @@ bancada sem alteração no produto base.
   SWT/JFace (FR-031). Conteúdo de evidência exibido no widget `Browser` MUST NOT
   originar acesso à rede (paridade com o bloqueio de rede dos viewers HTML atuais).
 - **FR-012**: As views especializadas MUST ser providas com paridade, em SWT/JFace
-  (FR-031): mapa (georreferenciamento com seleção sincronizada), grafo de comunicações
-  (expansão, caminhos, exportação) e timeline (zoom, seleção de intervalo, filtro).
+  (FR-031): mapa (georreferenciamento com seleção sincronizada) e timeline (zoom,
+  seleção de intervalo, filtro). O grafo de comunicações (expansão, caminhos,
+  exportação) fica fora deste release por decisão do usuário (Clarifications
+  2026-12-08): a UI de análise não oferece a view, as ações, os diálogos nem o filtro
+  de arestas do grafo, e ele volta depois como plugin opcional da RCP.
 - **FR-013**: As buscas por similaridade atuais MUST estar disponíveis: imagens
   similares, faces similares, documentos similares e duplicatas.
 - **FR-014**: A gestão de bookmarks MUST permitir criar, renomear, colorir,
@@ -395,14 +526,16 @@ bancada sem alteração no produto base.
   restaurado entre sessões.
 - **FR-018**: A aplicação MUST oferecer temas claro e escuro (próprios ou seguindo
   o tema do sistema operacional hospedeiro), aplicados de forma consistente a todas
-  as views — inclusive o chrome dos viewers e o conteúdo gerado pela aplicação (HTML
-  de metadados e de áudio, cabeçalhos de e-mail/MSG, páginas de Ajuda, elementos
-  `.ipedtheme`, áreas de texto, hex, imagem, grafo e timeline e a moldura do
-  visualizador de PDF) —, sem conflitar com a aparência nativa (FR-025). O conteúdo
-  de evidência (HTML, corpos de e-mail, páginas de PDF, imagens) é renderizado como
-  está, como na UI atual. No tema escuro, o texto dessas superfícies mantém contraste
-  mínimo de 4,5:1 (WCAG 2.1 AA; número proposto, ajustável pelo usuário — A6),
-  verificado na inspeção AN-06.
+  as views — inclusive o chrome dos viewers e o conteúdo gerado pela aplicação
+  (tabelas de metadados do item, HTML de áudio, cabeçalhos de e-mail/MSG, páginas de
+  Ajuda, elementos `.ipedtheme`, áreas de texto, hex, imagem e timeline, a moldura do
+  visualizador de PDF e o mapa, escuro no tema escuro, com as imagens de satélite sem
+  inversão — decisões DS-06(c) e DS-10 (b) e aprovação do usuário de 2026-12-08) —,
+  sem conflitar com a aparência nativa (FR-025). O conteúdo de
+  evidência (HTML, corpos de e-mail, páginas de PDF, imagens) é renderizado como está,
+  como na UI atual. No tema escuro, o texto dessas superfícies mantém contraste mínimo
+  de 4,5:1 (WCAG 2.1 AA; número proposto, ajustável pelo usuário — A6), verificado na
+  inspeção AN-06.
 - **FR-019**: A aplicação MUST escalar corretamente em monitores de alta densidade,
   respeitando a configuração de escala do usuário — verificado a 100%, 150% e 200%
   (fatores propostos, ajustáveis pelo usuário — A6; inspeção AN-07).
@@ -447,11 +580,13 @@ bancada sem alteração no produto base.
 
 - **FR-025**: A nova UI MUST apresentar aparência e comportamento nativos do
   sistema operacional hospedeiro — janelas, menus, diálogos (inclusive os abertos
-  pelos viewers, pelo mapa, pelo grafo e pela timeline), diálogos de arquivo,
-  controles e fontes do sistema — em cada plataforma suportada, em vez de aparência
-  emulada. O conteúdo renderizado no widget `Browser` (páginas de evidência, página
-  do mapa, visualizador de PDF) é conteúdo, não chrome (interpretação/proposta,
-  pendente de confirmação — INT-8; Clarifications 2026-11-30).
+  pelos viewers, pelo mapa e pela timeline), diálogos de arquivo, controles e fontes
+  do sistema — em cada plataforma suportada, em vez de aparência emulada. O conteúdo
+  renderizado no widget `Browser` (páginas de evidência, página do mapa, visualizador
+  de PDF) é conteúdo, não chrome (confirmado pelo usuário em 2026-12-08 — INT-8 (a);
+  Clarifications 2026-12-08): as barras do visualizador de PDF e do mapa ficam com a
+  aparência da página, e os diálogos SWT/JFace abertos a partir delas (salvar cópia do
+  PDF, fontes de tiles, exportar KML) seguem este requisito.
 - **FR-026**: A janela de progresso do processamento MUST exibir, com paridade, as
   informações atuais: progresso global e por evidência, contadores de itens, taxa de
   processamento, fase corrente e erros/alertas; o modo texto (sem interface gráfica)
@@ -489,22 +624,26 @@ bancada sem alteração no produto base.
   **Permitido**: SWT, JFace, workbench e4, bibliotecas de widgets baseadas em SWT
   (Nebula, NatTable, GEF Classic Draw2D/Zest, Eclipse SWTChart) e o widget `Browser`
   do SWT (Edge/WebView2 no Windows, WebKitGTK no Linux) para conteúdo inerentemente
-  web (pré-visualizações HTML/e-mail/chat, mapa Leaflet e, se aprovado, PDF). Classes
-  **headless** de valor/imagem (`java.awt.image`, `java.awt.geom`, `java.awt.Color`,
-  `javax.imageio` e `javax.swing.KeyStroke` só como valor persistido de bookmarks)
-  MUST ficar confinadas a um único pacote-fronteira documentado (conversão de
-  `BufferedImage`/`Color` do engine para `ImageData`/RGB do SWT), com a meta de
-  encolhê-lo; a JVM da UI roda com `-Djava.awt.headless=true`, de modo que qualquer
-  uso de toolkit falha de imediato. **Verificação**: (1) de build — varredura do
-  bytecode dos bundles `iped.rcp.*` em todo build do reactor RCP (mesma fase do
-  `RcpReactorLockstepTest`), com lista de exceções que só pode encolher; (2) de
-  runtime — no SWTBot, `java.awt.headless=true` e nenhuma thread `AWT-EventQueue` ou
-  JavaFX depois de exercitar todas as parts e diálogos. JVMs que a UI de análise lança
-  (processamento, relatório, CaffViewer) ficam fora desta regra (interpretação/proposta,
-  pendente de confirmação — INT-7). As classes Swing/JavaFX dos módulos de que o engine
-  depende (`iped-viewers-api`/`-impl`, `iped-utils`, `iped-geo`, `iped-bfac`) seguem
-  embutidas no wrapper `iped.rcp.libs` sem ser carregadas pela UI — o que as duas
-  verificações garantem — (interpretação/proposta, pendente de confirmação — INT-9).
+  web (pré-visualizações HTML/e-mail/chat, mapa Leaflet e visualizador de PDF —
+  pdf.js, decisão DS-01 (a) de 2026-12-08). A pré-visualização Office embute a janela
+  nativa do LibreOffice, outro processo, num `Composite` SWT pelo UNO (DS-02 (a);
+  Win32 e X11), sem classe AWT do lado da UI. Classes **headless** de valor/imagem
+  (`java.awt.image`, `java.awt.geom`, `java.awt.Color`, `javax.imageio` e
+  `javax.swing.KeyStroke` só como valor persistido de bookmarks) MUST ficar confinadas
+  a um único pacote-fronteira documentado (conversão de `BufferedImage`/`Color` do
+  engine para `ImageData`/RGB do SWT), com a meta de encolhê-lo; a JVM da UI roda com
+  `-Djava.awt.headless=true`, de modo que qualquer uso de toolkit falha de imediato.
+  **Verificação**: (1) de build — varredura do bytecode dos bundles `iped.rcp.*` em
+  todo build do reactor RCP (mesma fase do `RcpReactorLockstepTest`), com lista de
+  exceções que só pode encolher; (2) de runtime — no SWTBot, `java.awt.headless=true`
+  e nenhuma thread `AWT-EventQueue` ou JavaFX depois de exercitar todas as parts e
+  diálogos. JVMs que a UI de análise lança (processamento, relatório, CaffViewer)
+  ficam fora desta regra (interpretação/proposta, pendente de confirmação — INT-7). As
+  classes Swing/JavaFX dos módulos de que o engine depende
+  (`iped-viewers-api`/`-impl`, `iped-utils`, `iped-geo`, `iped-bfac`) seguem embutidas
+  e dormentes no wrapper `iped.rcp.libs` — no máximo carregadas, nunca inicializadas
+  nem instanciadas pela UI, o que as duas verificações garantem — (decisão do usuário
+  de 2026-12-08, INT-9 (a); Clarifications 2026-12-08).
 
 ### Key Entities
 
@@ -516,8 +655,9 @@ bancada sem alteração no produto base.
   no caso em formato compatível com as ferramentas atuais.
 - **Filtro**: predicado combinável (categoria, metadado, consulta, similaridade)
   com operadores lógicos; pode ser salvo e reutilizado.
-- **View de análise**: superfície funcional da bancada (tabela, galeria, viewer,
-  mapa, grafo, timeline, metadados, árvores); unidade de extensão por terceiros.
+- **View de análise**: superfície funcional da bancada (tabela, galeria, viewer, mapa,
+  timeline, metadados, árvores); unidade de extensão por terceiros — é por ela que o
+  grafo volta, como plugin opcional (Clarifications 2026-12-08).
 - **Layout de workspace**: disposição persistida das views por usuário.
 - **Bundle de localização**: conjunto de textos da UI por idioma.
 
@@ -552,10 +692,10 @@ bancada sem alteração no produto base.
   ida-e-volta.
 - **SC-010**: Em cada plataforma suportada, 100% das telas do inventário de
   superfícies (bancada de análise, viewers e views especializadas, progresso, splash
-  e diálogos — inclusive os abertos pelos viewers, pelo mapa, pelo grafo e pela
-  timeline) usam janelas, menus e diálogos de arquivo nativos do sistema operacional,
-  verificado por inspeção visual documentada; e nenhuma superfície da UI de análise
-  usa AWT/Swing/JavaFX (FR-031, verificação automática).
+  e diálogos — inclusive os abertos pelos viewers, pelo mapa e pela timeline) usam
+  janelas, menus e diálogos de arquivo nativos do sistema operacional, verificado por
+  inspeção visual documentada; e nenhuma superfície da UI de análise usa
+  AWT/Swing/JavaFX (FR-031, verificação automática).
 
 ## Assumptions
 
@@ -583,9 +723,23 @@ bancada sem alteração no produto base.
 - **Runtimes do `Browser`** (FR-031): no Windows, o runtime Microsoft Edge WebView2
   (Evergreen; parte do Windows 11 e presente na maioria das instalações de Windows 10);
   no Linux, o WebKitGTK 4.1 do sistema (`libwebkit2gtk-4.1-0`), como o Java 21 do
-  sistema. Sem eles, as superfícies web (pré-visualização HTML/e-mail/chat, mapa, PDF)
-  degradam com mensagem localizada e o resto da UI funciona; a política de distribuição
-  do runtime no Windows é decisão pendente (DS-03, [tasks.md](tasks.md)).
+  sistema. O release não redistribui nenhum dos dois (decisão do usuário DS-03 (a),
+  Clarifications 2026-12-08): são pré-requisitos documentados nas notas de release, no
+  quickstart e no contrato de empacotamento — no Windows 10 e em estações isoladas, o
+  administrador instala o Evergreen (bootstrapper ou instalador standalone da
+  Microsoft). Sem eles, as superfícies web (pré-visualização HTML/e-mail/chat, mapa,
+  PDF) degradam com mensagem localizada — o PDF, para o raster da primeira página — e
+  o resto da UI funciona; o visualizador de PDF exige um motor que rode o pdf.js
+  (versão mínima fixada no spike S2 da research R15.11), e abaixo dela também cai no
+  raster.
+- **LibreOffice** (pré-visualização Office, FR-011; DS-02 (a), Clarifications
+  2026-12-08): no Windows, o LibreOffice do `tools/libreoffice.zip` do release,
+  extraído uma vez em `~/.iped/libreoffice6`, como no legado; no Linux, o LibreOffice
+  do sistema, numa sessão X11 ou XWayland (numa sessão Wayland, conforme a linha
+  "DS-02 (Wayland)" do [tasks.md](tasks.md)). A janela dele é embutida na
+  Pré-visualização. Numa sessão Wayland nativa, ou sem LibreOffice, a pré-visualização
+  Office degrada com mensagem localizada, o Texto segue mostrando o conteúdo e o resto
+  da UI funciona.
 - **JavaFX**: a UI RCP deixa de depender do JavaFX (FR-031); o JDK Full com JavaFX
   segue necessário ao build raiz — também depois do cut-over, porque `iped-viewers-impl`
   e `iped-geo` compilam contra o JavaFX do JDK e não são modificados (FR-028) — e, até o
@@ -611,11 +765,29 @@ bancada sem alteração no produto base.
   autocontidos imutáveis); plugins de terceiros são instalados por drop-in manual.
 - Modificar os módulos do upstream (`iped-viewers`, `iped-geo`, UIs de `iped-app`) para
   a reescrita SWT/JFace (FR-028/FR-031).
+- Completar o registro de licenças das dependências redistribuídas antes do merge do
+  upstream (mplayer, python-jep-dlib, RegRipper, libfqlite, Bouncy Castle, Stanford
+  CoreNLP, jars de `lib/` sem entrada, DLLs de terceiros do GraphViz 2.38) e do ícone
+  de telefone do grafo legado (`PhoneNodeRenderer`, licença não conferida): ficam
+  listadas na linha de base do T161 e no `ReleaseNotes.txt` (DS-12 (b), Clarifications
+  2026-12-08) — o ícone, só no `ReleaseNotes.txt` e enquanto o código Swing do grafo
+  seguir no release; as DLLs do GraphViz, até o cut-over, que tira o `tools/graphviz`
+  do release (aprovação do usuário de 2026-12-08).
+- Análise de vínculos (grafo de comunicações, aba "Vínculos"/"Links") neste release
+  (decisão do usuário de 2026-12-08, DS-08: incompatibilidade de licença do Neo4j): a
+  UI de análise sai sem ela, que volta depois como plugin opcional da RCP, numa
+  feature própria alinhada à feature 010 (Neo4j como plugin opcional). O processamento
+  (`GraphTask`, `lib/neo4j/`, `iped-graph-server`) e os jars do Neo4j que o release
+  distribui para ele ficam como estão, com a feature 010; na UI, só o
+  `neo4j-graphdb-api` fica, dormente, no `iped.rcp.libs` até a 010 (alcance da DS-08,
+  variante A; Clarifications 2026-12-08).
 - Funcionalidades novas nos viewers e views reescritos (ex.: player de áudio/vídeo
-  embutido, filtro por área no mapa, exportação de imagem da timeline, legenda do
-  grafo).
+  embutido, filtro por área no mapa, exportação de imagem da timeline).
 - Janelas AWT/Swing de JVMs lançadas pela UI de análise (processamento, relatório,
   CaffViewer): fora do FR-031 (interpretação/proposta, pendente de confirmação —
   INT-7); as superfícies do processamento seguem o FR-024 e o cut-over T059.
 - Atualizar a plataforma-alvo (Eclipse > 4.32) para obter o Edge como `Browser` padrão:
   a UI força o Edge por estilo/propriedade.
+- Redistribuir no release os runtimes do `Browser` (WebView2 Fixed Version ou
+  instalador do Evergreen no Windows; WebKitGTK no Linux): são pré-requisitos do
+  sistema (DS-03 (a), Clarifications 2026-12-08).

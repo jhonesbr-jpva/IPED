@@ -77,6 +77,7 @@
 | `Ctrl+F` (Hex) | Abre a busca hex/texto (`HexViewerPlus.java:285-288`) | `HexViewer.shortcut` → `HexSearchDialog` (T130) | remapeado (divergência DV-41 no §18 do inventário: só `M1` sem Shift nem Alt; SWTBot `HexViewerTest`) |
 | `Ctrl+G` (Hex) | Abre "ir para posição" (`HexViewerPlus.java:289-292`) | `HexViewer.shortcut` → `HexGoToDialog` (T130) | remapeado (divergência DV-41 no §18 do inventário: só `M1` sem Shift nem Alt; SWTBot `HexViewerTest`) |
 | `Ctrl+A`, setas, `PgUp`/`PgDn`, `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, `Shift`+movimento e `Tab` (Hex) | Selecionar tudo, navegação, seleção e troca entre as áreas de código e de texto, do próprio `CodeArea` do DeltaHex (`setHandleClipboard(true)`) | `HexViewer.shortcut` (Ctrl+A) e `HexCanvas.keyDown`/`traverse` (T130) | `Ctrl+A` remapeado (divergência DV-41 no §18 do inventário: só `M1` sem Shift nem Alt); as demais preservadas (SWTBot `HexViewerTest`: Ctrl+A, Ctrl+End, PgUp e Ctrl+Home) |
+| `Ctrl+C` (Metadados) | Copia o trecho selecionado da página HTML de metadados (seleção livre do `WebView`, inclusive de várias linhas) | Na tabela, as linhas selecionadas, com nome e valor separados por tabulação e CRLF entre as linhas; no painel de detalhe, o trecho selecionado do valor (T131) | pendente (T131; divergência DV-108 no §18 do inventário) |
 
 > Com o foco num `Browser` (pré-visualização HTML/e-mail/chat, mapa, PDF), as
 > teclas vão primeiro para o motor web, e o Edge não entrega eventos de teclado ao
@@ -84,6 +85,18 @@
 > bindings de janela) passam por um shim de teclado (`keydown` → `BrowserFunction`
 > → comando e4; T128, linha KB-07 do inventário), como os atalhos globais do legado
 > (`App.java:899-929`).
+>
+> Com a DS-05 (b) (2026-12-08), as teclas do motor seguem valendo nos viewers de
+> evidência: F12/Ctrl+Shift+I abrem o DevTools, F5/Ctrl+R recarregam o mesmo item,
+> Ctrl+P imprime e Ctrl+S salva a página (no pdf.js, Ctrl+S é o salvar cópia em
+> Java); Alt+←/→ caem no veto de navegação do T128 e não trocam o item; na página do
+> mapa, as teclas de recarga ficam suprimidas (research R15.7).
+
+> Com o foco na janela do LibreOffice embutida (pré-visualização Office, T095 —
+> DS-02 (a)), as teclas vão para o LibreOffice, que é outro processo. Os atalhos de
+> janela só agem depois de o foco voltar à UI (clique fora da janela), como no
+> legado, em que o `KeyEventDispatcher` do AWT (`App.java:899-929`) não via a janela
+> nativa do NOA.
 
 ## Novos na UI RCP (sem equivalente legado)
 
@@ -91,6 +104,8 @@
 |---|---|---|
 | Menu `View → Theme` | Tema claro/escuro/sistema (FR-018, T044) | A UI atual não tem menu bar; divergência DV-14 no §18 do inventário |
 | Menu `View → UI Scale...` | Diálogo de escala (paridade do item do menu Options legado, mesma `~/.iped/UiScale.txt`) | Aplica no próximo start (igual ao legado) |
+| `F12` / `Ctrl+Shift+I` (foco num viewer de evidência com `Browser`) | DevTools do motor (WebView2; no WebKitGTK, "Inspecionar elemento" do menu) | DS-05 (b), 2026-12-08; DV-86 do inventário |
+| `Ctrl+P` / `Ctrl+S` / `F5` (idem) | Imprimir, salvar a página e recarregar o mesmo item, do motor (no pdf.js, Ctrl+S salva a cópia do PDF em Java) | DS-05 (b); sem equivalente nos viewers HTML legados |
 
 ## Notas de implementação
 

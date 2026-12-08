@@ -19,9 +19,19 @@ ponta-a-ponta. Detalhes de design: [plan.md](plan.md), [research.md](research.md
   ```
 - Linux (para SWTBot/CI): GTK3 + Xvfb (`xvfb-run`) + WebKitGTK 4.1
   (`libwebkit2gtk-4.1-0`, para o `Browser` das pré-visualizações web, do mapa e
-  do PDF).
-- Windows: runtime Microsoft Edge WebView2 (Evergreen; vem com o Windows 11) para
-  o `Browser`; política de distribuição = decisão DS-03.
+  do PDF). O PDF pede um motor que rode o pdf.js (versão mínima do spike S2,
+  research R15.8); abaixo dela, raster da primeira página.
+- Windows: runtime Microsoft Edge WebView2 (Evergreen; vem com o Windows 11; no
+  Windows 10 e em estações isoladas, o administrador o instala pelo bootstrapper ou
+  pelo instalador standalone da Microsoft) para o `Browser` — pré-requisito do
+  sistema, que o release não redistribui (DS-03 (a), 2026-12-08).
+- Pré-visualização Office (T095, DS-02 (a)): no Windows, o `tools/libreoffice.zip`
+  do release, extraído uma vez em `~/.iped/libreoffice6`; no Linux, o LibreOffice do
+  sistema numa sessão X11 ou XWayland. Numa sessão Wayland, conforme a linha
+  "DS-02 (Wayland)" do [tasks.md](tasks.md) (proposta: o shim exporta
+  `GDK_BACKEND=x11`; à mão, `GDK_BACKEND=x11 ui/iped-ui`); sem isso, a
+  pré-visualização Office degrada. Nas pernas SWTBot fora do release, aponte a
+  instalação com `-DlibreOfficePath=<instalação>`.
 - Um **caso de referência** processado pelo release corrente (para validação
   de paridade: idealmente ≥ 1 M itens, com imagens, comunicações e eventos
   datados — ver Assumptions da spec). Para smoke rápido, qualquer caso pequeno
@@ -78,7 +88,7 @@ aprovar); o reset é apagar essa área, ou a do `-data` quando houver um, ou lan
 |---|---|---|---|
 | 1 | **US1 — triage** | Abrir caso de referência; buscar termo conhecido; ordenar por nome; abrir item nos viewers; criar bookmark; exportar seleção | Contagens idênticas à UI atual; viewers renderizam; bookmark persiste e é legível pela UI atual; arquivos exportados idênticos |
 | 2 | **US2 — galeria/filtros** | Ativar galeria; combinar categoria + faceta de metadado + bookmark; busca por imagem similar; salvar filtro | Contagens iguais à UI atual em cada passo; rolagem sem travar (SC-004) |
-| 3 | **US3 — views especializadas** | Abrir mapa, grafo e timeline no caso de referência | Mesmos dados da UI atual; seleção sincronizada com a tabela; conjunto plotado no mapa == cálculo pelo Lucene (MP-07, conforme o DS-06(e)) e contagens da timeline por período == oráculo ou UI atual (TL-04, conforme o DS-07(a)) — achado G11 |
+| 3 | **US3 — views especializadas** | Abrir mapa e timeline no caso de referência; o grafo não existe neste release (DS-08): nenhuma aba Vínculos/Links | Mesmos dados da UI atual; seleção sincronizada com a tabela; conjunto plotado no mapa == itens geo do resultado ativo pelo Lucene, desde a primeira exibição (MP-07; D-3 corrigido, DS-06(e)); sem rede o mapa abre sem os tiles e, com fonte que não é do Google, não busca nada no Google nem no unpkg (MP-12; DS-06(a)/(b)); contagens da timeline por período == oráculo de força bruta (`java.time`) nos fusos UTC, `America/Sao_Paulo` e `Europe/Berlin` e == UI atual num fuso de offset fixo (TL-04; DS-07(a)) — achado G11 |
 | 4 | **US4 — progresso** | `iped.exe -d <evidência> -o <saída>` | Janela SWT com campos do contrato [progress-ui-events](contracts/progress-ui-events.contract.md); `--nogui` idêntico ao atual |
 | 5 | **US5 — workspace** | Rearranjar parts; trocar tema; reiniciar | Layout restaurado (SC-005); idioma segue locale; legível a 100/150/200% (fatores propostos, A6; AN-07; comportamento com dois monitores de escalas diferentes registrado); tema escuro com contraste ≥ 4,5:1 (número proposto, A6) no chrome e no conteúdo gerado pela aplicação, com o conteúdo de evidência mostrado como está (AN-06, FR-018) |
 | 6 | **US6 — extensão** | Copiar `iped.rcp.sample.view.jar` para `ui/plugins-ext/`; reabrir; depois remover | View aparece com seleção funcionando (SC-007); remoção não quebra o boot |
@@ -87,7 +97,7 @@ aprovar); o reset é apagar essa área, ou a do `-data` quando houver um, ou lan
 | 9 | **FR-002 — multicase** | `ui\iped-ui.exe -multicases H:\casos\lista.txt` (2+ casos) | Contagens, filtros e bookmarks com a mesma semântica da UI atual |
 | 10 | **FR-029 — quase-ao-vivo** | Durante processamento, abrir análise pela janela de progresso | Dados consolidados visíveis; atualização a cada consolidação; processamento sem atraso (FR-030, medido pelo protocolo da research R14 no T056) |
 | 11 | **FR-031 — somente SWT/JFace** | Produto com `-Djava.awt.headless=true` (padrão desde o T145); abrir todas as parts e diálogos; `mvn -f iped-rcp/pom.xml verify` | Nenhuma janela, diálogo ou thread AWT/Swing/JavaFX (sonda `ToolkitProbe`); varredura de bytecode estrita verde (AN-08) |
-| 12 | **Runtimes do `Browser` ausentes** | Windows sem WebView2 (VM de teste) ou Linux sem `libwebkit2gtk-4.1-0`; abrir item HTML, e-mail, PDF e o mapa; com o runtime presente, Ctrl+B com o foco dentro do HTML | Mensagem localizada nas parts web, resto da UI funcional (VW-10); com o runtime, nenhuma requisição originada pela página de evidência (VW-29) e atalhos de janela ativos com o foco no `Browser` (KB-07) |
+| 12 | **Runtimes do `Browser` ausentes e presentes** | Windows sem WebView2 (VM de teste) ou Linux sem `libwebkit2gtk-4.1-0`; abrir item HTML, e-mail, PDF e o mapa; com o runtime presente, Ctrl+B com o foco dentro do HTML, menu de contexto e Voltar num item HTML depois de outro, F12 | Sem runtime: mensagem localizada nas parts web, o PDF no raster da primeira página com aviso e o resto da UI funcional (VW-10, DS-03 (a)); com o runtime: nenhuma requisição originada pela página de evidência, com o DevTools fechado (VW-29), atalhos de janela ativos com o foco no `Browser` (KB-07), menu padrão do motor e DevTools nos viewers de evidência e Voltar sem trocar o item mostrado (DS-05 (b), DV-86/DV-87), e o mapa sem menu de contexto (DV-99) |
 
 ## Testes automatizados
 
@@ -102,9 +112,13 @@ mvn -P rcp -pl :iped.rcp.tests.parity verify -Dcase.dir=<cópia descartável do 
 
 Suíte completa (paridade + SWTBot), como no gate da revisão de 2026-11-29
 (`f6a70836f`, ~9–10 min). Use uma **cópia descartável** do caso de referência:
-o produto grava no caso aberto (grafo → `iped/neo4j`; a timeline bridgeada
-grava `iped/data/timecache` até o T140 — linha CI-02 do inventário, decisão I1), e a primeira abertura de um caso processado antes do merge do
-upstream (`250918a74`) atualiza no lugar o schema do `sleuth.db` (9.3 → 9.6).
+o produto grava no caso aberto (a timeline bridgeada grava `iped/data/timecache` até
+o T140 — depois dele, nada: sem cache persistido, DS-07(g) —, a aba de grafo
+bridgeada grava o store do Neo4j em `iped/neo4j` até o T206 e, desde o T125, a UI
+grava o mapeamento de contêiner movido em `iped/data/newDataSourceLocations.txt`
+quando o usuário relocaliza uma fonte, como o legado — DS-11 (b); linha CI-02 do
+inventário, decisão I1), e a primeira abertura de um caso processado antes do merge
+do upstream (`250918a74`) atualiza no lugar o schema do `sleuth.db` (9.3 → 9.6).
 
 ```bash
 mvn -B -f iped-rcp/pom.xml clean verify -DskipUiTests=false \
