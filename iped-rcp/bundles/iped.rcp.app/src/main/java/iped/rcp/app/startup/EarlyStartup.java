@@ -33,6 +33,10 @@ import iped.rcp.app.settings.UiScaleSettings;
  * task T148). Nothing is printed on the console (Principle IV).
  *
  * <p>
+ * It also registers {@link UnsignedFolderBundles} (task T204), before anything
+ * asks the framework whether the folder bundles of the product are signed.
+ *
+ * <p>
  * MUST NOT reference SWT/JFace/engine classes nor the logging: it runs before
  * everything, and loading SWT here would freeze the autoscale before the
  * property is set.
@@ -47,6 +51,7 @@ public class EarlyStartup implements BundleActivator {
     @Override
     public void start(BundleContext context) {
         applyUserScale(UiScaleSettings::defaultFile);
+        UnsignedFolderBundles.register(context);
     }
 
     @Override

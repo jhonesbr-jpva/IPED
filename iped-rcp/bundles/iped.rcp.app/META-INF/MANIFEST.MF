@@ -24,6 +24,7 @@ Require-Bundle: org.eclipse.core.runtime,
 Import-Package: javax.xml,
  javax.xml.parsers,
  org.eclipse.osgi.service.datalocation,
+ org.eclipse.osgi.signedcontent,
  org.osgi.framework,
  org.osgi.service.event,
  org.osgi.service.prefs

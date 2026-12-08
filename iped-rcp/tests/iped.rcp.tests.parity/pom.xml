@@ -357,7 +357,7 @@
                              EnginePluginsFrameworkTest installs. The wrapper
                              jar above is the shape of the opt-in control leg
                              of WrapperBundleShapeTest
-                             (-Diped.rcp.test.t204.jarControl=true). -->
+                             (-Diped.rcp.test.t204.controls=true). -->
                         <iped.rcp.test.product.dir>${project.basedir}/../../products/iped.rcp.product/target/products/iped.rcp.product</iped.rcp.test.product.dir>
                     </systemPropertyVariables>
                 </configuration>

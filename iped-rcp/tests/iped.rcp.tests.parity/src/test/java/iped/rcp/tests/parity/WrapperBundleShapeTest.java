@@ -74,7 +74,7 @@ import org.slf4j.LoggerFactory;
  * wrapper. Both load everything, with no framework error, no extraction failure
  * in their Equinox logs, and nothing extracted into the area.</li>
  * <li>{@link #theJarShapeFailsTheSameStart()} (opt-in,
- * {@code -Diped.rcp.test.t204.jarControl=true}): the same start with the jar of
+ * {@code -Diped.rcp.test.t204.controls=true}): the same start with the jar of
  * the wrapper, as the product shipped it before, shows the defect, which proves
  * the start above exercises it.</li>
  * </ul>
@@ -83,8 +83,12 @@ class WrapperBundleShapeTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(WrapperBundleShapeTest.class);
 
-    /** Opt-in of the control leg with the jar of the wrapper. */
-    static final String JAR_CONTROL_PROPERTY = "iped.rcp.test.t204.jarControl";
+    /**
+     * Opt-in of the control legs of T204, which show that the tests exercise
+     * the defect and its cost: the jar shape here, and the signer scan without
+     * the factory in {@link UnsignedFolderBundlesTest}.
+     */
+    static final String CONTROLS_PROPERTY = "iped.rcp.test.t204.controls";
 
     /**
      * Classes of nested jars of the wrapper, loaded without being initialized:
@@ -198,8 +202,8 @@ class WrapperBundleShapeTest {
 
     @Test
     void theJarShapeFailsTheSameStart() throws Exception {
-        assumeTrue(Boolean.getBoolean(JAR_CONTROL_PROPERTY), "control leg with the jar shape: -D"
-                + JAR_CONTROL_PROPERTY + "=true");
+        assumeTrue(Boolean.getBoolean(CONTROLS_PROPERTY), "control leg with the jar shape: -D"
+                + CONTROLS_PROPERTY + "=true");
         String jar = System.getProperty("iped.rcp.test.libs.jar");
         assumeTrue(jar != null && !jar.isBlank() && !jar.contains("${") && Files.isRegularFile(Path.of(jar)),
                 "the wrapper jar of the reactor build is not set, skipping");
