@@ -229,6 +229,14 @@ caso imutável (Princípio IV).
 **Alternatives considered**: persistir no caso (como hoje) — rejeitado: quebra
 em mídia somente leitura e suja o artefato forense.
 
+**Atualização (2026-12-07)**: o `PanelsLayout` legado não grava no caso: guarda um leiaute
+só, por usuário, em `~/.iped/PanelsLayout.dat` (`PanelsLayout.java:35-37`), então o "como
+hoje" acima não descreve o legado (auditoria do registro dos achados dos smokes da
+integração da onda 3). A diferença real é a área por caso contra o leiaute único por
+usuário: a divergência DV-12 do [parity-inventory.md](parity-inventory.md), a aprovar no
+T058. No produto, a área por caso ainda não é aplicada (defeitos T202 e T203 do
+[tasks.md](tasks.md)); recusada a DV-12, o T203 ajusta também esta seção.
+
 ## R6. Serviços e4 e API de extensão provisória
 
 **Decision**: Usar os serviços padrão do e4: `ESelectionService` (seleção de

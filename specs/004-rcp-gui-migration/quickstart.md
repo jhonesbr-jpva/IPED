@@ -66,6 +66,12 @@ H:\casos\caso-teste\IPED-SearchApp.exe   # duplo clique
 Reset de layout corrompido: apagar `~/.iped/ui-workspaces/<case-id>/` ou
 lançar com `-clearPersistedState`.
 
+**Atualização (2026-12-07)**: no produto, até o T203, toda subida sem `-data`, com caso ou
+sem, usa a área default `~/.iped/ui-workspaces/default/` (a área por caso não é aplicada:
+defeitos T202 e T203 do [tasks.md](tasks.md); a área por caso é a divergência DV-12, a
+aprovar); o reset é apagar essa área, ou a do `-data` quando houver um, ou lançar com
+`-clearPersistedState`.
+
 ## Cenários de validação (mapeiam as user stories)
 
 | # | Cenário | Comando/ação | Resultado esperado |
@@ -77,7 +83,7 @@ lançar com `-clearPersistedState`.
 | 5 | **US5 — workspace** | Rearranjar parts; trocar tema; reiniciar | Layout restaurado (SC-005); idioma segue locale; legível a 100/150/200% (fatores propostos, A6; AN-07; comportamento com dois monitores de escalas diferentes registrado); tema escuro com contraste ≥ 4,5:1 (número proposto, A6) no chrome e no conteúdo gerado pela aplicação, com o conteúdo de evidência mostrado como está (AN-06, FR-018) |
 | 6 | **US6 — extensão** | Copiar `iped.rcp.sample.view.jar` para `ui/plugins-ext/`; reabrir; depois remover | View aparece com seleção funcionando (SC-007); remoção não quebra o boot |
 | 7 | **Edge — mídia RO** | Abrir caso em pasta marcada somente leitura | Abre; aviso ao gravar bookmark |
-| 8 | **Edge — concorrência** | Duas instâncias no mesmo caso (rede) | Conforme a opção do T055 (decisão U1): leitura nas duas instâncias, bookmarks visíveis após recarregar, lock de escrita atual (IB-08) |
+| 8 | **Edge — concorrência** | Duas instâncias no mesmo caso (rede); duas UIs de casos diferentes abertas juntas, cada uma pelo seu `IPED-SearchApp` (atualização de 2026-12-07) | Conforme a opção do T055 (decisão U1): leitura nas duas instâncias, bookmarks visíveis após recarregar, lock de escrita atual (IB-08); casos diferentes: as duas abrem, como no legado (área por caso do T203, com a DV-12 aprovada; recusada, conforme a opção da U1) |
 | 9 | **FR-002 — multicase** | `ui\iped-ui.exe -multicases H:\casos\lista.txt` (2+ casos) | Contagens, filtros e bookmarks com a mesma semântica da UI atual |
 | 10 | **FR-029 — quase-ao-vivo** | Durante processamento, abrir análise pela janela de progresso | Dados consolidados visíveis; atualização a cada consolidação; processamento sem atraso (FR-030, medido pelo protocolo da research R14 no T056) |
 | 11 | **FR-031 — somente SWT/JFace** | Produto com `-Djava.awt.headless=true` (padrão desde o T145); abrir todas as parts e diálogos; `mvn -f iped-rcp/pom.xml verify` | Nenhuma janela, diálogo ou thread AWT/Swing/JavaFX (sonda `ToolkitProbe`); varredura de bytecode estrita verde (AN-08) |
