@@ -2,6 +2,7 @@ package iped.rcp.views.filters;
 
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.lucene.search.Query;
 import org.eclipse.e4.core.services.events.IEventBroker;
@@ -25,6 +26,7 @@ import org.eclipse.swt.widgets.Text;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.QueryBuilder;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.UiEventSubscriptions;
@@ -33,6 +35,7 @@ import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.FilterTreeNode;
 import iped.rcp.core.filters.SavedFiltersStore;
 import iped.rcp.core.filters.SimilarityFilters;
+import iped.rcp.core.filters.SkippedSavedFilters;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -70,6 +73,17 @@ import jakarta.inject.Inject;
  * the selected one to start from, and saves the expression under it unless
  * the list has a filter of that name, and "Delete" removes the selected one;
  * each change goes to the file of the saved filters at once.
+ *
+ * <p>
+ * As the legacy combo, the list leaves out the default filters of the face
+ * features when the case can hold no item they list (task T192, inventory
+ * FI-10; {@link SkippedSavedFilters}): "Files with Faces" with the face
+ * recognition disabled and no {@code face_count} field in the index, "Files
+ * with Child Faces" with the age estimation disabled and no
+ * {@code faceAge:labels} field; the condition is computed when a case opens.
+ * The legacy filter dialog lists them, so the two cannot be seen nor edited
+ * here meanwhile (inventory divergence DV-111); "New" still refuses their
+ * names, as the dialog, which lists them, does.
  */
 public class FiltersPanelPart {
 
@@ -112,6 +126,14 @@ public class FiltersPanelPart {
      * or the raw name of a saved filter.
      */
     private final java.util.List<Object> listEntries = new ArrayList<>();
+
+    /**
+     * Raw names of the saved filters the list leaves out for the open case
+     * (task T192, {@link SkippedSavedFilters}), computed when the case opens,
+     * as the legacy combo computes them when the case loads.
+     */
+    private Set<String> skippedFilters = Set.of();
+
     private Text expressionText;
     private Button duplicatesToggle;
     private Label activeFiltersLabel;
@@ -253,7 +275,22 @@ public class FiltersPanelPart {
             return;
         }
         store = new SavedFiltersStore(session.getSource());
+        skippedFilters = skippedFilters(session.getSource());
         reloadSavedList();
+    }
+
+    /**
+     * The saved filters the list leaves out for the case of {@code source}
+     * (task T192): the face filters of features the case lacks. When the case
+     * cannot tell, every saved filter is listed.
+     */
+    private static Set<String> skippedFilters(IPEDMultiSource source) {
+        try {
+            return SkippedSavedFilters.of(source);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Could not read the face features of the case: every saved filter is listed", e);
+            return Set.of();
+        }
     }
 
     private void reloadSavedList() {
@@ -268,6 +305,10 @@ public class FiltersPanelPart {
             listEntries.add(entry);
         }
         for (String name : store.getAll().keySet()) {
+            // the filters of the face features the case lacks, left out as the legacy combo does (task T192)
+            if (skippedFilters.contains(name)) {
+                continue;
+            }
             savedList.add(SavedFiltersStore.localizedName(name));
             listEntries.add(name);
         }
@@ -362,7 +403,11 @@ public class FiltersPanelPart {
         }
     }
 
-    /** Whether the list shows a saved filter of {@code label} (legacy {@code listModel.contains}). */
+    /**
+     * Whether a saved filter shows as {@code label} (legacy
+     * {@code listModel.contains}): the list of the legacy dialog has every
+     * saved filter, those this list leaves out too (task T192).
+     */
     private boolean listsSavedFilter(String label) {
         for (String name : store.getAll().keySet()) {
             if (SavedFiltersStore.localizedName(name).equals(label)) {
@@ -539,6 +584,7 @@ public class FiltersPanelPart {
         uiSync.asyncExec(() -> {
             if (savedList != null && !savedList.isDisposed()) {
                 store = null;
+                skippedFilters = Set.of();
                 savedList.removeAll();
                 listEntries.clear();
                 expressionText.setText("");

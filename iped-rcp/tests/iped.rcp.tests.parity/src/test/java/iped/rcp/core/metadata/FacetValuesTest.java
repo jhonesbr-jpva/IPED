@@ -173,6 +173,41 @@ class FacetValuesTest {
         assertEquals("", FacetValues.EMPTY.clipboardText());
     }
 
+    /**
+     * Task T193 (inventory MD-11): the clear of all the filters empties the
+     * list and keeps the values, as the legacy {@code clearFilter} empties the
+     * {@code JList} and keeps {@code array} and {@code filteredArray}: nothing
+     * shown nor copied; the same order shows nothing; another order shows the
+     * values the value filter kept, sorted; a value filter starts from the
+     * counted values; a filter computed before the clear still applies.
+     */
+    @Test
+    void theClearOfAllTheFiltersEmptiesTheListAndKeepsTheValues() {
+        Texts texts = new Texts("red", "green", "blue", "grey");
+        FacetValues counted = texts.counted(1, 2, 3, 4);
+        FacetValues.ValueFilter pending = counted.filterOf("R");
+        FacetValues filtered = counted.filteredBy("GR").sortedBy(FacetSort.COUNT);
+        assertEquals(List.of("grey (4)", "green (2)"), shown(filtered));
+
+        FacetValues cleared = filtered.cleared();
+        assertEquals(List.of(), shown(cleared), "nothing listed");
+        assertEquals(0, cleared.size());
+        assertEquals("", cleared.clipboardText(), "nothing copied");
+        assertEquals(FacetSort.COUNT, cleared.sort(), "the order stays");
+        assertSame(cleared, cleared.cleared());
+        assertSame(cleared, cleared.sortedBy(FacetSort.COUNT), "the same order lists nothing");
+        assertEquals(List.of("green (2)", "grey (4)"), shown(cleared.sortedBy(FacetSort.ALPHANUMERIC)),
+                "another order lists the values the value filter kept");
+        assertEquals(List.of("grey (4)", "green (2)"),
+                shown(cleared.sortedBy(FacetSort.ALPHANUMERIC).sortedBy(FacetSort.COUNT)));
+        assertEquals(List.of("grey (4)", "blue (3)", "green (2)", "red (1)"),
+                shown(cleared.filteredBy("").sortedBy(FacetSort.COUNT)), "a value filter starts from the counted values");
+        assertTrue(cleared.accepts(pending), "a value filter of the same count still applies");
+        assertEquals(List.of("grey (4)", "green (2)", "red (1)"),
+                shown(cleared.filteredBy(pending).sortedBy(FacetSort.COUNT)));
+        assertSame(FacetValues.EMPTY, FacetValues.EMPTY.cleared());
+    }
+
     private static List<String> shown(FacetValues values) {
         List<String> texts = new ArrayList<>();
         for (ValueCount value : values.shown()) {

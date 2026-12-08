@@ -38,6 +38,11 @@ import iped.rcp.core.search.ResultSorter;
  * in-place sort of filtered values leaves the counted ones in their order.
  * {@link #clipboardText()} is the text the copy button puts on the clipboard
  * (MD-10).
+ *
+ * <p>
+ * The clear of all the filters empties the list of the panel and keeps the
+ * values (task T193, parity inventory MD-11; {@link #cleared()}), as the
+ * legacy {@code clearFilter} empties the list and keeps both arrays.
  */
 public final class FacetValues {
 
@@ -209,6 +214,24 @@ public final class FacetValues {
      */
     public FacetValues filteredBy(String text) {
         return filteredBy(filterOf(text));
+    }
+
+    /**
+     * The same values with none shown (task T193, parity inventory MD-11), as
+     * the legacy {@code MetadataPanel.clearFilter} leaves the panel when every
+     * filter is cleared ({@code MetadataPanel.java:494-499}): it empties the
+     * list and keeps the counted values ({@code array}) and the values the
+     * value filter kept ({@code filteredArray}). So another sort shows the
+     * kept values again, a value filter starts from the counted values, and
+     * the copy copies nothing, as in the legacy panel; the same sort shows
+     * nothing ({@link #sortedBy} of the order shown). This instance when it
+     * shows nothing already.
+     */
+    public FacetValues cleared() {
+        if (shown.isEmpty()) {
+            return this;
+        }
+        return new FacetValues(count, counted, values, unfiltered, categoryOrds, List.of(), sort);
     }
 
     /**

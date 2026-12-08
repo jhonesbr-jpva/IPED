@@ -68,7 +68,12 @@ import iped.viewers.api.IResultSetFilter;
  * when the case session closes, or a {@code null} filter — is announced to the
  * {@link #addSlotClearedListener slot-cleared listeners} before the change
  * listeners (task T173): the search service gives back then the sort a
- * similarity search replaced by the score (inventory SI-04).
+ * similarity search replaced by the score (inventory SI-04). Every
+ * {@link #clearAll} is also announced as such to the
+ * {@link #addClearAllListener clear-all listeners}, whether a slot held a
+ * filter or not (task T193): the metadata facet panel empties its list of
+ * values then, as the legacy "clear all filters" button has every filterer
+ * clear itself (inventory MD-11).
  *
  * <p>
  * The column filters of the results table (task T187, {@link #COLUMNS}) fill
@@ -142,6 +147,9 @@ public class FilterStateService {
 
     /** Listeners of the slots that lost their last filter (task T173). */
     private final List<Consumer<String>> slotClearedListeners = new CopyOnWriteArrayList<>();
+
+    /** Listeners of every clear of all the filters (task T193). */
+    private final List<Runnable> clearAllListeners = new CopyOnWriteArrayList<>();
 
     /** What takes the session and reload listeners of this service out ({@link #deactivate}). */
     private final List<Runnable> sessionUnsubscribers = new CopyOnWriteArrayList<>();
@@ -404,7 +412,9 @@ public class FilterStateService {
      * clears the filterers in the order they were registered, the query ones
      * before the result-set ones ({@code App.java:840-861}; so the similar
      * images before the similar faces): the slots with a query leg first, then
-     * the other ones, each group in the order its filters were set.
+     * the other ones, each group in the order its filters were set. Then the
+     * clear of all the filters itself is announced (task T193), also when no
+     * slot held a filter, and last the change.
      */
     public void clearAll() {
         Set<String> cleared = new LinkedHashSet<>();
@@ -416,6 +426,7 @@ public class FilterStateService {
             combinedRoot = null;
         }
         fireSlotsCleared(cleared);
+        fireClearedAll();
         fireChanged();
     }
 
@@ -515,6 +526,34 @@ public class FilterStateService {
     public Runnable addSlotClearedListener(Consumer<String> listener) {
         slotClearedListeners.add(listener);
         return () -> slotClearedListeners.remove(listener);
+    }
+
+    /**
+     * Subscribes to every {@link #clearAll} (task T193, inventory MD-11): the
+     * legacy "clear all filters" button calls the {@code clearFilter} of every
+     * filterer, whether it filters or not ({@code ClearFilterButton.java:55-62}),
+     * and the one of the metadata facet panel empties its list of values
+     * ({@code MetadataPanel.clearFilter}, {@code MetadataPanel.java:494-499}),
+     * which the slot-cleared listeners would not tell without a facet filter.
+     * The listener runs once per clear of all the filters, also when no slot
+     * held a filter and when the case session closes, after the slot-cleared
+     * listeners and before the change listeners, on the thread that cleared,
+     * outside the lock of this service; {@link #clear}, a {@code null} filter
+     * and {@link #updateSlot} do not run it. Returns the unsubscriber.
+     */
+    public Runnable addClearAllListener(Runnable listener) {
+        clearAllListeners.add(listener);
+        return () -> clearAllListeners.remove(listener);
+    }
+
+    private void fireClearedAll() {
+        for (Runnable listener : clearAllListeners) {
+            try {
+                listener.run();
+            } catch (RuntimeException e) {
+                LOGGER.error("Clear-all listener failed", e);
+            }
+        }
     }
 
     private void fireSlotsCleared(Collection<String> keys) {

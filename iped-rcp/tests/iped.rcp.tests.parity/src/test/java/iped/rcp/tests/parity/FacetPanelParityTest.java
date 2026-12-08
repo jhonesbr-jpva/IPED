@@ -120,6 +120,9 @@ import iped.viewers.api.IResultSetFilter;
  * T176 (inventory MD-08..MD-10): the property filter, the value filter and
  * the copy of the listed values against the same legacy panel, driven through
  * its two fields and its copy button ({@code Comparison#filters}).
+ * T193 (inventory MD-11): the clear of all the filters against the same
+ * legacy panel, driven through its {@code clearFilter}, as the legacy "clear
+ * all filters" button calls it ({@code Comparison#clearAll}).
  *
  * <p>
  * The legacy panel reads the case through the {@code App} singleton, a
@@ -147,6 +150,7 @@ class FacetPanelParityTest {
     static final String RESULT_LINE = "T109-FACET-PANEL ";
     static final String RECOUNT_LINE = "T175-FACET-RECOUNT ";
     static final String FILTERS_LINE = "T176-FACET-FILTERS ";
+    static final String CLEAR_ALL_LINE = "T193-FACET-CLEAR-ALL ";
     static final String SKIP_LINE = "T109-FACET-SKIP ";
     static final String FAILED_LINE = "T109-FACET-FAILED ";
 
@@ -155,6 +159,9 @@ class FacetPanelParityTest {
 
     /** Argument of the child JVM that runs the comparison of the filter fields and the copy (task T176). */
     static final String FILTERS = "filters";
+
+    /** Argument of the child JVM that runs the comparison of the clear of all the filters (task T193). */
+    static final String CLEAR_ALL = "clearall";
 
     /** A text no property and no value of the case contains. */
     static final String NO_MATCH = "t176-no-such-text";
@@ -210,16 +217,35 @@ class FacetPanelParityTest {
         System.out.println("T176 facet filters: " + result);
     }
 
+    /**
+     * T193 (inventory MD-11): the clear of all the filters, with and without
+     * a value chosen and filtered, then another sort, the value filter and the
+     * next count, against the legacy panel ({@link Comparison#clearAll}).
+     */
+    @Test
+    void clearAllEmptiesTheListAsTheLegacyPanel() throws Exception {
+        String caseDir = System.getProperty("case.dir");
+        assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping the facet clear-all parity test");
+        List<String> lines = ChildJvm.run(Child.class, Duration.ofMinutes(CHILD_TIMEOUT_MINUTES), caseDir, CLEAR_ALL);
+        Optional<String> skip = lineStartingWith(lines, SKIP_LINE);
+        assumeTrue(skip.isEmpty(), () -> skip.orElseThrow().substring(SKIP_LINE.length()));
+        String result = lineStartingWith(lines, CLEAR_ALL_LINE).map(line -> line.substring(CLEAR_ALL_LINE.length()))
+                .orElseThrow(() -> new AssertionError("the child JVM printed no result:\n" + String.join("\n", lines)));
+        // evidence in the surefire report (the test output is kept there)
+        System.out.println("T193 facet clear all: " + result);
+    }
+
     private static Optional<String> lineStartingWith(List<String> lines, String prefix) {
         return lines.stream().filter(line -> line.startsWith(prefix)).findFirst();
     }
 
     /**
-     * Entry point of the child JVM: {@code <case> [recount|filters]}. Prints
-     * the result line of the panel comparison, of the recount comparison with
-     * {@value #RECOUNT} or of the comparison of the filters and the copy with
-     * {@value #FILTERS}, or the reason to skip; on a failure it prints the
-     * failure and exits with status 1.
+     * Entry point of the child JVM: {@code <case> [recount|filters|clearall]}.
+     * Prints the result line of the panel comparison, of the recount
+     * comparison with {@value #RECOUNT}, of the comparison of the filters and
+     * the copy with {@value #FILTERS} or of the comparison of the clear of all
+     * the filters with {@value #CLEAR_ALL}, or the reason to skip; on a failure
+     * it prints the failure and exits with status 1.
      */
     static final class Child {
 
@@ -239,7 +265,8 @@ class FacetPanelParityTest {
                 Comparison comparison = new Comparison(session.getSource());
                 String mode = args.length > 1 ? args[1] : "";
                 out.println(RECOUNT.equals(mode) ? comparison.recount(manager)
-                        : FILTERS.equals(mode) ? comparison.filters(manager) : comparison.run());
+                        : FILTERS.equals(mode) ? comparison.filters(manager)
+                                : CLEAR_ALL.equals(mode) ? comparison.clearAll(manager) : comparison.run());
             } catch (Throwable e) {
                 LOGGER.error("Facet panel comparison failed", e);
                 out.println(FAILED_LINE + e);
@@ -679,6 +706,152 @@ class FacetPanelParityTest {
             return FILTERS_LINE + String.join("; ", report);
         }
 
+        // --------------------------------------------------------------
+        // T193: the clear of all the filters
+
+        /**
+         * T193 (inventory MD-11): the clear of all the filters against the
+         * legacy panel. The legacy button calls the {@code clearFilter} of
+         * every filterer, the panel among them, then lists the case again
+         * ({@code ClearFilterButton.java:55-62}); the RCP clears every slot of
+         * {@link FilterStateService}, whose clear-all listener empties the list
+         * of {@link RcpPanel} as it empties the one of
+         * {@code MetadataPanelPart}, and lists the case again
+         * ({@link #clearAllStep}). The legs:
+         * <ol>
+         * <li>the categories counted, nothing chosen: both lists empty, the
+         * group, the property, the sort and the last action stay, and the case
+         * is listed again;</li>
+         * <li>"Update" after the clear lists the values anew, none chosen;</li>
+         * <li>two categories chosen and filtered: the lists and the choices
+         * empty, the facet filter goes, the case is listed without it;</li>
+         * <li>another sort after the clear lists again, in both panels, the
+         * values counted before it (the legacy {@code filteredArray}), none
+         * chosen, and so does the sort back;</li>
+         * <li>after another clear, the value filter starts from the values
+         * counted before it (the legacy {@code array});</li>
+         * <li>after another clear, "Update" lists the values anew with the
+         * text of the value filter.</li>
+         * </ol>
+         */
+        String clearAll(ICaseSessionManager manager) throws Exception {
+            openLegacyPanel();
+            LegacyListing listing = new LegacyListing();
+            onEdt(() -> {
+                App.get().appletListener = listing;
+                // the colors of the tabs the panel sets when values are chosen: no tab here
+                App.get().dockingControl = new CControl();
+            });
+            int allIndex = FieldGroups.GROUP_KEYS.indexOf(FieldGroups.ALL_GROUP);
+            onEdt(() -> groups.setSelectedIndex(allIndex));
+            onEdt(() -> {
+                listing.updateFileListing();
+            });
+            FilterStateService filters = new FilterStateService(manager);
+            SearchService search = new SearchService(manager, filters);
+            int all = search.runSearch("").size();
+            RcpPanel rcp = new RcpPanel(filters, search);
+            // the panel hears the clear of all the filters, as MetadataPanelPart does
+            filters.addClearAllListener(rcp::clearedAll);
+            compareListing("the listing of the case", rcp);
+
+            String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+            AbstractButton update = panelField("update");
+            JTextField listFilter = panelField("listFilter");
+
+            // 1. the categories counted, nothing chosen
+            List<iped.app.metadata.ValueCount> legacy = legacyStep(category, () -> props.setSelectedItem(category));
+            rcp.count(Trigger.PROPERTY, category, FacetScale.LINEAR);
+            compareValues(category, legacy, rcp);
+            int counted = rcp.shown.size();
+            check(counted >= 3, "fewer than 3 categories in the case");
+            report.add(clearAllStep(counted + " categories counted, nothing chosen", listing, rcp, all));
+
+            // 2. "Update" after the clear: the values listed anew, none chosen
+            report.add(recountStep("Update after the clear", listing, rcp, Trigger.UPDATE, category, FacetScale.LINEAR,
+                    update::doClick));
+
+            // 3. two categories chosen and filtered
+            int filtered = choose("two categories", listing, rcp, 0, 2);
+            report.add(clearAllStep("two categories chosen and filtered (" + filtered + " items)", listing, rcp, all));
+
+            // 4. another sort after the clear: the values counted before it, listed again
+            String what = "sorted alphanumerically after the clear";
+            legacy = legacyStep(what, () -> sort.setValue(FacetSort.ALPHANUMERIC.ordinal()));
+            rcp.sort(FacetSort.ALPHANUMERIC);
+            compareValues(what, legacy, rcp);
+            check(rcp.shown.size() == counted, what + ": " + rcp.shown.size() + " values listed, not the " + counted
+                    + " counted before the clear");
+            what = "sorted by count after the clear";
+            legacy = legacyStep(what, () -> sort.setValue(FacetSort.COUNT.ordinal()));
+            rcp.sort(FacetSort.COUNT);
+            compareValues(what, legacy, rcp);
+            report.add("another sort after the clear: the " + counted
+                    + " values counted before it listed again in both, none chosen, and again with the sort back");
+
+            // 5. the value filter after another clear starts from the values counted before it
+            String text = fragmentOf(rcp.shown);
+            clearAllStep("the values the sort listed", listing, rcp, all);
+            what = "filtered by '" + text + "' after the clear";
+            legacy = enterValueFilter(what, listFilter, text);
+            rcp.filterValues(text);
+            compareValues(what, legacy, rcp);
+            check(!rcp.shown.isEmpty(), what + ": no value listed");
+            report.add("the value filter '" + text + "' after the clear: " + rcp.shown.size() + " of the " + counted
+                    + " values counted before it in both");
+
+            // 6. "Update" after another clear: the values listed anew, with the text of the value filter
+            clearAllStep("the values filtered by '" + text + "'", listing, rcp, all);
+            report.add(recountStep("Update after the clear, with '" + text + "' in the value filter", listing, rcp,
+                    Trigger.UPDATE, category, FacetScale.LINEAR, update::doClick));
+            return CLEAR_ALL_LINE + String.join("; ", report);
+        }
+
+        /**
+         * The clear of all the filters in both panels (task T193): the legacy
+         * button calls the {@code clearFilter} of the panel — among those of
+         * every filterer — and then lists the case again; the RCP clears
+         * every slot of the filters, whose clear-all listener empties the list
+         * of the panel, and lists the case again. Both lists are then empty
+         * with nothing chosen, no facet filter is left, both list the
+         * {@code all} items of the case, and the group, the property, the sort
+         * and the last action are those of before.
+         */
+        private String clearAllStep(String what, LegacyListing listing, RcpPanel rcp, int all) throws Exception {
+            int group = onEdt(() -> groups.getSelectedIndex());
+            Object property = onEdt(() -> props.getSelectedItem());
+            int order = onEdt(() -> sort.getValue());
+            boolean updateBefore = this.<Boolean> panelField("updateAction");
+            check(updateBefore != rcp.recount.keepsSelection(), what + ": the last action differs before the clear");
+
+            List<iped.app.metadata.ValueCount> legacy = legacyStep(what + ", every filter cleared", () -> {
+                panel.clearFilter();
+                listing.updateFileListing();
+            });
+            rcp.filters.clearAll();
+            rcp.search.refresh();
+
+            compareValues(what + ", every filter cleared", legacy, rcp);
+            check(legacy.isEmpty(), what + ": the legacy panel lists " + legacy.size() + " values after the clear");
+            check(onEdt(() -> list.isSelectionEmpty()), what + ": values chosen in the legacy panel after the clear");
+            check(!onEdt(() -> panel.isFiltering()), what + ": the legacy panel filters after the clear");
+            check(rcp.filters.getResultSetFilter(FilterStateService.METADATA) == null,
+                    what + ": the facet filter of the RCP is applied after the clear");
+            compareListing(what + ", listed after the clear", rcp);
+            check(rcp.search.getCurrent().size() == all, what + ": the RCP lists " + rcp.search.getCurrent().size()
+                    + " items after the clear, not the " + all + " of the case");
+            check(onEdt(() -> groups.getSelectedIndex()) == group, what + ": the clear changed the group");
+            Object propertyAfter = onEdt(() -> props.getSelectedItem());
+            check(Objects.equals(property, propertyAfter),
+                    what + ": the clear changed the property from '" + property + "' to '" + propertyAfter + "'");
+            check(onEdt(() -> sort.getValue()) == order, what + ": the clear changed the sort");
+            boolean updateAfter = this.<Boolean> panelField("updateAction");
+            check(updateAfter == updateBefore && rcp.recount.keepsSelection() == !updateBefore,
+                    what + ": the clear changed the last action");
+            return what + ": every filter cleared, no value listed nor chosen in both, the " + all
+                    + " items listed again, the property '" + property + "' kept";
+        }
+
         /**
          * The property filter typed in both panels: each text of {@code texts}
          * in the group listed, then in every group (a group chosen with the
@@ -1075,6 +1248,16 @@ class FacetPanelParityTest {
             String copy() {
                 recount.otherAction();
                 return values.clipboardText();
+            }
+
+            /**
+             * The clear-all listener of the part ({@code emptyValues}, task
+             * T193): no value listed nor chosen, the values counted kept.
+             */
+            void clearedAll() {
+                values = values.cleared();
+                shown = values.shown();
+                chosen = new int[0];
             }
 
             void filter(int... rows) {

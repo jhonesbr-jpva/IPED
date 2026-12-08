@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
+import org.apache.lucene.index.FieldInfos;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
@@ -40,16 +41,22 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
+import iped.engine.config.AgeEstimationConfig;
+import iped.engine.config.ConfigurationManager;
+import iped.engine.config.EnableTaskProperty;
+import iped.engine.config.FaceRecognitionConfig;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
 import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.ComboFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SavedFiltersStore;
+import iped.rcp.core.filters.SkippedSavedFilters;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
@@ -89,6 +96,12 @@ import iped.utils.UTF8Properties;
  * module ({@link SavedFiltersStore#FILE_PROP}), never
  * {@code ~/.iped/ipedFilters*.txt}: the test puts its bytes back, or removes
  * it when there was none.
+ *
+ * <p>
+ * Task T192 (inventory FI-10): the list leaves out the default filters of the
+ * face features the case lacks, as the legacy combo does; the test turns the
+ * face recognition on in the configuration of the engine of the process and
+ * reopens the case, then puts it back and reopens the case again.
  */
 public class FiltersPanelTest {
 
@@ -107,6 +120,10 @@ public class FiltersPanelTest {
     private static final String SAVED_NAME = "T151 folders";
     private static final String FOLDERS = BasicProps.ISDIR + ":true";
     private static final String NOT_FOLDERS = BasicProps.ISDIR + ":false";
+
+    /** The default filters of the face features (legacy names in {@code conf/DefaultFilters.txt}; task T192). */
+    private static final String FILES_WITH_FACES = "Files with Faces";
+    private static final String FILES_WITH_CHILD_FACES = "Files with Child Faces";
 
     private final SWTBot bot = new SWTBot();
 
@@ -219,8 +236,7 @@ public class FiltersPanelTest {
         expression.setText("");
         if (list.itemCount() > 2) {
             list.select(2);
-            String first = new SavedFiltersStore(sessions.getSession().getSource()).getAll().values().iterator()
-                    .next();
+            String first = listedSavedFilters(sessions.getSession().getSource()).values().iterator().next();
             assertEquals("a saved filter shows its expression", first, expression.getText());
             list.select(0);
             assertEquals("choosing an entry empties the expression", "", expression.getText());
@@ -309,6 +325,88 @@ public class FiltersPanelTest {
         ResultSet cleared = clearAll();
         assertFalse("Clear must leave no filter", filterState.hasFilters());
         assertEquals("Clear must list the whole case again", all.getLength(), cleared.size());
+    }
+
+    /**
+     * FI-10 (task T192; legacy {@code FilterManager.registerSkipComboFilterCondition}
+     * and {@code updateFilter}, {@code FilterManager.java:142-144,151-159,175-178}):
+     * with the face recognition and the age estimation disabled and neither
+     * {@code face_count} nor {@code faceAge:labels} in the index, as in the
+     * copy of the case, the list leaves out "Files with Faces" and "Files with
+     * Child Faces" and lists every other saved filter in its order, while the
+     * saved filters keep both. With the face recognition turned on in the
+     * configuration of the engine, the case opened again lists "Files with
+     * Faces" and still leaves out "Files with Child Faces", whose feature
+     * stays off; turned off again, the case opened again leaves both out. The
+     * condition with the fields in the index is {@code SkippedSavedFiltersTest}
+     * (the copies of the case have no faces).
+     */
+    @Test
+    public void theFaceFiltersAreListedOnlyWithTheirFeature() throws Exception {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        FieldInfos fields = source.getLeafReader().getFieldInfos();
+        assumeTrue("the case must have no faces", fields.fieldInfo(ExtraProperties.FACE_COUNT) == null
+                && fields.fieldInfo(ExtraProperties.FACE_AGE_LABELS) == null);
+        EnableTaskProperty faces = ConfigurationManager.get()
+                .getEnableTaskConfigurable(FaceRecognitionConfig.enableParam);
+        EnableTaskProperty ages = ConfigurationManager.get().getEnableTaskConfigurable(AgeEstimationConfig.enableParam);
+        assertNotNull("the configuration must have the enable property of the face recognition", faces);
+        assertNotNull("the configuration must have the enable property of the age estimation", ages);
+        assumeTrue("the case must have the face features off", !faces.isEnabled() && !ages.isEnabled());
+        Map<String, String> saved = new SavedFiltersStore(source).getAll();
+        assumeTrue("the case must have the default filters of the faces",
+                saved.containsKey(FILES_WITH_FACES) && saved.containsKey(FILES_WITH_CHILD_FACES));
+
+        List<String> withoutFaces = listOf(saved, Set.of(FILES_WITH_FACES, FILES_WITH_CHILD_FACES));
+        assertEquals("the special entries and the saved filters", saved.size() + ComboFilters.Entry.values().length - 2,
+                withoutFaces.size());
+        waitForTheList("the list without the filters of the faces", withoutFaces);
+        try {
+            SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS, () -> faces.setEnabled(true));
+            waitForTheList("the list with the face recognition on", listOf(saved, Set.of(FILES_WITH_CHILD_FACES)));
+        } finally {
+            faces.setEnabled(false);
+            SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS);
+        }
+        waitForTheList("the list with the face recognition off again", withoutFaces);
+        LOGGER.info("T192: {} saved filters, {} listed without the face features, '{}' listed with the face "
+                + "recognition on", saved.size(), withoutFaces.size() - ComboFilters.Entry.values().length,
+                SavedFiltersStore.localizedName(FILES_WITH_FACES));
+    }
+
+    /**
+     * What the list shows: the special entries of the combo, then the
+     * localized name of each saved filter of {@code saved} in its order,
+     * without those of {@code skipped}.
+     */
+    private static List<String> listOf(Map<String, String> saved, Set<String> skipped) {
+        List<String> items = new ArrayList<>();
+        for (ComboFilters.Entry entry : ComboFilters.Entry.values()) {
+            items.add(entry.label());
+        }
+        for (String name : saved.keySet()) {
+            if (!skipped.contains(name)) {
+                items.add(SavedFiltersStore.localizedName(name));
+            }
+        }
+        return items;
+    }
+
+    /** Waits until the list of the panel shows {@code expected} (the case of a reopen loads it later). */
+    private void waitForTheList(String what, List<String> expected) {
+        bot.cTabItem(FILTERS_TAB).activate();
+        SWTBotList list = bot.listWithId(FiltersPanelPart.SAVED_LIST_WIDGET_ID);
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return expected.equals(List.of(list.items()));
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return what + ": the list shows " + List.of(list.items()) + " instead of " + expected;
+            }
+        }, SEARCH_TIMEOUT_MS);
     }
 
     /**
@@ -479,10 +577,10 @@ public class FiltersPanelTest {
         return searchService.getCurrent();
     }
 
-    /** The row of the first saved filter whose expression parses in the case, or -1. */
+    /** The row of the first listed saved filter whose expression parses in the case, or -1. */
     private static int firstParseableSavedFilterRow(IPEDMultiSource source) {
         int row = ComboFilters.Entry.values().length;
-        for (String expression : new SavedFiltersStore(source).getAll().values()) {
+        for (String expression : listedSavedFilters(source).values()) {
             try {
                 new QueryBuilder(source).getQuery(expression);
                 return row;
@@ -491,6 +589,17 @@ public class FiltersPanelTest {
             }
         }
         return -1;
+    }
+
+    /**
+     * The saved filters the list shows, raw name to expression, in its order:
+     * those of the store without the face filters the case leaves out (task
+     * T192).
+     */
+    private static Map<String, String> listedSavedFilters(IPEDMultiSource source) {
+        Map<String, String> listed = new LinkedHashMap<>(new SavedFiltersStore(source).getAll());
+        listed.keySet().removeAll(SkippedSavedFilters.of(source));
+        return listed;
     }
 
     private static ItemId toItemId(IItemId item) {

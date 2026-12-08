@@ -67,6 +67,7 @@ import iped.rcp.core.metadata.ValueCount;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.filters.FiltersPanelPart;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IResultSetFilter;
 
@@ -100,7 +101,12 @@ import iped.viewers.api.IResultSetFilter;
  * empties both fields (task T176);</li>
  * <li>a "Filter" requested while a recount lists the case again stays in the
  * table, though its listing ends first, and the count is abandoned (task
- * T194).</li>
+ * T194);</li>
+ * <li>"Clear" of the filters panel, which clears every filter, empties the
+ * list of values and its choice, with or without a facet filter, and keeps
+ * the group, the property and the filter fields; the next count lists the
+ * values anew, and another sort lists again the values counted before the
+ * clear, as the legacy panel (task T193).</li>
  * </ul>
  * The parity of the groups, the scales and the orders with the legacy panel
  * is {@code FacetPanelParityTest} of the parity harness.
@@ -125,6 +131,10 @@ public class FacetPanelTest {
     static final String PROPERTY_FILTER_ID = "iped.rcp.views.metadata.propertyFilter";
     static final String VALUE_FILTER_ID = "iped.rcp.views.metadata.valueFilter";
     static final String COPY_ID = "iped.rcp.views.metadata.copy";
+
+    /** The filters panel and its "Clear", which clears every filter (task T193). */
+    static final String FILTERS_PART_ID = "iped.rcp.views.part.filterspanel";
+    static final String CLEAR_ALL_ID = FiltersPanelPart.CLEAR_ALL_WIDGET_ID;
 
     /** A text no property and no value of the case contains. */
     private static final String NO_MATCH = "t176-no-such-text";
@@ -454,6 +464,83 @@ public class FacetPanelTest {
             hold.letGo();
             filters.clear(HOLD_SLOT);
         }
+    }
+
+    /**
+     * T193 (inventory MD-11): "Clear" of the filters panel, which clears every
+     * filter, empties the list of values and its choice, as the legacy "clear
+     * all filters" button has the panel clear itself
+     * ({@code MetadataPanel.clearFilter}): with the categories counted and
+     * nothing chosen, and with two of them chosen and filtered, whose facet
+     * filter goes while the table lists the case whole again. The group, the
+     * property, the sort and the texts of both filter fields stay, and the
+     * next count lists the values anew, with the text of the value filter and
+     * none chosen. The values counted before the clear stay behind the empty
+     * list, as the legacy arrays: another sort lists them again. The legacy
+     * panel itself, also for the value filter after the clear, is
+     * {@code FacetPanelParityTest.clearAllEmptiesTheListAsTheLegacyPanel}.
+     */
+    @Test
+    public void clearingEveryFilterEmptiesTheValuesAndKeepsTheProperty() throws Exception {
+        SearchService search = service(SearchService.class);
+        FilterStateService filters = service(FilterStateService.class);
+        ResultSet listing = search.getCurrent();
+        assertNotNull("no listing of the case", listing);
+        String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+        chooseProperty(FieldGroups.ALL_GROUP, category);
+        FacetValues categories = expected(listing, category, FacetScale.LINEAR);
+        waitValues(category, () -> categories);
+        assumeTrue("the case has fewer than 3 categories", categories.size() >= 3);
+        String group = bot.comboBoxWithId(GROUP_ID).getText();
+
+        // texts in both filter fields, the value filter without its Enter: they stay
+        Text propertyFilter = textWidget(PROPERTY_FILTER_ID);
+        Text valueFilter = textWidget(VALUE_FILTER_ID);
+        String propertyText = category.substring(0, Math.min(3, category.length()));
+        String valueText = firstText(categories, 3).substring(0, 3).toUpperCase(Locale.ROOT);
+        setText(propertyFilter, propertyText);
+        setText(valueFilter, valueText);
+        assertEquals("the property filter keeps the category shown", category,
+                bot.comboBoxWithId(FIELD_ID).getText());
+
+        // 1. the values counted, nothing chosen
+        clearAllFilters(search);
+        assertEmptied("the values counted, nothing chosen", group, category, propertyText, valueText);
+        assertEquals("the table lists the case", listing.size(), search.getCurrent().size());
+
+        // the next count lists the values anew, with the text of the value filter
+        bot.buttonWithId(UPDATE_ID).click();
+        FacetValues someCategories = categories.filteredBy(valueText).sortedBy(FacetSort.COUNT);
+        waitValues(category + " counted after the clear, with '" + valueText + "' in the value filter",
+                () -> someCategories);
+        assertEquals("rows chosen after the count", Set.of(), selectedRows());
+
+        // 2. two values chosen and filtered
+        enterValueFilter(valueFilter, "");
+        waitValues(category + " unfiltered", () -> categories);
+        filterBy(filters, 0, 2);
+        int filtered = search.getCurrent().size();
+        assertTrue("the facet filter must narrow the listing", filtered < listing.size());
+        clearAllFilters(search);
+        assertEmptied("two values chosen and filtered", group, category, propertyText, "");
+        assertNull("the facet filter stays applied", filters.getResultSetFilter(FilterStateService.METADATA));
+        assertEquals("the table lists the case again", listing.size(), search.getCurrent().size());
+        bot.buttonWithId(UPDATE_ID).click();
+        waitValues(category + " counted after the clear of the facet filter", () -> categories);
+        assertEquals("rows chosen after the count", Set.of(), selectedRows());
+
+        // 3. the values counted before the clear stay behind the empty list: another sort lists them
+        clearAllFilters(search);
+        assertEmptied("the values counted again", group, category, propertyText, "");
+        FacetValues byName = categories.sortedBy(FacetSort.ALPHANUMERIC);
+        bot.comboBoxWithId(SORT_ID).setSelection(FacetSort.ALPHANUMERIC.label());
+        assertShows(category + " sorted alphanumerically after the clear", byName);
+        assertEquals("rows chosen after the sort", Set.of(), selectedRows());
+        bot.comboBoxWithId(SORT_ID).setSelection(FacetSort.COUNT.label());
+        assertShows(category + " sorted by count after the clear", byName.sortedBy(FacetSort.COUNT));
+        LOGGER.info("T193: the clear of every filter emptied the {} values of {}, with nothing chosen and with 2 "
+                + "chosen and filtered ({} of {} items); '{}' kept {} of them in the next count", categories.size(),
+                category, filtered, listing.size(), valueText, someCategories.size());
     }
 
     @Test
@@ -1012,6 +1099,57 @@ public class FacetPanelTest {
                 return "Clear did not refresh the result";
             }
         }, TIMEOUT_MS);
+    }
+
+    /**
+     * "Clear" of the filters panel, which clears every filter, and the
+     * refreshed result; then the metadata panel in front again (task T193).
+     */
+    private void clearAllFilters(SearchService search) {
+        showPart(FILTERS_PART_ID);
+        long before = generation(search);
+        bot.buttonWithId(CLEAR_ALL_ID).click();
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return generation(search) > before;
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "Clear of the filters panel did not refresh the result";
+            }
+        }, TIMEOUT_MS);
+        showPart(FACETS_PART_ID);
+    }
+
+    /**
+     * After the clear of every filter (task T193): no value listed nor chosen,
+     * the count over (the "Update" button available), and the group, the
+     * property, the sort by count and the texts of both filter fields as they
+     * were.
+     */
+    private void assertEmptied(String what, String group, String property, String propertyText, String valueText) {
+        Table table = (Table) bot.tableWithId(VALUES_ID).widget;
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return sync(() -> table.getItemCount() == 0);
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return what + ": " + sync(table::getItemCount) + " values listed after the clear of every filter";
+            }
+        }, TIMEOUT_MS);
+        assertEquals(what + ": rows chosen", Set.of(), selectedRows());
+        assertTrue(what + ": the Update button", bot.buttonWithId(UPDATE_ID).isEnabled());
+        assertEquals(what + ": the group", group, bot.comboBoxWithId(GROUP_ID).getText());
+        assertEquals(what + ": the property", property, bot.comboBoxWithId(FIELD_ID).getText());
+        assertEquals(what + ": the sort", FacetSort.COUNT.label(), bot.comboBoxWithId(SORT_ID).getText());
+        assertEquals(what + ": the text of the property filter", propertyText,
+                sync(textWidget(PROPERTY_FILTER_ID)::getText));
+        assertEquals(what + ": the text of the value filter", valueText, sync(textWidget(VALUE_FILTER_ID)::getText));
     }
 
     private static long generation(SearchService search) {
