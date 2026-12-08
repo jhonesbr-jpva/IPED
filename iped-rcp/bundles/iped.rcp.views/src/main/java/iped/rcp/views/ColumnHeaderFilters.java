@@ -385,7 +385,9 @@ final class ColumnHeaderFilters {
          * "Filter" ({@code :116-130}): the values checked, or none, which takes
          * the filter of the column out. The filter of the values reads the
          * terms of the chosen texts, so it is made in a Job, before the
-         * listing.
+         * listing; a case closed or changed meanwhile gets nothing, since the
+         * close cleared the column filters and the values belong to the case
+         * of the list.
          */
         @Override
         public void filter(ColumnValueList list) {
@@ -397,14 +399,29 @@ final class ColumnHeaderFilters {
                 SearchJobs.refresh(services.searchService());
                 return;
             }
+            CaseSession session = services.sessionManager().getSession();
+            if (session == null) {
+                return;
+            }
             Job job = new Job(Messages.getString("FieldValuePopupMenu.Filter")) { //$NON-NLS-1$
                 @Override
                 protected IStatus run(IProgressMonitor monitor) {
                     try {
-                        ColumnFilters.set(services.filterState(), list.filterOf(snapshot));
+                        ColumnFilter.Values filter = list.filterOf(snapshot);
+                        if (services.sessionManager().getSession() != session) {
+                            LOGGER.debug("The case closed or changed before the filter of column {} was set", field);
+                            return Status.CANCEL_STATUS;
+                        }
+                        ColumnFilters.set(services.filterState(), filter);
                     } catch (IOException | RuntimeException e) {
-                        LOGGER.warn("The filter of the values of column {} could not be made; nothing filtered",
-                                field, e);
+                        if (services.sessionManager().getSession() != session) {
+                            // the source of the list closed with its case
+                            LOGGER.debug("Filter of column {} not made: the case closed or changed: {}", field,
+                                    e.toString());
+                        } else {
+                            LOGGER.warn("The filter of the values of column {} could not be made; nothing filtered",
+                                    field, e);
+                        }
                         return Status.CANCEL_STATUS;
                     }
                     SearchJobs.refresh(services.searchService());

@@ -114,7 +114,9 @@ import iped.utils.LocalizedFormat;
  * <li>a text of 100,000,000 characters (200 MB in the temporary file, fifty
  * times the 2,000,000-character cut of the bridged viewer) scrolls from end to
  * end while the UI thread never goes a second without processing events
- * (spike S4), also while it grows block by block in the widget.</li>
+ * (spike S4), also while it grows block by block in the widget;</li>
+ * <li>a viewer disposed after its widget, as e4 closes a window, releases the
+ * document it showed, with its temporary file.</li>
  * </ul>
  * The parity of the hits themselves (count, offsets, highlighted terms) with
  * the legacy highlighter is {@code TextHitsParityTest} of the parity harness.
@@ -719,6 +721,69 @@ public class TextHitsViewerTest {
         }
         assertTrue("the text file must go with the last reference", document.isReleased());
         deleteTree(dir);
+    }
+
+    /**
+     * Review of lane B of wave 4 (2026-12-08): e4 disposes the widgets of a
+     * part before its {@code @PreDestroy}, which disposes the viewers, and the
+     * Text viewer gave its shown document back only through its widget, so
+     * when the window closed the temporary file of the text it showed (in the
+     * default temporary folder of the JVM, which no reaper deletes) and its
+     * channel stayed behind. A viewer disposed after its widget releases the
+     * document, and the file goes with the last reference.
+     */
+    @Test
+    public void aViewerDisposedAfterItsWidgetReleasesItsDocument() throws Exception {
+        Path dir = Files.createTempDirectory("iped-rcp-t129-");
+        Display display = Display.getDefault();
+        AtomicReference<Shell> shell = new AtomicReference<>();
+        AtomicReference<TextViewerPart.SwtTextViewer> viewer = new AtomicReference<>();
+        String text = "first line with a hit\nsecond line\n"; //$NON-NLS-1$
+        TextDocument.Builder builder = TextDocument.builder(dir);
+        TextDocument document;
+        try {
+            builder.append(text,
+                    List.of(new LuceneHitCollector.Fragment(0, text.length(), 1f, new int[] { 18, 21 })));
+            document = builder.build(false);
+        } catch (IOException | RuntimeException | Error e) {
+            builder.abort();
+            deleteTree(dir);
+            throw e;
+        }
+        try {
+            // the reference the viewer takes over
+            assertTrue("the document was released", document.retain());
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                TextViewerPart.SwtTextViewer textViewer = probeViewer(display, "T129 disposed widget", shell); //$NON-NLS-1$
+                viewer.set(textViewer);
+                textViewer.showDocument(document, 1);
+            });
+            assertTrue("the viewer does not show the document",
+                    sync(() -> viewer.get().shownDocument() == document));
+            // the reference of the creator goes, as the coordinator closes the shared document
+            document.close();
+            assertFalse("the document went while the viewer showed it", document.isReleased());
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                // as e4 closes a window: the widgets first, then the part disposes its viewers
+                shell.get().dispose();
+                viewer.get().dispose();
+            });
+            assertTrue("the viewer disposed after its widget kept the document and its text file",
+                    document.isReleased());
+            assertNull("the disposed viewer still shows a document", sync(() -> viewer.get().shownDocument()));
+        } finally {
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                if (shell.get() != null && !shell.get().isDisposed()) {
+                    shell.get().dispose();
+                }
+            });
+            document.close();
+            if (!document.isReleased()) {
+                // the reference a viewer kept (the defect this test guards against): the file goes anyway
+                document.release();
+            }
+            deleteTree(dir);
+        }
     }
 
     /** One step of the scroll, then time for the UI thread to paint. */

@@ -259,12 +259,39 @@ public class TextViewerPart extends AbstractViewerPart {
             pendingGoto = null;
             if (text != null && !text.isDisposed()) {
                 install(null, -1);
+            } else {
+                releaseShown();
             }
         }
 
+        /**
+         * Releases the documents of the viewer. The widget may already be gone:
+         * e4 disposes the widgets of a part before its {@code @PreDestroy}, so
+         * when the window closes the shown document is given back without the
+         * widget, or its temporary file (in the default temporary folder of the
+         * JVM, which no reaper deletes) and its open channel would outlive the
+         * window.
+         */
         @Override
         public void dispose() {
             clear();
+        }
+
+        /**
+         * Gives back the reference of the shown document without touching the
+         * widget, which is disposed. UI thread.
+         */
+        private void releaseShown() {
+            TextDocument old = shown;
+            shown = null;
+            shownStamp = -1;
+            shownContent = emptyContent;
+            partialStatesShown = 0;
+            if (old != null) {
+                old.removeHitListener(hitListener);
+                old.removeGrowthListener(growthListener);
+                old.release();
+            }
         }
 
         private void releasePrepared() {
