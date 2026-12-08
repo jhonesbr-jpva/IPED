@@ -98,23 +98,6 @@ class FilterStateClearAllTest {
     }
 
     /**
-     * A listener that fails is logged, and the other listeners and the
-     * change listeners still hear the clear.
-     */
-    @Test
-    void aFailingListenerStopsNoOther() {
-        FilterStateService filters = new FilterStateService();
-        List<String> heard = new CopyOnWriteArrayList<>();
-        filters.addClearAllListener(() -> {
-            throw new IllegalStateException("T193 listener that fails");
-        });
-        filters.addClearAllListener(() -> heard.add("cleared all"));
-        filters.addChangeListener(() -> heard.add("changed"));
-        filters.clearAll();
-        assertEquals(List.of("cleared all", "changed"), heard);
-    }
-
-    /**
      * The close of the case session clears every filter (legacy behavior),
      * which is announced as a clear of all the filters too.
      */

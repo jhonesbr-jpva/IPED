@@ -399,12 +399,12 @@ public class FiltersPanelTest {
         bot.waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
-                return expected.equals(List.of(list.items()));
+                return expected.equals(List.of(list.getItems()));
             }
 
             @Override
             public String getFailureMessage() {
-                return what + ": the list shows " + List.of(list.items()) + " instead of " + expected;
+                return what + ": the list shows " + List.of(list.getItems()) + " instead of " + expected;
             }
         }, SEARCH_TIMEOUT_MS);
     }
