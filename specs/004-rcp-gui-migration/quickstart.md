@@ -27,9 +27,10 @@ ponta-a-ponta. Detalhes de design: [plan.md](plan.md), [research.md](research.md
   sistema, que o release não redistribui (DS-03 (a), 2026-12-08).
 - Pré-visualização Office (T095, DS-02 (a)): no Windows, o `tools/libreoffice.zip`
   do release, extraído uma vez em `~/.iped/libreoffice6`; no Linux, o LibreOffice do
-  sistema numa sessão X11 ou XWayland. Numa sessão Wayland, conforme a linha
-  "DS-02 (Wayland)" do [tasks.md](tasks.md) (proposta: o shim exporta
-  `GDK_BACKEND=x11`; à mão, `GDK_BACKEND=x11 ui/iped-ui`); sem isso, a
+  sistema numa sessão X11 ou XWayland. Numa sessão Wayland com XWayland, o
+  `IPED-SearchApp.sh` do caso exporta `GDK_BACKEND=x11` (desde o T095; opção (a) da
+  linha "DS-02 (Wayland)", decisão do usuário de 2026-12-08); aberto direto,
+  `GDK_BACKEND=x11 ui/iped-ui`; sem isso, a
   pré-visualização Office degrada. Nas pernas SWTBot fora do release, aponte a
   instalação com `-DlibreOfficePath=<instalação>`.
 - Um **caso de referência** processado pelo release corrente (para validação
@@ -116,7 +117,9 @@ o produto grava no caso aberto (a timeline bridgeada grava `iped/data/timecache`
 o T140 — depois dele, nada: sem cache persistido, DS-07(g) —, a aba de grafo
 bridgeada grava o store do Neo4j em `iped/neo4j` até o T206 e, desde o T125, a UI
 grava o mapeamento de contêiner movido em `iped/data/newDataSourceLocations.txt`
-quando o usuário relocaliza uma fonte, como o legado — DS-11 (b); linha CI-02 do
+quando o usuário relocaliza uma fonte, como o legado — DS-11 (b) —, e, desde o T209, os
+caminhos novos da imagem do Sleuthkit no `sleuth.db` quando o usuário a relocaliza,
+também como o legado — CI-09 (a); linha CI-02 do
 inventário, decisão I1), e a primeira abertura de um caso processado antes do merge
 do upstream (`250918a74`) atualiza no lugar o schema do `sleuth.db` (9.3 → 9.6).
 

@@ -140,7 +140,8 @@ base.
   janela do LibreOffice é embutida num `Composite` SWT pelo UNO (`createSystemChild`; Win32 e X11), sem NOA nem
   officebean; a conversão headless, proposta anterior, sai do plano. Numa sessão Wayland nativa a pré-visualização
   Office degrada (DV-83), e o processo do LibreOffice passa a ser gerido pela UI (DV-84), as duas a aprovar no T058;
-  exportar `GDK_BACKEND=x11` no shim Linux é a linha "DS-02 (Wayland)", pendente. FR-031 e Assumptions ajustados;
+  exportar `GDK_BACKEND=x11` no shim Linux numa sessão Wayland com XWayland foi decidido pelo usuário na mesma data
+  (opção (a) da linha "DS-02 (Wayland)", último item desta sessão). FR-031 e Assumptions ajustados;
   research R15.9; T095 e T144.
 - Q: O release redistribui os runtimes do `Browser` (DS-03)? → A (literal: `DS-03 - vamos de opção "a"`): não. O
   WebView2 Evergreen (Windows) e o WebKitGTK 4.1 (Linux) são pré-requisitos documentados, e o release não traz binário
@@ -155,7 +156,8 @@ base.
   aceita só a URL que a aplicação definiu e os fragmentos do mesmo documento, para Voltar/Avançar não mostrarem a página
   de outro item fora da seleção. A página do mapa, que não é viewer de evidência, mantém a supressão (research R15.7 e
   R15.10; DV-86, aprovada por esta decisão; DV-87 e DV-99, a aprovar). As ações do menu que saem da CSP da página,
-  frente ao FR-011, ficam na linha "DS-05 (rede)", pendente.
+  frente ao FR-011, ficaram como limitação conhecida pela opção (i) da linha "DS-05 (rede)", decidida pelo usuário na
+  mesma data (parte (2) da DV-87, aprovada; último item desta sessão).
 - Q: Mapa (DS-06, T137)? → A (literal: `Mapa (137) - implementar suas propostas.`): (a) Leaflet 1.9.4 e GoogleMutant
   0.15.0 embutidos no produto RCP — o mapa abre sem rede, só sem os tiles; a Maps JavaScript API do Google segue no
   `maps.googleapis.com`; (b) scripts do Google só com uma fonte do Google; (c) mapa escuro no tema escuro (FR-018); (d)
@@ -189,8 +191,9 @@ base.
 - Q: Contêiner de fonte de dados movido (DS-11)? → A (literal: `DS-11 - "b"`): ao abrir o caso, a UI confere as fontes,
   pergunta em SWT pelas ausentes e grava o mapeamento do engine no caso, como a UI atual
   (`iped/data/newDataSourceLocations.txt`). Essa escrita fica aprovada (FR-004), e o I1 segue para as demais. Sem nova
-  localização, a proposta é recusar a abertura (DV-109, a aprovar; o seletor em dois passos, DV-110, também a aprovar;
-  T125). A imagem TSK movida é a linha CI-09, pendente.
+  localização, o caso não abre (DV-109; o seletor em dois passos, DV-110; as duas aprovadas pelo usuário na mesma
+  data, no último item desta sessão; T125). A imagem TSK movida, linha CI-09, ficou com a opção (a), decidida no mesmo
+  item: a mesma pergunta, com os caminhos novos gravados no `sleuth.db` (T209).
 - Q: Lacunas de licença anteriores ao merge (DS-12)? → A (literal: `DS-12 - "b"`): ficam fora desta feature — mplayer,
   python-jep-dlib, RegRipper, libfqlite, Bouncy Castle, Stanford CoreNLP, jars de `lib/` sem entrada e as DLLs de
   terceiros do GraphViz 2.38. A guarda do T161 pega só dependência nova, com linha de base que só encolhe, e o
@@ -220,8 +223,9 @@ base.
   verificador de bytecode resolve o `Label` ao ligar o `GraphTask`), e sai com a 010. A variante C ficou fora pela
   resposta do usuário, e por ela não se emendam o FR-028 nem o item do Out of Scope das mudanças no pipeline de
   processamento; pela variante A, o Out of Scope ganha só o item da análise de vínculos. A variante A+ (o engine pular,
-  com aviso no log, uma task que não carrega, para tirar o jar dormente já na 004) é a linha "DS-08 (jar da API)" do
-  [tasks.md](tasks.md), pendente; sem resposta, o jar fica dormente até a 010.
+  com aviso no log, uma task que não carrega, para tirar o jar dormente já na 004) era a linha "DS-08 (jar da API)" do
+  [tasks.md](tasks.md); o usuário ficou com o padrão na mesma data (último item desta sessão): o jar fica dormente até
+  a 010, sem mudança no engine.
 - Q: O registro destas decisões deixou pendentes seis propostas, perguntadas juntas
   ("Aprova as propostas (a) a (f) do item 6?"): (a) mapa escuro sem inverter as imagens de satélite; (b) no Linux,
   dados e cache do `Browser` nas pastas XDG padrão; (c) 110% do tempo da UI Swing como limite da primeira abertura da
@@ -243,9 +247,28 @@ base.
   `GraphVizLayoutUniqueEdges`, `GraphToolBar` e `AppGraphAnalytics`): a execution `unpack-graphviz` e a entrada do
   Graphviz no `ThirdParty.txt` saem no PR do T059. As linhas "DS-06 (detalhes)" e "T159 (ícone)" saíram de
   "Decisões pendentes do usuário" do [tasks.md](tasks.md), e as linhas A6 e T059 ficaram só com o que segue pendente.
-  A resposta não tratou da linha "DS-08 (jar da API)" (sem resposta, o jar fica dormente até a feature 010), das
-  linhas "DS-05 (rede)", "DS-02 (Wayland)" e "CI-09" nem da recusa do DS-11 (DV-109, a aprovar no T058), que seguem
-  pendentes.
+  A resposta não tratou da linha "DS-08 (jar da API)", das linhas "DS-05 (rede)", "DS-02 (Wayland)" e "CI-09" nem da
+  recusa do DS-11 (DV-109 e DV-110), que o usuário respondeu no item seguinte.
+- Q: As cinco pendências que restavam — as linhas "DS-08 (jar da API)", "DS-05 (rede)", "CI-09" e "DS-02 (Wayland)"
+  de "Decisões pendentes do usuário" do [tasks.md](tasks.md) e a recusa do DS-11 (DV-109 e DV-110) —, explicadas com
+  uma recomendação cada: (1) o padrão da "DS-08 (jar da API)", (2) a opção (i) da "DS-05 (rede)", (3) aprovar a DV-109
+  e a DV-110, (4) a opção (a) da "CI-09" e (5) a opção (a) da "DS-02 (Wayland)"? → A (decisão do usuário, literal:
+  `Concordo com todas as suas recomendações.`): (1) o `neo4j-graphdb-api` fica dormente no `iped.rcp.libs` até a
+  feature 010, porque o engine instancia o `GraphTask` ao abrir o caso; a A+ (o engine pular a task que não carrega)
+  não foi adotada, e a 004 não muda o engine pelo grafo (FR-028; T144, T206). (2) O critério de zero requisições do
+  FR-011 vale para o que a página do item origina, com o DevTools fechado; o "Salvar como" da página completa, os
+  downloads do menu sobre link ou imagem de rede e o DevTools aberto (mapas de fonte) podem ir à rede, como limitação
+  conhecida — parte (2) da DV-87, aprovada; a parte (1), o veto de navegação, segue a aprovar no T058, e a opção (ii),
+  esconder o menu sobre link ou mídia de fora da origem própria, não foi adotada (FR-011; T128). (3) A DV-109 (sem
+  nova localização do contêiner movido, o caso não abre) e a DV-110 (escolha em dois passos) ficam aprovadas (T125).
+  (4) O T209 estende a conferência do T125 à imagem do Sleuthkit (E01, DD…): na falha "Image not found" da abertura,
+  pergunta pelo resolvedor SWT do T125 e grava os caminhos novos no `sleuth.db` de um caso gravável, como a UI atual
+  — mais uma escrita aprovada (FR-004) —; cancelada a pergunta, a recusa de hoje (`EVIDENCE_NOT_FOUND`); o
+  comportamento em mídia somente leitura se decide no T209. (5) O `IPED-SearchApp.sh` do caso exporta
+  `GDK_BACKEND=x11` quando há `WAYLAND_DISPLAY` e `DISPLAY` e o `GDK_BACKEND` não está definido: a UI roda no
+  XWayland, como a UI Swing, e embute o LibreOffice; com escala fracionária o XWayland pode borrar a UI, e o
+  `ui/iped-ui` aberto direto não passa pelo shim; a DV-83 (Wayland nativo) segue a aprovar no T058 (T095). As quatro
+  linhas saíram de "Decisões pendentes do usuário" do [tasks.md](tasks.md).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -473,11 +496,12 @@ bancada sem alteração no produto base.
   caso; no Linux, com o Java 21 do sistema, como no modelo de distribuição atual.
 - **FR-004**: A nova UI MUST NOT modificar os dados de evidência do caso (índice,
   dados extraídos); apenas artefatos do usuário (bookmarks, filtros salvos,
-  preferências de layout) podem ser gravados, nas áreas designadas atuais. Exceção
-  aprovada pelo usuário (Clarifications 2026-12-08, DS-11 (b)): o mapeamento de
-  contêiner de fonte movido, gravado como na UI atual em
-  `iped/data/newDataSourceLocations.txt`; as demais escritas no caso seguem a decisão
-  I1.
+  preferências de layout) podem ser gravados, nas áreas designadas atuais. Exceções
+  aprovadas pelo usuário (Clarifications 2026-12-08, DS-11 (b) e CI-09 (a)): o
+  mapeamento de contêiner de fonte movido, gravado como na UI atual em
+  `iped/data/newDataSourceLocations.txt`, e os caminhos novos da imagem do Sleuthkit
+  movida, gravados como na UI atual no `sleuth.db` de um caso gravável; as demais
+  escritas no caso seguem a decisão I1.
 - **FR-005**: Bookmarks e filtros salvos gravados pela nova UI MUST permanecer no
   formato atual do caso, legíveis por qualquer ferramenta que hoje os consome (e
   vice-versa).
@@ -504,6 +528,12 @@ bancada sem alteração no produto base.
   existentes), preservando a navegação entre ocorrências, com implementações
   SWT/JFace (FR-031). Conteúdo de evidência exibido no widget `Browser` MUST NOT
   originar acesso à rede (paridade com o bloqueio de rede dos viewers HTML atuais).
+  O critério vale para o que a página origina, com o DevTools fechado: o menu padrão
+  do motor e o DevTools, mantidos nos viewers de evidência pela decisão DS-05 (b),
+  são ações explícitas do usuário, e o "Salvar como" da página completa, os
+  downloads do menu e as buscas do DevTools aberto, que podem ir à rede, são
+  limitação conhecida aprovada pelo usuário (parte (2) da DV-87 do §18 do
+  inventário; Clarifications 2026-12-08).
 - **FR-012**: As views especializadas MUST ser providas com paridade, em SWT/JFace
   (FR-031): mapa (georreferenciamento com seleção sincronizada) e timeline (zoom,
   seleção de intervalo, filtro). O grafo de comunicações (expansão, caminhos,
@@ -736,8 +766,10 @@ bancada sem alteração no produto base.
 - **LibreOffice** (pré-visualização Office, FR-011; DS-02 (a), Clarifications
   2026-12-08): no Windows, o LibreOffice do `tools/libreoffice.zip` do release,
   extraído uma vez em `~/.iped/libreoffice6`, como no legado; no Linux, o LibreOffice
-  do sistema, numa sessão X11 ou XWayland (numa sessão Wayland, conforme a linha
-  "DS-02 (Wayland)" do [tasks.md](tasks.md)). A janela dele é embutida na
+  do sistema, numa sessão X11 ou XWayland (numa sessão Wayland com XWayland, o
+  `IPED-SearchApp.sh` do caso exporta `GDK_BACKEND=x11`, decisão do usuário de
+  2026-12-08; com escala fracionária, o XWayland pode borrar a UI, e o
+  `ui/iped-ui` aberto direto não passa pelo shim). A janela dele é embutida na
   Pré-visualização. Numa sessão Wayland nativa, ou sem LibreOffice, a pré-visualização
   Office degrada com mensagem localizada, o Texto segue mostrando o conteúdo e o resto
   da UI funciona.

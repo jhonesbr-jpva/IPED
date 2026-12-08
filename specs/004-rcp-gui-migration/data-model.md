@@ -27,7 +27,10 @@ de imagem de casos anteriores ao merge — estão na linha CI-02 do inventário
 com o grafo da RCP (T206, DS-08) e o `timecache` da timeline com o T140. A
 relocação de contêiner movido (CI-01) grava `iped/data/newDataSourceLocations.txt`
 como a UI atual (DS-11 (b), decisão do usuário de 2026-12-08; T125): escrita
-aprovada, fora do I1.
+aprovada, fora do I1. A relocação da imagem do Sleuthkit movida (CI-09) grava os
+caminhos novos no `sleuth.db` de um caso gravável, como a UI atual
+(`SleuthkitCase.setImagePaths`; CI-09 (a), decisão do usuário de 2026-12-08; T209):
+escrita aprovada, fora do I1.
 
 ## Entidades próprias da camada RCP
 

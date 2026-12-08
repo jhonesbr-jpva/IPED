@@ -89,9 +89,9 @@ o `neo4j-graphdb-api`, carregar o `GraphTask` falha no verificador de bytecode c
 `NoClassDefFoundError` de `org/neo4j/graphdb/Label`; sem o `neo4j-java-driver`, carrega).
 O jar sai com a feature 010: o alcance da DS-08, decidido pelo usuário na mesma data, tira
 o grafo só da GUI RCP e deixa o processamento como está, com a 010; o engine pular, com
-aviso no log, uma task que não carrega, para tirar o jar já na 004, é a linha pendente
-"DS-08 (jar da API)" de "Decisões pendentes do usuário" (sem resposta, o jar fica dormente
-até a 010).
+aviso no log, uma task que não carrega, para tirar o jar já na 004 (a A+ da linha
+"DS-08 (jar da API)"), não foi adotado pelo usuário na mesma data: o jar fica dormente até
+a 010, sem mudança no engine.
 
 ## R4. Estratégia de widgets: **somente SWT/JFace** (decisão do usuário, 2026-11-30)
 
@@ -151,7 +151,7 @@ Camadas:
 | Galeria/ícones: `SwtImages` (`Graphics2D`) | `SwtImageData` (puro Java) + fronteira `iped.rcp.core.awt` | APIs de imagem do engine (headless) | — | T122 |
 | `ProgressWindow` (sonda `GraphicsEnvironment`) | sonda SWT de display | — | — | T123 |
 | `UiScale` (`iped-app`) | leitor/gravador próprio | — | formato de `~/.iped/UiScale.txt` | T124 |
-| Prompt de contêiner movido (`SelectImagePathWithDialog`) | pré-checagem na abertura pela RCP + `FileDialog`/`DirectoryDialog` SWT; mapeamento do engine gravado no caso como o legado (DS-11 (b), 2026-12-08) | `IndexItem.SOURCE_PATH`/`SOURCE_DECODER`, fábricas do engine, `Util.getRelativePath`, `UTF8Properties` | regra, chave e formato do `checkIfExistsAndAsk`/`saveDataSourcePath`/`loadDataSourcePath` (`data/newDataSourceLocations.txt`) | T125 |
+| Prompt de contêiner movido e de imagem do Sleuthkit movida (`SelectImagePathWithDialog`) | pré-checagem na abertura pela RCP + `FileDialog`/`DirectoryDialog` SWT; mapeamento do engine gravado no caso como o legado (DS-11 (b), 2026-12-08); a imagem do Sleuthkit movida, na falha "Image not found" da abertura: a mesma pergunta, só de arquivo, e os caminhos passados ao `SleuthkitCase` em cache, gravados no `sleuth.db` como o legado (CI-09 (a), 2026-12-08) | `IndexItem.SOURCE_PATH`/`SOURCE_DECODER`, fábricas do engine, `Util.getRelativePath`, `UTF8Properties`; `SleuthkitInputStreamFactory.openSleuthkitCase`, `SleuthkitCase.getImagePaths`/`setImagePaths` | regra, chave e formato do `checkIfExistsAndAsk`/`saveDataSourcePath`/`loadDataSourcePath` (`data/newDataSourceLocations.txt`); derivação dos segmentos do `IPEDSource.askNewImagePath` | T125, T209 |
 | Abertura externa (`IOUtil.confirmOpenDialog`, `Desktop`) | `MessageDialog` + `Program.launch` | `IOUtil.isDangerousExtension`, `Util.getFileWithRightExt` | política `openWithDoubleClick` | T127 |
 
 **Livro-razão de portes** (custo do FR-028: a cada re-baseline do upstream, a triagem
@@ -194,6 +194,10 @@ estilo T090 confere estes arquivos; mudança em qualquer um exige porte manual n
   `checkIfExistsAndAsk`, `saveDataSourcePath`, `loadDataSourcePath` e
   `NEW_DATASOURCE_PATH_FILE` (`:120,852-883,1035-1076`; regra da pergunta, chave e formato
   do mapeamento de contêiner movido que a pré-checagem do T125 reproduz, DS-11 (b));
+- `iped-engine/src/main/java/iped/engine/data/IPEDSource.java`:
+  `fixImagePathsToLocalEnvironment`, `updateImagePaths` e `askNewImagePath` (`:636-736`;
+  procura da imagem antes da falha `"Image not found: "` que o `CaseSessionService`
+  reconhece e derivação dos segmentos que o T209 reproduz, CI-09 (a));
 - `iped-utils/src/main/java/iped/utils/UiUtil.java` (CSS do tema), `IOUtil.java` (política
   de abertura externa e extensões perigosas) e `EmojiUtil.java` (casamento de sequências
   dos emoji, se o T131 o portar — DS-10 (b));
@@ -231,7 +235,8 @@ preview, `ImageUtil` e as classes de parsing.
 redistribuição — DS-03 (a); modo degradado); reentrância do Edge (`evaluate` dentro de
 callback trava); limite de 2 MB do `setText` no Edge; CSP e o servidor de loopback
 (DS-04 (a): token, `Host`, `Range`, estampas); ações do menu padrão e do DevTools mantidos
-nos viewers de evidência que saem da CSP da página (DS-05 (b); linha "DS-05 (rede)");
+nos viewers de evidência que saem da CSP da página (DS-05 (b); limitação conhecida pela
+opção (i) da linha "DS-05 (rede)", 2026-12-08);
 WebKitGTK no CI e em distribuições antigas; deriva do upstream (livro-razão); SWTBot não
 enxerga desenho de `Canvas` (sondas nas parts); paridade visual (SC-010, screenshots); XOR
 indisponível no GTK3/Cocoa; HiDPI; desempenho da agregação da timeline em ≥ 1 M itens sem
@@ -901,9 +906,12 @@ instalação (as entradas do `unoinfo java`), como o classpath plano do legado; 
 alternativas vão para o S3. **Wayland**: no Wayland nativo, o `SWT.EMBEDDED` não cria o
 socket, e o viewer degrada (aviso e "abrir externamente"; DV-83 do inventário). O SWT
 3.126 não tem chave para forçar o X11, e o launcher do Equinox 4.32 não define o
-`GDK_BACKEND`; só resta a variável de ambiente antes de o GTK iniciar. Exportá-la no shim
-Linux numa sessão com XWayland é a proposta da linha "DS-02 (Wayland)" de
-"Decisões pendentes do usuário". **Rede e macros**: o LibreOffice é outro processo, e o
+`GDK_BACKEND`; só resta a variável de ambiente antes de o GTK iniciar. O
+`IPED-SearchApp.sh` do caso a exporta (`GDK_BACKEND=x11`) numa sessão Wayland com
+XWayland, quando a variável não está definida — opção (a) da linha "DS-02 (Wayland)",
+decidida pelo usuário em 2026-12-08 (T095): a UI roda no XWayland, como a UI Swing; com
+escala fracionária, o XWayland pode borrar a UI, e o `ui/iped-ui` aberto direto não passa
+pelo shim. **Rede e macros**: o LibreOffice é outro processo, e o
 bloqueio de rede do FR-011 vale só para o `Browser`. O descritor de carga leva
 `MacroExecutionMode.NEVER_EXECUTE` e `UpdateDocMode.NO_UPDATE`; o S3 confere o que o
 `DocumentDescriptor.DEFAULT` do NOA usava.
@@ -922,10 +930,12 @@ no `OpenWindowListener` com `required=true` sem browser; (iii) o shim de teclado
 engole as teclas do motor (R15.5); (iv) o "Salvar como" da página completa, os itens de
 download sobre links e mídia de rede (no WebKitGTK, pela janela de download do SWT,
 `WebKit.java:1833`) e o DevTools aberto (mapas de fonte, `sourceMappingURL`, citados no
-conteúdo) saem da CSP da página — o S1 mede cada um, e a forma fica conforme a linha
-"DS-05 (rede)" de "Decisões pendentes do usuário" (proposta: limitação conhecida, DV-87; o
-critério de zero requisições da R15.3 vale para o que a página origina, com o DevTools
-fechado). A página do mapa não é viewer de evidência: mantém a supressão do menu e das
+conteúdo) saem da CSP da página — o S1 mede cada um; pela opção (i) da linha
+"DS-05 (rede)", decidida pelo usuário em 2026-12-08, são limitação conhecida (parte (2) da
+DV-87, aprovada), e o critério de zero requisições da R15.3 vale para o que a página
+origina, com o DevTools fechado; a opção (ii), esconder o menu sobre links e mídia de fora
+da origem própria, não foi adotada. A página do mapa não é viewer de evidência: mantém a
+supressão do menu e das
 teclas de recarga da R15.7 (DV-99); nela, o F12 segue abrindo o DevTools.
 
 **R15.11 Spikes** antes de fechar as estimativas: **S1** (Edge + WebKitGTK: CSP bloqueia
