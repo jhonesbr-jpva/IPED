@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -13,9 +14,16 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
@@ -27,6 +35,7 @@ import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.IModelResourceHandler;
 import org.eclipse.e4.ui.workbench.modeling.EModelService;
+import org.eclipse.osgi.service.datalocation.Location;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
@@ -35,6 +44,8 @@ import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.junit.Test;
 
 import iped.rcp.app.WorkspaceLocationResolver;
+import iped.rcp.app.WorkspaceLocationResolver.AreaOrigin;
+import iped.rcp.app.WorkspaceLocationResolver.AreaValidation;
 import iped.rcp.app.WorkspaceLocationResolver.StateCheck;
 
 /**
@@ -47,9 +58,21 @@ import iped.rcp.app.WorkspaceLocationResolver.StateCheck;
  * per case path (research R5, data-model {@code WorkspaceState});</li>
  * <li>corrupted {@code workbench.xmi} or incompatible layout version reset
  * automatically to the default layout, never failing the boot;</li>
+ * <li>the area each boot validates (T202): the one it really uses — the area
+ * of an explicit {@code -data}, or else the default area —, never another,
+ * and none for {@code -data @none}/{@code @noDefault}; and the harness boot
+ * (a case and {@code -data}) found the instance Location in the service
+ * registry and validated its own area;</li>
  * <li>live layout state persisted by the e4 mechanism into the resolved
  * area and restored on the next launch.</li>
  * </ul>
+ *
+ * <p>
+ * The T202 legs drive {@link WorkspaceLocationResolver#validateAreaInUse} with
+ * a Location of the test, or none, and the values of the two system
+ * properties: the seam never reads the Location of the harness, which every
+ * context can reach, so the legs never validate (or reset) the instance area
+ * of the harness itself.
  *
  * <p>
  * Restart semantics under the tycho-surefire UI harness: the workbench boots
@@ -74,6 +97,13 @@ public class WorkspacePersistenceTest {
 
     /** Marker file (in the instance area) carrying uuid + layout version. */
     private static final String MARKER_FILE = "t042.marker";
+
+    /**
+     * A layout generation other than the current one: the stamp the File ▸
+     * Recent Cases model wrote, found in a user's default area by the smokes
+     * of the wave 3 integration (T089, T202).
+     */
+    private static final String OTHER_GENERATION = "7";
 
     // ------------------------------------------------------------------
     // Resolver: per-case workspace area (T043, research R5)
@@ -180,6 +210,200 @@ public class WorkspacePersistenceTest {
         }
     }
 
+    // ------------------------------------------------------------------
+    // The area each boot validates: the one it uses, never another (T202)
+    // ------------------------------------------------------------------
+
+    /**
+     * Without an instance Location, {@code osgi.instance.area} (where Equinox
+     * keeps {@code -data}) comes before {@code osgi.instance.area.default}:
+     * with both properties on folders holding a {@code workbench.xmi} of
+     * another generation, only the first is reset, and the default area keeps
+     * every file, byte and date. The properties are given back at the end.
+     */
+    @Test
+    public void withoutTheLocationOnlyTheInstanceAreaPropertyIsValidated() throws Exception {
+        Path dataArea = stageOtherGeneration("t202-data");
+        Path defaultArea = stageOtherGeneration("t202-default");
+        String savedArea = System.getProperty(WorkspaceLocationResolver.INSTANCE_AREA_PROP);
+        String savedDefault = System.getProperty(WorkspaceLocationResolver.INSTANCE_AREA_DEFAULT_PROP);
+        try {
+            Map<String, String> defaultBefore = snapshot(defaultArea);
+            // the form Equinox leaves in both properties once it built the
+            // locations: a raw file: URL with a trailing slash
+            System.setProperty(WorkspaceLocationResolver.INSTANCE_AREA_PROP, equinoxUrl(dataArea));
+            System.setProperty(WorkspaceLocationResolver.INSTANCE_AREA_DEFAULT_PROP, equinoxUrl(defaultArea));
+
+            AreaValidation validation = WorkspaceLocationResolver
+                    .validateAreaInUse(null, System.getProperty(WorkspaceLocationResolver.INSTANCE_AREA_PROP),
+                            System.getProperty(WorkspaceLocationResolver.INSTANCE_AREA_DEFAULT_PROP))
+                    .orElseThrow(() -> new AssertionError("the osgi.instance.area folder was not validated"));
+
+            assertSameFolder(dataArea, validation.area());
+            assertEquals(AreaOrigin.INSTANCE_AREA_PROPERTY, validation.origin());
+            assertEquals(StateCheck.RESET_INCOMPATIBLE, validation.state());
+            assertTrue(validation.logLine(), validation.logLine().startsWith("Explicit -data " + validation.area()
+                    + " kept (state: RESET_INCOMPATIBLE; from osgi.instance.area"));
+            assertResetToTheCurrentGeneration(dataArea);
+            assertEquals("the osgi.instance.area.default folder must stay as it was", defaultBefore,
+                    snapshot(defaultArea));
+        } finally {
+            restoreProperty(WorkspaceLocationResolver.INSTANCE_AREA_PROP, savedArea);
+            restoreProperty(WorkspaceLocationResolver.INSTANCE_AREA_DEFAULT_PROP, savedDefault);
+            deleteTree(dataArea);
+            deleteTree(defaultArea);
+        }
+    }
+
+    /**
+     * Without an instance Location and without {@code osgi.instance.area} (no
+     * {@code -data}), the {@code osgi.instance.area.default} folder is the one
+     * validated (the boot without a case of T089, from the property).
+     */
+    @Test
+    public void withoutTheLocationAndDataTheDefaultAreaPropertyIsValidated() throws Exception {
+        Path defaultArea = stageOtherGeneration("t202-default");
+        try {
+            AreaValidation validation = WorkspaceLocationResolver.validateAreaInUse(null, null, equinoxUrl(defaultArea))
+                    .orElseThrow(() -> new AssertionError("the osgi.instance.area.default folder was not validated"));
+
+            assertSameFolder(defaultArea, validation.area());
+            assertEquals(AreaOrigin.INSTANCE_AREA_DEFAULT_PROPERTY, validation.origin());
+            assertEquals(StateCheck.RESET_INCOMPATIBLE, validation.state());
+            assertTrue(validation.logLine(), validation.logLine().startsWith("Default workspace area: "
+                    + validation.area() + " (state: RESET_INCOMPATIBLE; from osgi.instance.area.default"));
+            assertResetToTheCurrentGeneration(defaultArea);
+        } finally {
+            deleteTree(defaultArea);
+        }
+    }
+
+    /**
+     * A set Location (an explicit {@code -data}) is the area in use, before
+     * any system property: its folder is reset, and the folders of both
+     * properties stay as they were.
+     */
+    @Test
+    public void aSetLocationIsTheDataAreaAndWinsOverTheProperties() throws Exception {
+        Path dataArea = stageOtherGeneration("t202-data");
+        Path areaProp = stageOtherGeneration("t202-areaprop");
+        Path defaultProp = stageOtherGeneration("t202-defaultprop");
+        try {
+            Map<String, String> areaPropBefore = snapshot(areaProp);
+            Map<String, String> defaultPropBefore = snapshot(defaultProp);
+            // Equinox builds the location of -data without a default
+            TestLocation location = new TestLocation(new URL(equinoxUrl(dataArea)), null);
+
+            AreaValidation validation = WorkspaceLocationResolver
+                    .validateAreaInUse(location, equinoxUrl(areaProp), equinoxUrl(defaultProp))
+                    .orElseThrow(() -> new AssertionError("the -data area was not validated"));
+
+            assertSameFolder(dataArea, validation.area());
+            assertEquals(AreaOrigin.DATA_ARGUMENT, validation.origin());
+            assertEquals(StateCheck.RESET_INCOMPATIBLE, validation.state());
+            assertTrue(validation.logLine(), validation.logLine().startsWith("Explicit -data " + validation.area()
+                    + " kept (state: RESET_INCOMPATIBLE; from the instance Location, set by -data)"));
+            assertResetToTheCurrentGeneration(dataArea);
+            assertEquals(areaPropBefore, snapshot(areaProp));
+            assertEquals(defaultPropBefore, snapshot(defaultProp));
+        } finally {
+            deleteTree(dataArea);
+            deleteTree(areaProp);
+            deleteTree(defaultProp);
+        }
+    }
+
+    /**
+     * A Location that is not set (no {@code -data}) stands for its default,
+     * which is validated without a single {@code getURL()} call: Equinox would
+     * fix the location on its default there, and the per-case area of T203
+     * could no longer be set. The property folders stay as they were.
+     */
+    @Test
+    public void anUnsetLocationValidatesItsDefaultWithoutFixingIt() throws Exception {
+        Path defaultArea = stageOtherGeneration("t202-default");
+        Path areaProp = stageOtherGeneration("t202-areaprop");
+        try {
+            Map<String, String> areaPropBefore = snapshot(areaProp);
+            TestLocation location = new TestLocation(null, new URL(equinoxUrl(defaultArea)));
+
+            AreaValidation validation = WorkspaceLocationResolver
+                    .validateAreaInUse(location, equinoxUrl(areaProp), equinoxUrl(areaProp))
+                    .orElseThrow(() -> new AssertionError("the default area of the Location was not validated"));
+
+            assertEquals("getURL() must not be called on a location that is not set", 0,
+                    location.urlReadsWhileUnset());
+            assertFalse("the location must stay unset", location.isSet());
+            assertSameFolder(defaultArea, validation.area());
+            assertEquals(AreaOrigin.LOCATION_DEFAULT, validation.origin());
+            assertTrue(validation.logLine(), validation.logLine().startsWith("Default workspace area: "
+                    + validation.area() + " (state: RESET_INCOMPATIBLE; from the default of the instance Location)"));
+            assertResetToTheCurrentGeneration(defaultArea);
+            assertEquals(areaPropBefore, snapshot(areaProp));
+        } finally {
+            deleteTree(defaultArea);
+            deleteTree(areaProp);
+        }
+    }
+
+    /**
+     * {@code -data @noDefault} (a Location with neither a value nor a
+     * default) and {@code -data @none} (no Location; Equinox clears
+     * {@code osgi.instance.area} and the boot passes the argument) name no
+     * folder: nothing is validated, and the default area stays as it was.
+     */
+    @Test
+    public void theNoneAndNoDefaultDataValuesValidateNothing() throws Exception {
+        Path defaultArea = stageOtherGeneration("t202-default");
+        try {
+            Map<String, String> before = snapshot(defaultArea);
+            TestLocation noDefault = new TestLocation(null, null);
+
+            assertEquals(Optional.empty(),
+                    WorkspaceLocationResolver.validateAreaInUse(noDefault, null, equinoxUrl(defaultArea)));
+            assertEquals(0, noDefault.urlReadsWhileUnset());
+            assertEquals(Optional.empty(),
+                    WorkspaceLocationResolver.validateAreaInUse(null, "@none", equinoxUrl(defaultArea)));
+            assertEquals(Optional.empty(),
+                    WorkspaceLocationResolver.validateAreaInUse(null, "@noDefault", equinoxUrl(defaultArea)));
+            assertEquals("no area must be touched for -data @none/@noDefault", before, snapshot(defaultArea));
+        } finally {
+            deleteTree(defaultArea);
+        }
+    }
+
+    /**
+     * The harness boot (a case and {@code -data}): the resolver finds the
+     * instance Location of the harness in the service registry (not in the e4
+     * context, which gets it only after the lifecycle), and the boot validated
+     * the {@code -data} area — the stamp of the current generation is there,
+     * and the line it logged is {@code Explicit -data … kept}. A boot that
+     * misses the Location takes its area from a property instead, so the
+     * {@link AreaOrigin#DATA_ARGUMENT} origin also shows that no boot path
+     * without the Location ran.
+     */
+    @Test
+    public void theHarnessBootValidatedTheAreaOfItsDataArgument() throws Exception {
+        Location harness = Platform.getInstanceLocation();
+        assertNotNull("the harness must run with an instance Location", harness);
+        Location found = WorkspaceLocationResolver.findInstanceLocation();
+        assertSame("the resolver must find the instance Location of the harness", harness, found);
+        assertTrue("the harness passes -data", found.isSet());
+        File harnessArea = instanceArea();
+        assertNotNull("harness must run with an instance area", harnessArea);
+
+        AreaValidation boot = WorkspaceLocationResolver.bootValidation()
+                .orElseThrow(() -> new AssertionError("the harness boot validated no workspace area"));
+        assertEquals(AreaOrigin.DATA_ARGUMENT, boot.origin());
+        assertSameFolder(harnessArea.toPath(), boot.area());
+        assertEquals("the validation of the boot must have stamped the harness area",
+                WorkspaceLocationResolver.LAYOUT_VERSION, Files.readString(
+                        WorkspaceLocationResolver.layoutVersionStamp(boot.area()), StandardCharsets.UTF_8).trim());
+        String line = boot.logLine();
+        assertTrue(line, line.startsWith("Explicit -data " + boot.area() + " kept (state: "));
+        assertTrue(line, line.endsWith("; from the instance Location, set by -data)"));
+    }
+
     /** Removes a temporary folder of this class (best effort: a leftover only costs temp space). */
     private static void deleteTree(Path root) {
         if (root == null || !Files.exists(root)) {
@@ -218,8 +442,13 @@ public class WorkspacePersistenceTest {
         }
         String previousUuid = marker.getProperty("uuid");
         String previousVersion = marker.getProperty("layoutVersion");
+        // since T202 the harness boot validates its -data area: a state reset
+        // there at boot was discarded on purpose and is not restored
+        StateCheck bootState = WorkspaceLocationResolver.bootValidation().map(AreaValidation::state).orElse(null);
+        boolean resetAtBoot = bootState == StateCheck.RESET_INCOMPATIBLE || bootState == StateCheck.RESET_CORRUPTED;
 
-        if (previousUuid != null && WorkspaceLocationResolver.LAYOUT_VERSION.equals(previousVersion)) {
+        if (previousUuid != null && WorkspaceLocationResolver.LAYOUT_VERSION.equals(previousVersion)
+                && !resetAtBoot) {
             // RESTORE leg: a previous launch tagged the model and saved it —
             // the live model of THIS launch must carry the restored tag
             assertTrue("layout state from the previous launch was not restored (SC-005)",
@@ -310,5 +539,179 @@ public class WorkspacePersistenceTest {
             dir.set(new File(path));
         }
         return dir.get();
+    }
+
+    /**
+     * A new temporary workspace area holding a well-formed {@code workbench.xmi}
+     * stamped with {@link #OTHER_GENERATION}.
+     */
+    private static Path stageOtherGeneration(String prefix) throws IOException {
+        Path area = Files.createTempDirectory(prefix);
+        Path xmi = WorkspaceLocationResolver.workbenchXmi(area);
+        Files.createDirectories(xmi.getParent());
+        Files.writeString(xmi, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<application:Application xmlns:application=\"http://www.eclipse.org/ui/2010/UIModel/application\""
+                + " elementId=\"" + prefix + "\"/>", StandardCharsets.UTF_8);
+        Path stamp = WorkspaceLocationResolver.layoutVersionStamp(area);
+        Files.createDirectories(stamp.getParent());
+        Files.writeString(stamp, OTHER_GENERATION, StandardCharsets.UTF_8);
+        return area;
+    }
+
+    /** The other-generation state moved aside and the area stamped with the current generation. */
+    private static void assertResetToTheCurrentGeneration(Path area) throws IOException {
+        Path xmi = WorkspaceLocationResolver.workbenchXmi(area);
+        assertFalse("the workbench.xmi of another generation must be moved aside", Files.exists(xmi));
+        assertTrue("the workbench.xmi of another generation must be kept as .bak",
+                Files.exists(xmi.resolveSibling(xmi.getFileName() + ".bak")));
+        assertEquals(WorkspaceLocationResolver.LAYOUT_VERSION, Files.readString(
+                WorkspaceLocationResolver.layoutVersionStamp(area), StandardCharsets.UTF_8).trim());
+    }
+
+    /**
+     * Every file and folder under a root, by relative path: folders as such,
+     * files with size, modification time and SHA-256.
+     */
+    private static Map<String, String> snapshot(Path root) throws IOException {
+        Map<String, String> entries = new TreeMap<>();
+        try (Stream<Path> paths = Files.walk(root)) {
+            for (Path path : (Iterable<Path>) paths::iterator) {
+                String name = root.relativize(path).toString().replace('\\', '/');
+                BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
+                entries.put(name, attributes.isDirectory() ? "dir"
+                        : attributes.size() + " " + attributes.lastModifiedTime().toMillis() + " " + sha256(path));
+            }
+        }
+        return entries;
+    }
+
+    private static String sha256(Path file) throws IOException {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    /**
+     * The raw {@code file:} URL Equinox keeps for a folder (built with
+     * {@code File.toURL()}: not encoded, with a trailing slash).
+     */
+    private static String equinoxUrl(Path folder) {
+        String path = folder.toAbsolutePath().toString().replace('\\', '/');
+        return "file:" + (path.startsWith("/") ? "" : "/") + path + (path.endsWith("/") ? "" : "/");
+    }
+
+    private static void assertSameFolder(Path expected, Path actual) throws IOException {
+        assertTrue("expected the folder " + expected + ", got " + actual, Files.isSameFile(expected, actual));
+    }
+
+    private static void restoreProperty(String key, String value) {
+        if (value == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, value);
+        }
+    }
+
+    /**
+     * An instance Location of the test, set or not, with or without a
+     * default. Like Equinox's {@code BasicLocation}, {@code getURL()} on a
+     * location that is not set fixes it on its default; the calls that do so
+     * are counted.
+     */
+    private static final class TestLocation implements Location {
+
+        private URL value;
+        private final URL defaultValue;
+        private int urlReadsWhileUnset;
+
+        TestLocation(URL value, URL defaultValue) {
+            this.value = value;
+            this.defaultValue = defaultValue;
+        }
+
+        synchronized int urlReadsWhileUnset() {
+            return urlReadsWhileUnset;
+        }
+
+        @Override
+        public boolean allowsDefault() {
+            return defaultValue != null;
+        }
+
+        @Override
+        public URL getDefault() {
+            return defaultValue;
+        }
+
+        @Override
+        public Location getParentLocation() {
+            return null;
+        }
+
+        @Override
+        public synchronized URL getURL() {
+            if (value == null) {
+                urlReadsWhileUnset++;
+                value = defaultValue;
+            }
+            return value;
+        }
+
+        @Override
+        public synchronized boolean isSet() {
+            return value != null;
+        }
+
+        @Override
+        public boolean isReadOnly() {
+            return false;
+        }
+
+        @Override
+        @Deprecated
+        public boolean setURL(URL url, boolean lock) {
+            return set(url, lock);
+        }
+
+        @Override
+        public synchronized boolean set(URL url, boolean lock) {
+            if (value != null) {
+                throw new IllegalStateException("location already set");
+            }
+            value = url;
+            return true;
+        }
+
+        @Override
+        public boolean set(URL url, boolean lock, String lockFilePath) {
+            return set(url, lock);
+        }
+
+        @Override
+        public boolean lock() {
+            return false;
+        }
+
+        @Override
+        public void release() {
+            // nothing is locked
+        }
+
+        @Override
+        public boolean isLocked() {
+            return false;
+        }
+
+        @Override
+        public Location createLocation(Location parent, URL defaultLocation, boolean readonly) {
+            throw new UnsupportedOperationException("not used by the resolver");
+        }
+
+        @Override
+        public URL getDataArea(String path) {
+            throw new UnsupportedOperationException("not used by the resolver");
+        }
     }
 }

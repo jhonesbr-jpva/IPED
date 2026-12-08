@@ -136,8 +136,9 @@ public class LifeCycle {
         }
         Path missingCasePath = caseArgs.missingCasePath().orElse(null);
         if (missingCasePath != null) {
-            // the dialog the session shows for it, before the per-case
-            // workspace area below is made for a case that is not there
+            // the dialog the session shows for it, before the workspace area
+            // below is validated (or, once T203 applies it, the per-case area
+            // made) for a case that is not there
             LOGGER.error("Could not open case session: case path not found {}", missingCasePath);
             failStartup(display, CaseOpenMessages.unavailable(missingCasePath.toString()));
         }
@@ -148,16 +149,21 @@ public class LifeCycle {
         // workbench WITHOUT a case — the File menu (New/Open Case) is the entry
         // point — instead of forcing a folder dialog and exiting on cancel.
 
-        // T043 (FR-017, research R5): per-user, per-case workspace area — only
-        // when a case is given at startup; the menu-driven flow uses the
-        // product's default instance area (osgi.instance.area.default). Either
-        // way the persisted layout is validated against LAYOUT_VERSION so an
-        // incompatible Application.e4xmi change (new toolbar/menus) resets the
-        // stale workbench.xmi instead of hiding the new model elements.
+        // T043/T089/T202 (FR-017, research R5): every boot validates the
+        // persisted layout of the workspace area it really uses, and no other,
+        // against LAYOUT_VERSION, so an incompatible Application.e4xmi change
+        // (new toolbar/menus) resets the stale workbench.xmi instead of hiding
+        // the new model elements. That area is the one of an explicit -data,
+        // with or without a case, or else the product's default instance area
+        // (osgi.instance.area.default, ~/.iped/ui-workspaces/default). A case
+        // boot without -data stays on that default area too, like the
+        // menu-driven boot without a case: the per-case area of T043 waits for
+        // the user's decision on DV-12 (T203). The log line of the resolver
+        // says which area was validated and where it came from.
         if (hasCase) {
-            WorkspaceLocationResolver.applyTo(context, casePaths);
+            WorkspaceLocationResolver.applyTo(casePaths);
         } else {
-            WorkspaceLocationResolver.validateDefaultArea(context);
+            WorkspaceLocationResolver.validateBootArea();
         }
 
         // T044 (FR-018, research R8): theme before the workbench shells are
