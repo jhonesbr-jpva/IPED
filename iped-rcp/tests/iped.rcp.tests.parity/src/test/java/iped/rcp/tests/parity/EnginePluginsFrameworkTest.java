@@ -54,7 +54,9 @@ import iped.rcp.core.session.EnginePlugins;
  * <p>
  * A child JVM starts the Equinox of the product (from the class path of this
  * harness, configured as the product launcher starts it), installs the
- * {@code iped.rcp.libs} wrapper of this reactor and adds to it a plugin folder
+ * {@code iped.rcp.libs} wrapper of this reactor in the shape the product ships
+ * it, the folder {@code plugins/iped.rcp.libs_<version>/} of the materialized
+ * product (task T204), and adds to it a plugin folder
  * with the plugins the release ships ({@code java-dbx},
  * {@code telegram-decoder-impl}) and the JPEG 2000 plugin
  * {@code PDFTextParser} names ({@code jai-imageio-jpeg2000}), through
@@ -74,7 +76,9 @@ import iped.rcp.core.session.EnginePlugins;
  * The fragment is installed by reference from a jar of the process (review of
  * the wave 3 integration): its location is a {@code reference:file:} URL and
  * the configuration area holds no copy of it, so two UIs of one installation
- * cannot clash over the copy of a fragment.
+ * cannot clash over the copy of a fragment. Neither the jars nested in the
+ * wrapper folder nor the plugin jars are extracted into the configuration
+ * area: Equinox reads all of them in place (T204).
  *
  * <p>
  * Then the framework stops without detaching, as a UI that did not end
@@ -84,9 +88,10 @@ import iped.rcp.core.session.EnginePlugins;
  * and works; the fragment is then uninstalled, as when the UI exits.
  *
  * <p>
- * The wrapper and plugin jars come from the dependencies of this module (not
- * on its class path), the fixtures from {@code iped-parsers-impl}; without
- * them (a run outside the reactor build) the test is skipped.
+ * The wrapper comes from the product the reactor materializes
+ * ({@link MaterializedProduct}), the plugin jars from the dependencies of this
+ * module (not on its class path), the fixtures from {@code iped-parsers-impl};
+ * without them (a run outside the reactor build) the test is skipped.
  */
 class EnginePluginsFrameworkTest {
 
@@ -119,13 +124,16 @@ class EnginePluginsFrameworkTest {
 
     @Test
     void thePluginFolderJoinsTheClassSpaceOfTheEngineWrapper() throws Exception {
-        Path libs = file("iped.rcp.test.libs.jar");
+        Path productPlugins = MaterializedProduct.currentPluginFolder();
+        Path libs = productPlugins == null ? null : MaterializedProduct.bundle(productPlugins, "iped.rcp.libs");
         Path dbx = file("iped.rcp.test.plugin.dbx");
         Path telegram = file("iped.rcp.test.plugin.telegram");
         Path jpeg2000 = file("iped.rcp.test.plugin.jpeg2000");
         Path fixtures = file("iped.rcp.test.parser.fixtures");
         assumeTrue(libs != null && dbx != null && telegram != null && jpeg2000 != null && fixtures != null,
-                "the wrapper, plugin and fixture paths of the reactor build are not set, skipping");
+                "the materialized product and the plugin and fixture paths of the reactor build are not set,"
+                        + " skipping");
+        assertTrue(Files.isDirectory(libs), "the wrapper is a folder in the product (T204): " + libs);
 
         Path plugins = Files.createDirectory(work.resolve("plugins"));
         for (Path jar : List.of(dbx, telegram, jpeg2000)) {
@@ -154,6 +162,8 @@ class EnginePluginsFrameworkTest {
         assertTrue(values.get("LOCATION").startsWith("reference:file:"), "installed by reference: "
                 + values.get("LOCATION"));
         assertEquals("0", values.get("COPIES"), "no copy of a bundle in the configuration area");
+        assertEquals("0", values.get("EXTRACTED"),
+                "the jars nested in the wrapper folder and the plugin jars are read in place (T204)");
         assertEquals("true", values.get("ATTACHED"), "attached to the resolved wrapper");
         assertEquals("true", values.get("SAME-LOADER"), "the wrapper was not refreshed");
         assertEquals("true", values.get("DBX-LOADER"), "defined by the class loader of the wrapper");
@@ -207,8 +217,9 @@ class EnginePluginsFrameworkTest {
     }
 
     /**
-     * Entry point of the child JVM: the wrapper jar, the plugin folder, the
-     * parser fixtures folder and the configuration (framework storage) folder.
+     * Entry point of the child JVM: the wrapper location (the folder of the
+     * product), the plugin folder, the parser fixtures folder and the
+     * configuration (framework storage) folder.
      */
     static final class Child {
 
@@ -225,7 +236,7 @@ class EnginePluginsFrameworkTest {
             System.exit(status);
         }
 
-        private static void run(Path libsJar, Path plugins, Path fixtures, Path storage, PrintStream out)
+        private static void run(Path libsLocation, Path plugins, Path fixtures, Path storage, PrintStream out)
                 throws Exception {
             List<Path> jars = EnginePlugins.pluginJars(plugins);
             // the jars of the fragments, next to the configuration (the temporary folder of the test)
@@ -237,7 +248,7 @@ class EnginePluginsFrameworkTest {
             Framework framework = start(storage);
             try {
                 BundleContext context = framework.getBundleContext();
-                Bundle libs = context.installBundle("reference:" + libsJar.toUri());
+                Bundle libs = context.installBundle("reference:" + libsLocation.toUri());
                 resolve(context, libs);
                 out.println(LINE + "LIBS " + state(libs));
                 ClassLoader loader = libs.adapt(BundleWiring.class).getClassLoader();
@@ -263,6 +274,7 @@ class EnginePluginsFrameworkTest {
                         + decodeAccount(loader, fixtures.resolve("test_telegramUserConfing.xml")));
                 out.println(LINE + "JP2-READER " + jp2Reader(loader));
                 out.println(LINE + "JP2-IMAGE " + decode(fixtures.resolve("test_lenaJp2.jp2")));
+                out.println(LINE + "EXTRACTED " + WrapperBundleShapeTest.extractedFiles(storage));
             } finally {
                 // without uninstalling the fragment: a UI that did not end normally
                 stop(framework);

@@ -209,8 +209,11 @@
             </exclusions>
         </dependency>
         <!-- T119: EnginePluginsFrameworkTest installs the iped.rcp.libs
-             wrapper of this reactor in an Equinox framework and adds to it the
-             plugins the release puts in its plugin folder (the versions of
+             wrapper of this reactor in an Equinox framework (since T204, in
+             the folder shape of the materialized product; the jar below is the
+             shape of the opt-in control leg of WrapperBundleShapeTest) and
+             adds to it the plugins the release puts in its plugin folder (the
+             versions of
              java.dbx.version and telegram.version of the root pom, copied in
              iped-rcp/pom.xml and checked by RcpReactorLockstepTest, and the
              JPEG 2000 plugin named by PDFTextParser). They are files for that
@@ -338,12 +341,24 @@
                         <iped.rcp.test.export.golden>${iped.rcp.test.export.golden}</iped.rcp.test.export.golden>
                         <iped.rcp.test.export.report>${iped.rcp.test.export.report}</iped.rcp.test.export.report>
                         <!-- T119: EnginePluginsFrameworkTest (the parser
-                             fixtures are the ones of the parser tests) -->
+                             fixtures are the ones of the parser tests); the
+                             wrapper jar, since T204, for the control leg of
+                             WrapperBundleShapeTest only -->
                         <iped.rcp.test.libs.jar>${iped.rcp:iped.rcp.libs:jar}</iped.rcp.test.libs.jar>
                         <iped.rcp.test.plugin.dbx>${net.sf:java-dbx:jar}</iped.rcp.test.plugin.dbx>
                         <iped.rcp.test.plugin.telegram>${com.github.sepinf-inc.telegram-decoder:telegram-decoder-impl:jar}</iped.rcp.test.plugin.telegram>
                         <iped.rcp.test.plugin.jpeg2000>${com.github.jai-imageio:jai-imageio-jpeg2000:jar}</iped.rcp.test.plugin.jpeg2000>
                         <iped.rcp.test.parser.fixtures>${project.basedir}/../../../iped-parsers/iped-parsers-impl/src/test/resources/test-files</iped.rcp.test.parser.fixtures>
+                        <!-- T204: the products materialized by the product
+                             module, which comes before this one in the
+                             reactor (MaterializedProduct): the folder shape of
+                             iped.rcp.libs and iped.rcp.sleuthkit
+                             (WrapperBundleShapeTest), and the wrapper folder
+                             EnginePluginsFrameworkTest installs. The wrapper
+                             jar above is the shape of the opt-in control leg
+                             of WrapperBundleShapeTest
+                             (-Diped.rcp.test.t204.jarControl=true). -->
+                        <iped.rcp.test.product.dir>${project.basedir}/../../products/iped.rcp.product/target/products/iped.rcp.product</iped.rcp.test.product.dir>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
