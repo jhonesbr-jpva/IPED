@@ -43,6 +43,7 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
@@ -121,7 +122,10 @@ import jakarta.inject.Inject;
  * {@code ResultTableModel.getValueAt} ({@link CellText}): the dates of a file
  * in the format of the catalog, the numbers in the localized format, several
  * values sorted and cut at the tenth, the binary values and the localized
- * categories; the type-to-find compares that text.
+ * categories; the type-to-find compares that text. Since task T187 Ctrl and
+ * the right button on a cell open the menu of its value in place of the
+ * context menu ({@link CellValueMenu}), whose filters go to the column
+ * filters of the table.
  */
 public class ResultsTablePart {
 
@@ -466,9 +470,10 @@ public class ResultsTablePart {
      * an SWT image scaled per monitor zoom (pure Java area averaging since
      * T122, {@link SwtImageData#scaledTo}). The art is embedded in the
      * {@code iped.rcp.libs} wrapper, so it is reached through a wrapper class
-     * loader ({@link Version}) - same technique as {@code CategoryIcons}.
+     * loader ({@link Version}) - same technique as {@code CategoryIcons}. The
+     * caller disposes the image; {@code null} when the art cannot be read.
      */
-    private Image loadIcon(Display display, String name) {
+    static Image loadIcon(Display display, String name) {
         try (InputStream is = Version.class.getResourceAsStream("/iped/app/ui/" + name + ".png")) {
             if (is == null) {
                 return null;
@@ -1665,10 +1670,12 @@ public class ResultsTablePart {
     /**
      * The context menu of the results views, the same one the gallery opens
      * (task T170, {@link ResultMenu}), over the highlighted rows of the result
-     * set the table lists (task T168).
+     * set the table lists (task T168); Ctrl and the right button on a cell
+     * open the menu of its value in its place (task T187,
+     * {@link CellValueMenu}).
      */
     private void createContextMenu() {
-        ResultMenu.create(table, new ResultMenu.Source() {
+        Menu menu = ResultMenu.create(table, new ResultMenu.Source() {
             @Override
             public ResultSet shown() {
                 return rendered;
@@ -1684,6 +1691,38 @@ public class ResultsTablePart {
                 repaintRows();
             }
         }, new ResultMenu.Services(searchService, bookmarkService, filterState, sessionManager, application, uiSync));
+        CellValueMenu.install(table, menu, this::cellAt,
+                new CellValueMenu.Services(searchService, filterState, sessionManager));
+    }
+
+    /**
+     * The cell of a field at {@code point} of the table (task T187), with the
+     * text it shows (task T186), or {@code null}: outside the rows of the
+     * result set the table lists, in the row number and check column, and in
+     * the score and bookmark columns, whose texts are not values of a field of
+     * the index. UI thread.
+     */
+    private CellValueMenu.Cell cellAt(Point point) {
+        ResultSet shown = rendered;
+        if (shown == null || sessionManager.getSession() == null) {
+            return null;
+        }
+        TableItem item = table.getItem(point);
+        int row = item == null ? -1 : table.indexOf(item);
+        if (row < 0 || row >= shown.size()) {
+            return null;
+        }
+        for (int column = 1; column < table.getColumnCount(); column++) {
+            if (item.getBounds(column).contains(point)) {
+                Object field = table.getColumn(column).getData();
+                if (field instanceof String name && !ResultColumns.SCORE.equals(name)
+                        && !ResultColumns.BOOKMARK.equals(name)) {
+                    return new CellValueMenu.Cell(name, item.getText(column));
+                }
+                return null;
+            }
+        }
+        return null;
     }
 
     private static ItemId toApiId(IItemId itemId) {

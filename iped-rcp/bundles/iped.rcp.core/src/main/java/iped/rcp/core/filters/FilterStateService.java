@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
@@ -67,6 +68,10 @@ import iped.viewers.api.IResultSetFilter;
  * {@link #addSlotClearedListener slot-cleared listeners} before the change
  * listeners (task T173): the search service gives back then the sort a
  * similarity search replaced by the score (inventory SI-04).
+ *
+ * <p>
+ * The column filters of the results table (task T187, {@link #COLUMNS}) fill
+ * both legs of their slot, which {@link #updateSlot} changes as one.
  */
 @Component(service = FilterStateService.class)
 public class FilterStateService {
@@ -93,14 +98,32 @@ public class FilterStateService {
     public static final String SIMILAR_FACES = "similarFaces";
 
     /**
+     * The column filters of the results table (task T187, inventories TB-17
+     * and TB-18; {@link ColumnFilters}): the legacy
+     * {@code TableHeaderFilterManager}, which is a query filterer and a
+     * result-set filterer ({@code App.java:846,853}). Both legs change
+     * together ({@link #updateSlot}): the query leg is the AND of the query
+     * filters of the columns, and the result-set leg is the
+     * {@link ColumnFilters} set itself, which applies the value filters.
+     */
+    public static final String COLUMNS = "columns";
+
+    /**
      * Deterministic application order of the result-set pipeline. The combo
      * slot comes first, as the legacy combo filterer, registered before every
      * other filterer ({@code FilterManager} constructor, task T112). The
-     * similar-images re-scorer runs last among slots so it scores the already
-     * narrowed result (legacy filterer order in {@code App}).
+     * similar-images re-scorer comes after the duplicates, bookmarks,
+     * metadata and faces slots, so it scores the result they narrowed. The
+     * column filters (task T187) come last, as the legacy filterer of the
+     * table header comes after those of the duplicates and of the similar
+     * images and faces ({@code App.java:849-853}): the re-scorer spreads the
+     * scores of the best images over the result it gets, the same result as
+     * in the legacy UI. The legacy applies the metadata filter after the
+     * header, which changes nothing: both keep or drop each item by its own
+     * values (inventory divergence DV-04).
      */
     private static final String[] RESULT_SET_ORDER = { COMBO, DUPLICATES, BOOKMARKS, METADATA, SIMILAR_FACES,
-            SIMILAR_IMAGES };
+            SIMILAR_IMAGES, COLUMNS };
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FilterStateService.class);
 
@@ -275,6 +298,71 @@ public class FilterStateService {
             fireSlotsCleared(List.of(key));
         }
         fireChanged();
+    }
+
+    /**
+     * Both legs of a slot and its label, as {@link #updateSlot} reads and
+     * writes them (task T187).
+     *
+     * @param query  the query leg, or {@code null}
+     * @param filter the result-set leg, or {@code null}
+     * @param label  the label of the slot in the active filters, or
+     *               {@code null} for an empty slot
+     */
+    public record SlotFilters(Query query, IResultSetFilter filter, String label) {
+
+        /** A slot without filters. */
+        public static final SlotFilters EMPTY = new SlotFilters(null, null, null);
+
+        /** Whether the slot has no filter on either leg. */
+        public boolean isEmpty() {
+            return query == null && filter == null;
+        }
+    }
+
+    /**
+     * Replaces both legs of slot {@code key} by what {@code update} makes of
+     * the filters the slot holds, as one change (task T187: the column
+     * filters, whose query and result-set legs change together): a listener
+     * never sees one leg changed without the other, and a clear running on
+     * another thread is not undone by an update made from the filters before
+     * it. {@code update} runs under the lock of this service: it must be quick
+     * and must not call this service. An empty result, or {@code null},
+     * clears the slot, which is then announced as cleared when it held a
+     * filter.
+     */
+    public void updateSlot(String key, UnaryOperator<SlotFilters> update) {
+        boolean emptied;
+        boolean changed;
+        synchronized (lock) {
+            Entry<Query> query = queryFilters.get(key);
+            Entry<IResultSetFilter> filter = resultSetFilters.get(key);
+            boolean had = query != null || filter != null;
+            String label = query != null ? query.label() : filter != null ? filter.label() : null;
+            SlotFilters next = update.apply(new SlotFilters(query == null ? null : query.value(),
+                    filter == null ? null : filter.value(), label));
+            if (next == null) {
+                next = SlotFilters.EMPTY;
+            }
+            if (next.query() != null) {
+                queryFilters.put(key, new Entry<>(next.query(), next.label()));
+            } else {
+                queryFilters.remove(key);
+            }
+            if (next.filter() != null) {
+                resultSetFilters.put(key, new Entry<>(next.filter(), next.label()));
+            } else {
+                resultSetFilters.remove(key);
+            }
+            emptied = had && next.isEmpty();
+            changed = had || !next.isEmpty();
+        }
+        if (emptied) {
+            fireSlotsCleared(List.of(key));
+        }
+        if (changed) {
+            fireChanged();
+        }
     }
 
     /** Sets the combined AND/OR/NOT tree; {@code null} or empty disables it. */
