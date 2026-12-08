@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import iped.engine.data.IPEDSource;
 import iped.exception.IPEDException;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.session.CaseOpenException.Reason;
@@ -65,6 +66,78 @@ class CaseOpenMessagesTest {
                 () -> sessions.resolveCaseFolders(List.of(badList)));
         assertDescribed(Messages.getString("OpenCase.error.invalidCaseFolder", (Object) emptyFolder.toString()),
                 invalid);
+    }
+
+    /**
+     * T197 (inventory CI-06): among several case paths and in a case list,
+     * the session tells a path that does not exist from one that exists and
+     * is not a case folder, in the order given. The first is "this case is not
+     * available" naming it, as a single case path that is not there; only the
+     * second keeps the text of a listed folder that is not a case (an existing
+     * file too). Before, both got that text. {@code CaseArgumentsTest} checks
+     * the command-line formats in pt-BR and English.
+     */
+    @Test
+    void aMissingPathAmongSeveralOrInACaseListIsNotAvailable(@TempDir Path tmp) throws Exception {
+        ICaseSessionManager sessions = new CaseSessionService();
+        Path caseDir = caseLayout(tmp.resolve("case"));
+        Path otherCase = caseLayout(tmp.resolve("other").resolve("case"));
+        Path missing = tmp.resolve("unplugged-drive").resolve("case");
+        Path emptyFolder = Files.createDirectories(tmp.resolve("empty-mount-point"));
+        Path file = Files.writeString(tmp.resolve("notes.dat"), "not a case\n", StandardCharsets.UTF_8);
+        String unavailable = Messages.getString("OpenCase.recent.unavailable", (Object) missing.toString());
+
+        for (List<Path> paths : List.of(List.of(caseDir, missing), List.of(missing, caseDir),
+                List.of(caseDir, missing, emptyFolder))) {
+            assertFailure(Reason.PATH_NOT_FOUND, missing, unavailable, sessions, paths);
+        }
+        for (Path notACase : List.of(emptyFolder, file)) {
+            String invalid = Messages.getString("OpenCase.error.invalidCaseFolder", (Object) notACase.toString());
+            assertFailure(Reason.INVALID_CASE_FOLDER, notACase, invalid, sessions, List.of(caseDir, notACase));
+            assertFailure(Reason.INVALID_CASE_FOLDER, notACase, invalid, sessions, List.of(notACase, missing));
+        }
+
+        // case lists (comments and blank lines skipped): the first listed path that fails is named
+        Path list = caseList(tmp.resolve("cases.txt"), caseDir, missing, emptyFolder);
+        assertFailure(Reason.PATH_NOT_FOUND, missing, unavailable, sessions, List.of(list));
+        Path onlyMissing = caseList(tmp.resolve("only-missing.txt"), missing);
+        assertFailure(Reason.PATH_NOT_FOUND, missing, unavailable, sessions, List.of(onlyMissing));
+        Path invalidFirst = caseList(tmp.resolve("invalid-first.txt"), emptyFolder, missing);
+        assertFailure(Reason.INVALID_CASE_FOLDER, emptyFolder,
+                Messages.getString("OpenCase.error.invalidCaseFolder", (Object) emptyFolder.toString()), sessions,
+                List.of(invalidFirst));
+
+        // without a path that fails, the cases resolve in the order given
+        assertEquals(List.of(otherCase, caseDir), sessions.resolveCaseFolders(List.of(otherCase, caseDir)));
+        assertEquals(List.of(caseDir, otherCase),
+                sessions.resolveCaseFolders(List.of(caseList(tmp.resolve("good.txt"), caseDir, otherCase))));
+    }
+
+    private static void assertFailure(Reason reason, Path path, String text, ICaseSessionManager sessions,
+            List<Path> paths) {
+        CaseOpenException failure = assertThrows(CaseOpenException.class, () -> sessions.resolveCaseFolders(paths),
+                paths.toString());
+        assertEquals(reason, failure.getReason(), paths.toString());
+        assertEquals(path, failure.getPath(), paths.toString());
+        assertDescribed(text, failure);
+    }
+
+    /** A UTF-8 case list of {@code cases}, one per line, after a comment and a blank line. */
+    private static Path caseList(Path file, Path... cases) throws IOException {
+        StringBuilder text = new StringBuilder("# cases\n\n");
+        for (Path caseDir : cases) {
+            text.append(caseDir).append('\n');
+        }
+        return Files.writeString(file, text, StandardCharsets.UTF_8);
+    }
+
+    /** A folder with the layout the engine checks for a case folder ({@link IPEDSource#checkIfIsCaseFolder}). */
+    private static Path caseLayout(Path folder) throws IOException {
+        Path module = folder.resolve(IPEDSource.MODULE_DIR);
+        for (String dir : List.of(IPEDSource.INDEX_DIR, IPEDSource.LIB_DIR, IPEDSource.DATA_DIR)) {
+            Files.createDirectories(module.resolve(dir));
+        }
+        return folder;
     }
 
     @Test

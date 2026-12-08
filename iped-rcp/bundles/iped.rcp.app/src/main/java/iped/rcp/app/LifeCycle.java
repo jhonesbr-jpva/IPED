@@ -136,9 +136,11 @@ public class LifeCycle {
         }
         Path missingCasePath = caseArgs.missingCasePath().orElse(null);
         if (missingCasePath != null) {
+            // a case path that does not exist, the first of several (T197):
             // the dialog the session shows for it, before the workspace area
             // below is validated (or, once T203 applies it, the per-case area
-            // made) for a case that is not there
+            // made) for cases that are not there; a missing case inside a case
+            // list fails the same way in the session, below
             LOGGER.error("Could not open case session: case path not found {}", missingCasePath);
             failStartup(display, CaseOpenMessages.unavailable(missingCasePath.toString()));
         }

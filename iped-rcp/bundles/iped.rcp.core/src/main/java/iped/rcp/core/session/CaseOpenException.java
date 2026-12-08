@@ -21,11 +21,18 @@ public class CaseOpenException extends Exception {
     public enum Reason {
         /** The engine could not load the case (index, configuration, interruption...); the default. */
         LOAD_FAILED,
-        /** The path does not exist: moved, deleted, or on a drive or share that is offline. */
+        /**
+         * The path does not exist: moved, deleted, or on a drive or share that
+         * is offline. A single case path, one of several or a line of a case
+         * list (task T197).
+         */
         PATH_NOT_FOUND,
         /** The path exists but neither is a case nor holds one ({@link NotACaseException}). */
         NOT_A_CASE,
-        /** A folder given or listed as a case folder is not one (case list entry, several paths). */
+        /**
+         * A path that exists, given among several or listed in a case list, is
+         * not a case folder; one that does not exist is {@link #PATH_NOT_FOUND}.
+         */
         INVALID_CASE_FOLDER,
         /** The case list file could not be read. */
         UNREADABLE_CASE_LIST,

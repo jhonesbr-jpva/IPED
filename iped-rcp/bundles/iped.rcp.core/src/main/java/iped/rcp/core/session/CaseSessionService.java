@@ -423,7 +423,9 @@ public class CaseSessionService implements ICaseSessionManager {
      * runs before closing the open case fails exactly as the open would.
      * Discovery of folder trees and txt lists mirrors the private logic of
      * {@link IPEDMultiSource}'s File constructor, which cannot be reused
-     * because it would reopen the engine's Swing repath dialog.
+     * because it would reopen the engine's Swing repath dialog. A path that
+     * does not exist fails as {@link CaseOpenException.Reason#PATH_NOT_FOUND}
+     * alone, among several or listed in a case list (task T197).
      */
     private List<File> resolveCaseDirs(List<Path> casePaths) throws CaseOpenException {
         List<File> caseDirs = new ArrayList<>();
@@ -445,15 +447,35 @@ public class CaseSessionService implements ICaseSessionManager {
             }
         } else {
             for (Path path : casePaths) {
-                File file = path.toFile().getAbsoluteFile();
-                if (!IPEDSource.checkIfIsCaseFolder(file)) {
-                    throw new CaseOpenException(CaseOpenException.Reason.INVALID_CASE_FOLDER, file.toPath(),
-                            "Invalid case path: " + file);
-                }
-                caseDirs.add(file);
+                caseDirs.add(namedCaseFolder(path.toFile().getAbsoluteFile()));
             }
         }
         return caseDirs;
+    }
+
+    /**
+     * One of several case paths, or a line of a case list: it must be a case
+     * folder itself, as in {@link IPEDMultiSource}, in the order given (task
+     * T197, inventory CI-06). A path that does not exist is
+     * {@link CaseOpenException.Reason#PATH_NOT_FOUND}, like a single case path
+     * that is not there ("this case is not available", naming it); only a
+     * path that exists and is not a case folder is
+     * {@link CaseOpenException.Reason#INVALID_CASE_FOLDER}. The legacy UI
+     * refuses both alike, with "Invalid case path" and the stack trace.
+     *
+     * @param file the path, absolute
+     * @return {@code file}, a case folder
+     */
+    private static File namedCaseFolder(File file) throws CaseOpenException {
+        if (!file.exists()) {
+            throw new CaseOpenException(CaseOpenException.Reason.PATH_NOT_FOUND, pathOrNull(file),
+                    "Case path not found: " + file);
+        }
+        if (!IPEDSource.checkIfIsCaseFolder(file)) {
+            throw new CaseOpenException(CaseOpenException.Reason.INVALID_CASE_FOLDER, pathOrNull(file),
+                    "Invalid case path: " + file);
+        }
+        return file;
     }
 
     private void searchCasesInFolder(File folder, List<File> result) {
@@ -485,12 +507,7 @@ public class CaseSessionService implements ICaseSessionManager {
                 if (line.isEmpty() || line.startsWith("#")) {
                     continue;
                 }
-                File caseDir = new File(line).getAbsoluteFile();
-                if (!IPEDSource.checkIfIsCaseFolder(caseDir)) {
-                    throw new CaseOpenException(CaseOpenException.Reason.INVALID_CASE_FOLDER, pathOrNull(caseDir),
-                            "Invalid case path: " + caseDir);
-                }
-                caseDirs.add(caseDir);
+                caseDirs.add(namedCaseFolder(new File(line).getAbsoluteFile()));
             }
         } catch (IOException e) {
             throw new CaseOpenException(CaseOpenException.Reason.UNREADABLE_CASE_LIST, file.toPath(),

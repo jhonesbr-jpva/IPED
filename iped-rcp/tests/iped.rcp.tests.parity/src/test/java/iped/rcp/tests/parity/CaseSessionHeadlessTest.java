@@ -87,11 +87,14 @@ class CaseSessionHeadlessTest {
         Path emptyFolder = Files.createDirectories(tmp.resolve("empty-mount-point"));
         Path emptyList = Files.writeString(tmp.resolve("none.txt"), "# no cases listed\n", StandardCharsets.UTF_8);
         Path badList = Files.writeString(tmp.resolve("bad.txt"), emptyFolder + "\n", StandardCharsets.UTF_8);
+        // T197: a listed case that does not exist is not available, not an invalid case folder
+        Path missingList = Files.writeString(tmp.resolve("gone.txt"), missing + "\n", StandardCharsets.UTF_8);
         Map<Path, Reason> expected = new LinkedHashMap<>();
         expected.put(missing, Reason.PATH_NOT_FOUND);
         expected.put(emptyFolder, Reason.NOT_A_CASE);
         expected.put(emptyList, Reason.NOT_A_CASE);
         expected.put(badList, Reason.INVALID_CASE_FOLDER);
+        expected.put(missingList, Reason.PATH_NOT_FOUND);
 
         ICaseSessionManager manager = new CaseSessionService();
         List<Boolean> events = new CopyOnWriteArrayList<>();
@@ -108,6 +111,8 @@ class CaseSessionHeadlessTest {
         }
         assertEquals(emptyFolder, assertThrows(CaseOpenException.class,
                 () -> manager.resolveCaseFolders(List.of(badList))).getPath(), "names the listed folder");
+        assertEquals(missing, assertThrows(CaseOpenException.class,
+                () -> manager.resolveCaseFolders(List.of(missingList))).getPath(), "names the listed path");
         assertEquals(SessionState.CLOSED, manager.getState());
         assertTrue(events.isEmpty(), "probing must never open nor close a session: " + events);
     }

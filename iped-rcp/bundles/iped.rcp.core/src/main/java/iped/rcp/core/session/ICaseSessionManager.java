@@ -28,6 +28,10 @@ public interface ICaseSessionManager extends ICaseSessionService {
      * comments allowed (multicase, parity with {@code -multicases <txt>});</li>
      * <li>several paths — each must be a case folder (multicase).</li>
      * </ul>
+     * A path that does not exist, alone, among several or listed in a case
+     * list, fails as {@link CaseOpenException.Reason#PATH_NOT_FOUND}, naming
+     * it; an existing one among several or listed that is not a case folder,
+     * as {@link CaseOpenException.Reason#INVALID_CASE_FOLDER} (task T197).
      *
      * @return the session, already in {@link SessionState#READY}
      * @throws CaseOpenException if validation or loading fails; the service
@@ -51,9 +55,11 @@ public interface ICaseSessionManager extends ICaseSessionService {
      *
      * @return the case folders, in open order
      * @throws CaseOpenException as {@link #open} throws it while validating
-     *             these paths: {@link CaseOpenException.Reason#PATH_NOT_FOUND},
-     *             a {@link NotACaseException}, an invalid case folder named in
-     *             a case list, or an unreadable case list
+     *             these paths: {@link CaseOpenException.Reason#PATH_NOT_FOUND}
+     *             (also for one of several paths or a case list line), a
+     *             {@link NotACaseException}, an invalid case folder among
+     *             several paths or named in a case list, or an unreadable
+     *             case list
      */
     List<Path> resolveCaseFolders(List<Path> casePaths) throws CaseOpenException;
 

@@ -142,21 +142,27 @@ public final class CaseArguments {
     }
 
     /**
-     * The case of the command line when it gives one case only and that path
-     * does not exist on disk (review of the wave 3 integration): the session
-     * would fail it as {@code PATH_NOT_FOUND} ("this case is not available",
-     * naming the path), so the boot fails it the same way before the per-case
-     * workspace area is made for a case that is not there. Several cases are
-     * left to the session, which tells a missing one apart (task T197).
+     * The first case of the command line, in the order given, whose path does
+     * not exist on disk (review of the wave 3 integration for one case; task
+     * T197 for several): the session would fail it as {@code PATH_NOT_FOUND}
+     * ("this case is not available", naming the path), so the boot fails it
+     * the same way before the workspace area is validated, or the per-case
+     * area made, for cases that are not there. The session checks several
+     * cases in order and would first name one that exists but is not a case
+     * folder, when it comes before the missing one; the boot names the
+     * missing one, and the other fails once it is fixed. A missing case named
+     * inside a case list is left to the session, which reads the list and
+     * names it the same way.
      *
      * @return the missing case path, absolute, or empty
      */
     public Optional<Path> missingCasePath() {
-        if (casePaths.size() != 1) {
-            return Optional.empty();
+        for (Path path : casePaths) {
+            if (!path.toFile().getAbsoluteFile().exists()) {
+                return Optional.of(path);
+            }
         }
-        Path only = casePaths.get(0);
-        return only.toFile().getAbsoluteFile().exists() ? Optional.empty() : Optional.of(only);
+        return Optional.empty();
     }
 
     /** Whether the option at {@code index} takes the next argument as its value. */

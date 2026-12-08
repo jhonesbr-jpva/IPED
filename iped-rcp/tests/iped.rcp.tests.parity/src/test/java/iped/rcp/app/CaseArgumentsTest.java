@@ -21,6 +21,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import iped.engine.data.IPEDSource;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.session.CaseOpenException;
 import iped.rcp.core.session.CaseOpenException.Reason;
@@ -35,8 +36,9 @@ import iped.rcp.tests.parity.UiLocale;
  * boot fails with the same localized dialog as a {@code -multicases} path that
  * does not exist, instead of opening the UI without a case and without a word;
  * existing files that are not cases (the {@code surefire.properties} of the UI
- * harness) and the values of the e4 and harness options stay ignored. Every
- * path is temporary or does not exist.
+ * harness) and the values of the e4 and harness options stay ignored. Since
+ * T197 (inventory CI-06) a missing case among several, or in a case list,
+ * fails with the same text. Every path is temporary or does not exist.
  */
 class CaseArgumentsTest {
 
@@ -99,8 +101,9 @@ class CaseArgumentsTest {
     /**
      * Review of the wave 3 integration: one case that does not exist fails the
      * boot before the per-case workspace area is made for it, with the dialog
-     * of the session; a case that exists, and several cases, go to the
-     * session (a missing one among several is task T197).
+     * of the session; a case that exists goes to the session. A missing case
+     * among several fails before the session too since task T197
+     * ({@link #aMissingCaseAmongSeveralOrInACaseListIsNotAvailable}).
      */
     @Test
     void aSingleCaseThatDoesNotExistFailsBeforeTheSession(@TempDir Path tmp) throws IOException {
@@ -114,9 +117,112 @@ class CaseArgumentsTest {
         assertEquals(Optional.of(missingList),
                 CaseArguments.parse(new String[] { missingList.toString() }).missingCasePath());
         assertEquals(Optional.empty(), CaseArguments.parse(new String[] { existing.toString() }).missingCasePath());
-        assertEquals(Optional.empty(),
-                CaseArguments.parse(new String[] { existing.toString(), missing.toString() }).missingCasePath());
         assertEquals(Optional.empty(), CaseArguments.parse(new String[0]).missingCasePath());
+    }
+
+    /**
+     * T197 (inventory CI-06): a case path that does not exist, among several
+     * cases of the command line or in a case list, is "this case is not
+     * available" naming it, in the UI language, like one case alone; before,
+     * it got the text of a listed folder that is not a case, which only a
+     * path that exists and is not a case folder keeps. The three formats: bare
+     * paths, a bare path with {@code -multicases}, and a case list. The boot
+     * fails the first two before the session ({@link CaseArguments#missingCasePath()},
+     * the first missing case), with the text the session gives the same
+     * paths; the session fails the list. The cases are folders with the layout
+     * of a case (nothing is opened), and the paths have spaces, as a quoted
+     * command line gives them.
+     */
+    @Test
+    void aMissingCaseAmongSeveralOrInACaseListIsNotAvailable(@TempDir Path tmp) throws Throwable {
+        assumeCatalogs();
+        Path caseDir = caseLayout(tmp.resolve("cases dir").resolve("case one"));
+        Path otherCase = caseLayout(tmp.resolve("cases dir").resolve("case two"));
+        Path missing = tmp.resolve("unplugged drive").resolve("case three");
+        Path notACase = Files.createDirectories(tmp.resolve("empty mount point"));
+        Path list = Files.writeString(tmp.resolve("case list.txt"), caseDir + "\n" + missing + "\n" + otherCase + "\n",
+                StandardCharsets.UTF_8);
+        Path listWithNotACase = Files.writeString(tmp.resolve("other list.txt"), caseDir + "\n" + notACase + "\n",
+                StandardCharsets.UTF_8);
+        CaseSessionService sessions = new CaseSessionService();
+        // only the missing path fails: the other cases resolve
+        assertEquals(List.of(caseDir, otherCase), sessions.resolveCaseFolders(List.of(caseDir, otherCase)));
+
+        // bare paths, and a bare path with -multicases: the boot fails before the session
+        String[][] beforeTheSession = { { caseDir.toString(), missing.toString() },
+                { missing.toString(), CaseArguments.MULTICASES_ARG, caseDir.toString() },
+                { caseDir.toString(), missing.toString(), notACase.toString() } };
+        for (String[] args : beforeTheSession) {
+            CaseArguments parsed = CaseArguments.parse(args);
+            assertEquals(Optional.of(missing), parsed.missingCasePath(), Arrays.toString(args));
+            CaseOpenException failure = assertThrows(CaseOpenException.class,
+                    () -> sessions.resolveCaseFolders(parsed.casePaths()), Arrays.toString(args));
+            assertEquals(Reason.PATH_NOT_FOUND, failure.getReason(), Arrays.toString(args));
+            assertEquals(missing, failure.getPath(), Arrays.toString(args));
+            assertShownInPortugueseAndEnglish("OpenCase.recent.unavailable", missing, failure, true);
+        }
+        // the session checks the cases in order and names first an existing one
+        // that is not a case; the boot names the missing one before it
+        String[] notACaseFirst = { notACase.toString(), missing.toString() };
+        assertEquals(Optional.of(missing), CaseArguments.parse(notACaseFirst).missingCasePath());
+        assertEquals(Reason.INVALID_CASE_FOLDER, assertThrows(CaseOpenException.class,
+                () -> sessions.resolveCaseFolders(CaseArguments.parse(notACaseFirst).casePaths())).getReason());
+
+        // a case list, bare or with -multicases: the session names the missing line
+        for (String[] args : new String[][] { { list.toString() }, { CaseArguments.MULTICASES_ARG, list.toString() } }) {
+            CaseArguments parsed = CaseArguments.parse(args);
+            assertEquals(List.of(list), parsed.casePaths());
+            assertEquals(Optional.empty(), parsed.missingCasePath(), "the list exists");
+            CaseOpenException failure = assertThrows(CaseOpenException.class,
+                    () -> sessions.resolveCaseFolders(parsed.casePaths()));
+            assertEquals(Reason.PATH_NOT_FOUND, failure.getReason());
+            assertEquals(missing, failure.getPath());
+            assertShownInPortugueseAndEnglish("OpenCase.recent.unavailable", missing, failure, false);
+        }
+
+        // a folder that exists and is not a case keeps its own text, among several and listed
+        for (String[] args : new String[][] { { caseDir.toString(), notACase.toString() },
+                { notACase.toString(), CaseArguments.MULTICASES_ARG, caseDir.toString() },
+                { CaseArguments.MULTICASES_ARG, listWithNotACase.toString() } }) {
+            CaseArguments parsed = CaseArguments.parse(args);
+            assertEquals(Optional.empty(), parsed.missingCasePath(), Arrays.toString(args));
+            CaseOpenException failure = assertThrows(CaseOpenException.class,
+                    () -> sessions.resolveCaseFolders(parsed.casePaths()), Arrays.toString(args));
+            assertEquals(Reason.INVALID_CASE_FOLDER, failure.getReason(), Arrays.toString(args));
+            assertEquals(notACase, failure.getPath(), Arrays.toString(args));
+            assertShownInPortugueseAndEnglish("OpenCase.error.invalidCaseFolder", notACase, failure, false);
+        }
+    }
+
+    /**
+     * The text of {@code key} naming {@code path}, read from the catalog of
+     * each language, is the one the session failure gives ({@code describe}:
+     * the startup dialog of a case the session could not open) and, for a
+     * boot that fails before the session, the one it shows
+     * ({@code unavailable}, as the {@code LifeCycle} calls it).
+     */
+    private static void assertShownInPortugueseAndEnglish(String key, Path path, CaseOpenException failure,
+            boolean bootFailsBeforeTheSession) throws Throwable {
+        for (Locale locale : List.of(Locale.forLanguageTag("pt-BR"), Locale.ENGLISH)) {
+            UiLocale.run(locale, () -> {
+                Properties catalog = UiLocale.catalog(Messages.DESKTOP_BUNDLE, locale);
+                String expected = UiLocale.format(catalog, key, path.toString());
+                assertEquals(expected, CaseOpenMessages.describe(failure), locale + " " + key);
+                if (bootFailsBeforeTheSession) {
+                    assertEquals(expected, CaseOpenMessages.unavailable(path.toString()), locale + " " + key);
+                }
+            });
+        }
+    }
+
+    /** A folder with the layout the engine checks for a case folder ({@link IPEDSource#checkIfIsCaseFolder}). */
+    private static Path caseLayout(Path folder) throws IOException {
+        Path module = folder.resolve(IPEDSource.MODULE_DIR);
+        for (String dir : List.of(IPEDSource.INDEX_DIR, IPEDSource.LIB_DIR, IPEDSource.DATA_DIR)) {
+            Files.createDirectories(module.resolve(dir));
+        }
+        assertTrue(IPEDSource.checkIfIsCaseFolder(folder.toFile()), folder.toString());
+        return folder;
     }
 
     @Test
