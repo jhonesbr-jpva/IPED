@@ -117,10 +117,11 @@ public class FilterStateService {
      * column filters (task T187) come last, as the legacy filterer of the
      * table header comes after those of the duplicates and of the similar
      * images and faces ({@code App.java:849-853}): the re-scorer spreads the
-     * scores of the best images over the result it gets, the same result as
-     * in the legacy UI. The legacy applies the metadata filter after the
-     * header, which changes nothing: both keep or drop each item by its own
-     * values (inventory divergence DV-04).
+     * scores of the best images over the result it gets, which the value
+     * filters of the columns do not narrow, as in the legacy UI. The legacy
+     * applies the metadata filter after the header, which changes nothing:
+     * both keep or drop each item by its own values (inventory divergence
+     * DV-04).
      */
     private static final String[] RESULT_SET_ORDER = { COMBO, DUPLICATES, BOOKMARKS, METADATA, SIMILAR_FACES,
             SIMILAR_IMAGES, COLUMNS };

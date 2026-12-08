@@ -735,14 +735,14 @@ public class ResultsTableTest {
         Menu tableMenu = ui(() -> table.widget.getMenu());
 
         // the menu of the table without Ctrl, no menu outside a cell of a field
-        assertTrue("a right click without Ctrl", rightClick(table, row, column(table, BasicProps.TYPE), 0));
+        assertTrue("a right click without Ctrl", rightClick(table, row, BasicProps.TYPE, 0));
         assertSame("a right click without Ctrl opens the menu of the table", tableMenu,
                 ui(() -> table.widget.getMenu()));
         assertFalse("Ctrl and the right button on the row number column open no menu",
                 rightClick(table, row, null, SWT.MOD1));
         if (shown.contains(ResultColumns.SCORE)) {
             assertFalse("Ctrl and the right button on the score column open no menu",
-                    rightClick(table, row, column(table, ResultColumns.SCORE), SWT.MOD1));
+                    rightClick(table, row, ResultColumns.SCORE, SWT.MOD1));
         }
 
         // the value menu
@@ -949,7 +949,7 @@ public class ResultsTableTest {
      */
     private static Menu valueMenu(SWTBotTable table, int row, String field) {
         assertTrue("Ctrl and the right button on the cell of " + field + " in row " + row + " open a menu",
-                rightClick(table, row, column(table, field), SWT.MOD1));
+                rightClick(table, row, field, SWT.MOD1));
         return ui(() -> {
             Menu menu = table.widget.getMenu();
             menu.notifyListeners(SWT.Show, new Event());
@@ -958,19 +958,19 @@ public class ResultsTableTest {
     }
 
     /**
-     * A right click on the cell of {@code column} in {@code row} (the row
-     * number column for {@code null}), with {@code stateMask}: the press of the
-     * right button, then the menu at the same point, as the platform sends
-     * them; the row and the column scrolled into view first.
+     * A right click on the cell of the column of {@code field} in {@code row}
+     * (the row number column for {@code null}), with {@code stateMask}: the
+     * press of the right button, then the menu at the same point, as the
+     * platform sends them; the row and the column scrolled into view first.
      *
      * @return whether a menu shows ({@code doit} of the menu event)
      */
-    private static boolean rightClick(SWTBotTable table, int row, TableColumn column, int stateMask) {
+    private static boolean rightClick(SWTBotTable table, int row, String field, int stateMask) {
         return UIThreadRunnable.syncExec((BoolResult) () -> {
             Table widget = table.widget;
             TableItem item = widget.getItem(row);
             widget.showItem(item);
-            int index = column == null ? 0 : widget.indexOf(column);
+            int index = field == null ? 0 : widget.indexOf(column(table, field));
             widget.showColumn(widget.getColumn(index));
             Rectangle cell = item.getBounds(index);
             Point at = new Point(cell.x + Math.min(cell.width / 2, 20), cell.y + cell.height / 2);
