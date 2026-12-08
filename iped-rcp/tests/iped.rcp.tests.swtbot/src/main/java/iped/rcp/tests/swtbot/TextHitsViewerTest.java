@@ -399,12 +399,16 @@ public class TextHitsViewerTest {
     }
 
     /**
-     * A text item among the first results whose parsed text has more than
-     * one block of 1,000,000 characters and at most
-     * {@value #MAX_LARGE_ITEM_CHARS} (bounds the parse), or {@code null}.
+     * The text item with the longest parsed text among the first results
+     * whose text has more than one block of 1,000,000 characters and at most
+     * {@value #MAX_LARGE_ITEM_CHARS} (bounds the parse; the longer the parse,
+     * the likelier its progress window opens for the Cancel leg), or
+     * {@code null}.
      */
     private static ItemId largeTextItem(ResultSet result) {
         IPEDMultiSource source = service(ICaseSessionManager.class).getSession().getSource();
+        ItemId largest = null;
+        long largestChars = 0;
         try {
             for (int row = 0; row < Math.min(result.size(), 20_000); row++) {
                 IItemId engineId = result.result().getItem(row);
@@ -415,14 +419,15 @@ public class TextHitsViewerTest {
                     continue;
                 }
                 long chars = Long.parseLong(size);
-                if (chars > TextParseJob.BLOCK_SIZE * 3L / 2 && chars <= MAX_LARGE_ITEM_CHARS) {
-                    return new ItemId(engineId.getSourceId(), engineId.getId());
+                if (chars > TextParseJob.BLOCK_SIZE * 3L / 2 && chars <= MAX_LARGE_ITEM_CHARS && chars > largestChars) {
+                    largest = new ItemId(engineId.getSourceId(), engineId.getId());
+                    largestChars = chars;
                 }
             }
         } catch (IOException | RuntimeException e) {
             throw new AssertionError("could not read the text size of the results: " + e, e);
         }
-        return null;
+        return largest;
     }
 
     // ------------------------------------------------------------------
