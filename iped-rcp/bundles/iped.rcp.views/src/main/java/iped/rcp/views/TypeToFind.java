@@ -1,14 +1,29 @@
 package iped.rcp.views;
 
+import java.io.IOException;
 import java.text.Collator;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import java.util.function.IntFunction;
 
+import org.apache.lucene.document.Document;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.swt.SWT;
 
+import iped.data.IItemId;
+import iped.engine.data.IPEDMultiSource;
+import iped.engine.search.TimelineResults.TimeItemId;
 import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
+import iped.rcp.api.ItemId;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.items.CellText;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.ICaseSessionManager;
 
 /**
  * Type-to-find of the results table (task T169, inventory KB-08): the legacy
@@ -25,6 +40,12 @@ import iped.properties.BasicProps;
  * search takes the rows as ascending by their text, never finds the
  * highlighted row itself and, with no row highlighted, starts after the last
  * row.
+ *
+ * <p>
+ * The text of a cell is the text the table shows ({@link Cells}, task T186:
+ * the text of the legacy {@code ResultTableModel.getValueAt}, which the legacy
+ * search compares without the highlight tags of a name with hits; inventory
+ * divergences DV-49, the date columns, and DV-76, the escaped name).
  *
  * <p>
  * The typed text is kept on the UI thread; the search runs on any thread,
@@ -162,5 +183,76 @@ final class TypeToFind {
         Collator collator = Collator.getInstance();
         collator.setStrength(Collator.PRIMARY);
         return collator;
+    }
+
+    /**
+     * The texts of the cells of the sorted column of a result set as the table
+     * shows them (task T186, {@link CellText}; the legacy search compares the
+     * text of {@code ResultTableModel.getValueAt}), read from the index for
+     * each row a search probes, off the UI thread. The formats are the
+     * search's own: one instance per search, on the thread of its Job. The
+     * group of events of a row of the timeline view is read from doc values
+     * of its own, since those the row keeps are read on the UI thread as the
+     * table paints; the time stamps are dates, which the search skips
+     * ({@link #isDateField}).
+     */
+    static final class Cells implements IntFunction<String> {
+
+        private final CaseSession session;
+        private final ICaseSessionManager sessions;
+        private final BookmarkService bookmarks;
+        private final ResultSet rows;
+        private final String field;
+        private final IProgressMonitor monitor;
+        private final CellText text = CellText.create();
+        private final Set<String> storedFields;
+
+        /**
+         * @param session   the case session the search started in
+         * @param sessions  the session manager, to stop when the session changed
+         * @param bookmarks the bookmarks, for the bookmark column
+         * @param rows      the result set the table listed when the search started
+         * @param field     the sorted field
+         * @param monitor   the monitor of the Job of the search
+         */
+        Cells(CaseSession session, ICaseSessionManager sessions, BookmarkService bookmarks, ResultSet rows,
+                String field, IProgressMonitor monitor) {
+            this.session = session;
+            this.sessions = sessions;
+            this.bookmarks = bookmarks;
+            this.rows = rows;
+            this.field = field;
+            this.monitor = monitor;
+            this.storedFields = CellText.storedFields(List.of(field));
+        }
+
+        /**
+         * The text of the cell of {@code row}; {@link CellText#error()} when the
+         * index cannot be read, as the legacy cell shows.
+         *
+         * @throws OperationCanceledException when the session changed or the
+         *                                    Job was canceled
+         */
+        @Override
+        public String apply(int row) {
+            if (monitor.isCanceled() || sessions.getSession() != session) {
+                throw new OperationCanceledException();
+            }
+            IItemId itemId = rows.result().getItem(row);
+            if (ResultColumns.BOOKMARK.equals(field)) {
+                return CellText.bookmarks(bookmarks.getBookmarksOf(new ItemId(itemId.getSourceId(), itemId.getId())));
+            }
+            IPEDMultiSource source = session.getSource();
+            try {
+                if (itemId instanceof TimeItemId timeItem && BasicProps.TIME_EVENT.equals(field)) {
+                    return timeItem.getTimeEventValue(
+                            source.getLeafReader().getSortedSetDocValues(ExtraProperties.TIME_EVENT_GROUPS));
+                }
+                Document doc = source.getReader().document(source.getLuceneId(itemId), storedFields);
+                return text.of(itemId, doc, field);
+            } catch (IOException e) {
+                return CellText.error();
+            }
+        }
     }
 }

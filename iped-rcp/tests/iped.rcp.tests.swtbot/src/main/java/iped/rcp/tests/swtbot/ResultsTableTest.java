@@ -7,6 +7,8 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.text.Collator;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -16,9 +18,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.function.BooleanSupplier;
 
 import org.apache.lucene.document.Document;
+import org.apache.lucene.index.DocValuesType;
+import org.apache.lucene.index.FieldInfo;
+import org.apache.lucene.index.FieldInfos;
+import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.index.SortedSetDocValues;
+import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.Query;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
@@ -60,12 +70,15 @@ import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.localization.CategoryLocalization;
+import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.CellText;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -73,6 +86,8 @@ import iped.rcp.core.session.SessionState;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.views.ResultColumns;
+import iped.utils.DateUtil;
+import iped.utils.LocalizedFormat;
 
 /**
  * Evidence of the results views (task T151) for the rows the inventory listed
@@ -96,7 +111,11 @@ import iped.rcp.views.ResultColumns;
  * items, the items of the queries of the legacy table models
  * ({@link LegacyRelatedQueries}); Ctrl+C copies the highlighted rows (DV-13);</li>
  * <li>GA-03: the zoom buttons of the gallery change the size of its cells
- * step by step, within its bounds (DV-68).</li>
+ * step by step, within its bounds (DV-68);</li>
+ * <li>TB-16 (task T186): the cells of a row show the text of the legacy
+ * {@code ResultTableModel.getValueAt}: the dates of a file in the pattern of
+ * the catalog, the size with the separator of thousands, the localized
+ * category, and a field with more than ten values cut at the tenth.</li>
  * </ul>
  * The workbench is shared by every UI test class: each test starts from its
  * own search, the checked states the test changed are put back and then the
@@ -475,6 +494,189 @@ public class ResultsTableTest {
         assertEquals("the smallest cell", MIN_CELL, cellSize(gallery));
         assertTrue("zoom in is enabled again", enabled(zoomIn));
         LOGGER.info("T151 GA-03: the cells went from {} up to {} and down to {}", cellBefore, largest, MIN_CELL);
+    }
+
+    // ------------------------------------------------------------------
+    // TB-16
+
+    /**
+     * TB-16 (task T186): the cells of a row show the text of the legacy
+     * {@code ResultTableModel.getValueAt} ({@link CellText}, which
+     * {@code CellTextParityTest} compares with the legacy model itself). Over
+     * the case listing, a row with the four dates of a file, a size of four
+     * digits or more and one category shows the dates in the pattern of the
+     * catalog in UTC (not the text of the index), the size with the separator
+     * of thousands, the localized category and the row number, and every
+     * visible cell shows the text of its field; a column of a field with more
+     * than ten values in one item shows the first ten in the order of the
+     * collator, followed by " ...".
+     */
+    @Test
+    public void theCellsOfARowShowTheTextOfTheLegacyModel() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        ResultSet listed = searchService.getCurrent();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        int row = aRowWithFileDatesSizeAndCategory(listed, source);
+        assumeTrue("the case needs an item with the four dates of a file, a size of 1000 or more and one category"
+                + " in its first " + ROWS_SEARCHED + " rows", row >= 0);
+        IItemId itemId = listed.result().getItem(row);
+        Document doc = source.getReader().document(source.getLuceneId(itemId));
+        CellText text = CellText.create();
+
+        // the rules, restated
+        SimpleDateFormat dates = new SimpleDateFormat(legacy(CellText.DATE_FORMAT_KEY));
+        dates.setTimeZone(TimeZone.getTimeZone("UTC"));
+        assertEquals("the row number", LocalizedFormat.format(row + 1), cellOf(table, row, 0));
+        List<String> fields = liveColumns(table).fields();
+        for (String date : CellText.FILE_DATES) {
+            if (fields.contains(date)) {
+                String cell = cellOf(table, row, date);
+                assertEquals("the " + date + " date in the pattern of the catalog, in UTC",
+                        dates.format(DateUtil.stringToDate(doc.get(date))), cell);
+                assertFalse("not the text of the index", cell.equals(doc.get(date)));
+            }
+        }
+        if (fields.contains(BasicProps.LENGTH)) {
+            String size = LocalizedFormat.getDecimalInstance(CellText.NUMBER_PATTERN)
+                    .format(Double.valueOf(doc.get(BasicProps.LENGTH)));
+            assertEquals("the size in the localized format", size, cellOf(table, row, BasicProps.LENGTH));
+        }
+        if (fields.contains(BasicProps.CATEGORY)) {
+            assertEquals("the localized category",
+                    CategoryLocalization.getInstance().getLocalizedCategory(doc.get(BasicProps.CATEGORY)),
+                    cellOf(table, row, BasicProps.CATEGORY));
+        }
+        // every visible cell
+        for (String field : fields) {
+            String expected;
+            if (ResultColumns.SCORE.equals(field)) {
+                expected = CellText.score(listed.result().getScore(row));
+            } else if (ResultColumns.BOOKMARK.equals(field)) {
+                expected = CellText.bookmarks(bookmarks.getBookmarksOf(apiId(itemId)));
+            } else {
+                expected = text.of(itemId, doc, field);
+            }
+            assertEquals("the cell of " + field, expected, cellOf(table, row, field));
+        }
+
+        // a column of a field with more than ten values in an item
+        ManyValues many = aRowWithManyValues(listed, source);
+        assumeTrue("the case needs an item with more than ten values of a text field", many != null);
+        IItemId manyId = listed.result().getItem(many.row());
+        Document manyDoc = source.getReader().document(source.getLuceneId(manyId));
+        String[] values = manyDoc.getValues(many.field());
+        assumeTrue("the item stores more than ten values of " + many.field(), values.length > CellText.MAX_VALUES);
+        showColumn(table, many.field());
+        Collator collator = Collator.getInstance();
+        collator.setStrength(Collator.PRIMARY);
+        Arrays.sort(values, collator);
+        String cell = cellOf(table, many.row(), many.field());
+        assertEquals("the first ten values, in the order of the collator, then ' ...'",
+                (String.join(" | ", Arrays.asList(values).subList(0, CellText.MAX_VALUES)) + CellText.CUT_MARK).trim(),
+                cell);
+        assertEquals("the cell of " + many.field(), text.of(manyId, manyDoc, many.field()), cell);
+        LOGGER.info("T186 TB-16: row {} shows {} visible cells as the legacy model (dates {}, size {}, category {});"
+                + " row {} shows the first 10 of {} values of {} and ' ...'", row, fields.size(),
+                fields.contains(BasicProps.MODIFIED) ? cellOf(table, row, BasicProps.MODIFIED) : "-",
+                fields.contains(BasicProps.LENGTH) ? cellOf(table, row, BasicProps.LENGTH) : "-",
+                fields.contains(BasicProps.CATEGORY) ? cellOf(table, row, BasicProps.CATEGORY) : "-", many.row(),
+                values.length, many.field());
+    }
+
+    /** A row of the listing and a field with more than ten values in its item. */
+    private record ManyValues(int row, String field) {
+    }
+
+    /**
+     * A row among the first {@value #ROWS_SEARCHED} whose item has the four
+     * dates of a file, a size of 1000 or more (a separator of thousands) and
+     * one category; -1 without one.
+     */
+    private static int aRowWithFileDatesSizeAndCategory(ResultSet listed, IPEDMultiSource source)
+            throws IOException {
+        Set<String> load = new HashSet<>(CellText.FILE_DATES);
+        load.add(BasicProps.LENGTH);
+        load.add(BasicProps.CATEGORY);
+        int rows = Math.min(listed.size(), ROWS_SEARCHED);
+        for (int row = 0; row < rows; row++) {
+            Document doc = source.getReader().document(source.getLuceneId(listed.result().getItem(row)), load);
+            boolean dates = CellText.FILE_DATES.stream().allMatch(date -> doc.get(date) != null);
+            String size = doc.get(BasicProps.LENGTH);
+            if (dates && size != null && Long.parseLong(size) >= 1000
+                    && doc.getValues(BasicProps.CATEGORY).length == 1) {
+                return row;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The row of an item of the listing with more than ten values of a text
+     * field (sorted-set doc values, not a date of a file) and that field;
+     * {@code null} without one.
+     */
+    private static ManyValues aRowWithManyValues(ResultSet listed, IPEDMultiSource source) throws IOException {
+        IndexReader reader = source.getReader();
+        for (FieldInfo info : FieldInfos.getMergedFieldInfos(reader)) {
+            if (info.getDocValuesType() != DocValuesType.SORTED_SET || IndexItem.isNumeric(info.name)
+                    || CellText.FILE_DATES.contains(info.name)) {
+                continue;
+            }
+            for (LeafReaderContext leaf : reader.leaves()) {
+                SortedSetDocValues values = leaf.reader().getSortedSetDocValues(info.name);
+                if (values == null) {
+                    continue;
+                }
+                for (int doc = values.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = values.nextDoc()) {
+                    int count = 0;
+                    while (values.nextOrd() != SortedSetDocValues.NO_MORE_ORDS) {
+                        count++;
+                    }
+                    if (count <= CellText.MAX_VALUES) {
+                        continue;
+                    }
+                    IItemId item = source.getItemId(leaf.docBase + doc);
+                    if (item.getId() < 0 || source.getLuceneId(item) != leaf.docBase + doc) {
+                        continue;
+                    }
+                    int row = rowOf(listed, apiId(item));
+                    if (row >= 0) {
+                        return new ManyValues(row, info.name);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Shows the column of {@code field} after the visible ones, through "Load
+     * last layout" over a saved layout with it; the columns, the saved layout
+     * and the saved columns are put back after the test.
+     */
+    private void showColumn(SWTBotTable table, String field) {
+        ResultColumns.Layout live = liveColumns(table);
+        liveColumnsBefore = live;
+        List<String> withField = new ArrayList<>(live.fields());
+        withField.add(field);
+        List<Integer> widths = new ArrayList<>(live.widths());
+        widths.add(ResultColumns.defaultWidthOf(field));
+        ui(() -> ResultColumns.saveLayout(new ResultColumns.Layout(withField, widths)));
+        table.contextMenu().menu(legacy("MenuClass.ManageColumns")).menu(legacy("MenuClass.LoadLastColLayout"))
+                .click();
+        waitUntil("the table must show the column of " + field, () -> liveColumns(table).fields().contains(field),
+                WAIT_MS);
+    }
+
+    /** The text of the cell of {@code field} in {@code row}, the row filled when read (virtual table). */
+    private static String cellOf(SWTBotTable table, int row, String field) {
+        return UIThreadRunnable.syncExec((Result<String>) () -> table.widget.getItem(row)
+                .getText(table.widget.indexOf(column(table, field))));
+    }
+
+    /** The text of the cell of column {@code index} in {@code row}, the row filled when read (virtual table). */
+    private static String cellOf(SWTBotTable table, int row, int index) {
+        return UIThreadRunnable.syncExec((Result<String>) () -> table.widget.getItem(row).getText(index));
     }
 
     // ------------------------------------------------------------------

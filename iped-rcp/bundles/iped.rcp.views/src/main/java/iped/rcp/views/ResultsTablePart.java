@@ -2,7 +2,6 @@ package iped.rcp.views;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -56,11 +55,8 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItemId;
 import iped.engine.Version;
 import iped.engine.data.IPEDMultiSource;
-import iped.engine.localization.CategoryLocalization;
 import iped.engine.search.MultiSearchResult;
-import iped.engine.search.TimelineResults.TimeItemId;
 import iped.properties.BasicProps;
-import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -68,6 +64,7 @@ import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.CellText;
 import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.metadata.AutoManagedColumns;
 import iped.rcp.core.search.QueryHighlights;
@@ -86,7 +83,6 @@ import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.common.ItemIconImages;
 import iped.rcp.views.common.SelectAllKey;
 import iped.rcp.views.common.SwtImageData;
-import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
@@ -121,6 +117,11 @@ import jakarta.inject.Inject;
  * last (the lead, as the legacy {@code ResultTableListener} shows the lead
  * row in the viewers), and the field columns move by dragging their headers,
  * as the columns of the legacy {@code JTable} do ({@link #onColumnMoved}).
+ * Since task T186 each cell shows the text of the legacy
+ * {@code ResultTableModel.getValueAt} ({@link CellText}): the dates of a file
+ * in the format of the catalog, the numbers in the localized format, several
+ * values sorted and cut at the tenth, the binary values and the localized
+ * categories; the type-to-find compares that text.
  */
 public class ResultsTablePart {
 
@@ -298,6 +299,12 @@ public class ResultsTablePart {
 
     /** Colors of the bookmark chips, by {@code 0xRRGGBB}. */
     private final Map<Integer, Color> chipColors = new HashMap<>();
+
+    /** The texts of the cells (task T186), made for {@link #cellTextSession}. UI thread. */
+    private CellText cellText;
+
+    /** The case session whose rows {@link #cellText} was made for. UI thread. */
+    private CaseSession cellTextSession;
 
     /** The typed text of the type-to-find (task T169). UI thread. */
     private final TypeToFind typeToFind = new TypeToFind();
@@ -722,7 +729,7 @@ public class ResultsTablePart {
         }
         IItemId itemId = current.result().getItem(row);
         item.setData(itemId);
-        item.setText(0, LocalizedFormat.format(row + 1));
+        item.setText(0, CellText.rowNumber(row));
         try {
             item.setChecked(bookmarkService.isChecked(toApiId(itemId)));
         } catch (RuntimeException e) {
@@ -730,18 +737,44 @@ public class ResultsTablePart {
             LOGGER.debug("Checked state unavailable for row {}", row, e);
         }
 
-        Document doc = loadDoc(session.getSource(), itemId);
+        Document doc;
+        try {
+            doc = loadDoc(session.getSource(), itemId);
+        } catch (IOException e) {
+            // the legacy model shows the error in every field cell of the row
+            // (ResultTableModel.java:241-243, task T186)
+            LOGGER.warn("Error loading row values", e);
+            for (int col = 0; col < visibleFields.size(); col++) {
+                item.setText(col + 1, CellText.error());
+            }
+            return;
+        }
+        CellText text = cellText(session);
         for (int col = 0; col < visibleFields.size(); col++) {
             String field = visibleFields.get(col);
             if (ResultColumns.BOOKMARK.equals(field)) {
                 fillBookmarkCell(item, col + 1, itemId);
                 continue;
             }
-            item.setText(col + 1, valueOf(current, row, itemId, doc, field));
+            item.setText(col + 1, valueOf(text, current, row, itemId, doc, field));
             if (BasicProps.NAME.equals(field)) {
                 fillNameCell(item, col + 1, doc, current, session);
             }
         }
+    }
+
+    /**
+     * The cell texts of the rows of {@code session} (task T186), made once per
+     * session: the legacy model makes its formats once the configuration of
+     * the case is loaded, and opening a case loads the configuration of that
+     * case (its language among it). UI thread.
+     */
+    private CellText cellText(CaseSession session) {
+        if (cellText == null || cellTextSession != session) {
+            cellText = CellText.create();
+            cellTextSession = session;
+        }
+        return cellText;
     }
 
     /**
@@ -774,13 +807,14 @@ public class ResultsTablePart {
 
     /**
      * The bookmark cell (task T110, legacy {@code TableCellRenderer.java:60-70}):
-     * the names joined by " | " as the text (copy, sort key) and the chips the
-     * cell paints, one per bookmark in its color.
+     * the names joined by " | " as the text (copy, type-to-find), each "|" of a
+     * name doubled as the legacy text has it ({@link CellText#bookmarks}, task
+     * T186), and the chips the cell paints, one per bookmark in its color.
      */
     private void fillBookmarkCell(TableItem item, int column, IItemId itemId) {
         try {
             List<String> names = bookmarkService.getBookmarksOf(toApiId(itemId));
-            item.setText(column, String.join(" | ", names));
+            item.setText(column, CellText.bookmarks(names));
             if (!names.isEmpty()) {
                 List<BookmarkChips.Chip> chips = new ArrayList<>(names.size());
                 for (String name : names) {
@@ -790,7 +824,7 @@ public class ResultsTablePart {
             }
         } catch (RuntimeException e) {
             LOGGER.warn("Error rendering field {}", ResultColumns.BOOKMARK, e);
-            item.setText(column, Messages.getString("ResultTableModel.Error"));
+            item.setText(column, CellText.error());
         }
     }
 
@@ -920,9 +954,18 @@ public class ResultsTablePart {
         chipColors.clear();
     }
 
-    private Document loadDoc(IPEDMultiSource source, IItemId itemId) {
+    /**
+     * The stored fields of the item of a row that the visible columns show
+     * ({@link CellText#storedFields}), with the fields of the icon beside the
+     * name (task T110).
+     *
+     * @return the fields, or {@code null} when the case session closed while
+     *         the row painted (the table is cleared next)
+     * @throws IOException when the index cannot be read
+     */
+    private Document loadDoc(IPEDMultiSource source, IItemId itemId) throws IOException {
         try {
-            Set<String> fieldsToLoad = new HashSet<>(visibleFields);
+            Set<String> fieldsToLoad = CellText.storedFields(visibleFields);
             if (visibleFields.contains(BasicProps.NAME)) {
                 // the icon beside the name (T110)
                 fieldsToLoad.addAll(ItemIcons.FIELDS);
@@ -932,56 +975,26 @@ public class ResultsTablePart {
             // session closed while the row paints: the table is cleared next
             LOGGER.debug("Row values unavailable, the case session was closed", e);
             return null;
-        } catch (IOException e) {
-            LOGGER.warn("Error loading row values", e);
-            return null;
         }
     }
 
-    private String valueOf(ResultSet current, int row, IItemId itemId, Document doc, String field) {
-        try {
-            // Timeline table view: a TimeItemId row carries one specific
-            // timestamp/event of the item, so those two columns show that value
-            // (not the item's full list rendered from the stored doc below).
-            if (itemId instanceof TimeItemId timeItem) {
-                try {
-                    if (BasicProps.TIMESTAMP.equals(field)) {
-                        return timeItem.getTimeStampValue();
-                    }
-                    if (BasicProps.TIME_EVENT.equals(field)) {
-                        return timeItem.getTimeEventValue();
-                    }
-                } catch (IOException e) {
-                    return "";
-                }
-            }
-            if (ResultColumns.SCORE.equals(field)) {
-                return String.valueOf(current.result().getScore(row));
-            }
-            if (doc == null) {
-                return "";
-            }
-            String[] values = doc.getValues(field);
-            if (values.length == 0) {
-                return "";
-            }
-            if (BasicProps.CATEGORY.equals(field)) {
-                for (int i = 0; i < values.length; i++) {
-                    values[i] = CategoryLocalization.getInstance().getLocalizedCategory(values[i]);
-                }
-            }
-            if (BasicProps.LENGTH.equals(field) && values.length == 1 && !values[0].isEmpty()) {
-                try {
-                    return LocalizedFormat.format(Long.parseLong(values[0]));
-                } catch (NumberFormatException e) {
-                    return values[0];
-                }
-            }
-            return String.join(" | ", values);
-        } catch (RuntimeException e) {
-            LOGGER.warn("Error rendering field {}", field, e);
-            return Messages.getString("ResultTableModel.Error");
+    /**
+     * The text of a field cell of a row, as the legacy
+     * {@code ResultTableModel.getValueAt} gives it (task T186,
+     * {@link CellText}): the score of the row in the score column; for an
+     * index field, the text of its stored values, or of the time stamp and
+     * event of a row of the timeline view. Empty when the case session closed
+     * while the row painted ({@code doc} is {@code null}).
+     */
+    private static String valueOf(CellText text, ResultSet current, int row, IItemId itemId, Document doc,
+            String field) {
+        if (ResultColumns.SCORE.equals(field)) {
+            return CellText.score(current.result().getScore(row));
         }
+        if (doc == null) {
+            return "";
+        }
+        return text.of(itemId, doc, field);
     }
 
     /**
@@ -1075,8 +1088,10 @@ public class ResultsTablePart {
             protected IStatus run(IProgressMonitor monitor) {
                 int found = -1;
                 try {
-                    found = TypeToFind.find(row -> cellText(session, chain.rows, row, field, monitor),
-                            chain.rows.size(), chain.row, text, TypeToFind.newCollator());
+                    // the texts the table shows (T186), read off the UI thread
+                    TypeToFind.Cells cells = new TypeToFind.Cells(session, sessionManager, bookmarkService,
+                            chain.rows, field, monitor);
+                    found = TypeToFind.find(cells, chain.rows.size(), chain.row, text, TypeToFind.newCollator());
                 } catch (OperationCanceledException | AlreadyClosedException e) {
                     // the case closed or reloaded under the search: other rows follow
                     LOGGER.debug("Type-to-find of '{}' not finished: {}", text, e.toString());
@@ -1103,38 +1118,6 @@ public class ResultsTablePart {
         job.setSystem(true);
         job.setRule(findRule);
         job.schedule();
-    }
-
-    /**
-     * The text of a cell of the sorted column, as {@link #fillRow} shows it,
-     * read off the UI thread for the type-to-find (task T169). The cell text
-     * has none of the highlight tags the legacy cell text has, so there is
-     * nothing to take out. The group of events of a row of the timeline view
-     * is read from doc values of its own: those the row keeps are read on the
-     * UI thread as the table paints.
-     *
-     * @throws OperationCanceledException when the session changed or the Job
-     *                                    was canceled
-     */
-    private String cellText(CaseSession session, ResultSet rows, int row, String field, IProgressMonitor monitor) {
-        if (monitor.isCanceled() || sessionManager.getSession() != session) {
-            throw new OperationCanceledException();
-        }
-        IItemId itemId = rows.result().getItem(row);
-        if (ResultColumns.BOOKMARK.equals(field)) {
-            return String.join(" | ", bookmarkService.getBookmarksOf(toApiId(itemId)));
-        }
-        IPEDMultiSource source = session.getSource();
-        try {
-            if (itemId instanceof TimeItemId timeItem && BasicProps.TIME_EVENT.equals(field)) {
-                return timeItem.getTimeEventValue(
-                        source.getLeafReader().getSortedSetDocValues(ExtraProperties.TIME_EVENT_GROUPS));
-            }
-            Document doc = source.getReader().document(source.getLuceneId(itemId), Set.of(field));
-            return valueOf(rows, row, itemId, doc, field);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 
     /**
