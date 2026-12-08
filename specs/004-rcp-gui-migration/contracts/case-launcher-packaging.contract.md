@@ -74,6 +74,7 @@ iped-<ver>/
 | Cenário | Comportamento contratado |
 |---|---|
 | Duplo clique em `<caso>/IPED-SearchApp.exe` (Windows) | Exec de `<caso>/iped/ui/iped-ui.exe` com `-vm <caso>/iped/jre/bin` e o path do caso como argumento de aplicação. |
+| `<caso>/IPED-SearchApp.exe` com argumentos (Windows; o `<caso>/IPED-SearchApp.sh` no Linux) | Os argumentos do usuário vão depois do path do caso; com `-multicases <pasta ou lista .txt>` entre eles vão só os argumentos do usuário, sem o path do caso, e abre o multicaso que o `-multicases` nomeia no lugar do caso da pasta, como o `AppMain` legado (T198, inventário CI-07). |
 | `<caso>/iped/ui/iped-ui` (Linux) | Mesmo comportamento com Java 21 Full do sistema (modelo atual de distribuição Linux). |
 | Instalação standalone (`release/ui/iped-ui`) | Abre seletor de caso (diálogo nativo) ou recebe `-multicases arquivo.txt` / path de caso como argumento. |
 | Workspace e4 (`-data`) | SEMPRE em `~/.iped/ui-workspaces/<case-id>/` — nunca dentro do caso (suporta mídia somente leitura; caso imutável). |

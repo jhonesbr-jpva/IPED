@@ -152,10 +152,13 @@ public final class WorkspaceLocationResolver {
          */
         LOCATION_DEFAULT(false, "the default of the instance Location"),
         /**
-         * No instance Location: the {@code osgi.instance.area} system property
-         * (or the {@code -data} argument of the launcher).
+         * No instance Location: the {@code osgi.instance.area} system property,
+         * or the {@code -data} argument of the launcher command line when
+         * Equinox cleared the property ({@code -data @none}); the log line
+         * names both, since the seam only receives the value.
          */
-        INSTANCE_AREA_PROPERTY(true, INSTANCE_AREA_PROP + ", without an instance Location"),
+        INSTANCE_AREA_PROPERTY(true,
+                INSTANCE_AREA_PROP + " or the -data argument of the launcher, without an instance Location"),
         /**
          * No instance Location and no {@code osgi.instance.area}: the
          * {@code osgi.instance.area.default} system property.
@@ -356,6 +359,8 @@ public final class WorkspaceLocationResolver {
      * @param instanceArea        the value of {@code osgi.instance.area} (an
      *                            Equinox area: a {@code file:} URL, a path,
      *                            {@code @user.home/...}, {@code @none}...), or
+     *                            the {@code -data} argument of the launcher
+     *                            when Equinox cleared the property, or
      *                            {@code null}
      * @param instanceAreaDefault the value of {@code osgi.instance.area.default},
      *                            or {@code null}
