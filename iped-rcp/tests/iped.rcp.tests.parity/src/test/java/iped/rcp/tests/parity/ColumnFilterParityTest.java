@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.awt.Component;
 import java.awt.GraphicsEnvironment;
 import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.KeyListener;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
@@ -12,22 +14,31 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import javax.swing.JButton;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JSeparator;
+import javax.swing.JTable;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.table.TableModel;
 
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.DocValuesType;
@@ -56,6 +67,8 @@ import iped.app.ui.FilterManager;
 import iped.app.ui.ResultTableModel;
 import iped.app.ui.TableHeaderFilterManager;
 import iped.app.ui.columns.ColumnsManager;
+import iped.app.ui.controls.IPEDSearchList;
+import iped.app.ui.controls.table.MetadataValueSearchList;
 import iped.app.ui.popups.FieldValuePopupMenu;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
@@ -69,8 +82,10 @@ import iped.engine.task.index.IndexItem;
 import iped.localization.LocaleResolver;
 import iped.localization.LocalizedProperties;
 import iped.properties.BasicProps;
+import iped.rcp.core.filters.ColumnChoices;
 import iped.rcp.core.filters.ColumnFilter;
 import iped.rcp.core.filters.ColumnFilters;
+import iped.rcp.core.filters.ColumnValueList;
 import iped.rcp.core.filters.FieldValueMenu;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SimilarityFilters;
@@ -117,7 +132,21 @@ import iped.viewers.api.IResultSetFilterer;
  * with the duplicates filter (a result-set filterer registered before the
  * header, the duplicates slot), which drops the item before the column filter
  * in both: the column slot comes after the duplicates slot, as the legacy
- * header filterer after the duplicates filterer (DV-04).</li>
+ * header filterer after the duplicates filterer (DV-04);</li>
+ * <li>the lists of the headers (T187, second step; inventory TB-18), opened
+ * in both over the same listing — the whole case, a search
+ * ({@code length:[1000 TO *]}), a filter of a category, the duplicates
+ * filter, the filter of another column from the menu of a cell, and the
+ * values chosen in the list of another column with the search: the rows of
+ * the legacy {@code MetadataValueSearchList} (the values with their counts,
+ * in their order, of a text, a number in ranges, a date, the categories and
+ * the fields of several values) are the rows of the RCP list
+ * ({@link ColumnValueList}); its search box keeps the same rows; its "Empty"
+ * and "Non empty" filter as the legacy check items, show checked in the next
+ * list and take the filter out unchecked; and values chosen and "Filter" list
+ * the same items in the same order, with the same query and the same text of
+ * the filter, and the next list of the column checks the same values
+ * ({@link ColumnChoices}).</li>
  * </ol>
  * The legacy menu and manager read the case through the {@code App}
  * singleton, a {@code JFrame} created here and never shown (with a
@@ -318,15 +347,20 @@ class ColumnFilterParityTest {
                 compareMenu(target);
             }
             compareCombinations(listing, targets);
+            compareHeaderLists(targets);
 
             if (mismatchCount > 0) {
-                throw new AssertionError(mismatchCount + " differences from the legacy menu (" + language + "):\n"
-                        + String.join("\n", mismatches));
+                throw new AssertionError(mismatchCount + " differences from the legacy menu and lists (" + language
+                        + "):\n" + String.join("\n", mismatches));
             }
             return "language " + language + ": " + menus + " menus equal to the legacy FieldValuePopupMenu, "
                     + choices + " entries chosen with the same outcome as the legacy TableHeaderFilterManager ("
                     + notMade + " made no filter in both, " + divergent
-                    + " listed in the RCP where the legacy listing fails, DV-80); listings " + counts;
+                    + " listed in the RCP where the legacy listing fails, DV-80); " + lists
+                    + " lists of a header equal to the legacy MetadataValueSearchList (" + listRows + " rows), "
+                    + listChoices + " choices of values of a list, " + presences + " empty and non empty of a list, "
+                    + remembered + " lists checking the values chosen before and " + searchTexts
+                    + " texts of the search box with the same outcome; listings " + counts;
         }
 
         /**
@@ -638,10 +672,12 @@ class ColumnFilterParityTest {
         // the choices
 
         private void clearFilters() throws Exception {
+            // the legacy clearFilter forgets the values checked in the lists too
             SwingUtilities.invokeAndWait(() -> TableHeaderFilterManager.get().clearFilter());
             categories.query = null;
             duplicates.enabled = false;
             state.clearAll();
+            listChoicesMemory.clear();
         }
 
         /**
@@ -675,6 +711,11 @@ class ColumnFilterParityTest {
          * listing, as {@code getQuery} fails ({@code TableHeaderFilterManager.java:177}).
          */
         private Outcome legacyListing() {
+            return legacyListing("");
+        }
+
+        /** The legacy listing of {@code queryText} with the filters of the manager. */
+        private Outcome legacyListing(String queryText) {
             TableHeaderFilterManager manager = TableHeaderFilterManager.get();
             Query query;
             try {
@@ -687,11 +728,16 @@ class ColumnFilterParityTest {
             for (IFilter filter : manager.getDefinedFilters()) {
                 labels.add(filter.toString());
             }
-            CaseSearcherFilter searcher = new CaseSearcherFilter("");
-            searcher.applyUIQueryFilters();
-            MultiSearchResult result = searcher.doInBackground();
+            MultiSearchResult result = legacyResult(queryText);
             labels.sort(null);
             return Outcome.listed(items(result), query, labels);
+        }
+
+        /** The legacy search of {@code queryText} with the filters of the legacy filter manager. */
+        private static MultiSearchResult legacyResult(String queryText) {
+            CaseSearcherFilter searcher = new CaseSearcherFilter(queryText);
+            searcher.applyUIQueryFilters();
+            return searcher.doInBackground();
         }
 
         /** The RCP filter of {@code kind} for {@code value} in the slot, then the RCP listing. */
@@ -709,6 +755,11 @@ class ColumnFilterParityTest {
         }
 
         private Outcome rcpListing() {
+            return rcpListing("");
+        }
+
+        /** The RCP listing of {@code queryText} with the filters of the state. */
+        private Outcome rcpListing(String queryText) {
             ColumnFilters filters = ColumnFilters.of(state);
             List<String> labels = new ArrayList<>();
             for (ColumnFilter filter : filters.filters()) {
@@ -717,7 +768,7 @@ class ColumnFilterParityTest {
             check(filters.label().equals(state.getActiveFilters().get(FilterStateService.COLUMNS)),
                     "the label of the slot is the text of its filters: " + state.getActiveFilters());
             check(String.join(", ", labels).equals(filters.label()), "the text of the filters " + labels);
-            ResultSet listed = search.runSearch("");
+            ResultSet listed = search.runSearch(queryText);
             labels.sort(null);
             return Outcome.listed(items(listed.result()), filters.query(), labels);
         }
@@ -734,7 +785,17 @@ class ColumnFilterParityTest {
         private void compareOutcomes(String what, Outcome legacy, Outcome rcp, String field,
                 FieldValueMenu.Kind kind) throws Exception {
             choices++;
+            sameOutcomes(what, legacy, rcp, field, kind);
+        }
+
+        /**
+         * {@link #compareOutcomes} without counting a choice of the menu: the
+         * choices of the lists of the headers are counted apart.
+         */
+        private void sameOutcomes(String what, Outcome legacy, Outcome rcp, String field,
+                FieldValueMenu.Kind kind) throws Exception {
             if (legacy.failure() != null) {
+                // kind is null for the values chosen in a list
                 boolean presence = kind == FieldValueMenu.Kind.EMPTY || kind == FieldValueMenu.Kind.NON_EMPTY;
                 boolean numericPresence = presence && IndexItem.isNumeric(field)
                         && !QueryBuilder.escape(field).equals(field);
@@ -896,6 +957,367 @@ class ColumnFilterParityTest {
                 }
             }
             return null;
+        }
+
+        // --------------------------------------------------------------
+        // the lists of the headers (T187, second step; inventory TB-18)
+
+        /** The search of the lists: the items of a size from 1000 on. */
+        private static final String LIST_SEARCH = BasicProps.LENGTH + ":[1000 TO *]";
+
+        /** The values checked in the lists of the RCP, kept from one list of a column to the next. */
+        private final ColumnChoices listChoicesMemory = new ColumnChoices();
+
+        private int lists;
+        private int listRows;
+        private int listChoices;
+        private int presences;
+        private int remembered;
+        private int searchTexts;
+
+        /** The legacy list and the RCP list of a column over the same listing. */
+        private record Lists(MetadataValueSearchList legacy, List<?> legacyValues, List<String> legacyRows,
+                ColumnValueList rcp) {
+        }
+
+        private void compareHeaderLists(List<Target> targets) throws Exception {
+            List<String> full = new ArrayList<>(List.of(BasicProps.TYPE, BasicProps.LENGTH));
+            for (Target target : targets) {
+                if ((target.label().startsWith("text field of several values")
+                        || target.label().startsWith("numeric field of several values"))
+                        && !target.label().endsWith("one value") && !full.contains(target.field())) {
+                    full.add(target.field());
+                }
+            }
+            // the whole case: the lists, their search box, their empty and non
+            // empty, and values chosen
+            for (String field : full) {
+                clearFilters();
+                compareList("the whole case", "", field, true);
+            }
+            for (String field : List.of(BasicProps.CATEGORY, BasicProps.CREATED, BasicProps.DELETED)) {
+                clearFilters();
+                compareList("the whole case", "", field, false);
+            }
+            // with a search
+            for (String field : List.of(BasicProps.TYPE, BasicProps.CATEGORY, BasicProps.LENGTH)) {
+                clearFilters();
+                compareList("the search " + LIST_SEARCH, LIST_SEARCH, field, false);
+            }
+            // with a filter of a category, a query filterer before the header
+            Target size = targets.stream().filter(t -> t.field().equals(BasicProps.LENGTH)).findFirst().orElseThrow();
+            String category = categoryOf(size);
+            if (category != null) {
+                for (String field : List.of(BasicProps.LENGTH, BasicProps.TYPE)) {
+                    clearFilters();
+                    Query categoryQuery = new TermQuery(
+                            new Term(BasicProps.CATEGORY, IndexItem.normalize(category, true)));
+                    categories.query = categoryQuery;
+                    state.setQueryFilter(FilterStateService.CATEGORIES, categoryQuery, category);
+                    compareList("the category " + category, "", field, false);
+                }
+            }
+            // with the duplicates filter, a result-set filterer before the header
+            clearFilters();
+            duplicates.enabled = true;
+            state.setResultSetFilter(FilterStateService.DUPLICATES, SimilarityFilters.duplicates(source),
+                    "duplicates");
+            compareList("the duplicates filter", "", BasicProps.TYPE, false);
+            // with the filter of another column, from the menu of a cell
+            Target type = targets.stream().filter(t -> t.field().equals(BasicProps.TYPE)).findFirst().orElseThrow();
+            clearFilters();
+            Outcome[] equal = chooseBoth(type, FieldValueMenu.Kind.EQUALS);
+            sameOutcomes("type equals, before the list of the category", equal[0], equal[1], type.field(),
+                    FieldValueMenu.Kind.EQUALS);
+            compareList("the menu filter of the type", "", BasicProps.CATEGORY, false);
+            // the values of the list of another column, with the search
+            clearFilters();
+            chooseInLists("the search and the first type of its list", LIST_SEARCH, BasicProps.TYPE, new int[] { 0 },
+                    true);
+            compareList("the search and the first type of its list", LIST_SEARCH, BasicProps.LENGTH, false);
+            clearFilters();
+        }
+
+        /**
+         * The lists of {@code field} over the listing of {@code query} with
+         * the filters of the moment; with {@code full}, also their search box
+         * and their empty and non empty; then values chosen: the first one, the
+         * first and the last, and, with {@code full}, the middle one.
+         */
+        private void compareList(String scenario, String query, String field, boolean full) throws Exception {
+            String what = scenario + ", list of " + field;
+            Lists both = openLists(what, query, field);
+            if (both == null) {
+                return;
+            }
+            lists++;
+            listRows += both.rcp().size();
+            List<String> rcpRows = rowsAt(both.rcp(), both.rcp().matching(""));
+            if (!check(both.legacyRows().equals(rcpRows), what + ": the RCP list " + summary(rcpRows)
+                    + ", the legacy list " + summary(both.legacyRows()))) {
+                return;
+            }
+            counts.put(what, both.rcp().size() + " values");
+            if (full) {
+                compareSearchBox(what, both);
+                presenceInLists(what + ", empty", query, field, false);
+                presenceInLists(what + ", non empty", query, field, true);
+            }
+            int values = both.rcp().size();
+            if (values == 0) {
+                return;
+            }
+            List<int[]> picks = new ArrayList<>();
+            picks.add(new int[] { 0 });
+            if (values > 1) {
+                picks.add(new int[] { 0, values - 1 });
+            }
+            if (values > 2 && full) {
+                picks.add(new int[] { values / 2 });
+            }
+            for (int[] pick : picks) {
+                chooseInLists(what + " " + Arrays.toString(pick), query, field, pick, false);
+            }
+        }
+
+        /**
+         * The legacy list (made on the EDT over the legacy listing, as the
+         * header opens it) and the RCP list (counted over the RCP listing) of
+         * {@code field}, once both listings list the same items; {@code null},
+         * with a difference, when they do not.
+         */
+        private Lists openLists(String what, String query, String field) throws Exception {
+            MultiSearchResult legacyListed = legacyResult(query);
+            ResultSet listed = search.runSearch(query);
+            if (!check(items(legacyListed).equals(items(listed.result())), what + ": the listings differ before the list ("
+                    + legacyListed.getLength() + " legacy items, " + listed.size() + " RCP items)")) {
+                return null;
+            }
+            setLegacyResult(legacyListed);
+            AtomicReference<MetadataValueSearchList> made = new AtomicReference<>();
+            SwingUtilities.invokeAndWait(() -> made.set(new MetadataValueSearchList(field)));
+            List<?> values = (List<?>) declared(IPEDSearchList.class, "availableItems", made.get());
+            List<String> rows = new ArrayList<>(values.size());
+            for (Object value : values) {
+                rows.add(value.toString());
+            }
+            ColumnValueList rcp = ColumnValueList.count(source, listed.engineOrder(), field);
+            return new Lists(made.get(), values, rows, rcp);
+        }
+
+        /**
+         * Values chosen in both lists, then "Filter": the legacy values
+         * checked in the {@code selected} set of the list and its button
+         * clicked; the RCP values put in the kept set of the column and its
+         * filter in the slot. The listings, then the next lists of the column,
+         * which check the values chosen. Unless {@code keep}, the filters of
+         * the column are taken out again.
+         */
+        private void chooseInLists(String what, String query, String field, int[] pick, boolean keep)
+                throws Exception {
+            Lists both = openLists(what, query, field);
+            if (both == null) {
+                return;
+            }
+            Set<Object> selected = legacySelected(both.legacy());
+            JButton filter = (JButton) declared(MetadataValueSearchList.class, "btFilter", both.legacy());
+            SwingUtilities.invokeAndWait(() -> {
+                selected.clear();
+                for (int index : pick) {
+                    selected.add(both.legacyValues().get(index));
+                }
+                filter.doClick();
+            });
+            Outcome legacy = legacyListing(query);
+            Set<iped.rcp.core.metadata.ValueCount> chosen = listChoicesMemory.of(field);
+            chosen.clear();
+            for (int index : pick) {
+                chosen.add(both.rcp().values().get(index));
+            }
+            ColumnFilters.set(state, both.rcp().filterOf(new ArrayList<>(chosen)));
+            Outcome rcp = rcpListing(query);
+            listChoices++;
+            sameOutcomes(what, legacy, rcp, field, null);
+            compareRemembered(what, query, field);
+            if (!keep) {
+                SwingUtilities.invokeAndWait(() -> TableHeaderFilterManager.get().removeFilter(field));
+                ColumnFilters.remove(state, field);
+            }
+        }
+
+        /**
+         * The next lists of {@code field}, over the filtered listings, check
+         * the same rows: the legacy rows whose value is in the legacy set of
+         * the column, the RCP rows whose value is in its kept set; at least
+         * one for a text, whose values keep their ords (the ranges of a number
+         * are those of the new count, which the chosen range rarely is).
+         */
+        private void compareRemembered(String what, String query, String field) throws Exception {
+            Lists both = openLists(what + ", the next list", query, field);
+            if (both == null) {
+                return;
+            }
+            Set<Object> selected = legacySelected(both.legacy());
+            List<String> legacyChecked = new ArrayList<>();
+            for (int i = 0; i < both.legacyValues().size(); i++) {
+                if (selected.contains(both.legacyValues().get(i))) {
+                    legacyChecked.add(both.legacyRows().get(i));
+                }
+            }
+            Set<iped.rcp.core.metadata.ValueCount> chosen = listChoicesMemory.of(field);
+            List<String> rcpChecked = new ArrayList<>();
+            for (int i = 0; i < both.rcp().size(); i++) {
+                if (chosen.contains(both.rcp().values().get(i))) {
+                    rcpChecked.add(both.rcp().rowText(i));
+                }
+            }
+            remembered++;
+            check(legacyChecked.equals(rcpChecked), what + ": the next RCP list checks " + rcpChecked
+                    + ", the next legacy list " + legacyChecked);
+            if (!IndexItem.isNumeric(field)) {
+                check(!rcpChecked.isEmpty(), what + ": the next list checks the values chosen");
+            }
+        }
+
+        /**
+         * "Empty" ({@code nonEmpty} false) or "Non empty" checked in both
+         * lists: the legacy check item of the list clicked, the RCP filter of
+         * the list in the slot; the listings; the next lists show it checked;
+         * unchecked there, the filter goes and both list the same again.
+         */
+        private void presenceInLists(String what, String query, String field, boolean nonEmpty) throws Exception {
+            Lists both = openLists(what, query, field);
+            if (both == null) {
+                return;
+            }
+            JCheckBoxMenuItem item = presenceItem(both.legacy(), nonEmpty);
+            SwingUtilities.invokeAndWait(item::doClick);
+            Outcome legacy = legacyListing(query);
+            ColumnFilters.set(state, nonEmpty ? ColumnFilters.nonEmpty(source, field)
+                    : ColumnFilters.empty(source, field));
+            Outcome rcp = rcpListing(query);
+            presences++;
+            FieldValueMenu.Kind kind = nonEmpty ? FieldValueMenu.Kind.NON_EMPTY : FieldValueMenu.Kind.EMPTY;
+            sameOutcomes(what, legacy, rcp, field, kind);
+            if (legacy.failure() != null) {
+                // DV-80: the legacy filter breaks every listing until it goes
+                SwingUtilities.invokeAndWait(() -> TableHeaderFilterManager.get().removeFilter(field));
+                ColumnFilters.remove(state, field);
+                return;
+            }
+            Lists again = openLists(what + ", the next list", query, field);
+            if (again == null) {
+                return;
+            }
+            JCheckBoxMenuItem next = presenceItem(again.legacy(), nonEmpty);
+            ColumnFilters filters = ColumnFilters.of(state);
+            boolean rcpChecked = nonEmpty ? filters.isNonEmptyFilter(field) : filters.isEmptyFilter(field);
+            check(next.isSelected() && rcpChecked, what + ": the next list shows it checked (legacy "
+                    + next.isSelected() + ", RCP " + rcpChecked + ")");
+            SwingUtilities.invokeAndWait(next::doClick);
+            ColumnFilters.remove(state, field);
+            Outcome legacyAfter = legacyListing(query);
+            Outcome rcpAfter = rcpListing(query);
+            sameOutcomes(what + ", unchecked", legacyAfter, rcpAfter, field, null);
+            check(!TableHeaderFilterManager.get().isFieldFiltered(field) && !ColumnFilters.of(state).isFiltered(field),
+                    what + ": unchecked, the column has no filter");
+        }
+
+        /**
+         * The search box: the rows the legacy list keeps for a text typed
+         * (its {@code FilteredList}, run by the key released in its field)
+         * and the rows the RCP list keeps for it: a prefix of the first row,
+         * the first letter in upper case (the search is case sensitive), the
+         * start of a count and the empty text.
+         */
+        private void compareSearchBox(String what, Lists both) throws Exception {
+            List<String> texts = new ArrayList<>();
+            if (!both.legacyRows().isEmpty()) {
+                String first = both.legacyRows().get(0);
+                texts.add(first.substring(0, Math.min(2, first.length())));
+                texts.add(first.substring(0, 1).toUpperCase(Locale.ROOT));
+            }
+            texts.add("(1");
+            texts.add("");
+            for (String text : texts) {
+                List<String> legacy = legacySearch(both.legacy(), text);
+                List<String> rcp = rowsAt(both.rcp(), both.rcp().matching(text));
+                searchTexts++;
+                check(legacy.equals(rcp), what + ": the search '" + text + "' keeps " + summary(rcp)
+                        + " in the RCP list, " + summary(legacy) + " in the legacy one");
+            }
+        }
+
+        /** The rows the legacy list shows once {@code text} is typed in its search field. */
+        private static List<String> legacySearch(MetadataValueSearchList list, String text) throws Exception {
+            JTextField field = (JTextField) declared(IPEDSearchList.class, "txFilter", list);
+            JTable table = (JTable) declared(IPEDSearchList.class, "table", list);
+            AtomicReference<TableModel> before = new AtomicReference<>();
+            SwingUtilities.invokeAndWait(() -> {
+                before.set(table.getModel());
+                field.setText(text);
+                KeyEvent released = new KeyEvent(field, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), 0,
+                        KeyEvent.VK_A, 'a');
+                for (KeyListener listener : field.getKeyListeners()) {
+                    listener.keyReleased(released);
+                }
+            });
+            if (!text.isEmpty()) {
+                // the legacy search runs in a thread of its own and sets a new model on the EDT
+                long deadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
+                AtomicBoolean changed = new AtomicBoolean();
+                while (!changed.get()) {
+                    if (System.nanoTime() > deadline) {
+                        throw new AssertionError("the legacy search of '" + text + "' set no model");
+                    }
+                    Thread.sleep(20);
+                    SwingUtilities.invokeAndWait(() -> changed.set(table.getModel() != before.get()));
+                }
+            }
+            List<Object> values = new ArrayList<>();
+            SwingUtilities.invokeAndWait(() -> {
+                TableModel model = table.getModel();
+                for (int row = 0; row < model.getRowCount(); row++) {
+                    values.add(model.getValueAt(row, 1));
+                }
+            });
+            List<String> rows = new ArrayList<>(values.size());
+            for (Object value : values) {
+                rows.add(value.toString());
+            }
+            return rows;
+        }
+
+        private static List<String> rowsAt(ColumnValueList list, int[] indices) {
+            List<String> rows = new ArrayList<>(indices.length);
+            for (int index : indices) {
+                rows.add(list.rowText(index));
+            }
+            return rows;
+        }
+
+        /** The {@code selected} set of a legacy list: the values checked, kept for the column. */
+        @SuppressWarnings("unchecked")
+        private static Set<Object> legacySelected(MetadataValueSearchList list) throws ReflectiveOperationException {
+            return (Set<Object>) declared(IPEDSearchList.class, "selected", list);
+        }
+
+        /** The legacy check item "Empty" or "Non empty" at the top of a list ({@code MetadataValueSearchList.java:59-94}). */
+        private static JCheckBoxMenuItem presenceItem(MetadataValueSearchList list, boolean nonEmpty)
+                throws ReflectiveOperationException {
+            JPopupMenu menu = (JPopupMenu) declared(MetadataValueSearchList.class, "menu", list);
+            return (JCheckBoxMenuItem) menu.getComponent(nonEmpty ? 1 : 0);
+        }
+
+        private static Object declared(Class<?> type, String name, Object owner) throws ReflectiveOperationException {
+            Field field = type.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(owner);
+        }
+
+        /** The size and the first rows of a list of rows, for a message. */
+        private static String summary(List<String> rows) {
+            return rows.size() + " rows " + rows.subList(0, Math.min(5, rows.size()));
         }
 
         // --------------------------------------------------------------

@@ -58,9 +58,10 @@ import iped.viewers.api.IResultSetFilter;
  * slots outlive a reload of the case source. A filter that reads the source of
  * the result it filters (bookmarks, the entries of the combo) reads the new
  * one by itself. A {@link SourceBoundFilter} (the facet filter of the metadata
- * panel) is rebuilt over the new source, with the same selection, when the
- * reload swaps it in — before the search service runs the active query again
- * — and, failing that, the first time a run on the new source applies it.
+ * panel, and the column filters with a list of values of a header, task T187)
+ * is rebuilt over the new source, with the same selection, when the reload
+ * swaps it in — before the search service runs the active query again — and,
+ * failing that, the first time a run on the new source applies it.
  *
  * <p>
  * A slot that loses its last filter — {@link #clear}, {@link #clearAll}, also
@@ -104,7 +105,11 @@ public class FilterStateService {
      * result-set filterer ({@code App.java:846,853}). Both legs change
      * together ({@link #updateSlot}): the query leg is the AND of the query
      * filters of the columns, and the result-set leg is the
-     * {@link ColumnFilters} set itself, which applies the value filters.
+     * {@link ColumnFilters} set itself, which applies the values chosen in the
+     * lists of the headers and the value filters of the menu of a cell. The
+     * lists of values read the source they were counted on: the set is a
+     * {@link SourceBoundFilter}, rebuilt over the source of a near-live reload
+     * as the facet filter is (task T156).
      */
     public static final String COLUMNS = "columns";
 
@@ -224,7 +229,8 @@ public class FilterStateService {
 
     /**
      * {@code filter} over {@code source} (task T156): itself when it reads
-     * that source or none, else its rebuild ({@link SourceBoundFilter#on}).
+     * that source only, or none ({@link SourceBoundFilter#readsOnly}), else
+     * its rebuild ({@link SourceBoundFilter#on}).
      * The rebuild takes the place of {@code filter} in slot {@code key} when
      * {@code source} is the one of the open session and the slot still holds
      * {@code filter}; a run on another source (a search that a reload
@@ -236,8 +242,7 @@ public class FilterStateService {
      */
     private IResultSetFilter rebuilt(String key, SourceBoundFilter filter, IPEDMultiSource source)
             throws IOException {
-        IPEDMultiSource bound = filter.source();
-        if (bound == null || bound == source) {
+        if (filter.readsOnly(source)) {
             return filter;
         }
         IResultSetFilter rebuilt = filter.on(source);

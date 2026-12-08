@@ -1,10 +1,12 @@
 package iped.rcp.tests.parity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -30,6 +32,8 @@ import iped.engine.search.MultiSearchResult;
 import iped.properties.BasicProps;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.BookmarkFilters;
+import iped.rcp.core.filters.ColumnFilters;
+import iped.rcp.core.filters.ColumnValueList;
 import iped.rcp.core.filters.ComboFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.metadata.MetadataAggregator;
@@ -65,7 +69,9 @@ import iped.search.IMultiSearchResult;
  * ranges), the {@code [Checked]} entry of the filter combo (task T112) and the
  * recount of the panel without its own filter (task T175) list, after each
  * reload, what the same filters built afresh over the new source list, and
- * nothing is logged at ERROR. A bookmark or checked change made on the new
+ * nothing is logged at ERROR. So do the column filters of the results table
+ * with values chosen in the lists of the headers (task T187), also when lists
+ * counted on two sources sit side by side in their slot. A bookmark or checked change made on the new
  * source shows in the listing. The static index keeps the doc-values ords of
  * the old source valid on the new one; that the terms of a facet are looked up
  * again on an index whose ords moved is {@code FacetSelectionTest}.
@@ -328,6 +334,98 @@ class NearLiveReloadTest {
             IMultiBookmarks current = sessions.getSession().getSource().getMultiBookmarks();
             before.forEach((item, state) -> current.setChecked(state, item));
         }
+    }
+
+    /**
+     * T187 (inventory TB-18): the column filters with values chosen in the
+     * lists of the headers — two values of a text ({@code contentType}) and
+     * the first range of a number ({@code length}), counted on the first
+     * source — follow two reloads: after each one the listing is what the same
+     * values chosen afresh in lists of the new source list. After the first
+     * reload a list of the categories counted on the source that reload
+     * retired joins them: lists of two sources side by side, which a search on
+     * the new source rebuilds over it ({@code ColumnFilters.readsOnly}).
+     */
+    @Test
+    void columnValueListsFollowTwoReloads() throws Exception {
+        IPEDMultiSource first = sessions.getSession().getSource();
+        ColumnValueList types = ColumnValueList.count(first, allRows(first), BasicProps.CONTENTTYPE);
+        ColumnValueList sizes = ColumnValueList.count(first, allRows(first), BasicProps.LENGTH);
+        assumeTrue(types.size() >= 2 && sizes.size() >= 1, "the case needs two content types and a size");
+        List<ValueCount> chosenTypes = types.values().subList(0, 2);
+        List<ValueCount> chosenSizes = sizes.values().subList(0, 1);
+        assertTrue(chosenSizes.get(0) instanceof RangeCount, "a number in ranges");
+        List<String> fields = new ArrayList<>(List.of(BasicProps.CONTENTTYPE, BasicProps.LENGTH));
+        List<List<Object>> keys = new ArrayList<>(List.of(keys(chosenTypes), keys(chosenSizes)));
+
+        ColumnFilters.set(filters, types.filterOf(chosenTypes));
+        ColumnFilters.set(filters, sizes.filterOf(chosenSizes));
+        int initial = search.runSearch("").size();
+        assertEquals(fromScratch(first, columnLists(fields, keys)), initial, "the lists on the source they were counted on");
+        assertTrue(initial > 0, "the chosen values must list items");
+        try (ErrorLogCapture errors = new ErrorLogCapture()) {
+            assertTrue(sessions.reloadSources(), "reload 1 must succeed");
+            IPEDMultiSource second = sessions.getSession().getSource();
+            assertTrue(ColumnFilters.of(filters).readsOnly(second), "the reload rebuilt the lists over the new source");
+            assertEquals(fromScratch(second, columnLists(fields, keys)), search.getCurrent().size(),
+                    "near-live refresh after reload 1");
+
+            // a list of the categories of the listed items, counted on the retired
+            // source, beside the rebuilt lists (the same index: the same items)
+            ColumnValueList categories = ColumnValueList.count(first, search.getCurrent().result(),
+                    BasicProps.CATEGORY);
+            assumeTrue(categories.size() >= 1, "the case needs a category");
+            int most = 0;
+            for (int i = 1; i < categories.size(); i++) {
+                if (categories.values().get(i).getCount() > categories.values().get(most).getCount()) {
+                    most = i;
+                }
+            }
+            List<ValueCount> chosenCategory = List.of(categories.values().get(most));
+            fields.add(BasicProps.CATEGORY);
+            keys.add(keys(chosenCategory));
+            ColumnFilters.set(filters, categories.filterOf(chosenCategory));
+            assertFalse(ColumnFilters.of(filters).readsOnly(second), "lists of two sources side by side");
+            int mixed = search.runSearch("").size();
+            assertTrue(mixed > 0, "the most frequent category of the listed items lists some of them");
+            assertEquals(fromScratch(second, columnLists(fields, keys)), mixed, "a search rebuilds the older list");
+            assertTrue(ColumnFilters.of(filters).readsOnly(second), "the search rebuilt the older list in the slot");
+
+            assertTrue(sessions.reloadSources(), "reload 2 must succeed");
+            IPEDMultiSource third = sessions.getSession().getSource();
+            assertEquals(fromScratch(third, columnLists(fields, keys)), search.getCurrent().size(),
+                    "near-live refresh after reload 2, the source of the lists closed");
+            assertEquals(mixed, search.runSearch("").size(), "same on-disk index, same listing");
+            assertEquals(List.of(), errors.errors(), "nothing logged at ERROR across the reloads");
+        }
+    }
+
+    /**
+     * Sets on a state the column filters of the values whose keys are
+     * {@code keys}, one list per field of {@code fields}, chosen afresh from
+     * lists of the whole case counted on the given source.
+     */
+    private static BiConsumer<FilterStateService, IPEDMultiSource> columnLists(List<String> fields,
+            List<List<Object>> keys) {
+        List<String> fieldsNow = List.copyOf(fields);
+        List<List<Object>> keysNow = List.copyOf(keys);
+        return (state, source) -> {
+            try {
+                for (int i = 0; i < fieldsNow.size(); i++) {
+                    ColumnValueList list = ColumnValueList.count(source, allRows(source), fieldsNow.get(i));
+                    List<ValueCount> matching = new ArrayList<>();
+                    for (ValueCount value : list.values()) {
+                        if (keysNow.get(i).contains(key(value))) {
+                            matching.add(value);
+                        }
+                    }
+                    assertEquals(keysNow.get(i).size(), matching.size(), "the chosen values counted afresh");
+                    ColumnFilters.set(state, list.filterOf(matching));
+                }
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        };
     }
 
     /**

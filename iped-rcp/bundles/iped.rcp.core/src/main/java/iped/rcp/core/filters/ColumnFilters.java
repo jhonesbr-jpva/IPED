@@ -48,9 +48,13 @@ import iped.viewers.api.IResultSetFilter;
  * {@link QueryBuilder#escape}, the value trimmed, and the expression parsed
  * by the {@code QueryBuilder} of the case; "empty" and "not empty" read the
  * type of the field itself, not the one of its escaped name
- * ({@link #emptyExpression}, DV-80).
+ * ({@link #emptyExpression}, DV-80). The values chosen in the list of the
+ * header of a column ({@link ColumnFilter.Values}, made by
+ * {@link ColumnValueList#filterOf}) read the source of the count of the list:
+ * the set is a {@link SourceBoundFilter}, which a near-live reload rebuilds
+ * over the new source ({@link #on}, task T156).
  */
-public final class ColumnFilters implements IResultSetFilter {
+public final class ColumnFilters implements SourceBoundFilter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ColumnFilters.class);
 
@@ -147,30 +151,118 @@ public final class ColumnFilters implements IResultSetFilter {
     }
 
     /**
-     * Applies the value filters, one after the other, stopping at an empty
-     * result (legacy {@code getFilter}, {@code :238-266}). As the legacy
-     * {@code FilterManager.applyFilter} ({@code FilterManager.java:361-374}),
+     * Applies the filters of the listed items, one after the other, stopping
+     * at an empty result (legacy {@code getFilter}, {@code :238-266}): first
+     * the values chosen in the lists of the headers, then the value filters of
+     * the menu of a cell, as the legacy manager applies the ords of its lists
+     * before its other filters. Each one keeps or drops each item by its own
+     * values, so the order changes neither the items nor their order. As the
+     * legacy {@code FilterManager.applyFilter} ({@code FilterManager.java:361-374}),
      * a filter whose doc values cannot be read lets the whole result through:
      * {@code src} is returned, with a warning.
      */
     @Override
     public IMultiSearchResult filterResult(IMultiSearchResult src) {
         IMultiSearchResult result = src;
-        for (ColumnFilter filter : filters.values()) {
-            if (filter instanceof ColumnFilter.ValueFilter value) {
-                try {
-                    result = value.filterResult(result);
-                } catch (IOException e) {
-                    LOGGER.warn("The column filter {} could not be applied; the column filters let the result through",
-                            filter.label(), e);
-                    return src;
+        try {
+            for (ColumnFilter filter : filters.values()) {
+                if (filter instanceof ColumnFilter.Values values) {
+                    result = values.filterResult(result);
+                    if (result.getLength() <= 0) {
+                        return result;
+                    }
                 }
             }
-            if (result.getLength() <= 0) {
-                return result;
+            for (ColumnFilter filter : filters.values()) {
+                if (filter instanceof ColumnFilter.ValueFilter value) {
+                    result = value.filterResult(result);
+                    if (result.getLength() <= 0) {
+                        return result;
+                    }
+                }
             }
+        } catch (IOException e) {
+            LOGGER.warn("The column filters {} could not be applied; they let the result through", label(), e);
+            return src;
         }
         return result;
+    }
+
+    /**
+     * The source of the first list of values among these filters (task T156),
+     * or {@code null} without one: the other filters read the source of the
+     * result they filter or none.
+     */
+    @Override
+    public IPEDMultiSource source() {
+        for (ColumnFilter filter : filters.values()) {
+            if (filter instanceof ColumnFilter.Values values) {
+                return values.source();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether every list of values among these filters was counted on
+     * {@code target}: lists counted before and after a near-live reload may
+     * sit side by side, so the set is rebuilt unless all of them read
+     * {@code target}.
+     */
+    @Override
+    public boolean readsOnly(IPEDMultiSource target) {
+        for (ColumnFilter filter : filters.values()) {
+            if (filter instanceof ColumnFilter.Values values && values.source() != target) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * These filters over {@code target} (task T156): each list of values
+     * rebuilt there with the same ranges or terms ({@link ColumnFilter.Values#on}),
+     * the other filters as they are; this set when nothing changed.
+     *
+     * @throws IOException when a list of values cannot be resolved on
+     *                     {@code target}
+     */
+    @Override
+    public ColumnFilters on(IPEDMultiSource target) throws IOException {
+        if (target == null) {
+            return this;
+        }
+        LinkedHashMap<String, ColumnFilter> next = new LinkedHashMap<>(filters);
+        boolean changed = false;
+        for (Map.Entry<String, ColumnFilter> entry : filters.entrySet()) {
+            if (entry.getValue() instanceof ColumnFilter.Values values) {
+                ColumnFilter.Values rebuilt = values.on(target);
+                if (rebuilt != values) {
+                    next.put(entry.getKey(), rebuilt);
+                    changed = true;
+                }
+            }
+        }
+        return changed ? new ColumnFilters(next) : this;
+    }
+
+    /**
+     * Whether the filter of {@code field} is "empty", the one the check box of
+     * the list of its header shows checked (legacy
+     * {@code getContainsEmptyFilter}, {@code :189-193}).
+     */
+    public boolean isEmptyFilter(String field) {
+        return filters.get(field) instanceof ColumnFilter.Expression expression
+                && expression.expression().equals(emptyExpression(field));
+    }
+
+    /**
+     * Whether the filter of {@code field} is "not empty" (legacy
+     * {@code getContainsNonEmptyFilter}, {@code :195-199}).
+     */
+    public boolean isNonEmptyFilter(String field) {
+        return filters.get(field) instanceof ColumnFilter.Expression expression
+                && expression.expression().equals(nonEmptyExpression(field));
     }
 
     /**

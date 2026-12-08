@@ -30,6 +30,20 @@ public interface SourceBoundFilter extends IResultSetFilter {
     IPEDMultiSource source();
 
     /**
+     * Whether a run on {@code target} applies this filter as it is: the filter
+     * reads {@code target} only, or no source. A filter that reads one source
+     * answers whether that source is {@code target}; a set of filters that
+     * may read different sources (the column filters of the results table,
+     * task T187, each value list counted on the source of its moment) answers
+     * whether each of them reads {@code target} or none, so that a run on
+     * either the newer or the older source rebuilds the others.
+     */
+    default boolean readsOnly(IPEDMultiSource target) {
+        IPEDMultiSource bound = source();
+        return bound == null || bound == target;
+    }
+
+    /**
      * This filter over {@code target}: the same selection resolved on that
      * source. Returns {@code this} when the filter already reads
      * {@code target} or reads no source. Reads {@code target} (and, for a

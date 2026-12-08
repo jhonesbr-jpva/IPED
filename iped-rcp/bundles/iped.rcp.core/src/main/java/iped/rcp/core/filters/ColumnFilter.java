@@ -21,6 +21,7 @@ import iped.engine.search.MultiSearchResult;
 import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
+import iped.rcp.core.metadata.ValueCountFilter;
 import iped.search.IMultiSearchResult;
 
 /**
@@ -32,7 +33,7 @@ import iped.search.IMultiSearchResult;
  * factories), as the legacy {@code add*Filter} methods make them.
  *
  * <p>
- * Two kinds, as in the legacy UI:
+ * Three kinds, as in the legacy UI:
  * <ul>
  * <li>{@link Expression}: a query the search adds to its own (contains, does
  * not contain, less than, greater than, empty and not empty), the legacy
@@ -40,12 +41,15 @@ import iped.search.IMultiSearchResult;
  * <li>{@link ValueFilter}: a filter of the listed items by the doc values of
  * the field, the legacy {@code EqualsFilter} and {@code StartsWithFilter}
  * ({@code iped.app.ui.filters}), which read the source of the result they
- * filter, so a near-live reload needs no rebuild (task T156).</li>
+ * filter, so a near-live reload needs no rebuild (task T156);</li>
+ * <li>{@link Values}: the values chosen in the list of the header of the
+ * column, the legacy {@code ValueCountQueryFilter} ({@code :123-129}),
+ * applied by the ords of the count the list showed, outside the query; it
+ * reads the source of that count, so a near-live reload rebuilds it
+ * ({@link ColumnFilters#on}, task T156).</li>
  * </ul>
- * The values filters of the header list of a column (the legacy
- * {@code ValueCountQueryFilter}) are the second step of task T187.
  */
-public sealed interface ColumnFilter permits ColumnFilter.Expression, ColumnFilter.ValueFilter {
+public sealed interface ColumnFilter permits ColumnFilter.Expression, ColumnFilter.ValueFilter, ColumnFilter.Values {
 
     /** The field of the column, as stored in the index (not escaped). */
     String field();
@@ -328,6 +332,76 @@ public sealed interface ColumnFilter permits ColumnFilter.Expression, ColumnFilt
         @Override
         public String label() {
             return field() + "=" + value() + "*";
+        }
+    }
+
+    /**
+     * The values chosen in the list of the header of a column (task T187,
+     * inventory TB-18): the legacy {@code ValueCountQueryFilter} that the
+     * "Filter" of the list sets ({@code TableHeaderFilterManager.java:123-129},
+     * {@code MetadataValueSearchList.java:116-130}). As the legacy manager, it
+     * adds nothing to the query ({@code :176}) and keeps the listed items whose
+     * value falls in the ords of the chosen values, resolved by the aggregator
+     * that counted the list ({@code :242-255},
+     * {@code MetadataSearch.getIdsWithOrd}): the bins of that count for a
+     * number, the doc-values ords for a text. Those ords hold for the source of
+     * the count: {@link #on} rebuilds the filter over another source with the
+     * same ranges or terms (task T156, {@link ValueCountFilter#on}).
+     * {@link ColumnValueList#filterOf} makes it.
+     */
+    final class Values implements ColumnFilter {
+
+        private final String field;
+        private final ValueCountFilter filter;
+        private final String label;
+
+        Values(String field, ValueCountFilter filter, String label) {
+            this.field = Objects.requireNonNull(field);
+            this.filter = Objects.requireNonNull(filter);
+            this.label = Objects.requireNonNull(label);
+        }
+
+        @Override
+        public String field() {
+            return field;
+        }
+
+        /**
+         * The text of the legacy {@code ValueCountQueryFilter}: the escaped
+         * field, then the chosen values between brackets, separated by commas,
+         * cut with {@code (...)} once the text passes 50 characters
+         * ({@code ValueCountQueryFilter.java:29-48}).
+         */
+        @Override
+        public String label() {
+            return label;
+        }
+
+        /**
+         * Keeps the items of {@code src} whose value falls in the chosen ords,
+         * in their order, with their scores. The aggregator loads its doc
+         * values again for each run, so two runs of this filter never overlap.
+         */
+        IMultiSearchResult filterResult(IMultiSearchResult src) throws IOException {
+            synchronized (filter) {
+                return filter.filterResult(src);
+            }
+        }
+
+        /** The source of the count the ords come from. */
+        IPEDMultiSource source() {
+            return filter.source();
+        }
+
+        /** This filter over {@code target}: the same ranges or terms (task T156); itself when already there. */
+        Values on(IPEDMultiSource target) throws IOException {
+            ValueCountFilter rebuilt = filter.on(target);
+            return rebuilt == filter ? this : new Values(field, rebuilt, label);
+        }
+
+        @Override
+        public String toString() {
+            return label;
         }
     }
 

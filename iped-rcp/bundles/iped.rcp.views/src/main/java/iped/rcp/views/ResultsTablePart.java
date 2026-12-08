@@ -124,8 +124,10 @@ import jakarta.inject.Inject;
  * values sorted and cut at the tenth, the binary values and the localized
  * categories; the type-to-find compares that text. Since task T187 Ctrl and
  * the right button on a cell open the menu of its value in place of the
- * context menu ({@link CellValueMenu}), whose filters go to the column
- * filters of the table.
+ * context menu ({@link CellValueMenu}), and the right button on the header of
+ * a column the list of its values with their counts and a search
+ * ({@link ColumnHeaderFilters}); both filters go to the column filters of the
+ * table, and the header of each filtered column shows the filter icon.
  */
 public class ResultsTablePart {
 
@@ -306,6 +308,9 @@ public class ResultsTablePart {
 
     /** The texts of the cells (task T186), made with the first row filled ({@link #cellText()}). UI thread. */
     private CellText cellText;
+
+    /** The lists of values of the header and its filter icons (task T187); null until the menu is made. */
+    private ColumnHeaderFilters headerFilters;
 
     /** The typed text of the type-to-find (task T169). UI thread. */
     private final TypeToFind typeToFind = new TypeToFind();
@@ -535,6 +540,10 @@ public class ResultsTablePart {
             column.addListener(SWT.Move, event -> onColumnMoved());
         }
         showSortIndicator();
+        // the filtered columns made again show their filter icon (T187)
+        if (headerFilters != null) {
+            headerFilters.updateIcons();
+        }
         table.clearAll();
     }
 
@@ -1649,6 +1658,10 @@ public class ResultsTablePart {
         pendingLink = null;
         // searches of the type-to-find still running find rows no longer listed (T169)
         findChain = null;
+        // the list of values of a column of the closed case, and its checked values (T187)
+        if (headerFilters != null) {
+            headerFilters.caseClosed();
+        }
         table.setItemCount(0);
         // the service dropped the sort keys with the session (T164)
         sortField = null;
@@ -1672,7 +1685,8 @@ public class ResultsTablePart {
      * (task T170, {@link ResultMenu}), over the highlighted rows of the result
      * set the table lists (task T168); Ctrl and the right button on a cell
      * open the menu of its value in its place (task T187,
-     * {@link CellValueMenu}).
+     * {@link CellValueMenu}), and the right button on the header of a column
+     * the list of its values ({@link ColumnHeaderFilters}).
      */
     private void createContextMenu() {
         Menu menu = ResultMenu.create(table, new ResultMenu.Source() {
@@ -1693,6 +1707,9 @@ public class ResultsTablePart {
         }, new ResultMenu.Services(searchService, bookmarkService, filterState, sessionManager, application, uiSync));
         CellValueMenu.install(table, menu, this::cellAt,
                 new CellValueMenu.Services(searchService, filterState, sessionManager));
+        // after the menu of the table: the header suppresses the menu its listener set (T187)
+        headerFilters = ColumnHeaderFilters.install(table, () -> rendered,
+                new ColumnHeaderFilters.Services(searchService, filterState, sessionManager));
     }
 
     /**

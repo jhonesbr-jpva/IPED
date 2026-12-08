@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -74,6 +75,7 @@ import org.eclipse.swtbot.swt.finder.widgets.SWTBotCTabItem;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotMenu;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotText;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -86,6 +88,7 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.localization.CategoryLocalization;
+import iped.engine.search.IPEDSearcher;
 import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
@@ -103,6 +106,7 @@ import iped.rcp.core.session.SessionState;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.views.CellValueMenu;
+import iped.rcp.views.ColumnValueListPopup;
 import iped.rcp.views.ResultColumns;
 import iped.rcp.views.filters.FiltersPanelPart;
 import iped.utils.DateUtil;
@@ -134,7 +138,13 @@ import iped.utils.LocalizedFormat;
  * <li>TB-16 (task T186): the cells of a row show the text of the legacy
  * {@code ResultTableModel.getValueAt}: the dates of a file in the pattern of
  * the catalog, the size with the separator of thousands, the localized
- * category, and a field with more than ten values cut at the tenth.</li>
+ * category, and a field with more than ten values cut at the tenth;</li>
+ * <li>TB-17 and TB-18 (task T187): Ctrl and the right button on a cell open
+ * the menu of its value; the right button on the header of a column opens the
+ * list of its values, with their counts and a search, whose values,
+ * "Empty", "Non empty" and "Clear" filter the column; the filter icon shows
+ * on the header of each filtered column only; "Clear" of the filters panel
+ * takes every column filter out.</li>
  * </ul>
  * The workbench is shared by every UI test class: each test starts from its
  * own search, the checked states the test changed are put back and then the
@@ -212,7 +222,8 @@ public class ResultsTableTest {
     public void leaveTheCaseAsFound() throws Exception {
         List<Throwable> failures = new ArrayList<>();
         attempt(failures, this::putTheChecksBack);
-        // the column filters a failed test of the value menu left (T187)
+        // a list of a header a failed test left open, and the column filters it left (T187)
+        attempt(failures, ResultsTableTest::closeTheHeaderLists);
         attempt(failures, this::clearTheColumnFilters);
         attempt(failures, () -> {
             if (files != null) {
@@ -1132,6 +1143,323 @@ public class ResultsTableTest {
             filters.clear(FilterStateService.COLUMNS);
             searchService.refresh();
         }
+    }
+
+    // ------------------------------------------------------------------
+    // TB-18
+
+    /**
+     * TB-18 (task T187): the right button on the header of the type opens,
+     * instead of the menu of the table, the list of the values of the type
+     * over the listed rows, each with its count (the items of that type,
+     * counted on the doc values); the search box keeps the rows with the
+     * typed text; a value checked and "Filter" list the items of that type,
+     * the slot shows the text of the legacy filter and only the header of the
+     * type shows the filter icon; the next list of the type checks it. The
+     * list of the size over those rows: its first range lists as many items as
+     * it counts, and both headers show the icon. "Clear" of the filters panel
+     * lists the whole case again, the icons go and the next list checks
+     * nothing. The headers of the row numbers and of the score open neither a
+     * menu nor a list. {@code ColumnFilterParityTest} compares the lists and
+     * their filters with the legacy ones.
+     */
+    @Test
+    public void theListOfAHeaderFiltersByTheValuesCheckedAndTheIconMarksTheColumn() throws Exception {
+        FilterStateService filters = service(FilterStateService.class);
+        filters.clearAll();
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        ResultSet listed = searchService.getCurrent();
+        int total = listed.size();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        List<String> shown = liveColumns(table).fields();
+        assumeTrue("the table needs the type and size columns",
+                shown.contains(BasicProps.TYPE) && shown.contains(BasicProps.LENGTH));
+        int row = aRowWithValueOf(table, listed, BasicProps.TYPE);
+        assumeTrue("the case needs an item with a type in its first " + ROWS_SEARCHED + " rows", row >= 0);
+        String type = IndexItem.normalize(cellOf(table, row, BasicProps.TYPE), true);
+        int ofType = countWithText(source, listed, BasicProps.TYPE, type);
+        String typeRow = type + " (" + LocalizedFormat.getNumberInstance().format(ofType) + ")";
+
+        // the headers without a list open neither a menu nor a list
+        assertFalse("the header of the row numbers opens no menu", headerClick(table, null));
+        assertNull("nor a list", openHeaderListShell());
+        if (shown.contains(ResultColumns.SCORE)) {
+            assertFalse("the header of the score opens no menu", headerClick(table, ResultColumns.SCORE));
+            assertNull("nor a list", openHeaderListShell());
+        }
+
+        // the list of the type, its counts and its search
+        SWTBot types = openHeaderList(table, BasicProps.TYPE);
+        List<String> rows = listRows(types);
+        assertTrue("the list of the type shows " + typeRow + ": " + rows, rows.contains(typeRow));
+        int counted = 0;
+        for (String value : rows) {
+            counted += countOf(value);
+        }
+        int withType = countWithOneValue(source, listed, BasicProps.TYPE);
+        if (withType >= 0) {
+            assertEquals("one type per item: the counts add up to the items with a type", withType, counted);
+        }
+        assertTrue("nothing checked yet", checkedRows(types).isEmpty());
+        SWTBotText search = types.textWithId(ColumnValueListPopup.SEARCH_ID);
+        search.setText(type);
+        waitSearched(types, type);
+        List<String> found = listRows(types);
+        assertTrue("the search keeps the row of " + type + ": " + found, found.contains(typeRow));
+        for (String value : found) {
+            assertTrue("the search keeps rows with " + type + ": " + value, value.contains(type));
+        }
+        assertTrue("the search keeps fewer rows", found.size() <= rows.size());
+
+        // the type checked and "Filter"
+        checkRow(types, typeRow);
+        types.buttonWithId(ColumnValueListPopup.FILTER_ID).click();
+        ResultSet filtered = awaitListing(table, listed.generation());
+        assertEquals("'Filter' lists the items of type " + type, ofType, filtered.size());
+        assertNull("'Filter' closes the list", openHeaderListShell());
+        assertEquals("the slot shows the legacy filter", BasicProps.TYPE + ":[" + type + "]",
+                filters.getActiveFilters().get(FilterStateService.COLUMNS));
+        waitUntil("only the header of the type shows the filter icon",
+                () -> iconColumns(table).equals(Set.of(BasicProps.TYPE)), WAIT_MS);
+
+        // the next list of the type checks it: the only value of the rows
+        SWTBot again = openHeaderList(table, BasicProps.TYPE);
+        assertEquals("the type filtered is the only value", List.of(typeRow), listRows(again));
+        assertEquals("the next list checks it", List.of(typeRow), checkedRows(again));
+        closeTheHeaderLists();
+
+        // the first range of the size over the rows of the type
+        SWTBot sizes = openHeaderList(table, BasicProps.LENGTH);
+        List<String> ranges = listRows(sizes);
+        assertFalse("the rows of the type have sizes", ranges.isEmpty());
+        String first = ranges.get(0);
+        checkRow(sizes, first);
+        sizes.buttonWithId(ColumnValueListPopup.FILTER_ID).click();
+        ResultSet both = awaitListing(table, filtered.generation());
+        assertEquals("the first range " + first + " lists the items it counts", countOf(first), both.size());
+        waitUntil("the headers of the type and of the size show the filter icon",
+                () -> iconColumns(table).equals(Set.of(BasicProps.TYPE, BasicProps.LENGTH)), WAIT_MS);
+        assertTrue("the slot shows both filters: " + filters.getActiveFilters(),
+                filters.getActiveFilters().get(FilterStateService.COLUMNS).contains(BasicProps.LENGTH + ":["));
+
+        // "Clear" of the filters panel takes every column filter out
+        ResultSet cleared = clearTheFilters(table, both.generation());
+        assertEquals("'Clear' lists the whole case again", total, cleared.size());
+        assertFalse("'Clear' empties the column filters slot",
+                filters.getActiveFilters().containsKey(FilterStateService.COLUMNS));
+        waitUntil("no header shows the filter icon", () -> iconColumns(table).isEmpty(), WAIT_MS);
+        SWTBot forgotten = openHeaderList(table, BasicProps.TYPE);
+        assertTrue("the values checked before are forgotten", checkedRows(forgotten).isEmpty());
+        closeTheHeaderLists();
+        LOGGER.info("T187 TB-18: the list of the type: {} values, '{}' filtered {} of {} items; the first size"
+                + " range '{}' {} items", rows.size(), typeRow, filtered.size(), total, first, both.size());
+    }
+
+    /**
+     * TB-18 (task T187): "Empty" of the list of the hash lists the items
+     * without a hash and the header shows the icon; the next list shows it
+     * checked, and unchecked it lists the whole case again; "Non empty" lists
+     * the items with a hash, and "Clear" of the next list takes it out.
+     */
+    @Test
+    public void emptyNonEmptyAndClearOfTheListOfAHeader() throws Exception {
+        FilterStateService filters = service(FilterStateService.class);
+        filters.clearAll();
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        ResultSet listed = searchService.getCurrent();
+        int total = listed.size();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        assumeTrue("the table needs the hash column", liveColumns(table).fields().contains(BasicProps.HASH));
+        int withHash = new IPEDSearcher(source, BasicProps.HASH + ":?*").multiSearch().getLength();
+        assumeTrue("the case needs items with and without a hash", withHash > 0 && withHash < total);
+
+        // "Empty"
+        SWTBot list = openHeaderList(table, BasicProps.HASH);
+        assertFalse(list.checkBoxWithId(ColumnValueListPopup.EMPTY_ID).isChecked());
+        list.checkBoxWithId(ColumnValueListPopup.EMPTY_ID).click();
+        ResultSet empty = awaitListing(table, listed.generation());
+        assertEquals("'Empty' lists the items without a hash", total - withHash, empty.size());
+        assertEquals("-" + BasicProps.HASH + ":?*", filters.getActiveFilters().get(FilterStateService.COLUMNS));
+        waitUntil("the header of the hash shows the filter icon",
+                () -> iconColumns(table).equals(Set.of(BasicProps.HASH)), WAIT_MS);
+
+        // the next list shows it checked; unchecked, the whole case again
+        SWTBot again = openHeaderList(table, BasicProps.HASH);
+        assertTrue("the next list shows 'Empty' checked",
+                again.checkBoxWithId(ColumnValueListPopup.EMPTY_ID).isChecked());
+        assertFalse(again.checkBoxWithId(ColumnValueListPopup.NON_EMPTY_ID).isChecked());
+        assertTrue("the items without a hash have no value of it", listRows(again).isEmpty());
+        again.checkBoxWithId(ColumnValueListPopup.EMPTY_ID).click();
+        ResultSet whole = awaitListing(table, empty.generation());
+        assertEquals("unchecked, the whole case again", total, whole.size());
+        assertFalse(filters.getActiveFilters().containsKey(FilterStateService.COLUMNS));
+        waitUntil("no header shows the filter icon", () -> iconColumns(table).isEmpty(), WAIT_MS);
+
+        // "Non empty", then "Clear" of the next list
+        openHeaderList(table, BasicProps.HASH).checkBoxWithId(ColumnValueListPopup.NON_EMPTY_ID).click();
+        ResultSet nonEmpty = awaitListing(table, whole.generation());
+        assertEquals("'Non empty' lists the items with a hash", withHash, nonEmpty.size());
+        SWTBot fourth = openHeaderList(table, BasicProps.HASH);
+        assertTrue("the next list shows 'Non empty' checked",
+                fourth.checkBoxWithId(ColumnValueListPopup.NON_EMPTY_ID).isChecked());
+        fourth.buttonWithId(ColumnValueListPopup.CLEAR_ID).click();
+        ResultSet back = awaitListing(table, nonEmpty.generation());
+        assertEquals("'Clear' of the list lists the whole case again", total, back.size());
+        assertFalse(filters.getActiveFilters().containsKey(FilterStateService.COLUMNS));
+        waitUntil("no header shows the filter icon", () -> iconColumns(table).isEmpty(), WAIT_MS);
+        LOGGER.info("T187 TB-18: the list of the hash: 'Empty' {} items, 'Non empty' {} of {}", empty.size(),
+                nonEmpty.size(), total);
+    }
+
+    /**
+     * The right button on the header of the column of {@code field} (the row
+     * number column for {@code null}): the menu event at a point of the
+     * header, as the platform sends it, the column scrolled into view first.
+     *
+     * @return whether a menu shows ({@code doit} of the menu event)
+     */
+    private static boolean headerClick(SWTBotTable table, String field) {
+        return UIThreadRunnable.syncExec((BoolResult) () -> {
+            Table widget = table.widget;
+            int index = field == null ? 0 : widget.indexOf(column(table, field));
+            widget.showColumn(widget.getColumn(index));
+            int x;
+            if (index == 0 || widget.getItemCount() == 0) {
+                x = 4;
+            } else {
+                Rectangle cell = widget.getItem(widget.getTopIndex()).getBounds(index);
+                x = cell.x + Math.min(cell.width / 2, 20);
+            }
+            Rectangle area = widget.getClientArea();
+            Point onScreen = widget.toDisplay(x, area.y + widget.getHeaderHeight() / 2);
+            Event detect = new Event();
+            detect.x = onScreen.x;
+            detect.y = onScreen.y;
+            detect.detail = SWT.MENU_MOUSE;
+            detect.doit = true;
+            widget.notifyListeners(SWT.MenuDetect, detect);
+            return detect.doit;
+        });
+    }
+
+    /**
+     * Opens the list of the header of {@code field} and waits until it shows
+     * the values counted; returns a bot over its shell.
+     */
+    private SWTBot openHeaderList(SWTBotTable table, String field) {
+        assertFalse("the right button on the header of " + field + " opens no menu", headerClick(table, field));
+        Shell shell = openHeaderListShell();
+        assertNotNull("the right button on the header of " + field + " opens its list", shell);
+        SWTBot list = new SWTBotShell(shell).bot();
+        Table values = list.tableWithId(ColumnValueListPopup.VALUES_ID).widget;
+        waitUntil("the list of " + field + " must show its values", () -> ui(() -> !values.isDisposed()
+                && values.getData(ColumnValueListPopup.COUNTED_KEY) != null
+                && "".equals(values.getData(ColumnValueListPopup.SEARCHED_KEY))), SEARCH_TIMEOUT_MS);
+        return list;
+    }
+
+    /** The open list of a header, or null. */
+    private static Shell openHeaderListShell() {
+        return ui(() -> {
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && ColumnValueListPopup.SHELL_ID.equals(shell.getData(SWTBOT_KEY))) {
+                    return shell;
+                }
+            }
+            return null;
+        });
+    }
+
+    /** Closes the lists of the headers left open. */
+    private static void closeTheHeaderLists() {
+        ui(() -> {
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && ColumnValueListPopup.SHELL_ID.equals(shell.getData(SWTBOT_KEY))) {
+                    shell.close();
+                }
+            }
+        });
+    }
+
+    /** Waits until the list shows the rows of the search of {@code text}. */
+    private void waitSearched(SWTBot list, String text) {
+        Table values = list.tableWithId(ColumnValueListPopup.VALUES_ID).widget;
+        waitUntil("the list must show the rows of the search of " + text,
+                () -> ui(() -> text.equals(values.getData(ColumnValueListPopup.SEARCHED_KEY))), WAIT_MS);
+    }
+
+    /** The texts of the rows of a list, the rows filled when read (virtual table). */
+    private static List<String> listRows(SWTBot list) {
+        Table values = list.tableWithId(ColumnValueListPopup.VALUES_ID).widget;
+        return ui(() -> {
+            List<String> rows = new ArrayList<>();
+            for (int i = 0; i < values.getItemCount(); i++) {
+                rows.add(values.getItem(i).getText());
+            }
+            return rows;
+        });
+    }
+
+    /** The texts of the checked rows of a list. */
+    private static List<String> checkedRows(SWTBot list) {
+        Table values = list.tableWithId(ColumnValueListPopup.VALUES_ID).widget;
+        return ui(() -> {
+            List<String> rows = new ArrayList<>();
+            for (int i = 0; i < values.getItemCount(); i++) {
+                TableItem item = values.getItem(i);
+                String text = item.getText();
+                if (item.getChecked()) {
+                    rows.add(text);
+                }
+            }
+            return rows;
+        });
+    }
+
+    /** Checks the row of {@code text} of a list, as a click on its check box. */
+    private static void checkRow(SWTBot list, String text) {
+        SWTBotTable values = list.tableWithId(ColumnValueListPopup.VALUES_ID);
+        int row = listRows(list).indexOf(text);
+        assertTrue("the list has the row " + text, row >= 0);
+        values.getTableItem(row).check();
+    }
+
+    /** The count of a row of a list: the number between the last parentheses. */
+    private static int countOf(String row) throws java.text.ParseException {
+        int open = row.lastIndexOf(" (");
+        return LocalizedFormat.getNumberInstance().parse(row.substring(open + 2, row.length() - 1)).intValue();
+    }
+
+    /** The fields of the columns whose header shows an icon. */
+    private static Set<String> iconColumns(SWTBotTable table) {
+        return ui(() -> {
+            Set<String> fields = new HashSet<>();
+            for (TableColumn column : table.widget.getColumns()) {
+                if (column.getData() instanceof String field && column.getImage() != null) {
+                    fields.add(field);
+                }
+            }
+            return fields;
+        });
+    }
+
+    /**
+     * The items of {@code listed} with a value of {@code field}, a text of one
+     * value per item, counted on its doc values; -1 when the field is not a
+     * text of one value.
+     */
+    private static int countWithOneValue(IPEDMultiSource source, ResultSet listed, String field) throws IOException {
+        SortedDocValues values = source.getLeafReader().getSortedDocValues(field);
+        if (values == null) {
+            return -1;
+        }
+        int count = 0;
+        for (int doc : sortedDocs(source, listed)) {
+            if (values.advanceExact(doc)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     // ------------------------------------------------------------------
