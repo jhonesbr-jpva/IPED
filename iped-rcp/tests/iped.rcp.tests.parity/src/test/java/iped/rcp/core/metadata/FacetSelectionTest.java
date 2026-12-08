@@ -34,6 +34,12 @@ import iped.engine.lucene.SlowCompositeReaderWrapper;
  * the {@link SlowCompositeReaderWrapper} of the engine ({@code IPEDSource}),
  * whose ords span the segments; the second commit adds a segment, as a
  * commit of the processing does.
+ *
+ * <p>
+ * Task T196 (c) (inventory FI-11): the terms a count keeps for its values
+ * ({@link CountedTerms}, read while the count reads its index) select the same
+ * values on the later index once the index of the count is closed, and keep
+ * the texts of the values.
  */
 class FacetSelectionTest {
 
@@ -101,6 +107,43 @@ class FacetSelectionTest {
                 assertEquals(Set.of(), FacetSelection.ordsOf(leaf.getSortedSetDocValues(SORTED_SET), missing));
                 SortedDocValues none = null;
                 assertEquals(Set.of(), FacetSelection.ordsOf(none, missing), "a field without doc values");
+            }
+        }
+    }
+
+    @Test
+    void theTermsKeptByACountSelectTheSameValuesOnceItsIndexIsClosed() throws IOException {
+        try (Directory directory = new ByteBuffersDirectory();
+                IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig())) {
+            add(writer, "beta", "delta", "omega");
+            CountedTerms sorted;
+            CountedTerms sortedSet;
+            DirectoryReader first = DirectoryReader.open(writer);
+            LeafReader reader = SlowCompositeReaderWrapper.wrap(first);
+            // the ords of a count: ascending, every value with items
+            sorted = CountedTerms.read(reader.getSortedDocValues(SORTED), List.of(0, 1, 2));
+            sortedSet = CountedTerms.read(reader.getSortedSetDocValues(SORTED_SET), List.of(1, 2));
+            first.close();
+
+            assertEquals(3, sorted.size());
+            assertEquals("delta", sorted.text(1), "the text of a value once the index of the count is closed");
+            assertEquals(null, sorted.text(7), "no value of the count");
+            assertTrue(sorted.holds(Set.of(0, 2)));
+            assertTrue(!sortedSet.holds(Set.of(0, 2)), "ord 0 was not counted");
+            FacetSelection chosen = FacetSelection.terms(FacetSelection.Kind.SORTED_TERMS,
+                    sorted.terms(new LinkedHashSet<>(List.of(2, 1))));
+            FacetSelection chosenSet = FacetSelection.terms(FacetSelection.Kind.SORTED_SET_TERMS,
+                    sortedSet.terms(Set.of(2)));
+            assertEquals(List.of("omega", "delta"), strings(chosen.terms()), "in the order of the chosen ords");
+
+            add(writer, "alpha", "gamma");
+            try (DirectoryReader second = DirectoryReader.open(writer)) {
+                LeafReader later = SlowCompositeReaderWrapper.wrap(second);
+                // alpha < beta < delta < gamma < omega: delta and omega moved from 1 and 2 to 2 and 4
+                assertEquals(new LinkedHashSet<>(List.of(4, 2)),
+                        FacetSelection.ordsOf(later.getSortedDocValues(SORTED), chosen.terms()));
+                assertEquals(Set.of(4), FacetSelection.ordsOf(later.getSortedSetDocValues(SORTED_SET),
+                        chosenSet.terms()));
             }
         }
     }

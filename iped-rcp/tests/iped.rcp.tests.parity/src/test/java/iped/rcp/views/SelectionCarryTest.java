@@ -7,15 +7,33 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 
+import org.apache.lucene.document.Document;
+import org.apache.lucene.document.SortedSetDocValuesField;
+import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.index.IndexWriterConfig;
+import org.apache.lucene.index.LeafReader;
+import org.apache.lucene.index.SortedSetDocValues;
+import org.apache.lucene.store.ByteBuffersDirectory;
+import org.apache.lucene.store.Directory;
+import org.apache.lucene.util.BytesRef;
 import org.junit.jupiter.api.Test;
 
 import iped.data.IItemId;
+import iped.engine.lucene.SlowCompositeReaderWrapper;
 import iped.engine.search.MultiSearchResult;
+import iped.engine.search.TimelineResults;
+import iped.engine.search.TimelineResults.TimeItemId;
+import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.TimelineRowKeys;
 
 /**
  * Task T168 (inventory TB-14 and TB-02, FR-007): what the results views keep
@@ -27,6 +45,17 @@ import iped.rcp.core.search.ResultSet;
  * rows by position against the listed result set. The lineage of the result
  * sets that {@link SelectionCarry} reads ({@link ResultSet#relationTo}) is
  * checked with the search service in {@code SearchServiceNearLiveTest}.
+ *
+ * <p>
+ * Task T196 (d) (inventories TB-14 and FI-11, FR-029): the rows of the
+ * timeline view ({@link TimeItemId}, task T081) of two result sets expanded by
+ * two readers — the commit of a near-live reload brings new time stamps and
+ * event groups, which move the ordinals of the ones before — are matched by
+ * the item, the text of the time stamp and the text of the event group, read
+ * from the two readers ({@link TimelineRowKeys}), not by the ordinal of the
+ * earlier reader, which names another time stamp of the same item in the
+ * later one. The readers are two commits of an index in memory, read through
+ * the {@link SlowCompositeReaderWrapper} of the engine, as the case is.
  */
 class SelectionCarryTest {
 
@@ -273,5 +302,202 @@ class SelectionCarryTest {
 
         SelectionContext emptied = new SelectionContext(null, List.of(), "origin");
         assertSame(emptied, SelectionCarry.contextOf(refreshed, new int[0], -1, "origin", emptied));
+    }
+
+    // ------------------------------------------------------------------
+    // T196 (d): rows of the timeline view of two readers
+
+    private static final String TS_2020 = "2020-01-01 10:00:00";
+    private static final String TS_MAY = "2021-05-01 10:00:00";
+    private static final String TS_JUNE = "2021-06-01 10:00:00";
+    private static final String TS_JULY = "2021-07-01 10:00:00";
+    private static final String ACCESSED = "Accessed";
+    private static final String CREATED = "Created";
+    private static final String MODIFIED = "Modified";
+
+    /** The ordinal of {@code term} in the sorted set doc values of {@code field} of {@code reader}. */
+    private static int ord(LeafReader reader, String field, String term) throws IOException {
+        SortedSetDocValues values = reader.getSortedSetDocValues(field);
+        long ord = values.lookupTerm(new BytesRef(term));
+        assertTrue(ord >= 0, term + " in " + field);
+        return (int) ord;
+    }
+
+    /** A row of the timeline view of item {@code id} at {@code timeStamp}, for {@code event}, as {@code reader} expanded it. */
+    private static TimeItemId row(TimelineResults expansion, LeafReader reader, int id, String timeStamp,
+            String event) throws IOException {
+        return new TimeItemId(expansion, 0, id, ord(reader, BasicProps.TIMESTAMP, timeStamp),
+                ord(reader, ExtraProperties.TIME_EVENT_GROUPS, event));
+    }
+
+    /** One document with {@code timeStamp} and {@code event}: their terms join the doc values. */
+    private static void add(IndexWriter writer, String timeStamp, String event) throws IOException {
+        Document doc = new Document();
+        doc.add(new SortedSetDocValuesField(BasicProps.TIMESTAMP, new BytesRef(timeStamp)));
+        doc.add(new SortedSetDocValuesField(ExtraProperties.TIME_EVENT_GROUPS, new BytesRef(event)));
+        writer.addDocument(doc);
+    }
+
+    private static ResultSet timeline(long generation, long listing, long lastSort, IItemId... rows) {
+        MultiSearchResult result = new MultiSearchResult(rows, new float[rows.length]);
+        return new ResultSet("q", result, generation, null, true, false, result, listing, lastSort);
+    }
+
+    /**
+     * Item 10 has a row in May (created) and one in July (modified), item 11
+     * one in July (modified). The commit of the reload brings item 12, with a
+     * time stamp of 2020 accessed: every time stamp and event group of the
+     * first commit moves one ordinal up, and the ordinal of the July row of
+     * item 10 in the first reader names its May row in the second. The July
+     * rows stay highlighted at their new rows, the lead row too.
+     */
+    @Test
+    void aNearLiveRefreshKeepsTheTimelineRowsOfTheSameTimeStampsAndEvents() throws IOException {
+        try (Directory directory = new ByteBuffersDirectory();
+                IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig())) {
+            add(writer, TS_MAY, CREATED);
+            add(writer, TS_JULY, MODIFIED);
+            try (DirectoryReader first = DirectoryReader.open(writer)) {
+                LeafReader before = SlowCompositeReaderWrapper.wrap(first);
+                TimelineResults firstExpansion = new TimelineResults(null);
+                TimeItemId mayOf10 = row(firstExpansion, before, 10, TS_MAY, CREATED);
+                TimeItemId julyOf10 = row(firstExpansion, before, 10, TS_JULY, MODIFIED);
+                TimeItemId julyOf11 = row(firstExpansion, before, 11, TS_JULY, MODIFIED);
+                ResultSet listed = timeline(1, LISTING, ResultSet.NO_SORT, mayOf10, julyOf10, julyOf11);
+
+                add(writer, TS_2020, ACCESSED);
+                try (DirectoryReader second = DirectoryReader.open(writer)) {
+                    LeafReader after = SlowCompositeReaderWrapper.wrap(second);
+                    assertTrue(second.leaves().size() > 1, "the commit added a segment");
+                    TimelineResults secondExpansion = new TimelineResults(null);
+                    TimeItemId accessedOf12 = row(secondExpansion, after, 12, TS_2020, ACCESSED);
+                    TimeItemId newMayOf10 = row(secondExpansion, after, 10, TS_MAY, CREATED);
+                    TimeItemId newJulyOf10 = row(secondExpansion, after, 10, TS_JULY, MODIFIED);
+                    TimeItemId newJulyOf11 = row(secondExpansion, after, 11, TS_JULY, MODIFIED);
+                    ResultSet refreshed = timeline(2, LISTING, ResultSet.NO_SORT, accessedOf12, newMayOf10,
+                            newJulyOf10, newJulyOf11);
+                    // the trap: the ordinal of the July row of the first reader is
+                    // the one of the May row in the second, the item the same
+                    assertEquals(julyOf10.getTimeStampOrd(), newMayOf10.getTimeStampOrd());
+                    assertEquals(julyOf10, newMayOf10, "the engine compares the rows by the ordinal");
+
+                    Map<ResultSet, LeafReader> readers = Map.of(listed, before, refreshed, after);
+                    SelectionCarry.Carried carried = SelectionCarry.carry(listed, new int[] { 1, 2 }, 1, refreshed,
+                            readers::get);
+
+                    assertEquals(ResultSet.Relation.REFRESHED, carried.relation());
+                    assertArrayEquals(new int[] { 2, 3 }, carried.rows(), "the July rows, not the May row of item 10");
+                    assertEquals(2, carried.lead(), "the July row of item 10 leads");
+
+                    // a row whose time stamp the new reader lacks is not kept (here: none);
+                    // the keys of the first rows in the terms of the second
+                    List<TimelineRowKeys.Key> keys = TimelineRowKeys.keysIn(List.of(mayOf10, julyOf10), before,
+                            after);
+                    assertEquals(List.of(TimelineRowKeys.keyOf(newMayOf10), TimelineRowKeys.keyOf(newJulyOf10)),
+                            keys);
+                }
+            }
+        }
+    }
+
+    /**
+     * A sort of the rows listed by the second reader in place of the rows of
+     * the first (a sort chosen before the view listed the refresh): the lead
+     * row is found again by its time stamp and event, not by its ordinal.
+     */
+    @Test
+    void aSortOfRowsOfAnotherReaderKeepsTheLeadTimelineRow() throws IOException {
+        try (Directory directory = new ByteBuffersDirectory();
+                IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig())) {
+            add(writer, TS_MAY, CREATED);
+            add(writer, TS_JULY, MODIFIED);
+            try (DirectoryReader first = DirectoryReader.open(writer)) {
+                LeafReader before = SlowCompositeReaderWrapper.wrap(first);
+                TimelineResults firstExpansion = new TimelineResults(null);
+                ResultSet listed = timeline(1, LISTING, ResultSet.NO_SORT,
+                        row(firstExpansion, before, 10, TS_MAY, CREATED),
+                        row(firstExpansion, before, 10, TS_JULY, MODIFIED));
+
+                add(writer, TS_JUNE, ACCESSED);
+                try (DirectoryReader second = DirectoryReader.open(writer)) {
+                    LeafReader after = SlowCompositeReaderWrapper.wrap(second);
+                    TimelineResults secondExpansion = new TimelineResults(null);
+                    // sorted by time stamp, newest first
+                    ResultSet sorted = timeline(3, LISTING, 3, row(secondExpansion, after, 10, TS_JULY, MODIFIED),
+                            row(secondExpansion, after, 12, TS_JUNE, ACCESSED),
+                            row(secondExpansion, after, 10, TS_MAY, CREATED));
+
+                    Map<ResultSet, LeafReader> readers = Map.of(listed, before, sorted, after);
+                    SelectionCarry.Carried carried = SelectionCarry.carry(listed, new int[] { 1 }, 1, sorted,
+                            readers::get);
+
+                    assertEquals(ResultSet.Relation.REORDERED, carried.relation());
+                    assertArrayEquals(new int[] { 0 }, carried.rows(), "the July row of item 10, now first");
+                    assertEquals(0, carried.lead());
+                }
+            }
+        }
+    }
+
+    /**
+     * The reader of the rows listed before was closed (two reloads came before
+     * the view listed the refresh): nothing of the timeline stays highlighted,
+     * rather than rows that show other time stamps.
+     */
+    @Test
+    void timelineRowsOfAClosedReaderKeepNothingHighlighted() throws IOException {
+        try (Directory directory = new ByteBuffersDirectory();
+                IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig())) {
+            add(writer, TS_MAY, CREATED);
+            add(writer, TS_JULY, MODIFIED);
+            DirectoryReader first = DirectoryReader.open(writer);
+            LeafReader before = SlowCompositeReaderWrapper.wrap(first);
+            TimelineResults firstExpansion = new TimelineResults(null);
+            ResultSet listed = timeline(1, LISTING, ResultSet.NO_SORT,
+                    row(firstExpansion, before, 10, TS_MAY, CREATED),
+                    row(firstExpansion, before, 10, TS_JULY, MODIFIED));
+            first.close();
+
+            add(writer, TS_2020, ACCESSED);
+            try (DirectoryReader second = DirectoryReader.open(writer)) {
+                LeafReader after = SlowCompositeReaderWrapper.wrap(second);
+                TimelineResults secondExpansion = new TimelineResults(null);
+                ResultSet refreshed = timeline(2, LISTING, ResultSet.NO_SORT,
+                        row(secondExpansion, after, 12, TS_2020, ACCESSED),
+                        row(secondExpansion, after, 10, TS_MAY, CREATED),
+                        row(secondExpansion, after, 10, TS_JULY, MODIFIED));
+
+                Map<ResultSet, LeafReader> readers = Map.of(listed, before, refreshed, after);
+                SelectionCarry.Carried carried = SelectionCarry.carry(listed, new int[] { 1 }, 1, refreshed,
+                        readers::get);
+
+                assertEquals(ResultSet.Relation.REFRESHED, carried.relation());
+                assertTrue(carried.isEmpty(), "nothing highlighted rather than the row of another time stamp");
+            }
+        }
+    }
+
+    /** The timeline rows of one reader (a sort, a refresh without reload) match by the engine ids, as before. */
+    @Test
+    void timelineRowsOfTheSameReaderMatchByTheirIds() throws IOException {
+        try (Directory directory = new ByteBuffersDirectory();
+                IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig())) {
+            add(writer, TS_MAY, CREATED);
+            add(writer, TS_JULY, MODIFIED);
+            try (DirectoryReader first = DirectoryReader.open(writer)) {
+                LeafReader reader = SlowCompositeReaderWrapper.wrap(first);
+                TimelineResults expansion = new TimelineResults(null);
+                TimeItemId may = row(expansion, reader, 10, TS_MAY, CREATED);
+                TimeItemId july = row(expansion, reader, 10, TS_JULY, MODIFIED);
+                ResultSet listed = timeline(1, LISTING, ResultSet.NO_SORT, may, july);
+                ResultSet refreshed = timeline(2, LISTING, ResultSet.NO_SORT, july, may);
+
+                SelectionCarry.Carried carried = SelectionCarry.carry(listed, new int[] { 1 }, 1, refreshed,
+                        resultSet -> reader);
+
+                assertArrayEquals(new int[] { 0 }, carried.rows());
+                assertEquals(0, carried.lead());
+            }
+        }
     }
 }

@@ -244,8 +244,12 @@ class ExternalSimilarityParityTest {
                 () -> leg + ": the child JVM printed no result:\n" + String.join("\n", lines));
     }
 
-    /** The processing of the processed leg: the CLI of a user, plus the harness options of T012. */
-    private static ProcessingRun process(Path installRoot, Path evidence, Path caseDir, Path work)
+    /**
+     * The processing of the processed leg: the CLI of a user, plus the harness
+     * options of T012. Also the processed case of the near-live leg of the
+     * similar images filter ({@code NearLiveReloadTest}, task T196).
+     */
+    static ProcessingRun process(Path installRoot, Path evidence, Path caseDir, Path work)
             throws IOException, InterruptedException {
         Path tempDir = Files.createDirectories(work.resolve("tmp"));
         Path processingLog = work.resolve("processing.log");
@@ -276,7 +280,7 @@ class ExternalSimilarityParityTest {
         return Path.of(caseDir.trim());
     }
 
-    private static Path installRootOrSkip() {
+    static Path installRootOrSkip() {
         String value = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP);
         assumeTrue(value != null && !value.isBlank(),
                 "-D" + ProcessingLaunchService.INSTALL_DIR_PROP + " not set, skipping the processed case leg");
@@ -285,7 +289,7 @@ class ExternalSimilarityParityTest {
         return root;
     }
 
-    private static void cleanUp(Path work) {
+    static void cleanUp(Path work) {
         String keep = System.getProperty(CaseCreationEquivalenceTest.KEEP_PROP);
         if (keep != null && !keep.isBlank() && !"false".equalsIgnoreCase(keep.trim())) {
             LOGGER.info("Kept the work folder {}", work);
