@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
 import iped.engine.task.index.IndexItem;
 import iped.exception.ParseException;
@@ -167,7 +168,7 @@ public final class ColumnFilters implements SourceBoundFilter {
         try {
             for (ColumnFilter filter : filters.values()) {
                 if (filter instanceof ColumnFilter.Values values) {
-                    result = values.filterResult(result);
+                    result = withSourceOf(src, values.filterResult(result));
                     if (result.getLength() <= 0) {
                         return result;
                     }
@@ -175,7 +176,7 @@ public final class ColumnFilters implements SourceBoundFilter {
             }
             for (ColumnFilter filter : filters.values()) {
                 if (filter instanceof ColumnFilter.ValueFilter value) {
-                    result = value.filterResult(result);
+                    result = withSourceOf(src, value.filterResult(result));
                     if (result.getLength() <= 0) {
                         return result;
                     }
@@ -186,6 +187,19 @@ public final class ColumnFilters implements SourceBoundFilter {
             return src;
         }
         return result;
+    }
+
+    /**
+     * {@code filtered} with the case source of {@code src}: each filter makes
+     * its result without one, and the next value filter of the set reads the
+     * source of the result it filters (without it, the second value filter of
+     * a set failed, and the set let the whole result through).
+     */
+    private static IMultiSearchResult withSourceOf(IMultiSearchResult src, IMultiSearchResult filtered) {
+        if (filtered instanceof MultiSearchResult multi && multi.getIPEDSource() == null) {
+            multi.setIPEDSource(src.getIPEDSource());
+        }
+        return filtered;
     }
 
     /**

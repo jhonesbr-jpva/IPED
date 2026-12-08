@@ -765,8 +765,13 @@ class ColumnFilterParityTest {
             for (ColumnFilter filter : filters.filters()) {
                 labels.add(filter.label());
             }
-            check(filters.label().equals(state.getActiveFilters().get(FilterStateService.COLUMNS)),
-                    "the label of the slot is the text of its filters: " + state.getActiveFilters());
+            if (filters.isEmpty()) {
+                check(!state.getActiveFilters().containsKey(FilterStateService.COLUMNS),
+                        "no column filter, no slot: " + state.getActiveFilters());
+            } else {
+                check(filters.label().equals(state.getActiveFilters().get(FilterStateService.COLUMNS)),
+                        "the label of the slot is the text of its filters: " + state.getActiveFilters());
+            }
             check(String.join(", ", labels).equals(filters.label()), "the text of the filters " + labels);
             ResultSet listed = search.runSearch(queryText);
             labels.sort(null);
@@ -1006,15 +1011,15 @@ class ColumnFilterParityTest {
             }
             // with a filter of a category, a query filterer before the header
             Target size = targets.stream().filter(t -> t.field().equals(BasicProps.LENGTH)).findFirst().orElseThrow();
-            String category = categoryOf(size);
-            if (category != null) {
+            String sizeCategory = categoryOf(size);
+            if (sizeCategory != null) {
                 for (String field : List.of(BasicProps.LENGTH, BasicProps.TYPE)) {
                     clearFilters();
                     Query categoryQuery = new TermQuery(
-                            new Term(BasicProps.CATEGORY, IndexItem.normalize(category, true)));
+                            new Term(BasicProps.CATEGORY, IndexItem.normalize(sizeCategory, true)));
                     categories.query = categoryQuery;
-                    state.setQueryFilter(FilterStateService.CATEGORIES, categoryQuery, category);
-                    compareList("the category " + category, "", field, false);
+                    state.setQueryFilter(FilterStateService.CATEGORIES, categoryQuery, sizeCategory);
+                    compareList("the category " + sizeCategory, "", field, false);
                 }
             }
             // with the duplicates filter, a result-set filterer before the header
@@ -1025,6 +1030,16 @@ class ColumnFilterParityTest {
             compareList("the duplicates filter", "", BasicProps.TYPE, false);
             // with the filter of another column, from the menu of a cell
             Target type = targets.stream().filter(t -> t.field().equals(BasicProps.TYPE)).findFirst().orElseThrow();
+            Optional<Target> category = targets.stream().filter(t -> t.label().equals("category, one value"))
+                    .findFirst();
+            if (category.isPresent()) {
+                // two value filters of the menu: the second reads the source of the result of the first
+                clearFilters();
+                chooseBoth(type, FieldValueMenu.Kind.EQUALS);
+                Outcome[] two = chooseBoth(category.get(), FieldValueMenu.Kind.EQUALS);
+                sameOutcomes("type equals and category equals", two[0], two[1], category.get().field(),
+                        FieldValueMenu.Kind.EQUALS);
+            }
             clearFilters();
             Outcome[] equal = chooseBoth(type, FieldValueMenu.Kind.EQUALS);
             sameOutcomes("type equals, before the list of the category", equal[0], equal[1], type.field(),
