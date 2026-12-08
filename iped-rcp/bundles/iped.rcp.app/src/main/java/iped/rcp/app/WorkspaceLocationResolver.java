@@ -347,8 +347,10 @@ public final class WorkspaceLocationResolver {
      * {@code instanceArea}, else {@code instanceAreaDefault}; the values
      * {@code @none} and {@code @noDefault} name no folder.</li>
      * </ul>
-     * Nothing outside that area is read, moved or rewritten, and the system
-     * properties are not read: the caller passes their values.
+     * Nothing outside that area is read, moved or rewritten. The two instance
+     * area properties are not read here (the caller passes their values); a
+     * value that starts with {@code @user.home} or {@code @user.dir} is
+     * expanded as Equinox expands it.
      *
      * @param location            the instance Location, or {@code null}
      * @param instanceArea        the value of {@code osgi.instance.area} (an
