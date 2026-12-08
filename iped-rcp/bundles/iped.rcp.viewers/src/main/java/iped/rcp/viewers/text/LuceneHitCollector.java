@@ -211,7 +211,11 @@ public final class LuceneHitCollector {
         }
     }
 
-    /** Growable {@code int} array. */
+    /**
+     * Growable {@code int} array. Values are only appended, and growing makes
+     * a new array, so an {@link #array()} read before keeps its values below
+     * the {@link #size()} read with it.
+     */
     static final class IntList {
         private int[] values = new int[16];
         private int size;
@@ -229,6 +233,11 @@ public final class LuceneHitCollector {
 
         int[] toArray() {
             return Arrays.copyOf(values, size);
+        }
+
+        /** The current backing array (not a copy): its first {@link #size()} values. */
+        int[] array() {
+            return values;
         }
     }
 }

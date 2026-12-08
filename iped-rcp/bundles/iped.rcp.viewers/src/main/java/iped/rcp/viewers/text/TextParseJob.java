@@ -8,6 +8,8 @@ import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.search.Query;
@@ -40,10 +42,16 @@ import iped.parsers.util.MetadataUtil;
  * <li>the text is read in blocks of {@value #BLOCK_SIZE} characters, the
  * blanks at the start of the first block trimmed as the legacy viewer did;</li>
  * <li>each block is cut into fragments and scored by the
- * {@link LuceneHitCollector} and appended to the document with its hits.</li>
+ * {@link LuceneHitCollector} and appended to the document with its hits; the
+ * document shows it at once, as the legacy viewer inserted the rows and the
+ * hits of each block while the parse went on ({@code TextParser.java:257-374}):
+ * a viewer that gets the document when the parse starts
+ * ({@link #run(Monitor, Consumer)}) shows the text growing block by block.</li>
  * </ul>
  * Canceling keeps the text read until then (legacy: the rows already shown
- * stayed), and so does a failure of the parser.
+ * stayed), and so does a failure of the parser. Closing the document (its
+ * creator's reference, {@link TextDocument#isAbandoned()}) stops the parse at
+ * its next block too.
  *
  * <p>
  * No Eclipse or toolkit type (the {@link Monitor} stands for the Job monitor):
@@ -83,6 +91,7 @@ public final class TextParseJob {
     private final Query query;
     private final Path directory;
     private String truncatedNotice;
+    private Executor uiExecutor;
 
     /**
      * @param item     the item to parse
@@ -107,6 +116,17 @@ public final class TextParseJob {
      */
     public TextParseJob setTruncatedNotice(String notice) {
         this.truncatedNotice = notice;
+        return this;
+    }
+
+    /**
+     * Sets the executor that runs a task on the UI thread, through which the
+     * document announces every block to the viewers that show it
+     * ({@link TextDocument#addGrowthListener}); {@code null} (the default):
+     * no announcement.
+     */
+    public TextParseJob setUiExecutor(Executor executor) {
+        this.uiExecutor = executor;
         return this;
     }
 
@@ -141,6 +161,24 @@ public final class TextParseJob {
      * @throws Exception when the parse cannot start (no document)
      */
     public TextDocument run(Monitor monitor) throws Exception {
+        return run(monitor, null);
+    }
+
+    /**
+     * Parses the item into a new document, handed to {@code started} once the
+     * parse starts (before its first block), so that a viewer shows the text as
+     * it grows; returns it when the parse ended. The receiver of
+     * {@code started} owns the document (closing it deletes its file once no
+     * viewer shows it, and stops the parse); without {@code started}, the
+     * caller owns the returned document. A failure after {@code started} keeps
+     * the text read until then and ends the document as canceled.
+     *
+     * @param started receives the document before its first block, on this
+     *                thread; {@code null} for none
+     * @throws Exception when the parse cannot start (no document handed out),
+     *                   or failed after it started
+     */
+    public TextDocument run(Monitor monitor, Consumer<TextDocument> started) throws Exception {
         StandardParser parser = newParser();
         Metadata metadata = MetadataUtil.clone(item.getMetadata());
         ParsingTask.fillMetadata(item, metadata);
@@ -151,8 +189,10 @@ public final class TextParseJob {
 
         // the file of the document first: when it cannot be created, no
         // stream of the item is left open
-        TextDocument.Builder builder = TextDocument.builder(directory);
-        boolean built = false;
+        TextDocument.Builder builder = TextDocument.builder(directory, uiExecutor);
+        TextDocument document = builder.document();
+        boolean handedOut = false;
+        boolean finished = false;
         InputStream stream = null;
         ParsingReader reader = null;
         try {
@@ -167,18 +207,43 @@ public final class TextParseJob {
             }
             reader = new ParsingReader(parser, stream, metadata, context);
             reader.startBackgroundParsing();
-            boolean canceled = parse(reader, builder, counting, total, monitor);
+            if (started != null) {
+                started.accept(document);
+                handedOut = true;
+            }
+            Monitor parseMonitor = new Monitor() {
+                @Override
+                public boolean isCanceled() {
+                    // nobody waits for more text once the document is closed
+                    return monitor.isCanceled() || document.isAbandoned();
+                }
+
+                @Override
+                public void progress(long done, long all) {
+                    monitor.progress(done, all);
+                }
+
+                @Override
+                public void hitsFound(int hits) {
+                    monitor.hitsFound(hits);
+                }
+            };
+            boolean canceled = parse(reader, builder, counting, total, parseMonitor);
             if (builder.isTruncated()) {
                 builder.appendNotice(truncatedNotice);
             }
-            TextDocument document = builder.build(canceled);
-            built = true;
+            builder.build(canceled);
+            finished = !canceled;
             return document;
         } finally {
-            if (!built) {
-                builder.abort();
+            if (!builder.isBuilt()) {
+                if (handedOut) {
+                    builder.buildAfterFailure();
+                } else {
+                    builder.abort();
+                }
             }
-            close(reader, stream, built && !monitor.isCanceled());
+            close(reader, stream, finished);
         }
     }
 

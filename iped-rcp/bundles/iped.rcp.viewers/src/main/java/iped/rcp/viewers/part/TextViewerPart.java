@@ -2,6 +2,7 @@ package iped.rcp.viewers.part;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
@@ -51,12 +52,18 @@ import jakarta.inject.Named;
  * visible tab when the input has hits, as the legacy viewer did to fill the
  * hits list ({@link #loadsWhenHidden}, {@code ViewerController.java:303},
  * inventory VW-36);</li>
- * <li>once shown, the text scrolls to the current hit — the first one after the
- * parse (legacy auto-selection of the first hit), then the one chosen in the
- * Hits part ({@link TextHitGoto}) or with previous/next;</li>
+ * <li>the text grows block by block while the parse goes on, as the legacy rows
+ * did ({@code TextParser.java:344-372}): the document is shown when the parse
+ * starts and every block it publishes is appended to the widget
+ * ({@link TextDocumentContent#update});</li>
+ * <li>the text scrolls to the current hit — the first one as soon as it is
+ * found (legacy auto-selection of the first hit,
+ * {@code TextParserListener.java:57-62}), then the one chosen in the Hits part
+ * ({@link TextHitGoto}) or with previous/next;</li>
  * <li>Ctrl+C (and Ctrl+Insert) copies the whole lines of the selection, or the
- * line of the caret, each followed by CRLF, as the legacy viewer copied its
- * selected rows ({@code ATextViewer.java:256-275}).</li>
+ * line of the caret, each with the line break that ends it as spaces and
+ * followed by CRLF, as the legacy viewer copied its selected rows
+ * ({@code ATextViewer.java:235,256-275}).</li>
  * </ul>
  */
 public class TextViewerPart extends AbstractViewerPart {
@@ -119,11 +126,15 @@ public class TextViewerPart extends AbstractViewerPart {
         private final TextDocumentContent emptyContent = new TextDocumentContent(TextDocument.empty());
         /** Document prepared for a stamp and not shown yet, with its reference. */
         private volatile Prepared prepared;
-        /** UI thread: the shown document (with a reference) and its stamp. */
+        /** UI thread: the shown document (with a reference), its stamp and the content showing it. */
         private TextDocument shown;
         private long shownStamp = -1;
+        private TextDocumentContent shownContent = emptyContent;
         private TextHitGoto pendingGoto;
         private final IntConsumer hitListener = this::revealHit;
+        private final Consumer<TextDocument.State> growthListener = this::grown;
+        /** UI thread: blocks of a parse still going on that the widget showed (probe). */
+        private int partialStatesShown;
 
         private record Prepared(long stamp, TextDocument document) {
         }
@@ -198,10 +209,13 @@ public class TextViewerPart extends AbstractViewerPart {
             TextDocument old = shown;
             if (old != null) {
                 old.removeHitListener(hitListener);
+                old.removeGrowthListener(growthListener);
             }
             shown = document;
             shownStamp = document == null ? -1 : stamp;
-            text.setContent(document == null ? emptyContent : new TextDocumentContent(document));
+            shownContent = document == null ? emptyContent : new TextDocumentContent(document);
+            partialStatesShown = 0;
+            text.setContent(shownContent);
             if (old != null) {
                 old.release();
             }
@@ -209,13 +223,34 @@ public class TextViewerPart extends AbstractViewerPart {
                 return;
             }
             document.addHitListener(hitListener);
+            // the blocks the parse appends from now on
+            document.addGrowthListener(growthListener);
+            countPartial(shownContent.state());
             TextHitGoto target = pendingGoto;
             pendingGoto = null;
-            if (target != null && target.stamp() == stamp && target.hit() < document.hitCount()) {
+            if (target != null && target.stamp() == stamp && target.hit() < shownContent.state().hitCount()) {
                 document.setCurrentHit(target.hit());
             }
             text.setTopIndex(0);
             revealHit(document.currentHit());
+        }
+
+        /** The parse appended blocks to the shown document: the widget shows them. UI thread. */
+        private void grown(TextDocument.State state) {
+            if (text == null || text.isDisposed() || shown == null || shownContent.document() != shown) {
+                return;
+            }
+            // the widget redraws from the line the block was appended to; the
+            // matches of a block lie in its own text
+            if (shownContent.update(state)) {
+                countPartial(state);
+            }
+        }
+
+        private void countPartial(TextDocument.State state) {
+            if (!state.isComplete() && state.charCount() > 0) {
+                partialStatesShown++;
+            }
         }
 
         @Override
@@ -258,11 +293,12 @@ public class TextViewerPart extends AbstractViewerPart {
         @Override
         public void next(boolean forward) {
             TextDocument document = shown;
-            if (document == null || document.hitCount() == 0) {
+            int hits = shownContent.state().hitCount();
+            if (document == null || hits == 0) {
                 return;
             }
             int current = document.currentHit();
-            int target = forward ? Math.min(current + 1, document.hitCount() - 1) : Math.max(current - 1, 0);
+            int target = forward ? Math.min(current + 1, hits - 1) : Math.max(current - 1, 0);
             if (target != current) {
                 document.setCurrentHit(target);
             } else {
@@ -274,7 +310,7 @@ public class TextViewerPart extends AbstractViewerPart {
         void goTo(TextHitGoto target) {
             TextDocument document = shown;
             if (document != null && target.stamp() == shownStamp) {
-                if (target.hit() >= 0 && target.hit() < document.hitCount()) {
+                if (target.hit() >= 0 && target.hit() < shownContent.state().hitCount()) {
                     if (document.currentHit() == target.hit()) {
                         revealHit(target.hit());
                     } else {
@@ -292,12 +328,13 @@ public class TextViewerPart extends AbstractViewerPart {
             if (text == null || text.isDisposed()) {
                 return;
             }
-            if (document == null || hit < 0 || hit >= document.hitCount()) {
+            TextDocument.State state = shownContent.state();
+            if (document == null || hit < 0 || hit >= state.hitCount()) {
                 text.redraw();
                 return;
             }
-            int start = document.hitStart(hit);
-            int line = document.lineAtOffset(start);
+            int start = state.hitStart(hit);
+            int line = state.lineAtOffset(start);
             int visible = Math.max(1, text.getClientArea().height / Math.max(1, text.getLineHeight()));
             text.setTopIndex(Math.max(0, line - visible / 3));
             // the caret at the start of the hit scrolls it into view horizontally
@@ -309,22 +346,24 @@ public class TextViewerPart extends AbstractViewerPart {
         /** Highlight of the visible lines: the terms of every fragment, those of the current hit in orange. */
         private void lineStyles(LineStyleEvent event) {
             TextDocument document = shown;
-            if (document == null || document.matchCount() == 0) {
+            TextDocument.State state = shownContent.state();
+            if (document == null || state.matchCount() == 0) {
                 return;
             }
             int lineStart = event.lineOffset;
             int lineEnd = lineStart + event.lineText.length();
             int current = document.currentHit();
-            int currentStart = current < 0 ? -1 : document.hitStart(current);
-            int currentEnd = current < 0 ? -1 : document.hitEnd(current);
+            boolean hasCurrent = current >= 0 && current < state.hitCount();
+            int currentStart = hasCurrent ? state.hitStart(current) : -1;
+            int currentEnd = hasCurrent ? state.hitEnd(current) : -1;
             List<StyleRange> styles = new ArrayList<>();
-            for (int m = document.firstMatchEndingAfter(lineStart); m < document.matchCount(); m++) {
-                int start = document.matchStart(m);
+            for (int m = state.firstMatchEndingAfter(lineStart); m < state.matchCount(); m++) {
+                int start = state.matchStart(m);
                 if (start >= lineEnd) {
                     break;
                 }
                 int from = Math.max(start, lineStart);
-                int to = Math.min(document.matchEnd(m), lineEnd);
+                int to = Math.min(state.matchEnd(m), lineEnd);
                 if (to <= from) {
                     continue;
                 }
@@ -347,7 +386,8 @@ public class TextViewerPart extends AbstractViewerPart {
 
         /**
          * Puts the whole lines of the selection (the line of the caret without
-         * a selection) on the clipboard, each followed by CRLF. UI thread.
+         * a selection) on the clipboard, each with its line break as spaces
+         * and followed by CRLF ({@link TextDocument#copyLines}). UI thread.
          *
          * @return the copied text, empty when nothing was copied
          */
@@ -356,10 +396,11 @@ public class TextViewerPart extends AbstractViewerPart {
             if (document == null || text.isDisposed()) {
                 return ""; //$NON-NLS-1$
             }
+            TextDocument.State state = shownContent.state();
             Point selection = text.getSelection();
-            int first = document.lineAtOffset(selection.x);
-            int last = document.lineAtOffset(selection.y > selection.x ? selection.y - 1 : selection.y);
-            String copy = document.copyLines(first, last);
+            int first = state.lineAtOffset(selection.x);
+            int last = state.lineAtOffset(selection.y > selection.x ? selection.y - 1 : selection.y);
+            String copy = document.copyLines(state, first, last);
             if (copy.isEmpty()) {
                 return copy;
             }
@@ -382,6 +423,25 @@ public class TextViewerPart extends AbstractViewerPart {
         /** The shown document, or {@code null}. */
         public TextDocument shownDocument() {
             return shown;
+        }
+
+        /** The state of the shown document the widget shows (empty without a document). */
+        public TextDocument.State shownState() {
+            return shownContent.state();
+        }
+
+        /** Whether the widget shows the whole parse of the shown document (no more block to come). */
+        public boolean isShowingComplete() {
+            return shown != null && shownContent.state().isComplete();
+        }
+
+        /**
+         * How many times the widget showed the shown document with text while
+         * its parse still went on: on the document's installation and on each
+         * block appended afterwards.
+         */
+        public int partialStatesShown() {
+            return partialStatesShown;
         }
 
         /**

@@ -1,11 +1,22 @@
 package iped.rcp.viewers.part;
 
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import org.apache.lucene.analysis.Analyzer;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
@@ -16,6 +27,8 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.ProgressBar;
 import org.eclipse.swt.widgets.Shell;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
@@ -30,15 +43,22 @@ import iped.utils.LocalizedFormat;
 
 /**
  * The text document of the Text and Hits parts (task T129): one
- * {@link TextDocument} per stamp of the viewer coordinator, parsed by the first
- * part that asks for it and shared with the other one
- * ({@link ViewerLoadCoordinator#shared}), with the legacy non-modal progress
- * that pops up after 500 ms of parsing with "Found N hits" and a cancel button
+ * {@link TextDocument} per stamp of the viewer coordinator, shared by both
+ * parts ({@link ViewerLoadCoordinator#shared}) and parsed in a Job of its own,
+ * which hands the document out as soon as the parse starts: the parts show the
+ * text and the hits growing block by block, as the legacy viewer did
+ * ({@code TextParser.java:257-374}). The parses run one at a time, like the
+ * lock of the legacy {@code TextParser.doInBackground}
+ * ({@code TextParser.java:175}); a parse whose document the coordinator closed
+ * (a newer stamp) stops at its next block. The legacy non-modal progress pops
+ * up after 500 ms of parsing with "Found N hits" and a cancel button
  * ({@code TextParser.java:172-194}, {@code ProgressDialog}, keys
- * {@code ProgressDialog.*} and {@code TextParserListener.*}). Canceling it keeps
- * the text parsed until then, as in the legacy viewer.
+ * {@code ProgressDialog.*} and {@code TextParserListener.*}); canceling it
+ * keeps the text parsed until then, as in the legacy viewer.
  */
 final class TextDocumentLoader {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(TextDocumentLoader.class);
 
     /** Key of the shared document in the coordinator. */
     static final String KEY = "iped.rcp.viewers.text.document"; //$NON-NLS-1$
@@ -51,12 +71,26 @@ final class TextDocumentLoader {
 
     private static final String VIEWER_BUNDLE = "iped-viewer-messages"; //$NON-NLS-1$
 
+    /** One parse at a time (legacy {@code TextParser.lock}). */
+    private static final ISchedulingRule PARSE_RULE = new ISchedulingRule() {
+        @Override
+        public boolean contains(ISchedulingRule rule) {
+            return rule == this;
+        }
+
+        @Override
+        public boolean isConflicting(ISchedulingRule rule) {
+            return rule == this;
+        }
+    };
+
     private TextDocumentLoader() {
     }
 
     /**
      * The shared document of {@code input}, with a reference taken for the
-     * caller (give it back with {@link TextDocument#release()}). Runs in the
+     * caller (give it back with {@link TextDocument#release()}). The document
+     * may still be growing ({@link TextDocument#isComplete()}). Runs in the
      * load Job of a part, never on the UI thread.
      *
      * @return the document, or {@code null} when {@code input} is no longer
@@ -69,14 +103,19 @@ final class TextDocumentLoader {
             return null;
         }
         TextDocument document = coordinator.shared(input, KEY,
-                (in, m) -> parse(in, sessions, display, parent, m), monitor);
+                (in, m) -> start(in, sessions, display, parent, m), monitor);
         if (document == null || !document.retain()) {
             return null;
         }
         return document;
     }
 
-    private static TextDocument parse(ViewerInput input, ICaseSessionManager sessions, Display display,
+    /**
+     * Starts the parse of {@code input} in its Job and waits until it hands
+     * out the document (or fails before that). A caller that gives up before
+     * stops the parse.
+     */
+    private static TextDocument start(ViewerInput input, ICaseSessionManager sessions, Display display,
             Supplier<Shell> parent, IProgressMonitor monitor) throws Exception {
         CaseSession session = sessions == null ? null : sessions.getSession();
         IPEDMultiSource multiSource = session == null ? null : session.getSource();
@@ -85,12 +124,70 @@ final class TextDocumentLoader {
         }
         IPEDSource source = multiSource.getAtomicSourceBySourceId(input.itemId().sourceId());
         Analyzer analyzer = multiSource.getAnalyzer();
+
+        CompletableFuture<TextDocument> started = new CompletableFuture<>();
+        Job job = Job.create("Parse the text of the text viewers", //$NON-NLS-1$
+                (IProgressMonitor parseMonitor) -> parse(input, source, analyzer, display, parent, started,
+                        parseMonitor));
+        job.setSystem(true);
+        job.setPriority(Job.INTERACTIVE);
+        job.setRule(PARSE_RULE);
+        job.addJobChangeListener(new JobChangeAdapter() {
+            @Override
+            public void done(IJobChangeEvent event) {
+                // a parse canceled before it ran hands out nothing
+                started.completeExceptionally(new OperationCanceledException());
+            }
+        });
+        job.schedule();
+        try {
+            return awaitStart(started, monitor);
+        } catch (Exception | Error e) {
+            // the caller gave up (or the parse failed before it started):
+            // a document handed out later goes back at once, stopping the parse
+            job.cancel();
+            started.thenAccept(TextDocument::close);
+            throw e;
+        }
+    }
+
+    private static TextDocument awaitStart(CompletableFuture<TextDocument> started, IProgressMonitor monitor)
+            throws Exception {
+        while (true) {
+            if (monitor != null && monitor.isCanceled()) {
+                throw new OperationCanceledException();
+            }
+            try {
+                return started.get(100, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                // check the monitor again
+            } catch (CancellationException e) {
+                throw new OperationCanceledException();
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof Exception exception) {
+                    throw exception;
+                }
+                if (cause instanceof Error error) {
+                    throw error;
+                }
+                throw e;
+            }
+        }
+    }
+
+    /** The parse Job: the document goes to {@code started} when the parse starts. */
+    private static IStatus parse(ViewerInput input, IPEDSource source, Analyzer analyzer, Display display,
+            Supplier<Shell> parent, CompletableFuture<TextDocument> started, IProgressMonitor monitor) {
+        if (monitor.isCanceled()) {
+            return Status.CANCEL_STATUS;
+        }
         Progress progress = new Progress(display, parent);
         progress.schedule();
-        TextDocument document;
         try {
-            document = new TextParseJob(input.item(), source, analyzer, input.highlightQuery(), null)
+            new TextParseJob(input.item(), source, analyzer, input.highlightQuery(), null)
                     .setTruncatedNotice(AbstractViewerPart.label("ContentViewer.TextTruncated")) //$NON-NLS-1$
+                    .setUiExecutor(runnable -> asyncExec(display, runnable))
                     .run(new TextParseJob.Monitor() {
                         @Override
                         public boolean isCanceled() {
@@ -106,16 +203,24 @@ final class TextDocumentLoader {
                         public void hitsFound(int hits) {
                             progress.setHits(hits);
                         }
-                    });
+                    }, started::complete);
+        } catch (Exception | LinkageError e) {
+            if (!started.completeExceptionally(e)) {
+                // the document was handed out: it keeps the text read until the failure
+                LOGGER.warn("Text of '{}' parsed only in part", input.name(), e);
+            }
         } finally {
             progress.close();
         }
-        if (monitor.isCanceled()) {
-            // superseded: the partial text must not become the shared document
-            document.close();
-            throw new OperationCanceledException();
+        return Status.OK_STATUS;
+    }
+
+    /** Posts {@code runnable} to the UI thread; nothing once the display is gone. */
+    private static void asyncExec(Display display, Runnable runnable) {
+        if (display.isDisposed()) {
+            throw new IllegalStateException("The display is disposed"); //$NON-NLS-1$
         }
-        return document;
+        display.asyncExec(runnable);
     }
 
     /**

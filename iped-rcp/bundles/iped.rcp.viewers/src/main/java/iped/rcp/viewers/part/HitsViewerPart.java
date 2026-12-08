@@ -2,6 +2,7 @@ package iped.rcp.viewers.part;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -50,14 +51,19 @@ import jakarta.inject.Inject;
  * the same stamp of the viewer coordinator (one parse for both parts,
  * {@link TextDocumentLoader}); this part loads it for every input with
  * highlight terms, whichever tab is visible, as the legacy hits list filled
- * while the Text dock was hidden ({@code ViewerController.java:303});</li>
+ * while the Text dock was hidden ({@code ViewerController.java:303}); the rows
+ * of each block come while the parse goes on, as the legacy rows were inserted
+ * hit by hit ({@code TextParser.java:353-355});</li>
  * <li>the label is the legacy dock title: "No hits" for a new item
- * ({@code ResultTableListener.java:138}, key {@code AppListener.NoHits}), then
- * "N hits" ({@code TextParser.java:166}, key {@code TextParserListener.hits},
- * here with the space the legacy title lost);</li>
- * <li>the current hit of the document is the selected row: the first one after
- * the parse (legacy auto-selection, {@code TextParserListener.java:57-62}),
- * then the one chosen here or with previous/next in the Text part;</li>
+ * ({@code ResultTableListener.java:138}, key {@code AppListener.NoHits}) until
+ * a hit is found, then "N hits" ({@code TextParserListener.java:64} for every
+ * hit, {@code TextParser.java:166} at the end of the parse, key
+ * {@code TextParserListener.hits}, here with the space the legacy title
+ * lost);</li>
+ * <li>the current hit of the document is the selected row: the first one as
+ * soon as it is found (legacy auto-selection,
+ * {@code TextParserListener.java:57-62}), then the one chosen here or with
+ * previous/next in the Text part;</li>
  * <li>choosing a row brings the Text part forward and scrolls it to the hit
  * ({@link TextHitGoto}; legacy {@code HitsTableListener} and
  * {@code ViewerController.changeToViewer}), without taking the focus from the
@@ -104,12 +110,15 @@ public class HitsViewerPart {
     private final ViewerLoadCoordinator.Listener coordinatorListener = new CoordinatorListener();
     private final IntConsumer hitListener = this::currentHitChanged;
 
+    private final Consumer<TextDocument.State> growthListener = this::grown;
+
     /** UI thread. */
     private Job loadJob;
     private long loadStamp = -1;
-    /** The listed document (with a reference) and its stamp. */
+    /** The listed document (with a reference), its stamp and the state whose hits are the rows. */
     private TextDocument document;
     private long documentStamp = -1;
+    private TextDocument.State listedState;
     private long gotoNonce;
     private boolean disposed;
 
@@ -244,16 +253,20 @@ public class HitsViewerPart {
         }
         if (old != null) {
             old.removeHitListener(hitListener);
+            old.removeGrowthListener(growthListener);
         }
         document = shown;
         documentStamp = shown == null ? -1 : stamp;
+        listedState = shown == null ? null : shown.state();
         if (!table.isDisposed()) {
             table.deselectAll();
             viewer.setInput(shown);
-            viewer.setItemCount(shown == null ? 0 : shown.hitCount());
+            viewer.setItemCount(listedState == null ? 0 : listedState.hitCount());
             table.clearAll();
             if (shown != null) {
                 shown.addHitListener(hitListener);
+                // the hits of the blocks the parse appends from now on
+                shown.addGrowthListener(growthListener);
                 selectRow(shown.currentHit());
             }
         }
@@ -263,14 +276,38 @@ public class HitsViewerPart {
         updateLabel();
     }
 
-    /** Legacy dock title: "No hits" for a new item, then the number of hits. */
+    /** The parse appended blocks to the listed document: their hits become rows. UI thread. */
+    private void grown(TextDocument.State state) {
+        if (disposed || table.isDisposed() || document == null || listedState == null
+                || state.version() <= listedState.version()) {
+            return;
+        }
+        int before = listedState.hitCount();
+        listedState = state;
+        if (state.hitCount() > before) {
+            // a virtual table: only the new rows are added
+            viewer.setItemCount(state.hitCount());
+            int current = document.currentHit();
+            if (current >= before && current < state.hitCount()) {
+                selectRow(current);
+            }
+        }
+        updateLabel();
+    }
+
+    /**
+     * Legacy dock title: "No hits" for a new item until a hit is found, then
+     * the number of hits (also "0 hits" once a parse without hits ended,
+     * {@code TextParser.java:166}).
+     */
     private void updateLabel() {
         if (part == null) {
             return;
         }
-        TextDocument shown = document;
-        String text = shown == null ? AbstractViewerPart.label("AppListener.NoHits") //$NON-NLS-1$
-                : LocalizedFormat.format(shown.hitCount()) + " " //$NON-NLS-1$
+        TextDocument.State state = document == null ? null : listedState;
+        String text = state == null || (state.hitCount() == 0 && !state.isComplete())
+                ? AbstractViewerPart.label("AppListener.NoHits") //$NON-NLS-1$
+                : LocalizedFormat.format(state.hitCount()) + " " //$NON-NLS-1$
                         + AbstractViewerPart.label("TextParserListener.hits"); //$NON-NLS-1$
         if (!text.equals(part.getLabel())) {
             part.setLabel(text);
@@ -299,7 +336,7 @@ public class HitsViewerPart {
     private void rowChosen() {
         TextDocument shown = document;
         int hit = table.getSelectionIndex();
-        if (shown == null || hit < 0 || hit >= shown.hitCount()) {
+        if (shown == null || listedState == null || hit < 0 || hit >= listedState.hitCount()) {
             return;
         }
         shown.setCurrentHit(hit);
@@ -329,8 +366,10 @@ public class HitsViewerPart {
         TextDocument old = document;
         document = null;
         documentStamp = -1;
+        listedState = null;
         if (old != null) {
             old.removeHitListener(hitListener);
+            old.removeGrowthListener(growthListener);
             old.release();
         }
     }
@@ -341,6 +380,11 @@ public class HitsViewerPart {
     /** The listed document, or {@code null}. */
     public TextDocument shownDocument() {
         return document;
+    }
+
+    /** Whether the rows are the hits of the whole parse of the listed document (no more block to come). */
+    public boolean isListingComplete() {
+        return document != null && listedState != null && listedState.isComplete();
     }
 
     /** The stamp of the listed document, -1 without one. */
