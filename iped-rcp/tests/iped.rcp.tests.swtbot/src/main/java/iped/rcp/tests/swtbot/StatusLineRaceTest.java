@@ -14,6 +14,7 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -79,6 +80,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.IUiEventPublisher;
 import iped.rcp.core.events.StatusLineTopics;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.layout.LayoutReset;
 import iped.rcp.core.search.ResultSet;
@@ -123,10 +125,14 @@ import jakarta.inject.Qualifier;
  * once. Then a thread posts {@code results/CHANGED} in a loop through the
  * publisher of the RCP, with {@code @UIEventTopic} subscribers keeping the map
  * busy, while the status line (and the twin, whose failures and early events
- * are only logged: the timing decides) is created and dropped over and over,
- * with the same checks. A tool control created then follows the events (the
- * opening indicator and the count of two searches), and the workbench log has
- * no {@code NullPointerException}.
+ * are only logged: the timing decides) is created and dropped over and over:
+ * each one must be born, show the count and hold its three subscriptions until
+ * it is dropped; the subscriptions registered in the framework are counted on
+ * a sample of the creations and once at the end (none may be left), because a
+ * query of the service registry costs about a quarter of a second once the
+ * engine installed its security manager. A tool control created then follows
+ * the events (the opening indicator and the count of two searches), and the
+ * workbench log has no {@code NullPointerException}.
  *
  * <p>
  * {@link #a_noSubscriptionGoesThroughTheInjectorNorDoublesOnAResetOrACaseSwitch}
@@ -182,6 +188,8 @@ public class StatusLineRaceTest {
     private static final int BUSY_SUBSCRIBERS = 4;
     /** Most {@code results/CHANGED} events posted and not yet delivered to every subscriber. */
     private static final int MAX_PENDING_EVENTS = 4;
+    /** Under the events, the subscriptions registered in the framework are counted every so many creations. */
+    private static final int REGISTRY_SAMPLE = 200;
 
     private final SWTBot bot = new SWTBot();
 
@@ -280,23 +288,30 @@ public class StatusLineRaceTest {
 
             // the injector makes the line in a hidden shell, as the renderer of
             // the trim does in the window, and the twin between them
+            Map<String, Integer> subscribedBefore = registrations(BROKER_BUNDLE, LINE_TOPICS);
             long deliveredBefore = delivered.get();
             long deadline = System.currentTimeMillis() + RACE_MAX_MS;
             while (stats.lines < RACE_CREATIONS && System.currentTimeMillis() < deadline) {
-                stats.line(ui(() -> createLine(race, hidden)), expectedCount);
+                boolean registry = stats.lines < 3 || stats.lines % REGISTRY_SAMPLE == 0;
+                stats.line(ui(() -> createLine(race, hidden, registry)), expectedCount);
                 stats.twin(ui(() -> createTwin(race, hidden)));
             }
             for (int i = 0; i < TRIM_CREATIONS; i++) {
-                stats.trim(ui(() -> createInTrim(uri)), expectedCount);
+                boolean registry = i < 2 || i == TRIM_CREATIONS - 1;
+                stats.trim(ui(() -> createInTrim(uri, registry)), expectedCount);
             }
             long events = delivered.get() - deliveredBefore;
+            assertEquals("no status line may stay subscribed once dropped", subscribedBefore,
+                    registrations(BROKER_BUNDLE, LINE_TOPICS));
             LOGGER.info("T195 race: {} status lines made by the injector and {} by the renderer of the trim"
                     + " under {} results/CHANGED events, {} problems; mean ms per line {}, of which {} making it,"
-                    + " {} counting the subscriptions and {} dropping it; per trim control {}; the twin: {}"
+                    + " {} counting the subscriptions in the registry ({} times) and {} dropping it; per trim"
+                    + " control {}; the twin: {}"
                     + " made in {} ms on average, {} failed ({}), {} took the event of another subscriber" //$NON-NLS-1$
                     + " before its @PostConstruct", stats.lines, stats.trims, events, stats.problems.size(),
                     stats.mean(stats.lineNanos, stats.lines), stats.mean(stats.makeNanos, stats.lines),
-                    stats.mean(stats.registryNanos, stats.lines), stats.mean(stats.dropNanos, stats.lines),
+                    stats.mean(stats.registryNanos, stats.registryChecks), stats.registryChecks,
+                    stats.mean(stats.dropNanos, stats.lines),
                     stats.mean(stats.trimNanos, stats.trims), stats.twins, stats.mean(stats.twinNanos, stats.twins),
                     stats.twinFailures, stats.firstTwinFailure, InjectorSubscribedLine.EARLY.get());
             assertTrue("every status line must be born, show the count " + expectedCount
@@ -350,8 +365,8 @@ public class StatusLineRaceTest {
             assertEquals("the twin, with the @UIEventTopic methods of the status line before T195, must take"
                     + " the held event of another subscriber before its @PostConstruct: the window of the race of"
                     + " the e4 supplier", early + 1, InjectorSubscribedLine.EARLY.get());
-            stats.line(ui(() -> createLine(race, hidden)), expectedCount);
-            stats.trim(ui(() -> createInTrim(uri)), expectedCount);
+            stats.line(ui(() -> createLine(race, hidden, true)), expectedCount);
+            stats.trim(ui(() -> createInTrim(uri, true)), expectedCount);
             assertTrue("while the delivery is held, the status line must be born, show the count " + expectedCount
                     + " and subscribe its topics through the broker, once: " + stats.problems,
                     stats.problems.isEmpty());
@@ -401,17 +416,28 @@ public class StatusLineRaceTest {
     // ------------------------------------------------------------------
     // creations (UI thread)
 
-    /** What one creation of the status line showed and subscribed, and its times. */
-    private record Creation(String how, Throwable failure, boolean rendered, String count,
-            Map<String, Integer> added, Map<String, Integer> left, long nanos, long makeNanos, long registryNanos,
-            long dropNanos) {
+    /**
+     * What one creation of the status line showed and subscribed, and its
+     * times: {@code subscribed}, the topics its {@link UiEventSubscriptions}
+     * held once made; {@code closed}, whether they were closed once it was
+     * dropped; {@code added} and {@code left}, the subscriptions of the broker
+     * registered in the framework once it was made and once it was dropped
+     * ({@code null} when the registry was not counted).
+     */
+    private record Creation(String how, Throwable failure, boolean rendered, String count, int subscribed,
+            boolean closed, Map<String, Integer> added, Map<String, Integer> left, long nanos, long makeNanos,
+            long registryNanos, long dropNanos) {
     }
 
-    /** The status line made by the injector in {@code parent}, read and dropped. UI thread. */
-    private static Creation createLine(IEclipseContext context, Composite parent) {
+    /**
+     * The status line made by the injector in {@code parent}, read and
+     * dropped; with {@code registry}, the subscriptions registered in the
+     * framework are counted too. UI thread.
+     */
+    private static Creation createLine(IEclipseContext context, Composite parent, boolean registry) {
         long start = System.nanoTime();
-        Map<String, Integer> before = registrations(BROKER_BUNDLE, LINE_TOPICS);
-        long registry = System.nanoTime() - start;
+        Map<String, Integer> before = registry ? registrations(BROKER_BUNDLE, LINE_TOPICS) : null;
+        long registryTime = System.nanoTime() - start;
         IEclipseContext local = EclipseContextFactory.create("T195 status line"); //$NON-NLS-1$
         local.set(Composite.class, parent);
         Object control = null;
@@ -419,24 +445,30 @@ public class StatusLineRaceTest {
             long makeStart = System.nanoTime();
             control = ContextInjectionFactory.make(StatusLineControl.class, context, local);
             long make = System.nanoTime() - makeStart;
+            UiEventSubscriptions subscriptions = subscriptionsOf(control);
+            int subscribed = subscriptions == null || subscriptions.isClosed() ? 0 : subscriptions.size();
             Control[] children = parent.getChildren();
             Control line = children.length == 0 ? null : children[children.length - 1];
             String count = line == null ? null : text(line, StatusLineControl.COUNT_WIDGET_ID);
             long registryStart = System.nanoTime();
-            Map<String, Integer> added = difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before);
-            registry += System.nanoTime() - registryStart;
+            Map<String, Integer> added = registry
+                    ? difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before)
+                    : null;
+            registryTime += System.nanoTime() - registryStart;
             long dropStart = System.nanoTime();
             ContextInjectionFactory.uninject(control, context);
             control = null;
             long drop = System.nanoTime() - dropStart;
+            boolean closed = subscriptions != null && subscriptions.isClosed() && subscriptions.size() == 0;
             registryStart = System.nanoTime();
-            Map<String, Integer> left = difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before);
-            registry += System.nanoTime() - registryStart;
-            return new Creation("injector", null, line != null, count, added, left, System.nanoTime() - start,
-                    make, registry, drop);
+            Map<String, Integer> left = registry ? difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before)
+                    : null;
+            registryTime += System.nanoTime() - registryStart;
+            return new Creation("injector", null, line != null, count, subscribed, closed, added, left,
+                    System.nanoTime() - start, make, registryTime, drop);
         } catch (RuntimeException e) {
-            return new Creation("injector", e, false, null, Map.of(), Map.of(), System.nanoTime() - start, 0,
-                    registry, 0);
+            return new Creation("injector", e, false, null, 0, false, null, null, System.nanoTime() - start, 0,
+                    registryTime, 0);
         } finally {
             if (control != null) {
                 ContextInjectionFactory.uninject(control, context);
@@ -450,30 +482,48 @@ public class StatusLineRaceTest {
 
     /**
      * The status line made by the renderer as a tool control of the trim of
-     * the window, read and dropped. UI thread.
+     * the window, read and dropped; with {@code registry}, the subscriptions
+     * registered in the framework are counted too. UI thread.
      */
-    private static Creation createInTrim(String uri) {
+    private static Creation createInTrim(String uri, boolean registry) {
         long start = System.nanoTime();
-        Map<String, Integer> before = registrations(BROKER_BUNDLE, LINE_TOPICS);
+        Map<String, Integer> before = registry ? registrations(BROKER_BUNDLE, LINE_TOPICS) : null;
         MToolControl control = newToolControl(uri);
         long makeStart = System.nanoTime();
         bottomTrim().getChildren().add(control);
         long make = System.nanoTime() - makeStart;
+        Object object = control.getObject();
+        UiEventSubscriptions subscriptions = object == null ? null : subscriptionsOf(object);
         boolean rendered;
+        int subscribed;
         String count;
         Map<String, Integer> added;
         long drop;
         try {
-            rendered = control.getObject() instanceof StatusLineControl && control.getWidget() instanceof Control;
+            rendered = object instanceof StatusLineControl && control.getWidget() instanceof Control;
+            subscribed = subscriptions == null || subscriptions.isClosed() ? 0 : subscriptions.size();
             count = rendered ? text((Control) control.getWidget(), StatusLineControl.COUNT_WIDGET_ID) : null;
-            added = difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before);
+            added = registry ? difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before) : null;
         } finally {
             long dropStart = System.nanoTime();
             dropFromTrim(control);
             drop = System.nanoTime() - dropStart;
         }
-        Map<String, Integer> left = difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before);
-        return new Creation("trim", null, rendered, count, added, left, System.nanoTime() - start, make, 0, drop);
+        boolean closed = subscriptions != null && subscriptions.isClosed() && subscriptions.size() == 0;
+        Map<String, Integer> left = registry ? difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before) : null;
+        return new Creation("trim", null, rendered, count, subscribed, closed, added, left, System.nanoTime() - start,
+                make, 0, drop);
+    }
+
+    /** The subscriptions of a status line (its private field). */
+    private static UiEventSubscriptions subscriptionsOf(Object control) {
+        try {
+            Field field = StatusLineControl.class.getDeclaredField("subscriptions"); //$NON-NLS-1$
+            field.setAccessible(true);
+            return (UiEventSubscriptions) field.get(control);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("StatusLineControl.subscriptions", e); //$NON-NLS-1$
+        }
     }
 
     /** What one creation of the injector-subscribed twin gave. */
@@ -535,6 +585,7 @@ public class StatusLineRaceTest {
         long lineNanos;
         long makeNanos;
         long registryNanos;
+        int registryChecks;
         long dropNanos;
         long trimNanos;
         long twinNanos;
@@ -544,7 +595,10 @@ public class StatusLineRaceTest {
             lines++;
             lineNanos += creation.nanos();
             makeNanos += creation.makeNanos();
-            registryNanos += creation.registryNanos();
+            if (creation.added() != null) {
+                registryChecks++;
+                registryNanos += creation.registryNanos();
+            }
             dropNanos += creation.dropNanos();
             check(creation, expectedCount);
         }
@@ -587,11 +641,15 @@ public class StatusLineRaceTest {
             } else if (!creation.rendered()) {
                 problem = "no control"; //$NON-NLS-1$
             } else if (!expectedCount.equals(creation.count())) {
-                problem = "count '" + creation.count() + "'"; //$NON-NLS-1$ //$NON-NLS-2$
-            } else if (!once.equals(creation.added())) {
-                problem = "subscribed " + creation.added(); //$NON-NLS-1$
-            } else if (!none.equals(creation.left())) {
-                problem = "left subscribed " + creation.left(); //$NON-NLS-1$
+                problem = "count '" + creation.count() + "'";
+            } else if (creation.subscribed() != LINE_TOPICS.size()) {
+                problem = creation.subscribed() + " topics subscribed";
+            } else if (!creation.closed()) {
+                problem = "subscriptions not closed when dropped";
+            } else if (creation.added() != null && !once.equals(creation.added())) {
+                problem = "subscribed in the registry " + creation.added();
+            } else if (creation.left() != null && !none.equals(creation.left())) {
+                problem = "left subscribed in the registry " + creation.left();
             }
             if (problem != null && problems.size() < 20) {
                 problems.add(creation.how() + " creation " + (lines + trims) + ": " + problem);

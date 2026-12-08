@@ -141,7 +141,9 @@ public class StatusLineControl {
 
         // T195: the topics through the broker (never @UIEventTopic), then the
         // result set of the moment: one listed before the window rendered, or
-        // before the subscription, sends no event to this control
+        // before the subscription, sends no event to this control (the opening
+        // indicator has no state to read: the viewers open an evidence only for
+        // a selection, and the window has no selection when it creates its trim)
         subscriptions = new UiEventSubscriptions(eventBroker)
                 .on(UiEventTopics.RESULTS_CHANGED, Long.class, this::onResultsChanged)
                 .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed)
