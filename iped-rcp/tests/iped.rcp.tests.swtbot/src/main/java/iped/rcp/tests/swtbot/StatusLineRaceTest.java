@@ -3,11 +3,17 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.lang.annotation.Documented;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +24,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -30,6 +39,9 @@ import org.eclipse.e4.core.contexts.ContextInjectionFactory;
 import org.eclipse.e4.core.contexts.EclipseContextFactory;
 import org.eclipse.e4.core.contexts.IEclipseContext;
 import org.eclipse.e4.core.di.annotations.Optional;
+import org.eclipse.e4.core.di.suppliers.ExtendedObjectSupplier;
+import org.eclipse.e4.core.di.suppliers.IObjectDescriptor;
+import org.eclipse.e4.core.di.suppliers.IRequestor;
 import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -79,6 +91,7 @@ import iped.rcp.views.StatusLineControl;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
+import jakarta.inject.Qualifier;
 
 /**
  * The status line is born under the events of its topics (task T195,
@@ -87,30 +100,33 @@ import jakarta.inject.Named;
  * shared by every subscriber: the thread that delivers the event puts it there
  * and takes it out again around the delivery to each {@code @UIEventTopic}
  * subscriber, and the injector that creates an object with a
- * {@code @UIEventTopic} method reads the map without a lock. The topics of the
- * RCP are posted off the UI thread, so the status line, created with the trim
- * of the window while the listing of the case posts {@code results/CHANGED},
- * once failed to be created ({@code NullPointerException} at
+ * {@code @UIEventTopic} method reads the map without a lock
+ * ({@code containsKey}, then {@code get}). The topics of the RCP are posted
+ * off the UI thread, so the status line, created with the trim of the window
+ * while the listing of the case posts {@code results/CHANGED}, once failed to
+ * be created ({@code NullPointerException} at
  * {@code EventObjectSupplier.java:168}) and the window had no status line.
  * Since T195 the UI objects take their topics through the event broker.
  *
  * <p>
  * {@link #b_theStatusLineIsBornAndShowsTheCountWhileResultsEventsArrive}
- * forces the conditions of the race: several {@code @UIEventTopic}
- * subscribers of {@code results/CHANGED} (as the results table, the gallery
- * and the line itself were before T195) keep the map of the supplier busy,
- * while a thread posts {@code results/CHANGED} in a loop through the
- * publisher of the RCP, and the status line is created and dropped over and
- * over, directly by the injector in a hidden shell and as a tool control in
- * the trim of the window. Every one must be born, show the count of the
- * listing and subscribe its three topics through the broker. A twin with the
- * injection shape the line had before T195 is created the same way between
- * them, to show in the log that the run reached the race: its creation fails
- * at times, and its method takes the event of another subscriber before its
- * {@code @PostConstruct} (counted, not asserted: the timing decides). A tool
- * control created during the events then follows them (the opening indicator
- * and the count of two searches), and the workbench log has no
- * {@code NullPointerException}.
+ * forces the race in two legs. First it holds a delivery of
+ * {@code results/CHANGED} to a {@code @UIEventTopic} subscriber with the event
+ * in the map of the supplier (the subscriber waits in the resolution of a
+ * test qualifier, {@link Held}), as the delivery of the listing had it while
+ * the window created its trim: meanwhile a twin with the injection shape the
+ * line had before T195 must take the held event before its
+ * {@code @PostConstruct}, which shows that the test reaches the window of the
+ * race, and the status line, made by the injector in a hidden shell and by the
+ * renderer as a tool control of the trim of the window, must be born, show the
+ * count of the listing and subscribe its three topics through the broker,
+ * once. Then a thread posts {@code results/CHANGED} in a loop through the
+ * publisher of the RCP, with {@code @UIEventTopic} subscribers keeping the map
+ * busy, while the status line (and the twin, whose failures and early events
+ * are only logged: the timing decides) is created and dropped over and over,
+ * with the same checks. A tool control created then follows the events (the
+ * opening indicator and the count of two searches), and the workbench log has
+ * no {@code NullPointerException}.
  *
  * <p>
  * {@link #a_noSubscriptionGoesThroughTheInjectorNorDoublesOnAResetOrACaseSwitch}
@@ -121,8 +137,10 @@ import jakarta.inject.Named;
  * <p>
  * All the classes share one workbench and run in file-system order: this one
  * leaves the case listed as it found it (the follow leg runs a search and the
- * listing again; the case switch reopens the same case), its tool controls out
- * of the trim and its test objects dropped.
+ * listing again; the case switch reopens the same case), its tool controls
+ * out of the trim (taken out of rendering, which disposes them, before they
+ * leave the model: a plain removal only hides an element) and its test
+ * objects and services dropped.
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 public class StatusLineRaceTest {
@@ -154,14 +172,14 @@ public class StatusLineRaceTest {
     private static final long OPEN_TIMEOUT_MS = 300_000;
     private static final long SEARCH_TIMEOUT_MS = 120_000;
     private static final long UI_TIMEOUT_MS = 30_000;
-    /** Most direct creations of the status line under the events. */
-    private static final int RACE_CREATIONS = 4_000;
-    /** Most time for the direct creations. */
-    private static final long RACE_MAX_MS = 45_000;
-    /** Creations as a tool control of the trim, under the events. */
-    private static final int TRIM_CREATIONS = 40;
-    /** {@code @UIEventTopic} subscribers that keep the map of the supplier busy. */
-    private static final int BUSY_SUBSCRIBERS = 8;
+    /** Most creations of the status line by the injector under the events. */
+    private static final int RACE_CREATIONS = 2_000;
+    /** Most time for the creations by the injector under the events. */
+    private static final long RACE_MAX_MS = 30_000;
+    /** Creations of the status line as a tool control of the trim under the events. */
+    private static final int TRIM_CREATIONS = 20;
+    /** {@code @UIEventTopic} subscribers that keep the map of the supplier busy under the events. */
+    private static final int BUSY_SUBSCRIBERS = 4;
     /** Most {@code results/CHANGED} events posted and not yet delivered to every subscriber. */
     private static final int MAX_PENDING_EVENTS = 4;
 
@@ -220,23 +238,32 @@ public class StatusLineRaceTest {
         Path log = workbenchLog();
         long logMark = sizeOf(log);
         IUiEventPublisher publisher = service(IUiEventPublisher.class);
+        String uri = ui(() -> realStatusLine().getContributionURI());
+        LOGGER.info("T195: {} event handlers registered in the framework", eventHandlerCount()); //$NON-NLS-1$
 
+        HoldSupplier hold = new HoldSupplier();
+        ServiceRegistration<ExtendedObjectSupplier> holdRegistration = registerHoldSupplier(hold);
         IEclipseContext race = ui(() -> mainWindow().getContext().createChild("T195 race")); //$NON-NLS-1$
         Shell hidden = ui(() -> new Shell(Display.getCurrent()));
-        List<Object> busy = new ArrayList<>();
+        List<Object> subscribers = new ArrayList<>();
         AtomicLong delivered = new AtomicLong();
         AtomicLong posted = new AtomicLong();
         AtomicBoolean posting = new AtomicBoolean(true);
+        // the pacer, registered after the subscribers of the product, gets each
+        // event after them: posted minus delivered is what is still on its way
         ServiceRegistration<EventHandler> pacer = registerHandler(UiEventTopics.RESULTS_CHANGED,
                 event -> delivered.incrementAndGet());
         Thread poster = null;
         Stats stats = new Stats();
         try {
+            subscribers.add(ui(() -> ContextInjectionFactory.make(HeldSubscriber.class, race)));
+            createWhileADeliveryIsHeld(hold, publisher, listed, race, hidden, uri, expectedCount, stats, posted);
+            waitUntil("the held event must be delivered: " + delivered + " of " + posted,
+                    () -> delivered.get() >= posted.get());
+
             for (int i = 0; i < BUSY_SUBSCRIBERS; i++) {
-                busy.add(ui(() -> ContextInjectionFactory.make(BusySubscriber.class, race)));
+                subscribers.add(ui(() -> ContextInjectionFactory.make(BusySubscriber.class, race)));
             }
-            // the pacer, registered last, gets each event last: posted minus
-            // delivered is what is still on its way
             poster = new Thread(() -> {
                 long generation = listed.generation();
                 while (posting.get()) {
@@ -251,32 +278,35 @@ public class StatusLineRaceTest {
             poster.setDaemon(true);
             poster.start();
 
-            // the injector creates the line in a hidden shell, as the trim renderer does
+            // the injector makes the line in a hidden shell, as the renderer of
+            // the trim does in the window, and the twin between them
+            long deliveredBefore = delivered.get();
             long deadline = System.currentTimeMillis() + RACE_MAX_MS;
             while (stats.lines < RACE_CREATIONS && System.currentTimeMillis() < deadline) {
                 stats.line(ui(() -> createLine(race, hidden)), expectedCount);
                 stats.twin(ui(() -> createTwin(race, hidden)));
             }
-            long eventsDuringCreations = delivered.get();
-
-            // the renderer creates the line as a tool control of the trim of the window
-            String uri = ui(() -> realStatusLine().getContributionURI());
             for (int i = 0; i < TRIM_CREATIONS; i++) {
                 stats.trim(ui(() -> createInTrim(uri)), expectedCount);
             }
-            LOGGER.info("T195 race: {} status lines created by the injector and {} in the trim under {}" //$NON-NLS-1$
-                    + " results/CHANGED events, {} failed; the injector-subscribed twin: {} created, {} failed" //$NON-NLS-1$
-                    + " ({}), {} took the event of another subscriber before its @PostConstruct", stats.lines, //$NON-NLS-1$
-                    stats.trims, eventsDuringCreations, stats.problems.size(), stats.twins, stats.twinFailures,
-                    stats.firstTwinFailure, InjectorSubscribedLine.EARLY.get());
+            long events = delivered.get() - deliveredBefore;
+            LOGGER.info("T195 race: {} status lines made by the injector and {} by the renderer of the trim"
+                    + " under {} results/CHANGED events, {} problems; mean ms per line {}, of which {} making it,"
+                    + " {} counting the subscriptions and {} dropping it; per trim control {}; the twin: {}"
+                    + " made in {} ms on average, {} failed ({}), {} took the event of another subscriber" //$NON-NLS-1$
+                    + " before its @PostConstruct", stats.lines, stats.trims, events, stats.problems.size(),
+                    stats.mean(stats.lineNanos, stats.lines), stats.mean(stats.makeNanos, stats.lines),
+                    stats.mean(stats.registryNanos, stats.lines), stats.mean(stats.dropNanos, stats.lines),
+                    stats.mean(stats.trimNanos, stats.trims), stats.twins, stats.mean(stats.twinNanos, stats.twins),
+                    stats.twinFailures, stats.firstTwinFailure, InjectorSubscribedLine.EARLY.get());
             assertTrue("every status line must be born, show the count " + expectedCount
                     + " and subscribe its topics through the broker, once: " + stats.problems,
                     stats.problems.isEmpty());
-            assertTrue("the events must arrive during the creations: " + eventsDuringCreations,
-                    eventsDuringCreations > 0);
-            assertTrue("the trim must create the line each time", stats.trims == TRIM_CREATIONS);
+            assertTrue("events must arrive during the creations: " + events, events > 0);
+            assertEquals("the renderer must make the line each time", TRIM_CREATIONS + 1, stats.trims);
         } finally {
             posting.set(false);
+            hold.release();
             if (poster != null) {
                 poster.join(UI_TIMEOUT_MS);
             }
@@ -284,25 +314,58 @@ public class StatusLineRaceTest {
                     () -> delivered.get() >= posted.get());
             pacer.unregister();
             ui(() -> {
-                for (Object subscriber : busy) {
+                for (Object subscriber : subscribers) {
                     ContextInjectionFactory.uninject(subscriber, race);
                 }
                 race.dispose();
                 hidden.dispose();
             });
+            holdRegistration.unregister();
         }
 
-        followTheEvents(publisher, listed.size());
+        followTheEvents(publisher, listed.size(), uri);
         assertNoNullPointerLogged(log, logMark);
     }
 
     /**
-     * A status line created during the events follows them: the opening
-     * indicator and the count of two searches (the narrower one and the
-     * listing again).
+     * Holds a delivery of {@code results/CHANGED} to the {@link HeldSubscriber}
+     * with the event in the map of the e4 supplier, as the delivery of the
+     * listing of the case had it while the window created its trim, and
+     * creates meanwhile the twin, which must take the held event before its
+     * {@code @PostConstruct} (the window of the race), and the status line by
+     * the injector and by the renderer of the trim, which must be born, show
+     * the count and subscribe through the broker.
      */
-    private void followTheEvents(IUiEventPublisher publisher, int listedSize) {
-        String uri = ui(() -> realStatusLine().getContributionURI());
+    private static void createWhileADeliveryIsHeld(HoldSupplier hold, IUiEventPublisher publisher, ResultSet listed,
+            IEclipseContext race, Shell hidden, String uri, String expectedCount, Stats stats, AtomicLong posted)
+            throws InterruptedException {
+        int early = InjectorSubscribedLine.EARLY.get();
+        hold.arm();
+        try {
+            posted.incrementAndGet();
+            publisher.post(UiEventTopics.RESULTS_CHANGED, listed.generation());
+            assertTrue("the delivery to the @UIEventTopic subscriber must be held", hold.awaitHeld(UI_TIMEOUT_MS));
+            TwinCreation twin = ui(() -> createTwin(race, hidden));
+            assertNull("the twin must be made while the delivery is held: " + twin.failure(), twin.failure());
+            assertEquals("the twin, with the @UIEventTopic methods of the status line before T195, must take"
+                    + " the held event of another subscriber before its @PostConstruct: the window of the race of"
+                    + " the e4 supplier", early + 1, InjectorSubscribedLine.EARLY.get());
+            stats.line(ui(() -> createLine(race, hidden)), expectedCount);
+            stats.trim(ui(() -> createInTrim(uri)), expectedCount);
+            assertTrue("while the delivery is held, the status line must be born, show the count " + expectedCount
+                    + " and subscribe its topics through the broker, once: " + stats.problems,
+                    stats.problems.isEmpty());
+        } finally {
+            hold.release();
+        }
+    }
+
+    /**
+     * A status line created after the events follows the next ones: the
+     * opening indicator and the count of two searches (the narrower one and
+     * the listing again).
+     */
+    private void followTheEvents(IUiEventPublisher publisher, int listedSize, String uri) {
         MToolControl kept = ui(() -> {
             MToolControl control = newToolControl(uri);
             bottomTrim().getChildren().add(control);
@@ -331,36 +394,49 @@ public class StatusLineRaceTest {
                     () -> listedCount.equals(ui(() -> text(line, StatusLineControl.COUNT_WIDGET_ID))));
         } finally {
             publisher.post(StatusLineTopics.EVIDENCE_OPENING, Boolean.FALSE);
-            ui(() -> bottomTrim().getChildren().remove(kept));
+            ui(() -> dropFromTrim(kept));
         }
     }
 
     // ------------------------------------------------------------------
     // creations (UI thread)
 
-    /** What one creation of the status line showed and subscribed. */
+    /** What one creation of the status line showed and subscribed, and its times. */
     private record Creation(String how, Throwable failure, boolean rendered, String count,
-            Map<String, Integer> added, Map<String, Integer> left) {
+            Map<String, Integer> added, Map<String, Integer> left, long nanos, long makeNanos, long registryNanos,
+            long dropNanos) {
     }
 
     /** The status line made by the injector in {@code parent}, read and dropped. UI thread. */
     private static Creation createLine(IEclipseContext context, Composite parent) {
+        long start = System.nanoTime();
         Map<String, Integer> before = registrations(BROKER_BUNDLE, LINE_TOPICS);
+        long registry = System.nanoTime() - start;
         IEclipseContext local = EclipseContextFactory.create("T195 status line"); //$NON-NLS-1$
         local.set(Composite.class, parent);
         Object control = null;
         try {
+            long makeStart = System.nanoTime();
             control = ContextInjectionFactory.make(StatusLineControl.class, context, local);
+            long make = System.nanoTime() - makeStart;
             Control[] children = parent.getChildren();
             Control line = children.length == 0 ? null : children[children.length - 1];
             String count = line == null ? null : text(line, StatusLineControl.COUNT_WIDGET_ID);
+            long registryStart = System.nanoTime();
             Map<String, Integer> added = difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before);
+            registry += System.nanoTime() - registryStart;
+            long dropStart = System.nanoTime();
             ContextInjectionFactory.uninject(control, context);
             control = null;
+            long drop = System.nanoTime() - dropStart;
+            registryStart = System.nanoTime();
             Map<String, Integer> left = difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before);
-            return new Creation("injector", null, line != null, count, added, left); //$NON-NLS-1$
+            registry += System.nanoTime() - registryStart;
+            return new Creation("injector", null, line != null, count, added, left, System.nanoTime() - start,
+                    make, registry, drop);
         } catch (RuntimeException e) {
-            return new Creation("injector", e, false, null, Map.of(), Map.of()); //$NON-NLS-1$
+            return new Creation("injector", e, false, null, Map.of(), Map.of(), System.nanoTime() - start, 0,
+                    registry, 0);
         } finally {
             if (control != null) {
                 ContextInjectionFactory.uninject(control, context);
@@ -372,32 +448,41 @@ public class StatusLineRaceTest {
         }
     }
 
-    /** The status line made by the renderer as a tool control of the trim, read and dropped. UI thread. */
+    /**
+     * The status line made by the renderer as a tool control of the trim of
+     * the window, read and dropped. UI thread.
+     */
     private static Creation createInTrim(String uri) {
+        long start = System.nanoTime();
         Map<String, Integer> before = registrations(BROKER_BUNDLE, LINE_TOPICS);
-        MTrimBar trim = bottomTrim();
         MToolControl control = newToolControl(uri);
-        trim.getChildren().add(control);
+        long makeStart = System.nanoTime();
+        bottomTrim().getChildren().add(control);
+        long make = System.nanoTime() - makeStart;
         boolean rendered;
         String count;
         Map<String, Integer> added;
+        long drop;
         try {
             rendered = control.getObject() instanceof StatusLineControl && control.getWidget() instanceof Control;
             count = rendered ? text((Control) control.getWidget(), StatusLineControl.COUNT_WIDGET_ID) : null;
             added = difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before);
         } finally {
-            trim.getChildren().remove(control);
+            long dropStart = System.nanoTime();
+            dropFromTrim(control);
+            drop = System.nanoTime() - dropStart;
         }
         Map<String, Integer> left = difference(registrations(BROKER_BUNDLE, LINE_TOPICS), before);
-        return new Creation("trim", null, rendered, count, added, left); //$NON-NLS-1$
+        return new Creation("trim", null, rendered, count, added, left, System.nanoTime() - start, make, 0, drop);
     }
 
     /** What one creation of the injector-subscribed twin gave. */
-    private record TwinCreation(Throwable failure, boolean atCreation) {
+    private record TwinCreation(Throwable failure, boolean atCreation, long nanos) {
     }
 
     /** The twin made by the injector in {@code parent} and dropped. UI thread. */
     private static TwinCreation createTwin(IEclipseContext context, Composite parent) {
+        long start = System.nanoTime();
         IEclipseContext local = EclipseContextFactory.create("T195 injector-subscribed twin"); //$NON-NLS-1$
         local.set(Composite.class, parent);
         try {
@@ -405,14 +490,14 @@ public class StatusLineRaceTest {
             try {
                 twin = ContextInjectionFactory.make(InjectorSubscribedLine.class, context, local);
             } catch (RuntimeException e) {
-                return new TwinCreation(e, true);
+                return new TwinCreation(e, true, System.nanoTime() - start);
             }
             try {
                 ContextInjectionFactory.uninject(twin, context);
             } catch (RuntimeException e) {
-                return new TwinCreation(e, false);
+                return new TwinCreation(e, false, System.nanoTime() - start);
             }
-            return new TwinCreation(null, false);
+            return new TwinCreation(null, false, System.nanoTime() - start);
         } finally {
             local.dispose();
             for (Control child : parent.getChildren()) {
@@ -429,6 +514,17 @@ public class StatusLineRaceTest {
         return control;
     }
 
+    /**
+     * Takes a tool control of this test out of the trim: out of rendering
+     * first, which disposes it and calls its {@code @PreDestroy} (a plain
+     * removal from the model only hides an element), then out of the model.
+     * UI thread.
+     */
+    private static void dropFromTrim(MToolControl control) {
+        control.setToBeRendered(false);
+        bottomTrim().getChildren().remove(control);
+    }
+
     /** What the creations of the race gave. Test thread. */
     private static final class Stats {
         int lines;
@@ -436,10 +532,20 @@ public class StatusLineRaceTest {
         int twins;
         int twinFailures;
         String firstTwinFailure = "none"; //$NON-NLS-1$
+        long lineNanos;
+        long makeNanos;
+        long registryNanos;
+        long dropNanos;
+        long trimNanos;
+        long twinNanos;
         final List<String> problems = new ArrayList<>();
 
         void line(Creation creation, String expectedCount) {
             lines++;
+            lineNanos += creation.nanos();
+            makeNanos += creation.makeNanos();
+            registryNanos += creation.registryNanos();
+            dropNanos += creation.dropNanos();
             check(creation, expectedCount);
         }
 
@@ -447,19 +553,25 @@ public class StatusLineRaceTest {
             if (creation.rendered()) {
                 trims++;
             }
+            trimNanos += creation.nanos();
             check(creation, expectedCount);
         }
 
         void twin(TwinCreation creation) {
             twins++;
+            twinNanos += creation.nanos();
             if (creation.failure() != null) {
                 twinFailures++;
                 if (twinFailures == 1) {
-                    firstTwinFailure = (creation.atCreation() ? "at creation: " : "at the drop: ") //$NON-NLS-1$ //$NON-NLS-2$
+                    firstTwinFailure = (creation.atCreation() ? "at creation: " : "at the drop: ")
                             + creation.failure();
                     LOGGER.info("T195: the injector-subscribed twin failed", creation.failure()); //$NON-NLS-1$
                 }
             }
+        }
+
+        String mean(long nanos, int count) {
+            return count == 0 ? "-" : String.format("%.2f", nanos / 1e6 / count); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         private void check(Creation creation, String expectedCount) {
@@ -482,13 +594,81 @@ public class StatusLineRaceTest {
                 problem = "left subscribed " + creation.left(); //$NON-NLS-1$
             }
             if (problem != null && problems.size() < 20) {
-                problems.add(creation.how() + " creation " + (lines + trims) + ": " + problem); //$NON-NLS-1$ //$NON-NLS-2$
+                problems.add(creation.how() + " creation " + (lines + trims) + ": " + problem);
             }
         }
     }
 
     // ------------------------------------------------------------------
     // test objects of the injector
+
+    /** Qualifier of the parameter that the {@link HoldSupplier} resolves. */
+    @Qualifier
+    @Documented
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target({ ElementType.PARAMETER, ElementType.FIELD })
+    public @interface Held {
+    }
+
+    /**
+     * Supplier of the {@link Held} parameters, registered for the test as an
+     * extended object supplier of the injector: while armed, the resolution of
+     * one off the UI thread waits until it is released, so the delivery that
+     * resolves it keeps its event in the map of the supplier of
+     * {@code @UIEventTopic}. Never waits on the UI thread.
+     */
+    public static final class HoldSupplier extends ExtendedObjectSupplier {
+
+        private volatile CountDownLatch release;
+        private final Semaphore held = new Semaphore(0);
+
+        void arm() {
+            held.drainPermits();
+            release = new CountDownLatch(1);
+        }
+
+        boolean awaitHeld(long timeoutMs) throws InterruptedException {
+            return held.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS);
+        }
+
+        void release() {
+            CountDownLatch latch = release;
+            release = null;
+            if (latch != null) {
+                latch.countDown();
+            }
+        }
+
+        @Override
+        public Object get(IObjectDescriptor descriptor, IRequestor requestor, boolean track, boolean group) {
+            CountDownLatch latch = release;
+            if (latch != null && Display.getCurrent() == null) {
+                held.release();
+                try {
+                    latch.await(UI_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return Boolean.TRUE;
+        }
+    }
+
+    /**
+     * A subscriber of {@code results/CHANGED} through {@code @UIEventTopic}
+     * whose deliveries the {@link HoldSupplier} can hold: the event stays in
+     * the map of the supplier while the resolution of its second parameter
+     * waits.
+     */
+    public static final class HeldSubscriber {
+
+        @Inject
+        @Optional
+        public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation,
+                @Held Object held) {
+            // the delivery is what matters
+        }
+    }
 
     /**
      * A subscriber of {@code results/CHANGED} through {@code @UIEventTopic}:
@@ -497,15 +677,10 @@ public class StatusLineRaceTest {
      */
     public static final class BusySubscriber {
 
-        /** Deliveries to the subscriber. */
-        final AtomicLong deliveries = new AtomicLong();
-
         @Inject
         @Optional
         public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation) {
-            if (generation != null) {
-                deliveries.incrementAndGet();
-            }
+            // the delivery is what matters
         }
     }
 
@@ -535,7 +710,7 @@ public class StatusLineRaceTest {
             line = new Composite(parent, SWT.NONE);
             line.setLayout(new GridLayout(3, false));
             new Label(line, SWT.LEFT);
-            new Label(line, SWT.RIGHT).setText(searchService.getCurrent() == null ? "" : "listed"); //$NON-NLS-1$ //$NON-NLS-2$
+            new Label(line, SWT.RIGHT).setText(searchService.getCurrent() == null ? "" : "listed");
         }
 
         @Inject
@@ -563,6 +738,13 @@ public class StatusLineRaceTest {
         public void onEvidenceOpening(@UIEventTopic(StatusLineTopics.EVIDENCE_OPENING) Boolean opening) {
             // the shape only
         }
+    }
+
+    private static ServiceRegistration<ExtendedObjectSupplier> registerHoldSupplier(HoldSupplier supplier) {
+        BundleContext context = FrameworkUtil.getBundle(StatusLineRaceTest.class).getBundleContext();
+        Dictionary<String, Object> properties = new Hashtable<>();
+        properties.put(ExtendedObjectSupplier.SERVICE_CONTEXT_KEY, Held.class.getName());
+        return context.registerService(ExtendedObjectSupplier.class, supplier, properties);
     }
 
     // ------------------------------------------------------------------
@@ -654,17 +836,7 @@ public class StatusLineRaceTest {
         for (String topic : topics) {
             counts.put(topic, 0);
         }
-        BundleContext context = FrameworkUtil.getBundle(StatusLineRaceTest.class).getBundleContext();
-        ServiceReference<?>[] references;
-        try {
-            references = context.getAllServiceReferences(EventHandler.class.getName(), null);
-        } catch (InvalidSyntaxException e) {
-            throw new IllegalStateException(e);
-        }
-        if (references == null) {
-            return counts;
-        }
-        for (ServiceReference<?> reference : references) {
+        for (ServiceReference<?> reference : eventHandlers()) {
             if (reference.getBundle() == null || !owner.equals(reference.getBundle().getSymbolicName())) {
                 continue;
             }
@@ -673,6 +845,20 @@ public class StatusLineRaceTest {
             }
         }
         return counts;
+    }
+
+    private static int eventHandlerCount() {
+        return eventHandlers().length;
+    }
+
+    private static ServiceReference<?>[] eventHandlers() {
+        BundleContext context = FrameworkUtil.getBundle(StatusLineRaceTest.class).getBundleContext();
+        try {
+            ServiceReference<?>[] references = context.getAllServiceReferences(EventHandler.class.getName(), null);
+            return references == null ? new ServiceReference<?>[0] : references;
+        } catch (InvalidSyntaxException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static List<String> topicsOf(ServiceReference<?> reference) {
