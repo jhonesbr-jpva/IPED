@@ -153,7 +153,14 @@ public class FacetPanelTest {
     /** Rows compared one by one from the top of the list; the last row is compared too. */
     private static final int ROWS_COMPARED = 60;
 
-    private final SWTBot bot = new SWTBot();
+    /**
+     * The widgets of the main window, looked up under its shell: a bot of the
+     * active shell ({@code new SWTBot()}) finds nothing while another window
+     * of the desktop is in front, and its lookups then fail after 5 s
+     * (2026-12-08, wave 4 lane C: three such failures in two runs of this
+     * class).
+     */
+    private SWTBot bot = new SWTBot();
     private MWindow window;
 
     @Before
@@ -162,6 +169,7 @@ public class FacetPanelTest {
         assumeTrue("the UI harness has no case open (-Dcase.dir)", sessions.getSession() != null);
         window = findMainWindow();
         assertNotNull("main window model not found", window);
+        bot = new SWTBot(sync(() -> (Shell) window.getWidget()));
         showPart(RESULTS_PART_ID);
         SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
         // the panel as the legacy panel starts
