@@ -143,7 +143,7 @@ iped-<version>/
 CLI principais (entry points):
 - `iped.app.bootstrap.Bootstrap` — processamento de caso (CLI). Flags principais: `-d`/`-data` (datasource), `-o`/`-output` (saída), `-profile` (forensic/pedo/triage/fastmode/blind), `--append`/`--continue`/`--restart`, `--yara-only` (refresca `yara:*` sobre um caso pronto; requer `-d`+`-o`, implica `--continue`; `SkipCommitedTask` deixa itens commitados fluindo e `IndexTask` os atualiza via `updateDocuments`. Ver `iped-engine/CLAUDE.md` §22 + `specs/001-yara-rules-engine/contracts/cli-yara-only.contract.md`).
 - `iped.app.bootstrap.BootstrapUI` — UI de busca/análise **Swing** (legada; default até o cut-over T059).
-- `ui/iped-ui[.exe]` (launcher Equinox, `-P rcp`) — **nova** UI de análise Eclipse RCP. Na raiz do caso, `IPED-SearchApp.exe` (launch4j sobre `iped.app.bootstrap.SearchAppLauncher`) ou `IPED-SearchApp.sh` executam `<caso>/iped/ui/iped-ui -vm <caso>/iped/jre/bin <caso>`.
+- `ui/iped-ui[.exe]` (launcher Equinox, `-P rcp`) — **nova** UI de análise Eclipse RCP. Na raiz do caso, `IPED-SearchApp.exe` (launch4j sobre `iped.app.bootstrap.SearchAppLauncher`) ou `IPED-SearchApp.sh` executam `<caso>/iped/ui/iped-ui -vm <caso>/iped/jre/bin <caso>`, seguido dos argumentos do usuário; com `-multicases <lista>` entre eles vão só os argumentos do usuário, e abre o multicaso da lista, como no `AppMain` legado (T198).
 - `iped.engine.webapi.Main` — Web API.
 - `iped.engine.hashdb.HashDBTool` — ferramenta de base de hashes.
 

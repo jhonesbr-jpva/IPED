@@ -14,7 +14,7 @@
   - `iped.app.bootstrap.BootstrapUI` — disparador da UI de análise de caso pronto.
   - `iped.app.processing.Main` — processo filho do `Bootstrap`; orquestra ingestão + Manager (engine).
   - `iped.app.ui.AppMain` — processo filho do `BootstrapUI`; sobe a UI Swing.
-  - *(perfil `-P rcp`)* `iped.app.bootstrap.SearchAppLauncher` — shim JDK-only empacotado em `lib/iped-searchapp-launcher.jar` e embrulhado pelo `IPED-SearchApp.exe` da raiz do caso: executa `<caso>/iped/ui/iped-ui.exe -vm <caso>/iped/jre/bin <caso>` e sai (feature 004, T054). Ver §5.1.
+  - *(perfil `-P rcp`)* `iped.app.bootstrap.SearchAppLauncher` — shim JDK-only empacotado em `lib/iped-searchapp-launcher.jar` e embrulhado pelo `IPED-SearchApp.exe` da raiz do caso: executa `<caso>/iped/ui/iped-ui.exe -vm <caso>/iped/jre/bin <caso>`, seguido dos argumentos do usuário — sem o `<caso>` quando eles têm `-multicases`, como o `AppMain` abre o multicaso no lugar do caso da pasta (T198, 2026-12-08; o `IPED-SearchApp.sh` faz o mesmo) —, e sai (feature 004, T054). Uma classe só, sem classe aninhada, e só do JDK: o jar do shim leva só o `SearchAppLauncher.class` (`SearchAppLauncherTest`, que também roda o `.sh` com o `sh` da máquina, quando há um no PATH). Ver §5.1.
 - **Implementar a UI Swing principal** (`App.java`, ~2200 linhas) com tabela de resultados, gallery, árvores (filesystem/categorias/bookmarks/IA), painéis (metadata, filtros, evidência), aba de viewers, busca por imagem/face similar, exportação, relatórios.
 - **Hospedar visualizações dockáveis** (DockingFrames): mapa (de `iped-geo`), grafo Neo4j (`graph/`), timeline (`timelinegraph/`), filtros AI, viewers do `iped-viewers`.
 
