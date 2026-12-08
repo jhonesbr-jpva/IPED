@@ -206,7 +206,11 @@ public class SearchBarPart {
         progress.schedule();
         Job job = Job.create(Messages.getString("SearchBar.Searching"), (IProgressMonitor monitor) -> {
             try {
-                searchService.runSearch(queryText, cancel);
+                if (searchService.runSearch(queryText, cancel) == null) {
+                    // a newer listing was installed first and stays in the table
+                    // (task T194); the query ran, so the history keeps it
+                    LOGGER.debug("Search '{}' superseded by a newer listing", queryText);
+                }
                 uiSync.asyncExec(() -> {
                     if (!queryCombo.isDisposed()) {
                         SearchHistory.add(queryText);

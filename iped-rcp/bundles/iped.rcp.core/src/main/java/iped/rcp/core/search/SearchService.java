@@ -83,6 +83,19 @@ import iped.rcp.core.session.SourceSnapshot;
  * that a newer request installed meanwhile, in whatever order the two end.
  *
  * <p>
+ * The same rule holds between the listing requests themselves (task T194,
+ * inventory BU-03 and MD-07): of two searches, initial listings, filter,
+ * timeline or similarity refreshes and listings without a slot that run at
+ * once, the newer one stays listed, in whatever order the two end. Each takes
+ * a ticket when it starts, and one that ends after a newer listing request
+ * installed its result set installs nothing and returns {@code null}:
+ * superseded, without an error. The legacy UI ran one listing at a time
+ * behind its modal progress window, so the listing requested last always
+ * stayed in the table (DV-67). A sort orders the rows the session lists when
+ * it ends: when a newer listing was installed while it ran, it runs again on
+ * that listing.
+ *
+ * <p>
  * The sort the user chose follows every new result set (task T164), as in the
  * legacy UI, which takes the sort keys of the table when each listing starts
  * and puts them back on the new result ({@code AppListener.updateFileListing},
@@ -133,8 +146,10 @@ public class SearchService implements ISearchService {
 
     /**
      * Request tickets, in start order: every search, initial listing, filter
-     * refresh, timeline toggle and sort takes one. The refresh of a near-live
-     * reload keeps the ticket of the result set it refreshes.
+     * refresh, timeline toggle, listing without a slot, similarity refresh and
+     * sort takes one. A listing request installs nothing once a newer one has
+     * installed its result set (task T194). The refresh of a near-live reload
+     * keeps the ticket of the result set it refreshes.
      */
     private final AtomicLong requests = new AtomicLong();
 
@@ -171,9 +186,13 @@ public class SearchService implements ISearchService {
 
     /**
      * The active result set, the session and the source it was computed on,
-     * and the ticket of the request it answers.
+     * the ticket of the request it answers and the ticket of the listing
+     * request whose rows it lists (task T194): the request itself for a
+     * search, a refresh and the initial listing, the listing a sort ordered,
+     * the listing the refresh of a near-live reload refreshed.
      */
-    private record Active(ResultSet resultSet, CaseSession session, IPEDMultiSource source, long request) {
+    private record Active(ResultSet resultSet, CaseSession session, IPEDMultiSource source, long request,
+            long listingRequest) {
     }
 
     /**
@@ -207,9 +226,17 @@ public class SearchService implements ISearchService {
 
     /** What {@link #install} did with a result set. */
     private enum Outcome {
-        INSTALLED, SESSION_CLOSED, SOURCE_REPLACED, ALREADY_LISTED, SUPERSEDED,
+        INSTALLED, SESSION_CLOSED, SOURCE_REPLACED, ALREADY_LISTED,
+        /**
+         * a newer request took the place of the result set: of the refresh of a
+         * near-live reload, any request (task T163); of a listing request, a
+         * newer listing request (task T194)
+         */
+        SUPERSEDED,
         /** a sort was installed while the rows were arranged by the previous keys (task T164) */
-        KEYS_CHANGED
+        KEYS_CHANGED,
+        /** a newer listing replaced the rows a sort ordered while it ran (task T194) */
+        LISTING_REPLACED
     }
 
     /**
@@ -457,8 +484,11 @@ public class SearchService implements ISearchService {
      * {@code results/CHANGED}. A near-live reload that replaces the source
      * before the outcome is installed makes the query run again on the new
      * source (T163). The rows arrive sorted by the sort keys of the session,
-     * if any (T164).
+     * if any (T164). A newer listing request that installed its result set
+     * first keeps it: this search installs nothing (T194).
      *
+     * @return the installed result set, or {@code null} when a newer listing
+     *         request installed its result set first (superseded, T194)
      * @throws SessionClosedException when no session is open, or when the
      *                                session was closed or replaced before
      *                                the search finished (nothing installed)
@@ -535,12 +565,20 @@ public class SearchService implements ISearchService {
      * T164); a sort chosen meanwhile makes them sorted again by its keys, at
      * most {@link #MAX_RUNS} times, without running the query again.
      *
+     * <p>
+     * The request takes its ticket here, when it starts (task T194): a
+     * listing request installs nothing once a newer one has installed its
+     * result set, and a sort whose rows a newer listing replaced while it ran
+     * runs again on the rows the session lists, at most {@link #MAX_RUNS}
+     * runs in all.
+     *
      * A canceled {@code cancel} (task T151) installs nothing.
      *
      * @param cancel the stop of a search of the search bar, or {@code null}
      * @return the installed result set, or {@code null} when the computation
-     *         had nothing to compute (a sort without result set) or the session
-     *         already lists another result set ({@link Mode#IF_UNLISTED})
+     *         had nothing to compute (a sort without result set), the session
+     *         already lists another result set ({@link Mode#IF_UNLISTED}) or a
+     *         newer listing request installed its result set first (task T194)
      * @throws CancellationException when {@code cancel} was canceled before
      *                               the install
      */
@@ -576,12 +614,26 @@ public class SearchService implements ISearchService {
                     throw new SessionClosedException("The case session was closed during the " + operation);
                 case ALREADY_LISTED:
                     return null;
+                case SUPERSEDED:
+                    // a newer listing request installed its result set first (task T194):
+                    // the table keeps it, as the legacy UI kept the listing requested last
+                    LOGGER.info("The {} of '{}' ended after a newer listing was installed: superseded, not listed",
+                            operation, next.queryText());
+                    return null;
                 case SOURCE_REPLACED:
                     if (run >= MAX_RUNS) {
                         throw new IllegalStateException("Near-live reloads replaced the case source during each of the "
                                 + MAX_RUNS + " runs of the " + operation);
                     }
                     LOGGER.debug("A near-live reload replaced the case source during the {}, running it again",
+                            operation);
+                    break;
+                case LISTING_REPLACED:
+                    if (run >= MAX_RUNS) {
+                        throw new IllegalStateException("Newer listings replaced the listed rows during each of the "
+                                + MAX_RUNS + " runs of the " + operation);
+                    }
+                    LOGGER.debug("A newer listing replaced the listed rows during the {}, running it on them",
                             operation);
                     break;
                 case KEYS_CHANGED:
@@ -683,6 +735,9 @@ public class SearchService implements ISearchService {
     /**
      * Toggles the timeline table view and re-runs the active query so the
      * result set is (un)expanded. No-op when the flag does not change.
+     *
+     * @return the result set listed, or {@code null} when a newer listing
+     *         request installed its result set first (superseded, T194)
      */
     public ResultSet setTimelineView(boolean enabled) {
         if (timelineView == enabled) {
@@ -722,6 +777,9 @@ public class SearchService implements ISearchService {
      * (legacy {@code updateFileListing()} discipline — parts call this after
      * mutating {@link FilterStateService} slots). Match-all when no search
      * ran yet.
+     *
+     * @return the installed result set, or {@code null} when a newer listing
+     *         request installed its result set first (superseded, T194)
      */
     public ResultSet refresh() {
         String text = lastQueryText;
@@ -739,6 +797,10 @@ public class SearchService implements ISearchService {
      * while the query runs, so the count never reads the rows its own filter
      * narrows. Match-all when no search ran yet.
      *
+     * @return the installed result set, or {@code null} when a newer listing
+     *         request — a "Filter" of the panel requested while this listing
+     *         ran, for one — installed its result set first (superseded,
+     *         T194)
      * @throws SessionClosedException when no session is open, or when the
      *                                session was closed or replaced before
      *                                the search finished (nothing installed)
@@ -777,7 +839,8 @@ public class SearchService implements ISearchService {
      *
      * @param session the session the search ran in
      * @param slot    the slot of the filter of the search
-     * @return the installed result set
+     * @return the installed result set, or {@code null} when a newer listing
+     *         request installed its result set first (superseded, T194)
      * @throws SessionClosedException when {@code session} is no longer the
      *                                open one, or was closed or replaced
      *                                before the refresh finished (nothing
@@ -826,9 +889,10 @@ public class SearchService implements ISearchService {
      * Reorders the active result set by an indexed field (or a special
      * {@link ResultSorter} key), engine-side. No-op returning the current set
      * when no search ran yet. Like a search, a sort that a near-live reload
-     * overtook runs again on the new source (T163). Once installed, its field
-     * and direction are the sort keys of the session, which every new result
-     * set of a query follows (T164).
+     * overtook runs again on the new source (T163), and a sort whose rows a
+     * newer listing replaced while it ran sorts the rows of that listing
+     * (T194). Once installed, its field and direction are the sort keys of the
+     * session, which every new result set of a query follows (T164).
      *
      * @throws SessionClosedException when the session was closed or replaced
      *                                before the sort finished (nothing
@@ -998,6 +1062,15 @@ public class SearchService implements ISearchService {
      * the install share the lock of {@link #clear()}, so a result set
      * installed right before the session closed is still dropped by the close.
      *
+     * <p>
+     * Only the newest listing request stays listed (task T194): the result set
+     * of a listing request ({@link Mode#REPLACE}, not a sort) is dropped once
+     * the session lists the rows of a newer listing request, and the result
+     * set of a sort is dropped when the session no longer lists the rows it
+     * ordered (a newer listing was installed meanwhile), so the sort runs
+     * again on them. A sort installed while a listing runs is no newer
+     * listing: its rows are those of the listing it ordered.
+     *
      * @param arrangedBy the sort keys {@code next} was arranged by (null: none),
      *                   ignored for a result set of a sort
      */
@@ -1018,10 +1091,21 @@ public class SearchService implements ISearchService {
             if (mode == Mode.REFRESH && (!listed || current.request() != request)) {
                 return Outcome.SUPERSEDED;
             }
+            if (next.fromSort()) {
+                if (!listed || current.resultSet().listing() != next.listing()) {
+                    // the rows it ordered are no longer listed (task T194)
+                    return Outcome.LISTING_REPLACED;
+                }
+            } else if (mode == Mode.REPLACE && listed && current.listingRequest() > request) {
+                // the rows of a newer listing request are listed (task T194)
+                return Outcome.SUPERSEDED;
+            }
             if (!next.fromSort() && !Objects.equals(sortKeys, arrangedBy)) {
                 return Outcome.KEYS_CHANGED;
             }
-            active = new Active(next, session, basis.source(), request);
+            // a sort and a near-live refresh list the rows of the listing request of before
+            long listingRequest = next.fromSort() || mode == Mode.REFRESH ? current.listingRequest() : request;
+            active = new Active(next, session, basis.source(), request, listingRequest);
             lastQueryText = next.queryText();
             if (next.sortField() != null) {
                 sortKeys = new SortKeys(next.sortField(), next.sortAscending());

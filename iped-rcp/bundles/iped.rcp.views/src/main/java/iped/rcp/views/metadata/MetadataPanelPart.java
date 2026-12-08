@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -87,7 +88,10 @@ import jakarta.inject.Inject;
  * leaves the values unchosen; another property, and another scale unless the
  * last action of the panel was "Update", choose again the values equal to
  * the chosen ones, compared as the legacy panel compares them (by their
- * {@code ord}), without filtering until "Filter" (DV-46, DV-64).
+ * {@code ord}), without filtering until "Filter" (DV-46, DV-64). A "Filter"
+ * requested while the count lists the case again stays in the table, and the
+ * count is abandoned: the panel keeps the values the filter was chosen from
+ * (task T194).
  *
  * <p>
  * The two filter fields and the copy button of the legacy panel (task T176,
@@ -447,9 +451,11 @@ public class MetadataPanelPart {
                 return Status.OK_STATUS;
             } catch (Exception e) {
                 uiSync.asyncExec(() -> countEnded(request));
-                if (e instanceof SessionClosedException || request != countRequests.get()
-                        || sessionManager.getSession() != session) {
-                    // superseded by another count, or the case closed or changed
+                if (e instanceof SessionClosedException || e instanceof CancellationException
+                        || request != countRequests.get() || sessionManager.getSession() != session) {
+                    // superseded by another count or, while it listed the case, by a
+                    // newer listing such as a "Filter" (task T194), or the case closed
+                    // or changed: the panel keeps its values
                     LOGGER.debug("Metadata aggregation of field {} canceled", countedField, e);
                     return Status.CANCEL_STATUS;
                 }

@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
@@ -32,7 +33,9 @@ import iped.rcp.core.search.SearchService;
  * facet filter, and the count reads it. A recount started while the listing
  * of an earlier recount has not been installed yet lists the case again too,
  * so a count never reads the rows the facet filter still narrowed. The rows
- * are counted in the order the engine listed them.
+ * are counted in the order the engine listed them. A listing of a recount
+ * that a newer listing request superseded, as a "Filter" requested while it
+ * ran, counts nothing (task T194, {@link #rows}).
  *
  * <p>
  * <b>The values chosen after the count.</b> The legacy {@code updateList}
@@ -122,15 +125,30 @@ public final class FacetRecount {
      * listing the panel starts), or the active result set, or the whole case
      * before the first listing. Runs in the count Job.
      *
+     * <p>
+     * A newer listing request that is installed before the listing of the
+     * count — a "Filter" of the panel requested while it ran, for one — stays
+     * in the table, and the count is abandoned (task T194): the panel keeps
+     * the values it lists, which the newer filter was chosen from, and a later
+     * count lists the case again.
+     *
      * @throws iped.rcp.core.session.SessionClosedException when the session
      *                                                      closed or changed
      *                                                      meanwhile
+     * @throws CancellationException                        when a newer
+     *                                                      listing superseded
+     *                                                      the listing of the
+     *                                                      count
      */
     public MultiSearchResult rows(Request request, SearchService search, IPEDMultiSource source)
             throws IOException {
         ResultSet base;
         if (request.relist()) {
             base = search.refreshWithout(FilterStateService.METADATA);
+            if (base == null) {
+                throw new CancellationException(
+                        "A newer listing was installed before the listing of the count: the count is abandoned");
+            }
             listed(request);
         } else {
             base = search.getCurrent();
