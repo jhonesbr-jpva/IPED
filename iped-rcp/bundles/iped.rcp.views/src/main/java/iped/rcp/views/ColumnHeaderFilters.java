@@ -62,7 +62,9 @@ import iped.rcp.views.common.FilterIcon;
  * <li>The values checked in the list of a column are kept for its next list
  * ({@link ColumnChoices}, the legacy {@code lastFilteredValuesPerField}) and
  * forgotten when every column filter is cleared ("Clear" of the filters
- * panel, the close of the case), as the legacy {@code clearFilter}.</li>
+ * panel, the close of the case), as the legacy {@code clearFilter}; the texts
+ * checked in a list counted on a source that a near-live reload replaced are
+ * forgotten when the next list is counted ({@link ColumnChoices#of(String, Object)}).</li>
  * </ul>
  * The filters of the list go to the slot of the column filters
  * ({@link ColumnFilters}), and the results are listed again, as the legacy
@@ -260,7 +262,8 @@ final class ColumnHeaderFilters {
         MultiSearchResult rows = shown.engineOrder();
         IPEDMultiSource source = rows.getIPEDSource() instanceof IPEDMultiSource own ? own : session.getSource();
         ColumnFilters filters = ColumnFilters.of(services.filterState());
-        Set<ValueCount> chosen = choices.of(field);
+        // the texts checked on a source a near-live reload replaced are forgotten (their ords are of that source)
+        Set<ValueCount> chosen = choices.of(field, source);
         ListActions actions = new ListActions(field, chosen);
         ColumnValueListPopup opened = new ColumnValueListPopup(table.getShell(), column.getText(), chosen,
                 filters.isEmptyFilter(field), filters.isNonEmptyFilter(field), actions);
