@@ -21,6 +21,7 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.contexts.ContextInjectionFactory;
 import org.eclipse.e4.core.contexts.IEclipseContext;
 import org.eclipse.e4.core.di.annotations.Optional;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.swt.widgets.Display;
@@ -34,6 +35,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.IUiEventPublisher;
 import iped.rcp.core.events.StatusLineTopics;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.items.ItemAccessService;
@@ -87,6 +89,12 @@ import jakarta.inject.Named;
  * <li>re-renders the current input with a new stamp when the theme changes
  * (inventory VW-30; legacy {@code App.java:964-972} calling
  * {@code ViewerController.reload()});</li>
+ * <li>takes the case topics through the event broker
+ * ({@link UiEventSubscriptions}, task T195), never through
+ * {@code @UIEventTopic}, whose e4 supplier could fail the creation of the
+ * coordinator (with the first viewer part) while one of them was being
+ * delivered off the UI thread; only the theme topic, which the theme engine
+ * sends on the UI thread, keeps the annotation;</li>
  * <li>keeps the "fix viewer" state shared by the chrome of every viewer part
  * (legacy single {@code chkFixed} check box of all viewer docks,
  * {@code App.java:1137-1141});</li>
@@ -168,6 +176,12 @@ public final class ViewerLoadCoordinator {
     @Inject
     private FilterStateService filterState;
 
+    @Inject
+    private IEventBroker eventBroker;
+
+    /** The case topics of the coordinator (task T195); closed with it. */
+    private UiEventSubscriptions subscriptions;
+
     private final Display display;
     private final List<Listener> listeners = new ArrayList<>();
     private final List<RenderListener> renderListeners = new CopyOnWriteArrayList<>();
@@ -202,12 +216,17 @@ public final class ViewerLoadCoordinator {
     }
 
     /**
-     * Follows the similar faces filter (task T094). The injector already called
-     * {@link #selectionChanged}, so a filter set meanwhile is checked once
-     * here. UI thread.
+     * Follows the case topics (task T195: through the broker, see the class
+     * comment) and the similar faces filter (task T094). The injector already
+     * called {@link #selectionChanged}, so a filter set meanwhile is checked
+     * once here; the case events carry no state to read again: a case closed
+     * before the coordinator existed left it no selection. UI thread.
      */
     @PostConstruct
-    void watchFilters() {
+    void start() {
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.CASE_CLOSED, Object.class, this::caseClosed)
+                .on(UiEventTopics.CASE_RELOADED, Object.class, this::caseReloaded);
         if (filterState != null) {
             filterUnsubscriber = filterState.addChangeListener(this::filtersChanged);
             runOnUi(this::facesReferenceChanged);
@@ -243,9 +262,7 @@ public final class ViewerLoadCoordinator {
     }
 
     /** The case closed: show nothing (the addon also empties the selection). */
-    @Inject
-    @Optional
-    void caseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
+    private void caseClosed(Object payload) {
         if (payload == null || disposed) {
             return;
         }
@@ -260,9 +277,7 @@ public final class ViewerLoadCoordinator {
      * still running may have read the replaced source, so it starts over under
      * a new stamp (a pending selection stays pending).
      */
-    @Inject
-    @Optional
-    void caseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
+    private void caseReloaded(Object payload) {
         if (payload == null || disposed || selection == null || selection.activeItem() == null) {
             return;
         }
@@ -311,7 +326,14 @@ public final class ViewerLoadCoordinator {
         resolve(newStamp, selection);
     }
 
-    /** Theme change: re-render what is shown (inventory VW-30). */
+    /**
+     * Theme change: re-render what is shown (inventory VW-30). The one topic
+     * kept on {@code @UIEventTopic} (task T195): the theme engine sends it
+     * synchronously on the UI thread ({@code ThemeEngine.setTheme}, from the
+     * workbench and the theme menu), so its delivery never runs beside the
+     * creation of an object on that thread, which is what the race of the e4
+     * supplier needs.
+     */
     @Inject
     @Optional
     void themeChanged(@UIEventTopic(THEME_CHANGED_TOPIC) Event event) {
@@ -709,6 +731,9 @@ public final class ViewerLoadCoordinator {
     @PreDestroy
     void dispose() {
         disposed = true;
+        if (subscriptions != null) {
+            subscriptions.close();
+        }
         if (filterUnsubscriber != null) {
             filterUnsubscriber.run();
             filterUnsubscriber = null;

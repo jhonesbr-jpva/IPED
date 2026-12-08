@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.di.annotations.Optional;
-import org.eclipse.e4.ui.di.UIEventTopic;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.GridData;
@@ -19,12 +19,14 @@ import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.StatusLineTopics;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 
@@ -50,6 +52,15 @@ import jakarta.inject.Named;
  * it in a small modal box), which the viewer pipeline posts as
  * {@link StatusLineTopics#EVIDENCE_OPENING} of {@code iped.rcp.core} (rule
  * (8): this bundle does not depend on the viewers).
+ *
+ * <p>
+ * The control takes its topics through the event broker
+ * ({@link UiEventSubscriptions}, task T195), never through
+ * {@code @UIEventTopic}: the e4 supplier of that annotation could fail the
+ * creation of the control when one of its topics was being delivered to
+ * another subscriber (the {@code results/CHANGED} of the listing of the case,
+ * which runs in a job while the window renders), and the window then had no
+ * status line until it closed.
  */
 public class StatusLineControl {
 
@@ -72,6 +83,12 @@ public class StatusLineControl {
 
     @Inject
     private UISynchronize uiSync;
+
+    @Inject
+    private IEventBroker eventBroker;
+
+    /** The topics of the line (task T195); closed when the control goes. */
+    private UiEventSubscriptions subscriptions;
 
     /** Stamp of the latest selection: the path read for an older one is dropped. */
     private final AtomicLong pathStamp = new AtomicLong();
@@ -122,21 +139,31 @@ public class StatusLineControl {
         countLabel.setLayoutData(new GridData(SWT.END, SWT.CENTER, false, true));
         countLabel.setData(SearchBarPart.SWTBOT_KEY, COUNT_WIDGET_ID);
 
-        // a result set listed before the window rendered
+        // T195: the topics through the broker (never @UIEventTopic), then the
+        // result set of the moment: one listed before the window rendered, or
+        // before the subscription, sends no event to this control
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.RESULTS_CHANGED, Long.class, this::onResultsChanged)
+                .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed)
+                .on(StatusLineTopics.EVIDENCE_OPENING, Boolean.class, this::onEvidenceOpening);
         showCount(searchService.getCurrent());
     }
 
+    /** The control goes (the window closes): no event reaches it any more (task T195). */
+    @PreDestroy
+    void unsubscribe() {
+        if (subscriptions != null) {
+            subscriptions.close();
+        }
+    }
+
     /** New active result set: always read the current one, so a late event never shows a superseded count. */
-    @Inject
-    @Optional
-    public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation) {
+    private void onResultsChanged(Long generation) {
         showCount(searchService.getCurrent());
     }
 
     /** The result set of a closed case is gone (the service dropped it inside the close). */
-    @Inject
-    @Optional
-    public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
+    private void onCaseClosed(Object payload) {
         showCount(null);
         clearPath();
         showOpening(false);
@@ -175,9 +202,7 @@ public class StatusLineControl {
     }
 
     /** First access to an evidence started ({@code true}) or ended (task T127). */
-    @Inject
-    @Optional
-    public void onEvidenceOpening(@UIEventTopic(StatusLineTopics.EVIDENCE_OPENING) Boolean opening) {
+    private void onEvidenceOpening(Boolean opening) {
         showOpening(Boolean.TRUE.equals(opening));
     }
 

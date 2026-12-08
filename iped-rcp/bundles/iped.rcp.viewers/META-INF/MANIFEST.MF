@@ -19,7 +19,8 @@ Require-Bundle: org.eclipse.swt,
  org.eclipse.e4.ui.workbench,
  org.eclipse.e4.ui.di,
  org.eclipse.e4.core.di,
- org.eclipse.e4.core.contexts
+ org.eclipse.e4.core.contexts,
+ org.eclipse.e4.core.services
 Import-Package: jakarta.annotation,
  jakarta.inject,
  org.osgi.service.event

@@ -13,8 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import org.eclipse.e4.core.di.annotations.Optional;
-import org.eclipse.e4.ui.di.UIEventTopic;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
@@ -43,6 +42,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.layout.LayoutReset;
@@ -166,6 +166,12 @@ public class GalleryPart {
 
     @Inject
     private FilterStateService filterState;
+
+    @Inject
+    private IEventBroker eventBroker;
+
+    /** The topics of the gallery (task T195); closed when the part goes. */
+    private UiEventSubscriptions subscriptions;
 
     /** Data key of a cell whose thumbnail was asked for (decoded when the cell is first drawn). */
     private static final String DECODE_KEY = "iped.rcp.views.gallery.decode"; //$NON-NLS-1$
@@ -337,6 +343,15 @@ public class GalleryPart {
 
         gallery.setItemCount(1);
         updateZoomButtons();
+
+        // T195: the topics through the broker (never @UIEventTopic, whose e4
+        // supplier could fail the creation of the part while one of them was
+        // being delivered), then the result set of the moment
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.BOOKMARKS_CHANGED, Object.class, this::onBookmarksChanged)
+                .on(UiEventTopics.RESULTS_CHANGED, Long.class, this::onResultsChanged)
+                .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed)
+                .on(UiEventTopics.CASE_RELOADED, Object.class, this::onCaseReloaded);
 
         ResultSet current = searchService.getCurrent();
         if (current != null) {
@@ -889,9 +904,7 @@ public class GalleryPart {
      * bookmark manager): the cells redraw their check boxes (task T106) and
      * their bookmark icons, with new images for the colors (task T171).
      */
-    @Inject
-    @Optional
-    public void onBookmarksChanged(@UIEventTopic(UiEventTopics.BOOKMARKS_CHANGED) Object payload) {
+    private void onBookmarksChanged(Object payload) {
         uiSync.asyncExec(() -> {
             renewBookmarkIcons();
             redrawGallery();
@@ -914,9 +927,7 @@ public class GalleryPart {
     }
 
     /** New active result (search/filter/sort): the gallery lists it on the UI thread ({@link #list}). */
-    @Inject
-    @Optional
-    public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation) {
+    private void onResultsChanged(Long generation) {
         if (gallery == null || gallery.isDisposed() || generation == null) {
             return;
         }
@@ -992,9 +1003,7 @@ public class GalleryPart {
         }
     }
 
-    @Inject
-    @Optional
-    public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
+    private void onCaseClosed(Object payload) {
         uiSync.asyncExec(() -> {
             if (gallery != null && !gallery.isDisposed()) {
                 galleryEpoch++;
@@ -1021,9 +1030,7 @@ public class GalleryPart {
      * replaced source, which stays open until the next reload. The refreshed
      * result set, if any, arrives through {@code results/CHANGED}.
      */
-    @Inject
-    @Optional
-    public void onCaseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
+    private void onCaseReloaded(Object payload) {
         if (gallery == null || gallery.isDisposed()) {
             return;
         }
@@ -1068,6 +1075,10 @@ public class GalleryPart {
 
     @PreDestroy
     public void dispose() {
+        // T195: no event reaches the part any more
+        if (subscriptions != null) {
+            subscriptions.close();
+        }
         galleryEpoch++;
         shutdownDecoder();
         disposeAllImages();

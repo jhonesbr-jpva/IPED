@@ -13,7 +13,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.di.annotations.Optional;
-import org.eclipse.e4.ui.di.UIEventTopic;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
@@ -40,6 +40,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -49,6 +50,7 @@ import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.common.ItemIconImages;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 
@@ -127,6 +129,12 @@ public class AuxTablesPart {
     @Inject
     private BookmarkService bookmarkService;
 
+    @Inject
+    private IEventBroker eventBroker;
+
+    /** The topics of the tables (task T195); closed when the part goes. */
+    private UiEventSubscriptions subscriptions;
+
     private CTabFolder folder;
     private final List<AuxTab> tabs = new ArrayList<>();
     private final AtomicLong refreshStamp = new AtomicLong();
@@ -160,6 +168,20 @@ public class AuxTablesPart {
         // "Icon size" (task T153): the names take a new size at once
         Runnable stopIconSize = IconSizes.addListener(IconSizes.TABLES, this::applyIconSize);
         folder.addListener(SWT.Dispose, event -> stopIconSize.run());
+
+        // T195: the topic through the broker (never @UIEventTopic, whose e4
+        // supplier could fail the creation of the part while it was being
+        // delivered); the cells read the bookmarks when they are drawn
+        subscriptions = new UiEventSubscriptions(eventBroker).on(UiEventTopics.BOOKMARKS_CHANGED, Object.class,
+                this::onBookmarksChanged);
+    }
+
+    /** The part goes: no event reaches it any more (task T195). */
+    @PreDestroy
+    void unsubscribe() {
+        if (subscriptions != null) {
+            subscriptions.close();
+        }
     }
 
     /**
@@ -257,9 +279,7 @@ public class AuxTablesPart {
      * the bookmark manager): the bookmark icons show them anew, as the legacy
      * cells read the bookmarks on each paint.
      */
-    @Inject
-    @Optional
-    public void onBookmarksChanged(@UIEventTopic(UiEventTopics.BOOKMARKS_CHANGED) Object payload) {
+    private void onBookmarksChanged(Object payload) {
         if (folder == null || folder.isDisposed()) {
             return;
         }

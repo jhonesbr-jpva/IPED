@@ -12,8 +12,10 @@ public interface IUiEventPublisher {
 
     /**
      * Posts an event asynchronously on the given topic, in the exact format
-     * the e4 {@code IEventBroker} uses, so {@code @UIEventTopic} subscribers
-     * in parts receive the payload transparently.
+     * the e4 {@code IEventBroker} uses, so its subscribers receive the payload
+     * under {@code IEventBroker.DATA}. The event is delivered off the UI
+     * thread: the UI objects subscribe through {@link UiEventSubscriptions},
+     * never through {@code @UIEventTopic} (task T195).
      *
      * @param topic one of the {@link UiEventTopics} constants (or an
      *            internal topic)

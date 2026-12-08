@@ -3,7 +3,7 @@ package iped.rcp.specialized.parts;
 import javax.swing.SwingUtilities;
 
 import org.eclipse.e4.core.di.annotations.Optional;
-import org.eclipse.e4.ui.di.UIEventTopic;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.FillLayout;
@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -22,6 +23,7 @@ import iped.rcp.specialized.bridge.LegacyApp;
 import iped.rcp.specialized.bridge.LegacyUiBridge;
 import iped.rcp.viewers.bridge.SwtAwtBridgeHost;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
 
 /**
@@ -32,6 +34,10 @@ import jakarta.inject.Inject;
  * legacy Swing content is created on the EDT and NEVER rewritten (FR-028);
  * construction failures degrade to an empty host with a logged error so the
  * workbench never breaks on exotic environments (e.g. JavaFX missing).
+ * The workbench events come through the event broker
+ * ({@link UiEventSubscriptions}, task T195), never through
+ * {@code @UIEventTopic}, whose e4 supplier could fail the creation of the
+ * part while one of its topics was being delivered off the UI thread.
  */
 public abstract class AbstractBridgedPart {
 
@@ -58,6 +64,12 @@ public abstract class AbstractBridgedPart {
     @Inject
     @Optional
     protected FilterStateService filterState;
+
+    @Inject
+    private IEventBroker eventBroker;
+
+    /** The topics of the part (task T195); closed when the part goes. */
+    private UiEventSubscriptions subscriptions;
 
     protected SwtAwtBridgeHost bridgeHost;
     protected LegacyUiBridge bridge;
@@ -92,7 +104,21 @@ public abstract class AbstractBridgedPart {
         // the session reaches READY. (The embedded frame is created above, but
         // SwtAwtBridgeHost.setContent forces a repaint so content attached
         // after the frame was first shown still paints - see that method.)
+        // T195: the topics through the broker first, then the session of the
+        // moment, so a case that becomes READY in between is not missed
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.RESULTS_CHANGED, Long.class, this::onResultsChanged)
+                .on(UiEventTopics.CASE_OPENED, Object.class, this::onCaseOpened)
+                .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed);
         buildLegacyContentIfReady();
+    }
+
+    /** The part goes: no event reaches it any more (task T195). */
+    @PreDestroy
+    public final void unsubscribe() {
+        if (subscriptions != null) {
+            subscriptions.close();
+        }
     }
 
     /**
@@ -132,9 +158,7 @@ public abstract class AbstractBridgedPart {
     protected abstract void createLegacyContent() throws Exception;
 
     /** Forwards the active-result generation to the bridge (deduped). */
-    @Inject
-    @org.eclipse.e4.core.di.annotations.Optional
-    public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation) {
+    private void onResultsChanged(Long generation) {
         if (bridge != null && generation != null) {
             bridge.onResultsChanged(generation);
         }
@@ -156,16 +180,12 @@ public abstract class AbstractBridgedPart {
      * the case opening (slow load), when getSession() still returned null.
      * Build the deferred bridged content now.
      */
-    @Inject
-    @org.eclipse.e4.core.di.annotations.Optional
-    public void onCaseOpened(@UIEventTopic(UiEventTopics.CASE_OPENED) Object payload) {
+    private void onCaseOpened(Object payload) {
         buildLegacyContentIfReady();
     }
 
     /** Case lifecycle: empty the mirror state on close. */
-    @Inject
-    @org.eclipse.e4.core.di.annotations.Optional
-    public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
+    private void onCaseClosed(Object payload) {
         if (bridge != null) {
             bridge.caseClosed();
         }

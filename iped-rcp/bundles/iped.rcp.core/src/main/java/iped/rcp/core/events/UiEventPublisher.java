@@ -15,8 +15,12 @@ import org.slf4j.LoggerFactory;
 /**
  * {@link IUiEventPublisher} over the OSGi {@code EventAdmin} (task T012).
  * The payload travels under the {@link IEventBroker#DATA} property — the
- * same wire format produced by the e4 {@code EventBroker} — keeping part
- * subscribers ({@code @UIEventTopic}) agnostic of who published.
+ * same wire format produced by the e4 {@code EventBroker} — keeping the
+ * subscribers of the parts agnostic of who published. Every event is posted
+ * ({@code postEvent}), so it reaches them on the event admin's thread: they
+ * subscribe through {@link UiEventSubscriptions}, never through
+ * {@code @UIEventTopic}, whose e4 supplier races with the creation of an
+ * object during such a delivery (task T195).
  *
  * <p>
  * {@code EventAdmin} is an optional dynamic reference: without it (plain-JVM

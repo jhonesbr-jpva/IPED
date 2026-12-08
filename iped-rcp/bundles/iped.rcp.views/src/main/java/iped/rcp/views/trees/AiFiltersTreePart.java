@@ -7,8 +7,7 @@ import org.apache.lucene.search.Query;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
-import org.eclipse.e4.core.di.annotations.Optional;
-import org.eclipse.e4.ui.di.UIEventTopic;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.jface.viewers.ITreeContentProvider;
 import org.eclipse.jface.viewers.LabelProvider;
@@ -19,6 +18,7 @@ import org.eclipse.swt.widgets.Composite;
 
 import iped.engine.data.SimpleFilterNode;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
@@ -29,6 +29,7 @@ import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
 
 /**
@@ -57,6 +58,12 @@ public class AiFiltersTreePart {
 
     @Inject
     private UISynchronize uiSync;
+
+    @Inject
+    private IEventBroker eventBroker;
+
+    /** The topics of the tree (task T195); closed when the part goes. */
+    private UiEventSubscriptions subscriptions;
 
     private TreeViewer viewer;
     private AiFiltersModel model;
@@ -88,8 +95,23 @@ public class AiFiltersTreePart {
         });
         viewer.addSelectionChangedListener(event -> onSelectionChanged());
 
+        // T195: the topics through the broker (never @UIEventTopic, whose e4
+        // supplier could fail the creation of the part while one of them was
+        // being delivered), then the case of the moment
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.CASE_OPENED, Object.class, this::onCaseOpened)
+                .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed)
+                .on(UiEventTopics.CASE_RELOADED, Object.class, this::onCaseReloaded);
         if (sessionManager.getSession() != null) {
             loadModel(null);
+        }
+    }
+
+    /** The part goes: no event reaches it any more (task T195). */
+    @PreDestroy
+    void unsubscribe() {
+        if (subscriptions != null) {
+            subscriptions.close();
         }
     }
 
@@ -200,18 +222,14 @@ public class AiFiltersTreePart {
         return label.toString();
     }
 
-    @Inject
-    @Optional
-    public void onCaseOpened(@UIEventTopic(UiEventTopics.CASE_OPENED) Object payload) {
+    private void onCaseOpened(Object payload) {
         if (viewer != null && !viewer.getTree().isDisposed()) {
             loadModel(null);
         }
     }
 
     /** Case closed: clears the tree and invalidates the loads still running. */
-    @Inject
-    @Optional
-    public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
+    private void onCaseClosed(Object payload) {
         if (viewer == null || viewer.getTree().isDisposed()) {
             return;
         }
@@ -225,9 +243,7 @@ public class AiFiltersTreePart {
      * Near-live reload (FR-029): recounts the configured tree on the reopened
      * source, keeping the expansion and the selection.
      */
-    @Inject
-    @Optional
-    public void onCaseReloaded(@UIEventTopic(UiEventTopics.CASE_RELOADED) Object payload) {
+    private void onCaseReloaded(Object payload) {
         if (viewer == null || viewer.getTree().isDisposed() || sessionManager.getSession() == null) {
             return;
         }

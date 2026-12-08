@@ -24,7 +24,7 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.di.annotations.Optional;
-import org.eclipse.e4.ui.di.UIEventTopic;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
@@ -66,6 +66,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.metadata.AutoManagedColumns;
@@ -87,6 +88,7 @@ import iped.rcp.views.common.SelectAllKey;
 import iped.rcp.views.common.SwtImageData;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
 
 /**
@@ -194,6 +196,12 @@ public class ResultsTablePart {
 
     @Inject
     private MPart part;
+
+    @Inject
+    private IEventBroker eventBroker;
+
+    /** The topics of the table (task T195); closed when the part goes. */
+    private UiEventSubscriptions subscriptions;
 
     private Table table;
     private ResultColumns columns;
@@ -374,9 +382,24 @@ public class ResultsTablePart {
         ResultSelectionLink.registerLeader(selectionLink);
         table.addListener(SWT.Dispose, event -> ResultSelectionLink.unregister(selectionLink));
 
+        // T195: the topics through the broker (never @UIEventTopic, whose e4
+        // supplier could fail the creation of the part while one of them was
+        // being delivered), then the result set of the moment
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.RESULTS_CHANGED, Long.class, this::onResultsChanged)
+                .on(UiEventTopics.BOOKMARKS_CHANGED, Object.class, this::onBookmarksChanged)
+                .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed);
         ResultSet current = searchService.getCurrent();
         if (current != null) {
             onResultsChanged(current.generation());
+        }
+    }
+
+    /** The part goes: no event reaches it any more (task T195). */
+    @PreDestroy
+    void unsubscribe() {
+        if (subscriptions != null) {
+            subscriptions.close();
         }
     }
 
@@ -1174,9 +1197,7 @@ public class ResultsTablePart {
      * bookmark manager): the rows show them anew (task T106: the check box of
      * a gallery cell and the check column of the table are the same state).
      */
-    @Inject
-    @Optional
-    public void onBookmarksChanged(@UIEventTopic(UiEventTopics.BOOKMARKS_CHANGED) Object payload) {
+    private void onBookmarksChanged(Object payload) {
         uiSync.asyncExec(this::repaintRows);
     }
 
@@ -1472,9 +1493,7 @@ public class ResultsTablePart {
      * New active result (search, sort or near-live refresh - FR-029): the
      * table lists the active result set on the UI thread ({@link #list}).
      */
-    @Inject
-    @Optional
-    public void onResultsChanged(@UIEventTopic(UiEventTopics.RESULTS_CHANGED) Long generation) {
+    private void onResultsChanged(Long generation) {
         if (table == null || table.isDisposed() || generation == null) {
             return;
         }
@@ -1636,9 +1655,7 @@ public class ResultsTablePart {
      * T162). {@link SearchService} already dropped the result set. When the
      * next case opens, the search bar lists it (task T150).
      */
-    @Inject
-    @Optional
-    public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
+    private void onCaseClosed(Object payload) {
         if (table == null || table.isDisposed()) {
             return;
         }

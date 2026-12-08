@@ -4,9 +4,8 @@ import java.util.ArrayList;
 import java.util.Map;
 
 import org.apache.lucene.search.Query;
-import org.eclipse.e4.core.di.annotations.Optional;
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.Focus;
-import org.eclipse.e4.ui.di.UIEventTopic;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.jface.dialogs.InputDialog;
 import org.eclipse.jface.dialogs.MessageDialog;
@@ -28,6 +27,7 @@ import org.slf4j.LoggerFactory;
 
 import iped.engine.search.QueryBuilder;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.filters.ComboFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.FilterTreeNode;
@@ -98,6 +98,12 @@ public class FiltersPanelPart {
 
     @Inject
     private UISynchronize uiSync;
+
+    @Inject
+    private IEventBroker eventBroker;
+
+    /** The topics of the panel (task T195); closed when the part goes. */
+    private UiEventSubscriptions subscriptions;
 
     private SavedFiltersStore store;
     private List savedList;
@@ -230,6 +236,12 @@ public class FiltersPanelPart {
 
         unsubscribe = filterState.addChangeListener(this::updateActiveFiltersLabel);
 
+        // T195: the topics through the broker (never @UIEventTopic, whose e4
+        // supplier could fail the creation of the part while one of them was
+        // being delivered), then the case of the moment
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.CASE_OPENED, Object.class, this::onCaseOpened)
+                .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed);
         if (sessionManager.getSession() != null) {
             loadStore();
         }
@@ -506,14 +518,16 @@ public class FiltersPanelPart {
 
     @PreDestroy
     public void dispose() {
+        // T195: no event reaches the part any more
+        if (subscriptions != null) {
+            subscriptions.close();
+        }
         if (unsubscribe != null) {
             unsubscribe.run();
         }
     }
 
-    @Inject
-    @Optional
-    public void onCaseOpened(@UIEventTopic(UiEventTopics.CASE_OPENED) Object payload) {
+    private void onCaseOpened(Object payload) {
         uiSync.asyncExec(() -> {
             if (savedList != null && !savedList.isDisposed()) {
                 loadStore();
@@ -521,9 +535,7 @@ public class FiltersPanelPart {
         });
     }
 
-    @Inject
-    @Optional
-    public void onCaseClosed(@UIEventTopic(UiEventTopics.CASE_CLOSED) Object payload) {
+    private void onCaseClosed(Object payload) {
         uiSync.asyncExec(() -> {
             if (savedList != null && !savedList.isDisposed()) {
                 store = null;
