@@ -16,6 +16,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
@@ -64,6 +67,8 @@ import iped.rcp.core.metadata.ValueCount;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.search.IMultiSearchResult;
+import iped.viewers.api.IResultSetFilter;
 
 /**
  * T109 (inventory MD-06): the group, property, sort and scale controls of the
@@ -92,7 +97,10 @@ import iped.rcp.core.session.ICaseSessionManager;
  * filter keeps, on Enter, the counted values that contain its text, with
  * their counts, and a count applies its text; the copy button puts the listed
  * values on the clipboard, one per line, in the order of the list; "Clear"
- * empties both fields (task T176).</li>
+ * empties both fields (task T176);</li>
+ * <li>a "Filter" requested while a recount lists the case again stays in the
+ * table, though its listing ends first, and the count is abandoned (task
+ * T194).</li>
  * </ul>
  * The parity of the groups, the scales and the orders with the legacy panel
  * is {@code FacetPanelParityTest} of the parity harness.
@@ -123,6 +131,12 @@ public class FacetPanelTest {
 
     /** What the test puts on the clipboard before a copy, to see the copy change it. */
     private static final String SENTINEL = "t176-clipboard-sentinel";
+
+    /** The slot of the filter that holds the listing of a recount (a slot of no part, run after the known ones). */
+    private static final String HOLD_SLOT = "t194.holdTheListing";
+
+    /** The longest a held listing waits for the test: a test that died lets it go by itself. */
+    private static final long HOLD_MAX_MS = 180_000;
 
     private static final long TIMEOUT_MS = 120_000;
 
@@ -365,6 +379,81 @@ public class FacetPanelTest {
         assertEquals("rows chosen after another scale that follows another property", numberRows, selectedRows());
         LOGGER.info("T175: {} chosen again after two extensions filtered, {} after the linear ranges of {} filtered",
                 rows, numberRows, size);
+    }
+
+    /**
+     * T194 (inventory MD-07 and BU-03; found in task T175): a "Filter"
+     * requested while the listing of a recount runs stays in the table. With
+     * two categories filtered, "Update" suspends the facet filter and lists
+     * the case again, and a filter of the test holds that listing; meanwhile
+     * another category is chosen and filtered, and the listing of "Filter"
+     * ends first. Once the listing of the recount goes on and ends, the table
+     * still lists the filtered result, with the facet filter of "Filter" set,
+     * the count is abandoned ("Update" is available again) and the panel keeps
+     * the values the filter was chosen from, with its choice. Before the task
+     * the listing of the recount, ended last, replaced the filtered one while
+     * the slot stayed set.
+     */
+    @Test
+    public void aFilterDuringTheListingOfARecountStaysListed() throws Exception {
+        SearchService search = service(SearchService.class);
+        FilterStateService filters = service(FilterStateService.class);
+        ResultSet listing = search.getCurrent();
+        assertNotNull("no listing of the case", listing);
+        String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+        chooseProperty(FieldGroups.ALL_GROUP, category);
+        FacetValues categories = expected(listing, category, FacetScale.LINEAR);
+        waitValues(category, () -> categories);
+        assumeTrue("the case has fewer than 3 categories", categories.size() >= 3);
+        filterBy(filters, 0, 2);
+
+        HoldingFilter hold = new HoldingFilter();
+        filters.setResultSetFilter(HOLD_SLOT, hold, "T194 hold");
+        try {
+            bot.buttonWithId(UPDATE_ID).click();
+            assertTrue("the listing of the recount must reach the filter that holds it",
+                    hold.awaitReached(TIMEOUT_MS));
+            assertNull("the recount must suspend the facet filter",
+                    filters.getResultSetFilter(FilterStateService.METADATA));
+
+            // "Filter" while the recount lists the case: its listing passes the hold
+            long filteredGeneration = filterBy(filters, 1);
+            ResultSet filtered = search.getCurrent();
+            Object facetFilter = filters.getResultSetFilter(FilterStateService.METADATA);
+            assertTrue("the filter must narrow the listing", filtered.size() < listing.size());
+
+            hold.letGo();
+            assertTrue("the listing of the recount must go on", hold.awaitPassed(TIMEOUT_MS));
+            waitJobs(Messages.getString("MetadataPanel.Update"));
+            assertTrue("the count must end", bot.buttonWithId(UPDATE_ID).isEnabled());
+            assertSame("the listing of the recount, ended last, replaced the filtered one", filtered,
+                    search.getCurrent());
+            assertSame("the facet filter of Filter must stay set", facetFilter,
+                    filters.getResultSetFilter(FilterStateService.METADATA));
+            assertShows(category + " after the abandoned count", categories);
+            assertEquals("values chosen after the abandoned count", Set.of(1), selectedRows());
+
+            showPart(RESULTS_PART_ID);
+            SWTBotTable results = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+            bot.waitUntil(new DefaultCondition() {
+                @Override
+                public boolean test() {
+                    return results.rowCount() == filtered.size();
+                }
+
+                @Override
+                public String getFailureMessage() {
+                    return "the table lists " + results.rowCount() + " rows instead of the " + filtered.size()
+                            + " filtered ones";
+                }
+            }, TIMEOUT_MS);
+            assertEquals("the listing changed after the filtered one", filteredGeneration, generation(search));
+            LOGGER.info("T194: Filter during the listing of a recount: {} of {} items stay listed", filtered.size(),
+                    listing.size());
+        } finally {
+            hold.letGo();
+            filters.clear(HOLD_SLOT);
+        }
     }
 
     @Test
@@ -934,6 +1023,56 @@ public class FacetPanelTest {
     @FunctionalInterface
     private interface ExpectedValues {
         FacetValues call() throws IOException;
+    }
+
+    /**
+     * A result-set filter that holds the first listing that runs it (the
+     * result-set filters run in the job of the listing,
+     * {@code FilterStateService.postProcess}) until {@link #letGo}, then
+     * passes the result on unchanged; the listings after it pass at once
+     * (task T194, as the filter of {@code SearchBarTest}).
+     */
+    private static final class HoldingFilter implements IResultSetFilter {
+
+        private final AtomicBoolean taken = new AtomicBoolean();
+        private final CountDownLatch reached = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final CountDownLatch passed = new CountDownLatch(1);
+
+        @Override
+        public IMultiSearchResult filterResult(IMultiSearchResult src) {
+            if (!taken.compareAndSet(false, true)) {
+                return src;
+            }
+            reached.countDown();
+            try {
+                if (!release.await(HOLD_MAX_MS, TimeUnit.MILLISECONDS)) {
+                    LOGGER.warn("The held listing went on by itself after {} ms", HOLD_MAX_MS);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                passed.countDown();
+            }
+            return src;
+        }
+
+        boolean awaitReached(long timeoutMs) throws InterruptedException {
+            return reached.await(timeoutMs, TimeUnit.MILLISECONDS);
+        }
+
+        boolean awaitPassed(long timeoutMs) throws InterruptedException {
+            return passed.await(timeoutMs, TimeUnit.MILLISECONDS);
+        }
+
+        void letGo() {
+            release.countDown();
+        }
+
+        @Override
+        public String toString() {
+            return "T194 hold";
+        }
     }
 
     // ------------------------------------------------------------------
