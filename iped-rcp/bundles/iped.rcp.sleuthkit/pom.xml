@@ -59,6 +59,12 @@
                         <Bundle-Vendor>IPED</Bundle-Vendor>
                         <Automatic-Module-Name>iped.rcp.sleuthkit</Automatic-Module-Name>
                         <Bundle-RequiredExecutionEnvironment>JavaSE-21</Bundle-RequiredExecutionEnvironment>
+                        <!-- T204 (inventory CI-08): a folder in the materialized
+                             product, like iped.rcp.libs: Equinox reads
+                             lib/sleuthkit-<version>.jar in place instead of
+                             extracting it into the configuration area that the
+                             UIs of one installation, or of one case, share. -->
+                        <Eclipse-BundleShape>dir</Eclipse-BundleShape>
                         <!-- Embed only the sleuthkit jar (its install-file pom
                              declares no transitive deps; they come from the
                              engine wrapper exports, see below). The jar carries

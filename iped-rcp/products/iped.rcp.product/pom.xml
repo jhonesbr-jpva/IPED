@@ -81,6 +81,15 @@
                         </goals>
                         <configuration>
                             <target>
+                                <!-- T204: iped.rcp.libs and iped.rcp.sleuthkit
+                                     are folders whose names keep the same
+                                     version from one build to the next
+                                     (4.4.0.SNAPSHOT), so a copy over the ui/ of
+                                     an earlier build would leave in them the
+                                     nested jars they no longer have, and the
+                                     earlier jar shape next to them: plugins/ is
+                                     replaced, not merged. -->
+                                <delete dir="${rcp.release.ui.dir}/plugins"/>
                                 <copy todir="${rcp.release.ui.dir}" overwrite="true">
                                     <fileset dir="${project.build.directory}/products/iped.rcp.product/${rcp.product.platform}"/>
                                 </copy>

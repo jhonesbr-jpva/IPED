@@ -64,6 +64,26 @@
                         <Bundle-Vendor>IPED</Bundle-Vendor>
                         <Automatic-Module-Name>iped.rcp.libs</Automatic-Module-Name>
                         <Bundle-RequiredExecutionEnvironment>JavaSE-21</Bundle-RequiredExecutionEnvironment>
+                        <!-- T204 (inventory CI-08): a folder, not a jar, in the
+                             materialized product (ui/plugins/iped.rcp.libs_<version>/):
+                             p2 unpacks a bundle with this header, and Equinox
+                             then reads the nested jars of the Bundle-ClassPath
+                             in place. As a jar, the bundle had all of them
+                             (~420 MB) extracted by Equinox into the
+                             configuration area
+                             (org.eclipse.osgi/<id>/<generation>/.cp/lib/) when
+                             its class loader was created, which slowed down the
+                             first start of a release or of a case copy, and
+                             two UIs that started together on an area not
+                             yet initialized (the ui/configuration of a
+                             release, or the one a case gets with its copy of
+                             ui/) extracted the same jars at the same time and
+                             both failed ("Unable to extract content", a
+                             FileSystemException on Windows). The bundle
+                             artifact itself stays a jar; the tycho-surefire
+                             runtime of the SWTBot harness unpacks it too
+                             (target/work/plugins/). -->
+                        <Eclipse-BundleShape>dir</Eclipse-BundleShape>
                         <!-- artifactId=!sleuthkit: the Sleuthkit datamodel jar
                              is no longer embedded here — it lives in the
                              dedicated iped.rcp.sleuthkit host bundle. The
