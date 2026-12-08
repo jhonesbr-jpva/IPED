@@ -317,6 +317,11 @@ public final class TextParseJob {
             LOGGER.debug("Text parse of item {} interrupted", item.getId());
             return true;
         } catch (IOException | RuntimeException e) {
+            if (monitor.isCanceled()) {
+                // superseded or closed meanwhile (its item or case may be gone): a cancellation
+                LOGGER.debug("Abandoned text parse of item {} ended with {}", item.getId(), e.toString());
+                return true;
+            }
             // legacy: a failing parser leaves the text read until then
             LOGGER.warn("Text of item {} parsed only up to {} characters", item.getId(), builder.textLength(), e);
         }
