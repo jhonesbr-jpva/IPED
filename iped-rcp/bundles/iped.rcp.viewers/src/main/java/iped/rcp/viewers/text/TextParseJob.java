@@ -193,6 +193,7 @@ public final class TextParseJob {
         TextDocument document = builder.document();
         boolean handedOut = false;
         boolean finished = false;
+        boolean returned = false;
         InputStream stream = null;
         ParsingReader reader = null;
         try {
@@ -234,6 +235,7 @@ public final class TextParseJob {
             }
             builder.build(canceled);
             finished = !canceled;
+            returned = true;
             return document;
         } finally {
             if (!builder.isBuilt()) {
@@ -242,6 +244,9 @@ public final class TextParseJob {
                 } else {
                     builder.abort();
                 }
+            } else if (!returned && !handedOut) {
+                // built, but its last block could not be written: nobody gets the document
+                document.close();
             }
             close(reader, stream, finished);
         }
