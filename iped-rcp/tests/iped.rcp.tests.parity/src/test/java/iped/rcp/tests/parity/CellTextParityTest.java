@@ -93,7 +93,12 @@ import iped.rcp.core.search.ResultSorter;
  * <li>the names of the result of a name query, with hits, whose legacy cell
  * is the highlighted HTML fragment: its text without the tags, with the
  * entities decoded once, as the label shows it (DV-76: the legacy compares the
- * escaped text in the type-to-find).</li>
+ * escaped text in the type-to-find);</li>
+ * <li>in the English leg, over the whole listing, the items of one stored value
+ * of the name, extension, type, path, hash and deleted columns whose cell text
+ * differs from that value, the text of the cell before T186: the type-to-find
+ * compares the cell text, and finds the same rows as before where none
+ * differs.</li>
  * </ol>
  * The legacy model reads the case through the {@code App} singleton, a
  * {@code JFrame} created here and never shown, so the comparison needs a
@@ -257,6 +262,10 @@ class CellTextParityTest {
             compareTimeline(sample.subList(0, Math.min(TIMELINE_ITEMS, sample.size())));
             compareSynthetic(listing.getItem(0));
             int withHits = compareNamesWithHits(sample);
+            // the same for every language: counted once
+            String unchanged = "en".equals(language) ? "; over the " + listing.getLength()
+                    + " items of the listing, cells of one stored value whose text changed with T186 "
+                    + changedSingleValueTexts(listing) : "";
 
             if (mismatchCount > 0) {
                 throw new AssertionError(mismatchCount + " cells differ from the legacy model (" + language + "):\n"
@@ -269,7 +278,7 @@ class CellTextParityTest {
                     + "ResultTableModel.getValueAt " + cells + "; " + multi.size() + " multi-valued fields with items ("
                     + multi.values().stream().mapToInt(Integer::intValue).sum() + " items), " + thumbs
                     + " items with thumbnails, " + bookmarked + " bookmarked items, " + withHits
-                    + " names with hits; kinds " + kinds + "; examples " + examples;
+                    + " names with hits; kinds " + kinds + "; examples " + examples + unchanged;
         }
 
         // --------------------------------------------------------------
@@ -755,6 +764,32 @@ class CellTextParityTest {
             }
             entity.appendTail(shown);
             return shown.toString();
+        }
+
+        /**
+         * The text columns the type-to-find searches most, over the whole
+         * listing: per field, the items of one stored value whose cell text
+         * differs from that value, the text of the cell before T186 (the RCP
+         * joined the values as they were). With none, the type-to-find finds
+         * the same rows as before T186 in these columns (the Aceite of T186);
+         * the cell texts themselves are compared with the legacy model above.
+         */
+        private Map<String, Integer> changedSingleValueTexts(MultiSearchResult listing) throws IOException {
+            List<String> fields = List.of(BasicProps.NAME, BasicProps.EXT, BasicProps.TYPE, BasicProps.PATH,
+                    BasicProps.HASH, BasicProps.DELETED);
+            Set<String> load = CellText.storedFields(fields);
+            Map<String, Integer> changed = new TreeMap<>();
+            for (int row = 0; row < listing.getLength(); row++) {
+                IItemId item = listing.getItem(row);
+                Document doc = source.getReader().document(source.getLuceneId(item), load);
+                for (String field : fields) {
+                    String[] values = doc.getValues(field);
+                    if (values.length == 1) {
+                        changed.merge(field, values[0].equals(text.of(item, doc, field)) ? 0 : 1, Integer::sum);
+                    }
+                }
+            }
+            return changed;
         }
 
         // --------------------------------------------------------------
