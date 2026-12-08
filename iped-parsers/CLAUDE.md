@@ -174,7 +174,7 @@ Base: `SQLite3DBParser` → `AbstractDBParser`.
 | `java-libpst` | 0.9.5-20210209-p1 | Outlook PST |
 | `bencode` | 1.4.1 | BitTorrent / .torrent |
 | `sevenzipjbinding(-all-platforms)` | 16.02-2.01 | RAR, 7Z |
-| `icepdf-core` | 7.0.0 | Extração alternativa de texto PDF (`PDFTextParser`, `@Field useIcePDF`) e render em `PDFToImage` (core PDF é PDFBox, via Tika) |
+| `icepdf-core` | 7.0.0 | Extração alternativa de texto PDF (`PDFTextParser`, `@Field useIcePDF`) e render em `PDFToImage` (core PDF é PDFBox, via Tika). ⚠️ 2026-12-07: no Java 21 o IcePDF 7.0.0 não desenha o texto das páginas no viewer legado (`GlyphText.normalizeToUserSpace`; smokes do release `rel-3` da 004); o `paintPage` do `PDFToImage` (OCR com `pdfToImgLib = icepdf`, o padrão do `OCRConfig.txt`) e a extração com `useIcePDF` passam pelo mesmo `Page.init` e ficam a conferir — VW-07, T136 e proposta T205 do [tasks.md da 004](../specs/004-rcp-gui-migration/tasks.md) |
 | `isoparser` | 1.9.41.6 | MP4 atoms |
 | `libfqlite` | 1.57.09 | SQLite undelete (traz `antlr4-runtime` 4.13.2) |
 | `png-reader` | jdk11+28-p1 | Leitor PNG patchado do JDK 11 (`com.sun.imageio.plugins.png2`, registrado via SPI do ImageIO à frente do leitor do JDK). No Java 17+ exige `--add-exports java.desktop/com.sun.imageio.plugins.common` e `java.desktop/sun.awt.image` (`Bootstrap.getCustomJVMArgs()` em runtime; surefire nos testes — ver §8) |
