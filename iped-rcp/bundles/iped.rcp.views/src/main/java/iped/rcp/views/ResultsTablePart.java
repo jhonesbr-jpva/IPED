@@ -300,11 +300,8 @@ public class ResultsTablePart {
     /** Colors of the bookmark chips, by {@code 0xRRGGBB}. */
     private final Map<Integer, Color> chipColors = new HashMap<>();
 
-    /** The texts of the cells (task T186), made for {@link #cellTextSession}. UI thread. */
+    /** The texts of the cells (task T186), made with the first row filled ({@link #cellText()}). UI thread. */
     private CellText cellText;
-
-    /** The case session whose rows {@link #cellText} was made for. UI thread. */
-    private CaseSession cellTextSession;
 
     /** The typed text of the type-to-find (task T169). UI thread. */
     private final TypeToFind typeToFind = new TypeToFind();
@@ -749,7 +746,7 @@ public class ResultsTablePart {
             }
             return;
         }
-        CellText text = cellText(session);
+        CellText text = cellText();
         for (int col = 0; col < visibleFields.size(); col++) {
             String field = visibleFields.get(col);
             if (ResultColumns.BOOKMARK.equals(field)) {
@@ -764,15 +761,16 @@ public class ResultsTablePart {
     }
 
     /**
-     * The cell texts of the rows of {@code session} (task T186), made once per
-     * session: the legacy model makes its formats once the configuration of
-     * the case is loaded, and opening a case loads the configuration of that
-     * case (its language among it). UI thread.
+     * The cell texts of the rows (task T186), made with the first row filled,
+     * when a case is open: the legacy model makes its formats once, after the
+     * configuration of the case was loaded, and the table keeps them while it
+     * lives, as the other texts of the UI keep the language they were made in
+     * (a case opened later with another language in its configuration does
+     * not change the numbers of the table alone). UI thread.
      */
-    private CellText cellText(CaseSession session) {
-        if (cellText == null || cellTextSession != session) {
+    private CellText cellText() {
+        if (cellText == null) {
             cellText = CellText.create();
-            cellTextSession = session;
         }
         return cellText;
     }
