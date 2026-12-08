@@ -38,6 +38,7 @@ import iped.rcp.core.i18n.ErrorSummary;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SourceLoan;
 import iped.rcp.core.session.SourceSnapshot;
 import iped.rcp.views.common.ProgressPopup;
 
@@ -69,6 +70,17 @@ import iped.rcp.views.common.ProgressPopup;
  * the export where the legacy one stops), and ends with the legacy messages:
  * the error of {@code ExportFileTree.showErrorMessage} and the MD5 of a ZIP
  * ({@link ExportHashDialog}).
+ *
+ * <p>
+ * Near-live reload (task T196, inventory EX-11, FR-029): the Job borrows the
+ * source the session reads when the export starts
+ * ({@link ICaseSessionManager#borrowSource}) and reads it from the start to the
+ * end, the items to export included; the exports of trees and of properties go
+ * by lucene ids, which hold only for that source. A source on loan stays open
+ * while near-live reloads replace it, and closes when the export returns the
+ * loan, so an export across two reloads ends with the output of an export
+ * without reloads. The reloads are not held back. Closing or switching the case
+ * still ends the export.
  *
  * <p>
  * Test hook: {@code -Diped.rcp.export.dir} bypasses the native dialogs (native
@@ -113,7 +125,7 @@ public final class ExportActions {
         File dir = chooseDirectory(shell, snapshot.source());
         if (dir != null) {
             List<ItemId> highlighted = List.copyOf(items);
-            runFiles(shell, sessions, snapshot, () -> highlighted, dir);
+            runFiles(shell, sessions, snapshot, source -> highlighted, dir);
         }
     }
 
@@ -129,7 +141,7 @@ public final class ExportActions {
         }
         File dir = chooseDirectory(shell, snapshot.source());
         if (dir != null) {
-            runFiles(shell, sessions, snapshot, () -> ExportItemSets.checkedByIdOrder(snapshot.source()), dir);
+            runFiles(shell, sessions, snapshot, ExportItemSets::checkedByIdOrder, dir);
         }
     }
 
@@ -146,9 +158,9 @@ public final class ExportActions {
         if (file == null) {
             return;
         }
-        run(shell, sessions, snapshot, notes("ExportFilesToZip.Copying", "ExportFilesToZip.from"), progress -> { //$NON-NLS-1$ //$NON-NLS-2$
-            List<ItemId> items = ExportItemSets.checkedByIdOrder(snapshot.source());
-            ItemZipExporter.Result result = ItemZipExporter.export(snapshot.source(), items, file, progress);
+        run(shell, sessions, snapshot, notes("ExportFilesToZip.Copying", "ExportFilesToZip.from"), (source, progress) -> { //$NON-NLS-1$ //$NON-NLS-2$
+            List<ItemId> items = ExportItemSets.checkedByIdOrder(source);
+            ItemZipExporter.Result result = ItemZipExporter.export(source, items, file, progress);
             // the legacy ExportFilesToZip shows the MD5 without the path
             return new Outcome(result.failure(), result.md5(), ""); //$NON-NLS-1$
         });
@@ -172,8 +184,7 @@ public final class ExportActions {
         }
         File target = toZip ? ItemZipExporter.withZipExtension(chosen) : chosen;
         LOGGER.info("Exporting files to {}", target.getAbsolutePath()); //$NON-NLS-1$
-        run(shell, sessions, snapshot, notes("ExportFileTree.Copied", "ExportFileTree.from"), progress -> { //$NON-NLS-1$ //$NON-NLS-2$
-            IPEDMultiSource source = snapshot.source();
+        run(shell, sessions, snapshot, notes("ExportFileTree.Copied", "ExportFileTree.from"), (source, progress) -> { //$NON-NLS-1$ //$NON-NLS-2$
             int baseDocId = base == null ? FileTreeExporter.ROOT : source.getLuceneId(base);
             FileTreeExporter.Result result = FileTreeExporter.export(source, baseDocId, onlyChecked, toZip, target,
                     progress);
@@ -215,8 +226,8 @@ public final class ExportActions {
         }
         String exported = legacy("ExportIndexedTerms.Exported"); //$NON-NLS-1$
         String ofWords = legacy("ExportIndexedTerms.ofWords"); //$NON-NLS-1$
-        run(shell, sessions, snapshot, (done, total) -> exported + done + ofWords, progress -> {
-            long words = IndexedTermsExporter.export(snapshot.source().getLeafReader(), file, progress);
+        run(shell, sessions, snapshot, (done, total) -> exported + done + ofWords, (source, progress) -> {
+            long words = IndexedTermsExporter.export(source.getLeafReader(), file, progress);
             LOGGER.info("Exported {} indexed words to {}", words, file); //$NON-NLS-1$
             return Outcome.NONE;
         });
@@ -258,9 +269,9 @@ public final class ExportActions {
         File csv = file;
         List<String> fields = new ArrayList<>(chosen);
         PropertiesCsvExporter.CsvFormat format = PropertiesCsvExporter.CsvFormat.ofCatalog();
-        run(shell, sessions, snapshot, notes("CopyProperties.Copying", "CopyProperties.from"), progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+        run(shell, sessions, snapshot, notes("CopyProperties.Copying", "CopyProperties.from"), (lent, progress) -> { //$NON-NLS-1$ //$NON-NLS-2$
             try {
-                int rows = PropertiesCsvExporter.export(source, docIds.apply(source), fields, csv, format, progress);
+                int rows = PropertiesCsvExporter.export(lent, docIds.apply(lent), fields, csv, format, progress);
                 LOGGER.info("Exported the properties of {} items to {}", rows, csv); //$NON-NLS-1$
             } catch (IOException e) {
                 // the legacy worker ended silently; the error is logged
@@ -270,11 +281,14 @@ public final class ExportActions {
         });
     }
 
-    /** Copies the items {@code items} gives, asked in the export job, into {@code dir}. */
+    /**
+     * Copies the items {@code items} gives for the source of the export,
+     * asked in the export job, into {@code dir}.
+     */
     private static void runFiles(Shell shell, ICaseSessionManager sessions, SourceSnapshot snapshot,
-            Supplier<List<ItemId>> items, File dir) {
-        run(shell, sessions, snapshot, notes("ExportFiles.Copying", "ExportFiles.of"), progress -> { //$NON-NLS-1$ //$NON-NLS-2$
-            ItemFileExporter.Result result = ItemFileExporter.export(snapshot.source(), items.get(), dir, progress);
+            Function<IPEDMultiSource, List<ItemId>> items, File dir) {
+        run(shell, sessions, snapshot, notes("ExportFiles.Copying", "ExportFiles.of"), (source, progress) -> { //$NON-NLS-1$ //$NON-NLS-2$
+            ItemFileExporter.Result result = ItemFileExporter.export(source, items.apply(source), dir, progress);
             LOGGER.info("Exported {} files to {}{}", result.exported(), dir, result.canceled() ? " (canceled)" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return new Outcome(result.failure(), null, null);
         });
@@ -285,6 +299,11 @@ public final class ExportActions {
         String note(long done, long total);
     }
 
+    /** An export over the source the export job borrowed for its whole run (task T196). */
+    private interface Export {
+        Outcome run(IPEDMultiSource source, ExportProgress progress);
+    }
+
     private static NoteFormat notes(String doneKey, String ofKey) {
         String doneText = legacy(doneKey);
         String ofText = legacy(ofKey);
@@ -293,11 +312,15 @@ public final class ExportActions {
 
     /**
      * Runs an export in a Job, with the legacy progress window, and shows its
-     * end on the UI thread. A failure after the case was closed or switched
-     * is only logged.
+     * end on the UI thread. The Job borrows the source the session of
+     * {@code snapshot} reads when it starts and gives it to {@code export},
+     * which reads it to the end; the loan is returned when the export ends,
+     * however it ends (task T196). An export whose case was closed or switched
+     * before it started does nothing, and a failure after the case was closed
+     * or switched is only logged.
      */
     private static void run(Shell shell, ICaseSessionManager sessions, SourceSnapshot snapshot, NoteFormat notes,
-            Function<ExportProgress, Outcome> export) {
+            Export export) {
         Display display = shell.getDisplay();
         ProgressPopup popup = new ProgressPopup(display, () -> shell.isDisposed() ? null : shell, ""); //$NON-NLS-1$
         ExportProgress progress = new ExportProgress() {
@@ -320,8 +343,13 @@ public final class ExportActions {
         popup.schedule();
         Job job = Job.create(Messages.getString("ExportItems.Exporting"), (IProgressMonitor monitor) -> { //$NON-NLS-1$
             Outcome outcome;
-            try {
-                outcome = export.apply(progress);
+            try (SourceLoan loan = sessions.borrowSource(snapshot.session())) {
+                if (loan == null) {
+                    // the case was closed or switched before the export started
+                    LOGGER.debug("Export not started: the case was closed or switched"); //$NON-NLS-1$
+                    return Status.CANCEL_STATUS;
+                }
+                outcome = export.run(loan.source(), progress);
             } catch (RuntimeException e) {
                 if (sessions.getSession() != snapshot.session()) {
                     // the case was closed or switched under the export

@@ -76,17 +76,20 @@ public class ValueCountFilter implements SourceBoundFilter {
     /**
      * The filter of the values {@code chosen} of a count of
      * {@code aggregator}, as the facet panel builds it: their ords, and what
-     * they select read now from the source of the count (task T156), so the
-     * filter can be rebuilt after a near-live reload even once that source is
-     * closed. It reads the index: one term per chosen value of a facet of
-     * terms.
+     * they select read now (task T156), so the filter can be rebuilt after a
+     * near-live reload even once the source of the count is closed. What they
+     * select comes from what the count kept (task T196: the kind of the values
+     * and, when the aggregator kept them, their terms), so the values of a
+     * count made before two near-live reloads still build their filter;
+     * without the terms kept it reads the index, one term per chosen value of
+     * a facet of terms.
      *
      * @param chosen    the chosen values, from the count of {@code aggregator}
      * @param highlight what the chosen values add to the highlight of the
      *                  viewers, or {@code null} for nothing
-     * @throws IOException when the values cannot be read, as when they were
-     *                     counted on a source that a near-live reload closed
-     *                     since
+     * @throws IOException when the values cannot be read, as when they are
+     *                     terms counted without keeping them on a source that
+     *                     a near-live reload closed since
      */
     public static ValueCountFilter of(MetadataAggregator aggregator, String field, List<? extends ValueCount> chosen,
             FacetHighlight highlight) throws IOException {

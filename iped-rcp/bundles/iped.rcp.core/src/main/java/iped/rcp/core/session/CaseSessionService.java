@@ -7,7 +7,10 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -63,6 +66,15 @@ import iped.utils.IOUtil;
  * top of {@link #addSessionListener(Consumer)} by the e4 integration (task
  * T012); this service stays UI-toolkit free so the headless parity harness
  * (T013/T015) can drive it directly.
+ *
+ * <p>
+ * Near-live mode (task T063, FR-029): a reload replaces the source of the
+ * session and keeps the replaced one open until the next reload. A long read
+ * that must stay on one source, as an export of the context menus, borrows
+ * the source of the session ({@link #borrowSource}, task T196): a source on
+ * loan that two reloads replaced closes when its last loan is returned, and
+ * the reloads are never held back. Closing the session closes every source,
+ * also the ones on loan.
  */
 @Component(service = { ICaseSessionService.class, ICaseSessionManager.class })
 public class CaseSessionService implements ICaseSessionManager {
@@ -100,6 +112,18 @@ public class CaseSessionService implements ICaseSessionManager {
     private final List<SessionReloadListener> reloadListeners = new CopyOnWriteArrayList<>();
     private volatile CommitMonitor commitMonitor;
     private IPEDMultiSource retiredSource;
+
+    /**
+     * The loans of the sources of the session (task T196): how many readers
+     * hold each source lent, by identity. Guarded by {@link #lock}.
+     */
+    private final Map<IPEDMultiSource, Integer> loans = new IdentityHashMap<>();
+
+    /**
+     * Sources that two reloads replaced while on loan: each closes when its
+     * last loan is returned, or with the session. Guarded by {@link #lock}.
+     */
+    private final Set<IPEDMultiSource> closeOnReturn = Collections.newSetFromMap(new IdentityHashMap<>());
 
     /**
      * Optional so the service also runs outside OSGi (parity harness):
@@ -253,6 +277,15 @@ public class CaseSessionService implements ICaseSessionManager {
                 closeQuietly(retiredSource);
                 retiredSource = null;
             }
+            // the session ends its readers too: the sources still on loan
+            // close now, and their loans return nothing (task T196)
+            List<IPEDMultiSource> onLoan;
+            synchronized (lock) {
+                onLoan = new ArrayList<>(closeOnReturn);
+                closeOnReturn.clear();
+                loans.clear();
+            }
+            onLoan.forEach(this::closeQuietly);
         } finally {
             // the retired source covers the same case folders as the current one
             releasePreviewRepositories(source);
@@ -310,6 +343,70 @@ public class CaseSessionService implements ICaseSessionManager {
         synchronized (reloadLock) {
             action.run();
         }
+    }
+
+    /**
+     * Lends the source {@code expected} reads now (task T196): the loan is
+     * counted under the lock of the source swap, so a source lent is the
+     * current one and a reload that replaces it later finds the loan. Cheap:
+     * no I/O.
+     */
+    @Override
+    public SourceLoan borrowSource(CaseSession expected) {
+        synchronized (lock) {
+            if (expected == null || state != SessionState.READY || session != expected) {
+                return null;
+            }
+            IPEDMultiSource source = expected.getSource();
+            loans.merge(source, 1, Integer::sum);
+            return new SourceLoan(source, () -> giveBack(source));
+        }
+    }
+
+    /**
+     * A loan of {@code source} is returned (task T196): the last one closes
+     * the source when two reloads replaced it meanwhile. A loan of a session
+     * that was closed since returns nothing: its sources are closed.
+     */
+    private void giveBack(IPEDMultiSource source) {
+        boolean close;
+        synchronized (lock) {
+            Integer count = loans.get(source);
+            if (count == null) {
+                return;
+            }
+            if (count > 1) {
+                loans.put(source, count - 1);
+                return;
+            }
+            loans.remove(source);
+            close = closeOnReturn.remove(source);
+        }
+        if (close) {
+            LOGGER.info("Near-live reload: the case source replaced while it was on loan is closed now that its last reader ended");
+            closeQuietly(source);
+        }
+    }
+
+    /**
+     * Closes {@code retired}, the source a reload replaced one reload ago,
+     * unless a long read holds it on loan (task T196): it then closes when
+     * its last loan is returned ({@link #giveBack}), or with the session.
+     */
+    private void retire(IPEDMultiSource retired) {
+        if (retired == null) {
+            return;
+        }
+        synchronized (lock) {
+            Integer count = loans.get(retired);
+            if (count != null) {
+                closeOnReturn.add(retired);
+                LOGGER.info("Near-live reload: a case source replaced twice stays open for {} reader(s) until they end",
+                        count);
+                return;
+            }
+        }
+        closeQuietly(retired);
     }
 
     /**
@@ -380,8 +477,9 @@ public class CaseSessionService implements ICaseSessionManager {
             publish(UiEventTopics.CASE_RELOADED, toStrings(current.getCasePaths()));
 
             // grace-period retirement: close the source retired by the
-            // PREVIOUS cycle, keep the one just replaced until the next one
-            closeQuietly(retiredSource);
+            // PREVIOUS cycle, unless a long read holds it on loan (T196), and
+            // keep the one just replaced until the next one
+            retire(retiredSource);
             retiredSource = oldSource;
             return true;
         }

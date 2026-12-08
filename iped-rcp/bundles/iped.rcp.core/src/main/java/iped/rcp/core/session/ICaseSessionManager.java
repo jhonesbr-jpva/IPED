@@ -98,4 +98,22 @@ public interface ICaseSessionManager extends ICaseSessionService {
     default void runBetweenReloads(Runnable action) {
         action.run();
     }
+
+    /**
+     * Lends the source {@code session} reads now to a long read, as an export
+     * of the context menus (task T196, inventory EX-11): the near-live reloads
+     * go on, and a source they replace closes only once its loans are
+     * returned ({@link SourceLoan#close}). Closing the session closes its
+     * sources, also the ones on loan. The default lends the source without
+     * holding anything back, for sessions whose source is never replaced.
+     *
+     * @return the loan, or {@code null} when {@code session} is no longer the
+     *         open session (closed or replaced by another case)
+     */
+    default SourceLoan borrowSource(CaseSession session) {
+        if (session == null || getSession() != session) {
+            return null;
+        }
+        return SourceLoan.unmanaged(session.getSource());
+    }
 }

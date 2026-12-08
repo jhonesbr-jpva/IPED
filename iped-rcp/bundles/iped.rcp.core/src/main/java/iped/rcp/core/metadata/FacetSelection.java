@@ -74,6 +74,18 @@ final class FacetSelection {
         return new FacetSelection(Kind.NONE, Set.of(), Set.of(), List.of());
     }
 
+    /**
+     * The terms {@code terms} of a facet of terms of kind {@code kind}
+     * ({@link Kind#SORTED_TERMS} or {@link Kind#SORTED_SET_TERMS}), read when
+     * their values were counted ({@link CountedTerms}, task T196).
+     */
+    static FacetSelection terms(Kind kind, List<BytesRef> terms) {
+        if (kind != Kind.SORTED_TERMS && kind != Kind.SORTED_SET_TERMS) {
+            throw new IllegalArgumentException("Not a facet of terms: " + kind); //$NON-NLS-1$
+        }
+        return new FacetSelection(kind, Set.of(), Set.of(), Collections.unmodifiableList(new ArrayList<>(terms)));
+    }
+
     /** The terms of the {@code ords} of sorted doc values {@code sdv}. */
     static FacetSelection sortedTerms(SortedDocValues sdv, Set<Integer> ords) throws IOException {
         List<BytesRef> terms = new ArrayList<>(ords.size());

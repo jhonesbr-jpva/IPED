@@ -460,6 +460,10 @@ public class MetadataPanelPart {
                 }
                 MetadataAggregator newAggregator = new MetadataAggregator(session.getSource());
                 countScale.applyTo(newAggregator);
+                // in a near-live session a reload replaces the source of the
+                // count: the count keeps the terms of its values, so a "Filter"
+                // made after two reloads still builds its filter (task T196)
+                newAggregator.setKeepTerms(session.isInteractive());
                 List<ValueCount> counts = newAggregator.countValues(countedField, result);
                 // the category names are read here, by the thread that counted, and
                 // the value filter applies the text it has now, as the legacy count
@@ -695,9 +699,13 @@ public class MetadataPanelPart {
      * of a facet of literal values also join the highlight of the content
      * viewers (task T096, {@link FacetHighlight}). The filter reads what the
      * values select now ({@link ValueCountFilter#of}), so it outlives the
-     * near-live reloads of the case (task T156); values counted on a source
-     * that a reload has closed since can no longer be read (they show the
-     * "click on Update" text), and the filter is left as it is.
+     * near-live reloads of the case (task T156). In a near-live session the
+     * count kept the terms of its values (task T196), so the values of a count
+     * made before two reloads, whose source is closed by then, keep their
+     * texts and still build their filter, which a run on the new source
+     * rebuilds over it. Elsewhere the source of the count never changes; values
+     * that could not be read (a session closed under the panel) leave the
+     * filter as it is.
      */
     private void applyFilter() {
         if (aggregator == null || aggregatedField == null) {

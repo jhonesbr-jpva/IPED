@@ -23,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.data.IItem;
+import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.SimilarFacesSearch;
 import iped.rcp.api.ItemId;
@@ -102,7 +103,7 @@ public final class SimilarityActions {
     public static void searchSimilarImages(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
         runWithItem(shell, reference, sessionManager, uiSync, (session, source, item, monitor) -> {
-            if (!SimilarityFilters.setSimilarImages(filterState, source, item)) {
+            if (!SimilarityFilters.setSimilarImages(filterState, source, item, engineId(reference))) {
                 LOGGER.info("Item {} has no image similarity features, filter not applied", item.getName());
                 return Status.OK_STATUS;
             }
@@ -172,7 +173,8 @@ public final class SimilarityActions {
                 LOGGER.info("Item {} has no face features, filter not applied", item.getName());
                 return Status.OK_STATUS;
             }
-            return searchFacesOf(shell, session, item, monitor, sessionManager, filterState, searchService, uiSync);
+            return searchFacesOf(shell, session, item, engineId(reference), monitor, sessionManager, filterState,
+                    searchService, uiSync);
         });
     }
 
@@ -261,8 +263,8 @@ public final class SimilarityActions {
             if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
                 return Status.CANCEL_STATUS;
             }
-            return searchFacesOf(shell, session, reference, monitor, sessionManager, filterState, searchService,
-                    uiSync);
+            return searchFacesOf(shell, session, reference, null, monitor, sessionManager, filterState,
+                    searchService, uiSync);
         });
     }
 
@@ -278,10 +280,15 @@ public final class SimilarityActions {
      * filters and the options stay as they were. The options are asked only
      * while the session of the search is the open one, and the filter is set
      * only while it still is (task T156).
+     *
+     * @param referenceId the id of {@code reference} in the case, by which the
+     *                    filter rebuilt over the source of a near-live reload
+     *                    finds it again (task T196), or {@code null} for an
+     *                    external face
      */
-    private static IStatus searchFacesOf(Shell shell, CaseSession session, IItem reference, IProgressMonitor monitor,
-            ICaseSessionManager sessionManager, FilterStateService filterState, SearchService searchService,
-            UISynchronize uiSync) {
+    private static IStatus searchFacesOf(Shell shell, CaseSession session, IItem reference, IItemId referenceId,
+            IProgressMonitor monitor, ICaseSessionManager sessionManager, FilterStateService filterState,
+            SearchService searchService, UISynchronize uiSync) {
         ReferenceFaces faces = ReferenceFaces.of(reference);
         if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
             return Status.CANCEL_STATUS;
@@ -294,7 +301,7 @@ public final class SimilarityActions {
         if (monitor.isCanceled() || !isOpen(sessionManager, session)) {
             return Status.CANCEL_STATUS;
         }
-        SimilarityFilters.setSimilarFaces(filterState, session.getSource(), reference, options);
+        SimilarityFilters.setSimilarFaces(filterState, session.getSource(), reference, referenceId, options);
         if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_FACES)) {
             return Status.CANCEL_STATUS;
         }
@@ -383,6 +390,11 @@ public final class SimilarityActions {
         dialog.setFilterExtensions(new String[] { "*" });
         String chosen = dialog.open();
         return chosen == null ? null : Path.of(chosen);
+    }
+
+    /** The engine id of {@code item}, an item of the case. */
+    private static IItemId engineId(ItemId item) {
+        return new iped.engine.data.ItemId(item.sourceId(), item.id());
     }
 
     /** Module folder ({@code <case>/iped}) of the first case of the session, which holds the scripts. */

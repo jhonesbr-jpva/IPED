@@ -53,6 +53,20 @@ import iped.search.IMultiSearchResult;
  * ({@link #ordsOf}, {@link #positionsOf}) and filters through a copy with the
  * bin state of the count ({@link #on}). These additions read doc values of
  * their own and leave the ported methods as they are.
+ *
+ * <p>
+ * A count also keeps, read while it counts, what a filter of its values needs
+ * on another version of the index (task T196 (c), inventory FI-11): the kind
+ * of the values of the field counted (ranges, numbers or terms) and, when the
+ * aggregator keeps the terms ({@link #setKeepTerms}, which the facet panel sets
+ * in a near-live session), the term of every value counted
+ * ({@link CountedTerms}). So a "Filter" of the values of a count made before
+ * two near-live reloads, whose source is closed by then, still builds its
+ * filter ({@link #selection}), and the values keep their texts. Ranges and
+ * numbers need nothing more: a range is its bin, fixed by the bin state the
+ * aggregator keeps in memory, and a number is the value of its
+ * {@link SingleValueCount}. The count itself is the port, unchanged
+ * ({@link #countValues} runs it, then reads what it keeps).
  */
 public class MetadataAggregator {
 
@@ -86,8 +100,38 @@ public class MetadataAggregator {
     private volatile double min, max, interval;
     private volatile long[] actualMin, actualMax;
 
+    /** Whether a count reads the terms of the values it counts (task T196). */
+    private volatile boolean keepTerms;
+
+    /**
+     * What the last count kept for a filter of its values on another version
+     * of the index (task T196), or {@code null} before the first count.
+     *
+     * @param field the field counted, without localization
+     * @param kind  the kind of its values, as {@link #selection} reads them
+     * @param terms the terms of the values counted, or {@code null} when the
+     *              values are not terms or their terms were not kept
+     */
+    private record CountKeys(String field, FacetSelection.Kind kind, CountedTerms terms) {
+    }
+
+    private volatile CountKeys countKeys;
+
     public MetadataAggregator(IPEDMultiSource source) {
         this.source = source;
+    }
+
+    /**
+     * Whether the next counts read the term of every value they count (task
+     * T196 (c)): a filter of their values is then built from the terms kept,
+     * also once a near-live reload has closed the source of the count, and the
+     * values keep their texts. The facet panel keeps them in a near-live
+     * session, whose source a reload replaces: elsewhere the source never
+     * changes under a count, and the terms would only cost memory (the bytes
+     * of the terms plus eight bytes a value). Off by default.
+     */
+    public void setKeepTerms(boolean keepTerms) {
+        this.keepTerms = keepTerms;
     }
 
     /** Localized range separator label (legacy {@code MetadataPanel.RangeSeparator}). */
@@ -155,6 +199,13 @@ public class MetadataAggregator {
      * of {@link #getIdsWithOrd} that reads the ords. It reads doc values of its
      * own: the ones of the aggregator are left as they are.
      *
+     * <p>
+     * For {@code field}, the field of the last count, it reads what the count
+     * kept (task T196): the kind of the values, and the terms when they were
+     * kept, so it reads nothing from the source, which a near-live reload may
+     * have closed since. Without the terms of a facet of terms it reads them
+     * from the source.
+     *
      * @param chosen the counted values of the ords, or {@code null}: without
      *               them the values of a numeric facet without ranges are not
      *               known, and its ords stay positions
@@ -162,6 +213,13 @@ public class MetadataAggregator {
     FacetSelection selection(String field, Set<Integer> ords, Collection<? extends ValueCount> chosen)
             throws IOException {
         field = LocalizedProperties.getNonLocalizedField(field.trim());
+        CountKeys keys = countKeys;
+        if (keys != null && keys.field().equals(field)) {
+            FacetSelection kept = keptSelection(keys, ords, chosen);
+            if (kept != null) {
+                return kept;
+            }
+        }
         LeafReader reader = source.getLeafReader();
         if (IndexItem.isNumeric(field)
                 && (reader.getNumericDocValues(field) != null || reader.getSortedNumericDocValues(field) != null)) {
@@ -246,6 +304,30 @@ public class MetadataAggregator {
             }
         }
         return ords;
+    }
+
+    /**
+     * {@link #selection} from what a count kept (task T196): the bins and the
+     * values as {@link #selection} reads them from the source, the terms of
+     * the ords from the terms the count kept; {@code null} for a facet of
+     * terms whose terms were not kept (or lack one of {@code ords}).
+     */
+    private static FacetSelection keptSelection(CountKeys keys, Set<Integer> ords,
+            Collection<? extends ValueCount> chosen) {
+        switch (keys.kind()) {
+            case BINS:
+                return FacetSelection.bins(ords);
+            case VALUES:
+                List<Double> values = singleValues(chosen);
+                return values != null ? FacetSelection.values(values) : FacetSelection.positions(ords);
+            case SORTED_TERMS:
+            case SORTED_SET_TERMS:
+                CountedTerms terms = keys.terms();
+                return terms != null && terms.holds(ords) ? FacetSelection.terms(keys.kind(), terms.terms(ords))
+                        : null;
+            default:
+                return FacetSelection.none();
+        }
     }
 
     /** The values of {@code chosen} when all are distinct values of a facet without ranges, else {@code null}. */
@@ -571,9 +653,61 @@ public class MetadataAggregator {
 
     /**
      * Counts the values of a field over the given result (port of
-     * {@code MetadataSearch.countValues}).
+     * {@code MetadataSearch.countValues}), then keeps what a filter of the
+     * values needs on another version of the index, read now from the source
+     * of the count (task T196 (c)): the kind of the values and, when the
+     * aggregator keeps the terms ({@link #setKeepTerms}), the term of every
+     * value of a facet of terms. Reads the doc values of the field: call it
+     * off the UI thread, before the aggregator is shared with a filter.
      */
     public ArrayList<ValueCount> countValues(String field, IMultiSearchResult ipedResult) throws IOException {
+        ArrayList<ValueCount> counted = count(field, ipedResult);
+        keep(LocalizedProperties.getNonLocalizedField(field.trim()), counted);
+        return counted;
+    }
+
+    /**
+     * What a filter of the values {@code counted} of {@code field} needs on
+     * another version of the index (task T196 (c)), read right after the
+     * count, whose doc values tell the kind of the values: the branch of
+     * {@link #selection} the source would choose. The terms are read with doc
+     * values of their own, forward in the terms dictionary, and also give the
+     * texts of the values ({@link LookupOrd#countedText}).
+     */
+    private void keep(String field, List<ValueCount> counted) throws IOException {
+        FacetSelection.Kind kind;
+        if (IndexItem.isNumeric(field) && (numValues != null || numValuesSet != null)) {
+            kind = noRanges ? FacetSelection.Kind.VALUES : FacetSelection.Kind.BINS;
+        } else if (docValues != null) {
+            kind = FacetSelection.Kind.SORTED_TERMS;
+        } else if (docValuesSet != null) {
+            kind = FacetSelection.Kind.SORTED_SET_TERMS;
+        } else {
+            kind = FacetSelection.Kind.NONE;
+        }
+        CountedTerms terms = null;
+        if (keepTerms && (kind == FacetSelection.Kind.SORTED_TERMS || kind == FacetSelection.Kind.SORTED_SET_TERMS)) {
+            List<Integer> ords = new ArrayList<>(counted.size());
+            LookupOrd lookup = null;
+            for (ValueCount value : counted) {
+                ords.add(value.getOrd());
+                if (lookup == null) {
+                    lookup = value.lo;
+                }
+            }
+            LeafReader reader = source.getLeafReader();
+            terms = kind == FacetSelection.Kind.SORTED_TERMS
+                    ? CountedTerms.read(reader.getSortedDocValues(field), ords)
+                    : CountedTerms.read(reader.getSortedSetDocValues(sortedSetField(field)), ords);
+            if (lookup != null) {
+                lookup.counted = terms;
+            }
+        }
+        countKeys = new CountKeys(field, kind, terms);
+    }
+
+    /** The count itself: the port of {@code MetadataSearch.countValues}, as it is. */
+    private ArrayList<ValueCount> count(String field, IMultiSearchResult ipedResult) throws IOException {
         field = LocalizedProperties.getNonLocalizedField(field.trim());
 
         loadDocValues(field);
@@ -978,6 +1112,11 @@ public class MetadataAggregator {
 
         @Override
         public String lookupOrd(int ord) throws IOException {
+            // the term read with the count, also once its source is closed (task T196)
+            String counted = countedText(ord);
+            if (counted != null) {
+                return counted;
+            }
             BytesRef ref;
             synchronized (sdv) {
                 ref = sdv.lookupOrd(ord);
@@ -996,6 +1135,11 @@ public class MetadataAggregator {
 
         @Override
         public String lookupOrd(int ord) throws IOException {
+            // the term read with the count, also once its source is closed (task T196)
+            String counted = countedText(ord);
+            if (counted != null) {
+                return counted;
+            }
             BytesRef ref;
             synchronized (ssdv) {
                 ref = ssdv.lookupOrd(ord);

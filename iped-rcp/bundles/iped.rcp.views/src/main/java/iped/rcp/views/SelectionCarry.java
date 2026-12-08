@@ -1,16 +1,25 @@
 package iped.rcp.views;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
+import org.apache.lucene.index.LeafReader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.data.IIPEDSource;
 import iped.data.IItemId;
+import iped.engine.search.TimelineResults.TimeItemId;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.TimelineRowKeys;
 
 /**
  * The highlighted rows of the results views as positions in a result set
@@ -32,8 +41,23 @@ import iped.rcp.core.search.ResultSet;
  * and the refresh of a near-live reload (FR-029) keeps every highlighted item.
  * Items are matched by their engine ids: in the timeline view, the row of the
  * same timestamp of the item.
+ *
+ * <p>
+ * The rows of the timeline view (task T081) of two result sets expanded by
+ * different readers, as the rows a near-live reload refreshes, are matched by
+ * the item, the text of the time stamp and the text of the event group of each
+ * row (task T196 (d), {@link TimelineRowKeys}), not by the ordinals of those
+ * texts, which move when the commit of the reload brings new time stamps: an
+ * ordinal of the earlier reader may name another time stamp of the same item
+ * in the later one. The texts are read when the new result set is listed,
+ * from the reader of the earlier rows, which the near-live reload keeps open
+ * until the next reload; when it can no longer be read (two reloads came
+ * before the view listed the newer rows) nothing of the timeline stays
+ * highlighted, rather than other rows.
  */
 public final class SelectionCarry {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(SelectionCarry.class);
 
     private static final int[] NO_ROWS = new int[0];
 
@@ -61,32 +85,58 @@ public final class SelectionCarry {
      * sort of the same rows, every highlighted item for a near-live refresh.
      */
     public static Carried carry(ResultSet previous, int[] highlighted, int lead, ResultSet next) {
+        return carry(previous, highlighted, lead, next, SelectionCarry::readerOf);
+    }
+
+    /**
+     * {@link #carry(ResultSet, int[], int, ResultSet)} with the readers that
+     * expanded the rows of the timeline view of each result set given by
+     * {@code readers} (the tests give readers of their own; the views, the
+     * reader of the source of each result set).
+     */
+    static Carried carry(ResultSet previous, int[] highlighted, int lead, ResultSet next,
+            Function<ResultSet, LeafReader> readers) {
         ResultSet.Relation relation = next.relationTo(previous);
         int[] rows = previous == null ? NO_ROWS : inRange(highlighted, previous);
         if (relation == ResultSet.Relation.UNRELATED || rows.length == 0) {
             return new Carried(relation, NO_ROWS, -1);
         }
         int leadRow = Arrays.binarySearch(rows, lead) >= 0 ? lead : rows[0];
-        IItemId leadItem = previous.result().getItem(leadRow);
+        int leadIndex = Arrays.binarySearch(rows, leadRow);
+        List<Object> kept = keysOf(previous, rows, next, readers);
+        if (kept == null) {
+            // the timeline rows of a reader that can no longer be read
+            return new Carried(relation, NO_ROWS, -1);
+        }
+        boolean byKeys = kept != KEPT_AS_ITEMS;
+        Object leadKey = byKeys ? kept.get(leadIndex) : previous.result().getItem(leadRow);
         if (relation == ResultSet.Relation.REORDERED) {
-            int row = firstRowOf(next, leadItem);
+            int row = leadKey == null ? -1 : firstRowOf(next, leadKey, byKeys);
             return row < 0 ? new Carried(relation, NO_ROWS, -1) : new Carried(relation, new int[] { row }, row);
         }
-        Set<IItemId> kept = new HashSet<>(rows.length * 2);
-        for (int row : rows) {
-            kept.add(previous.result().getItem(row));
+        Set<Object> keys = new HashSet<>(rows.length * 2);
+        if (byKeys) {
+            for (Object key : kept) {
+                if (key != null) {
+                    keys.add(key);
+                }
+            }
+        } else {
+            for (int row : rows) {
+                keys.add(previous.result().getItem(row));
+            }
         }
         int[] found = new int[Math.min(rows.length, next.size())];
         int count = 0;
         int newLead = -1;
         for (int row = 0; row < next.size(); row++) {
-            IItemId item = next.result().getItem(row);
-            if (kept.contains(item)) {
+            Object key = keyOf(next.result().getItem(row), byKeys);
+            if (keys.contains(key)) {
                 if (count == found.length) {
                     found = Arrays.copyOf(found, Math.min(next.size(), count * 2 + 1));
                 }
                 found[count++] = row;
-                if (newLead < 0 && leadItem.equals(item)) {
+                if (newLead < 0 && key.equals(leadKey)) {
                     newLead = row;
                 }
             }
@@ -96,6 +146,54 @@ public final class SelectionCarry {
         }
         return new Carried(relation, count == found.length ? found : Arrays.copyOf(found, count),
                 newLead >= 0 ? newLead : found[0]);
+    }
+
+    /** {@link #keysOf}: the rows are matched by their items, without keys. */
+    private static final List<Object> KEPT_AS_ITEMS = List.of();
+
+    /**
+     * What identifies the highlighted {@code rows} of {@code previous} among
+     * the rows of {@code next}: {@link #KEPT_AS_ITEMS} when the rows are
+     * matched by their items (no row of the timeline view, or the timeline
+     * rows of one reader); else the key of each row in the terms of the
+     * reader of {@code next}, in the order of {@code rows} ({@link TimelineRowKeys}:
+     * {@code null} for a row whose time stamp or event that reader lacks), or
+     * {@code null} when the reader of {@code previous} can no longer be read.
+     */
+    private static List<Object> keysOf(ResultSet previous, int[] rows, ResultSet next,
+            Function<ResultSet, LeafReader> readers) {
+        List<IItemId> items = new ArrayList<>(rows.length);
+        boolean timeline = false;
+        for (int row : rows) {
+            IItemId item = previous.result().getItem(row);
+            timeline |= item instanceof TimeItemId;
+            items.add(item);
+        }
+        if (!timeline) {
+            return KEPT_AS_ITEMS;
+        }
+        try {
+            LeafReader from = readers.apply(previous);
+            LeafReader into = readers.apply(next);
+            if (from == null || into == null || from == into) {
+                return KEPT_AS_ITEMS;
+            }
+            return new ArrayList<>(TimelineRowKeys.keysIn(items, from, into));
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("The highlighted rows of the timeline view could not be read again: {}", e.toString());
+            return null;
+        }
+    }
+
+    /** The key of {@code item}, a row of the next result set: its key in its reader, or the item itself. */
+    private static Object keyOf(IItemId item, boolean byKeys) {
+        return byKeys ? TimelineRowKeys.keyOf(item) : item;
+    }
+
+    /** The reader that expanded the timeline rows of {@code resultSet}: the one of its source, or {@code null}. */
+    private static LeafReader readerOf(ResultSet resultSet) {
+        IIPEDSource source = resultSet.result().getIPEDSource();
+        return source == null ? null : source.getLeafReader();
     }
 
     /** {@code rows} that are positions in {@code result}, ascending (a sorted copy). */
@@ -221,10 +319,10 @@ public final class SelectionCarry {
         return new SelectionContext(active, items, origin);
     }
 
-    /** First row of {@code result} that shows {@code item}, or {@code -1}. */
-    private static int firstRowOf(ResultSet result, IItemId item) {
+    /** First row of {@code result} whose key ({@link #keyOf}) is {@code key}, or {@code -1}. */
+    private static int firstRowOf(ResultSet result, Object key, boolean byKeys) {
         for (int row = 0; row < result.size(); row++) {
-            if (item.equals(result.result().getItem(row))) {
+            if (key.equals(keyOf(result.result().getItem(row), byKeys))) {
                 return row;
             }
         }

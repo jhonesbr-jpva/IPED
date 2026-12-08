@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -44,6 +45,20 @@ import iped.viewers.api.IResultSetFilter;
  * options of its options dialog ({@link FaceOptions}, task T174). A reference
  * may be an item of the case or an image file outside it
  * ({@link ExternalReferences}, task T107).
+ *
+ * <p>
+ * Near-live reload (task T196, inventory FI-11, FR-029): the duplicates, similar
+ * images and similar faces filters read the case source they were built on,
+ * which a reload replaces and closes one reload later. They are
+ * {@link SourceBoundFilter}s, which {@link FilterStateService} rebuilds over
+ * the new source when the reload swaps it in and, failing that, when a run on
+ * the new source applies them, as it rebuilds the facet filter (task T156):
+ * the duplicates filter over the new source; the similar images and faces
+ * filters over the new source with their reference item of the case found
+ * again by its id there, and an external reference (an image file outside the
+ * case, no id) as it is. The slot keeps its label, and the search service the
+ * sort keys a similarity search replaced by the score (task T173). The legacy
+ * UI has no near-live reload.
  */
 public final class SimilarityFilters {
 
@@ -77,24 +92,48 @@ public final class SimilarityFilters {
     }
 
     /**
+     * Sets the similar images search of {@code reference}, an image outside
+     * the case ({@link ExternalReferences#similarImage}), as
+     * {@link #setSimilarImages(FilterStateService, IPEDMultiSource, IItem, IItemId)}
+     * does without an id: a near-live reload keeps the reference as it is.
+     */
+    public static boolean setSimilarImages(FilterStateService filterState, IPEDMultiSource source, IItem reference) {
+        return setSimilarImages(filterState, source, reference, null);
+    }
+
+    /**
      * Sets the similar images search of {@code reference} — an item of the
      * case or an external image — in the {@link FilterStateService#SIMILAR_IMAGES}
      * slot: the candidate query and the score-and-cut leg, labeled as in the
      * legacy UI. The caller refreshes the results and sorts them by score.
      *
+     * @param referenceId the id of {@code reference} in the case, by which a
+     *                    near-live reload finds it again in the new source
+     *                    (task T196), or {@code null} for an external image
      * @return false, setting nothing, when the reference has no similarity
      *         features (the legacy search does nothing then)
      */
-    public static boolean setSimilarImages(FilterStateService filterState, IPEDMultiSource source, IItem reference) {
+    public static boolean setSimilarImages(FilterStateService filterState, IPEDMultiSource source, IItem reference,
+            IItemId referenceId) {
         Query query = similarImagesQuery(reference).getQuery();
         if (query == null) {
             return false;
         }
         String label = Messages.getString("FilterValue.SimilarImage") + " " + reference.getName();
         filterState.setQueryFilter(FilterStateService.SIMILAR_IMAGES, query, label);
-        filterState.setResultSetFilter(FilterStateService.SIMILAR_IMAGES, similarImagesRescore(source, reference),
-                label);
+        filterState.setResultSetFilter(FilterStateService.SIMILAR_IMAGES,
+                similarImagesRescore(source, reference, referenceId), label);
         return true;
+    }
+
+    /**
+     * Sets the similar faces search of {@code reference}, an image outside the
+     * case ({@link ExternalReferences#similarFaces}), as
+     * {@link #setSimilarFaces(FilterStateService, IPEDMultiSource, IItem, IItemId)}
+     * does without an id: a near-live reload keeps the reference as it is.
+     */
+    public static void setSimilarFaces(FilterStateService filterState, IPEDMultiSource source, IItem reference) {
+        setSimilarFaces(filterState, source, reference, (IItemId) null);
     }
 
     /**
@@ -103,12 +142,25 @@ public final class SimilarityFilters {
      * slot, labeled as in the legacy UI, with the options of the engine as
      * they are. The caller refreshes the results and sorts them by score.
      *
-     * @see #setSimilarFaces(FilterStateService, IPEDMultiSource, IItem,
+     * @param referenceId the id of {@code reference} in the case, by which a
+     *                    near-live reload finds it again in the new source
+     *                    (task T196), or {@code null} for an external image
+     * @see #setSimilarFaces(FilterStateService, IPEDMultiSource, IItem, IItemId,
      *      FaceOptions)
      */
-    public static void setSimilarFaces(FilterStateService filterState, IPEDMultiSource source, IItem reference) {
-        filterState.setResultSetFilter(FilterStateService.SIMILAR_FACES, similarFaces(source, reference),
+    public static void setSimilarFaces(FilterStateService filterState, IPEDMultiSource source, IItem reference,
+            IItemId referenceId) {
+        filterState.setResultSetFilter(FilterStateService.SIMILAR_FACES, similarFaces(source, reference, referenceId),
                 Messages.getString("FilterValue.SimilarFace") + " " + reference.getName());
+    }
+
+    /**
+     * {@link #setSimilarFaces(FilterStateService, IPEDMultiSource, IItem, IItemId, FaceOptions)}
+     * of an image outside the case, without an id.
+     */
+    public static void setSimilarFaces(FilterStateService filterState, IPEDMultiSource source, IItem reference,
+            FaceOptions options) {
+        setSimilarFaces(filterState, source, reference, null, options);
     }
 
     /**
@@ -117,12 +169,15 @@ public final class SimilarityFilters {
      * engine first ({@link #applyFaceOptions}), as the legacy OK of the dialog
      * does before it sets the filter ({@code SimilarFacesFilterActions.java:
      * 169-184}), then the filter, as
-     * {@link #setSimilarFaces(FilterStateService, IPEDMultiSource, IItem)}.
+     * {@link #setSimilarFaces(FilterStateService, IPEDMultiSource, IItem, IItemId)}.
+     *
+     * @param referenceId the id of {@code reference} in the case, or
+     *                    {@code null} for an external image (task T196)
      */
     public static void setSimilarFaces(FilterStateService filterState, IPEDMultiSource source, IItem reference,
-            FaceOptions options) {
+            IItemId referenceId, FaceOptions options) {
         applyFaceOptions(options);
-        setSimilarFaces(filterState, source, reference);
+        setSimilarFaces(filterState, source, reference, referenceId);
     }
 
     // ------------------------------------------------------------------
@@ -177,6 +232,13 @@ public final class SimilarityFilters {
     private static int lastMinScore = FaceOptions.DEFAULT_MIN_SCORE;
     /** Mode of the last search of the process (legacy static {@code mode}). */
     private static int lastMode = FaceOptions.OR;
+    /**
+     * The reference faces the engine searches now: the value this class last
+     * gave to {@link SimilarFacesSearch#setSelectedIdxs}, which the engine has
+     * no getter for ({@code null} or empty: every face). This class is the only
+     * writer of that static in the RCP (FR-028: the engine is unchanged).
+     */
+    private static Set<Integer> lastFaces;
 
     /**
      * The options the next options dialog opens with: the minimum score and
@@ -200,6 +262,7 @@ public final class SimilarityFilters {
         SimilarFacesSearch.setSelectedIdxs(options.faces());
         lastMinScore = options.minScore();
         lastMode = options.mode();
+        lastFaces = options.faces();
     }
 
     /**
@@ -214,6 +277,31 @@ public final class SimilarityFilters {
         SimilarFacesSearch.setSelectedIdxs(null);
         lastMinScore = FaceOptions.DEFAULT_MIN_SCORE;
         lastMode = FaceOptions.OR;
+        lastFaces = null;
+    }
+
+    /**
+     * The search of the faces of {@code reference} over {@code source} that
+     * compares the reference faces {@code faces} (task T196): the engine reads
+     * the faces of the reference when its search is created, from a static of
+     * the process ({@code SimilarFacesSearch.selectedIdxs}), so a filter
+     * rebuilt over the source of a near-live reload gives the engine the faces
+     * of the search it rebuilds for that moment, and then the faces of the
+     * options again, should the options have changed since (a search whose
+     * filter could not be set). The score and the mode are read whenever the
+     * search filters, as for the search it rebuilds.
+     */
+    private static synchronized SimilarFacesSearch searchWith(IPEDMultiSource source, IItem reference,
+            Set<Integer> faces) {
+        if (Objects.equals(faces, lastFaces)) {
+            return new SimilarFacesSearch(source, reference);
+        }
+        SimilarFacesSearch.setSelectedIdxs(faces);
+        try {
+            return new SimilarFacesSearch(source, reference);
+        } finally {
+            SimilarFacesSearch.setSelectedIdxs(lastFaces);
+        }
     }
 
     /**
@@ -237,28 +325,84 @@ public final class SimilarityFilters {
     }
 
     /**
-     * Score-and-cut leg of the similar images search (legacy
-     * {@code SimilarImageFilter.filterResult}): engine scorer over the
-     * candidates, then the low-score cut.
+     * Score-and-cut leg of the similar images search of {@code refItem}, an
+     * image outside the case: {@link #similarImagesRescore(IPEDMultiSource, IItem, IItemId)}
+     * without an id, whose rebuild keeps the reference as it is.
      */
     public static IResultSetFilter similarImagesRescore(IPEDMultiSource source, IItem refItem) {
-        return new IResultSetFilter() {
-            @Override
-            public IMultiSearchResult filterResult(IMultiSearchResult src) throws IOException {
-                long start = System.currentTimeMillis();
-                MultiSearchResult result = (MultiSearchResult) src;
-                new ImageSimilarityScorer(source, result, refItem).score();
-                MultiSearchResult filtered = ImageSimilarityLowScoreFilter.filter(result);
-                LOGGER.info("Similar image search took {}ms to find {} images",
-                        System.currentTimeMillis() - start, filtered.getLength());
-                return filtered;
-            }
+        return similarImagesRescore(source, refItem, null);
+    }
 
-            @Override
-            public String toString() {
-                return "similarImages:" + refItem.getName();
+    /**
+     * Score-and-cut leg of the similar images search (legacy
+     * {@code SimilarImageFilter.filterResult}): engine scorer over the
+     * candidates, then the low-score cut. Bound to {@code source}, which it
+     * scores on (task T196).
+     *
+     * @param referenceId the id of {@code refItem} in the case, by which the
+     *                    rebuild over another source finds it again, or
+     *                    {@code null} for an external image
+     */
+    public static IResultSetFilter similarImagesRescore(IPEDMultiSource source, IItem refItem, IItemId referenceId) {
+        return new SimilarImagesFilter(source, refItem, referenceId);
+    }
+
+    /**
+     * The score-and-cut leg of the similar images search: the engine
+     * {@link ImageSimilarityScorer} over the source it was built on, and the
+     * low-score cut. A {@link SourceBoundFilter} (task T196): over another
+     * source it scores with its reference of the case found again there by its
+     * id, or with its external reference as it is.
+     */
+    private static final class SimilarImagesFilter implements SourceBoundFilter {
+
+        private final IPEDMultiSource source;
+        private final IItem reference;
+        private final IItemId referenceId;
+
+        SimilarImagesFilter(IPEDMultiSource source, IItem reference, IItemId referenceId) {
+            this.source = source;
+            this.reference = reference;
+            this.referenceId = referenceId;
+        }
+
+        @Override
+        public IMultiSearchResult filterResult(IMultiSearchResult src) throws IOException {
+            long start = System.currentTimeMillis();
+            MultiSearchResult result = (MultiSearchResult) src;
+            new ImageSimilarityScorer(source, result, reference).score();
+            MultiSearchResult filtered = ImageSimilarityLowScoreFilter.filter(result);
+            LOGGER.info("Similar image search took {}ms to find {} images", System.currentTimeMillis() - start,
+                    filtered.getLength());
+            return filtered;
+        }
+
+        @Override
+        public IPEDMultiSource source() {
+            return source;
+        }
+
+        @Override
+        public IResultSetFilter on(IPEDMultiSource target) {
+            if (source == null || target == null || target == source) {
+                return this;
             }
-        };
+            return new SimilarImagesFilter(target, foundAgain(target, reference, referenceId), referenceId);
+        }
+
+        @Override
+        public String toString() {
+            return "similarImages:" + reference.getName();
+        }
+    }
+
+    /**
+     * Similar faces filter of {@code refItem}, an image outside the case:
+     * {@link #similarFaces(IPEDMultiSource, IItem, IItemId)} without an id,
+     * whose rebuild keeps the reference as it is.
+     */
+    public static SimilarFacesFilter similarFaces(IPEDMultiSource source, IItem refItem) {
+        return similarFaces(source, refItem, null);
     }
 
     /**
@@ -266,26 +410,48 @@ public final class SimilarityFilters {
      * {@link FilterStateService#SIMILAR_FACES} slot. It keeps its reference
      * item: while the slot holds it, the viewers highlight the faces of the
      * shown item that match the reference (task T094,
-     * {@link #similarFacesReference}).
+     * {@link #similarFacesReference}). It searches the reference faces the
+     * options give the engine now ({@link #applyFaceOptions}).
+     *
+     * @param referenceId the id of {@code refItem} in the case, by which the
+     *                    rebuild over another source finds it again (task
+     *                    T196), or {@code null} for an external image
      */
-    public static SimilarFacesFilter similarFaces(IPEDMultiSource source, IItem refItem) {
-        return new SimilarFacesFilter(refItem, new SimilarFacesSearch(source, refItem));
+    public static synchronized SimilarFacesFilter similarFaces(IPEDMultiSource source, IItem refItem,
+            IItemId referenceId) {
+        return new SimilarFacesFilter(source, refItem, referenceId, lastFaces,
+                new SimilarFacesSearch(source, refItem));
     }
 
     /**
      * The similar faces filter: the engine {@link SimilarFacesSearch} over the
      * result set, plus the reference item it searches with — the legacy kept
      * that item in {@code App.similarFacesRefItem} ({@code App.java:278}) while
-     * the filter was active.
+     * the filter was active. A {@link SourceBoundFilter} (task T196): over
+     * another source it searches the same reference faces with its reference
+     * of the case found again there by its id, or with its external reference
+     * as it is; the rebuilt filter gives the viewers the reference found again.
      */
-    public static final class SimilarFacesFilter implements IResultSetFilter {
+    public static final class SimilarFacesFilter implements SourceBoundFilter {
 
+        private final IPEDMultiSource source;
         private final IItem reference;
+        private final IItemId referenceId;
+        /** The reference faces the search compares ({@code null} or empty: all). */
+        private final Set<Integer> faces;
         private final SimilarFacesSearch search;
 
-        /** {@code search} may be {@code null} for a filter that never filters (tests). */
+        /** {@code search} may be {@code null} for a filter that never filters nor is rebuilt (tests). */
         SimilarFacesFilter(IItem reference, SimilarFacesSearch search) {
+            this(null, reference, null, null, search);
+        }
+
+        private SimilarFacesFilter(IPEDMultiSource source, IItem reference, IItemId referenceId, Set<Integer> faces,
+                SimilarFacesSearch search) {
+            this.source = source;
             this.reference = reference;
+            this.referenceId = referenceId;
+            this.faces = faces;
             this.search = search;
         }
 
@@ -300,9 +466,49 @@ public final class SimilarityFilters {
         }
 
         @Override
+        public IPEDMultiSource source() {
+            return source;
+        }
+
+        @Override
+        public IResultSetFilter on(IPEDMultiSource target) {
+            if (source == null || search == null || target == null || target == source) {
+                return this;
+            }
+            IItem found = foundAgain(target, reference, referenceId);
+            return new SimilarFacesFilter(target, found, referenceId, faces, searchWith(target, found, faces));
+        }
+
+        @Override
         public String toString() {
             return "similarFaces:" + reference.getName();
         }
+    }
+
+    /**
+     * The reference of a similarity search over {@code target} (task T196): an
+     * item of the case found again by its id in {@code target}, the source of
+     * a near-live reload; an external reference ({@code referenceId}
+     * {@code null}) as it is. An item {@code target} cannot give keeps the
+     * reference read from the source it was chosen on, whose features (the
+     * only part of it the searches read) are in memory.
+     */
+    private static IItem foundAgain(IPEDMultiSource target, IItem reference, IItemId referenceId) {
+        if (referenceId == null) {
+            return reference;
+        }
+        try {
+            IItem found = target.getItemByItemId(referenceId);
+            if (found != null) {
+                return found;
+            }
+            LOGGER.debug("Reference item {} of a similarity search not found in the reloaded case source",
+                    referenceId.getId());
+        } catch (RuntimeException e) {
+            LOGGER.debug("Reference item {} of a similarity search could not be read in the reloaded case source: {}",
+                    referenceId.getId(), e.toString());
+        }
+        return reference;
     }
 
     /**
@@ -374,51 +580,73 @@ public final class SimilarityFilters {
      * Dynamic duplicates filter — port of the legacy
      * {@code iped.app.ui.DynamicDuplicateFilter} (lives in the Swing UI
      * module, so it cannot be reused): keeps the first occurrence of each
-     * hash, in result order, letting hashless items through.
+     * hash, in result order, letting hashless items through. Bound to
+     * {@code source}, whose hashes it reads, and rebuilt over the source of a
+     * near-live reload (task T196).
      */
     public static IResultSetFilter duplicates(IPEDMultiSource source) {
-        return new IResultSetFilter() {
-            @Override
-            public IMultiSearchResult filterResult(IMultiSearchResult src) throws IOException {
-                BitSet ordSet = new BitSet(1 << 23);
-                LeafReader reader = source.getLeafReader();
-                SortedDocValues docValues = reader.getSortedDocValues(IndexItem.HASH);
+        return new DuplicatesFilter(source);
+    }
 
-                List<IItemId> filteredItems = new ArrayList<>();
-                List<Float> scores = new ArrayList<>();
-                boolean filterOrdZero = false;
-                try {
-                    if (docValues != null && !docValues.lookupOrd(0).utf8ToString().isEmpty()) {
-                        filterOrdZero = true;
-                    }
-                } catch (IOException e) {
-                    LOGGER.warn("Error checking hash ord 0", e);
-                }
-                int i = 0;
-                for (IItemId item : src.getIterator()) {
-                    int docId = source.getLuceneId(item);
-                    int ord = docValues == null ? -1 : DocValuesUtil.getOrd(docValues, docId);
-                    if (ord < 0 || !ordSet.get(ord)) {
-                        filteredItems.add(item);
-                        scores.add(src.getScore(i));
-                        if (ord > 0 || (ord == 0 && filterOrdZero)) {
-                            ordSet.set(ord);
-                        }
-                    }
-                    i++;
-                }
-                float[] primitive = new float[scores.size()];
-                for (int k = 0; k < primitive.length; k++) {
-                    primitive[k] = scores.get(k);
-                }
-                return new MultiSearchResult(filteredItems.toArray(new IItemId[0]), primitive);
-            }
+    /** The duplicates filter over the hashes of one source (task T196: a {@link SourceBoundFilter}). */
+    private static final class DuplicatesFilter implements SourceBoundFilter {
 
-            @Override
-            public String toString() {
-                return "duplicates";
+        private final IPEDMultiSource source;
+
+        DuplicatesFilter(IPEDMultiSource source) {
+            this.source = source;
+        }
+
+        @Override
+        public IMultiSearchResult filterResult(IMultiSearchResult src) throws IOException {
+            BitSet ordSet = new BitSet(1 << 23);
+            LeafReader reader = source.getLeafReader();
+            SortedDocValues docValues = reader.getSortedDocValues(IndexItem.HASH);
+
+            List<IItemId> filteredItems = new ArrayList<>();
+            List<Float> scores = new ArrayList<>();
+            boolean filterOrdZero = false;
+            try {
+                if (docValues != null && !docValues.lookupOrd(0).utf8ToString().isEmpty()) {
+                    filterOrdZero = true;
+                }
+            } catch (IOException e) {
+                LOGGER.warn("Error checking hash ord 0", e);
             }
-        };
+            int i = 0;
+            for (IItemId item : src.getIterator()) {
+                int docId = source.getLuceneId(item);
+                int ord = docValues == null ? -1 : DocValuesUtil.getOrd(docValues, docId);
+                if (ord < 0 || !ordSet.get(ord)) {
+                    filteredItems.add(item);
+                    scores.add(src.getScore(i));
+                    if (ord > 0 || (ord == 0 && filterOrdZero)) {
+                        ordSet.set(ord);
+                    }
+                }
+                i++;
+            }
+            float[] primitive = new float[scores.size()];
+            for (int k = 0; k < primitive.length; k++) {
+                primitive[k] = scores.get(k);
+            }
+            return new MultiSearchResult(filteredItems.toArray(new IItemId[0]), primitive);
+        }
+
+        @Override
+        public IPEDMultiSource source() {
+            return source;
+        }
+
+        @Override
+        public IResultSetFilter on(IPEDMultiSource target) {
+            return source == null || target == null || target == source ? this : new DuplicatesFilter(target);
+        }
+
+        @Override
+        public String toString() {
+            return "duplicates";
+        }
     }
 
 }

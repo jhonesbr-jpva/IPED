@@ -32,7 +32,8 @@ public class ValueCount {
             return val;
         } catch (Exception e) {
             // LookupOrd gets invalid if the case is updated while open
-            // (IndexReader closed) — same legacy behavior
+            // (IndexReader closed) — same legacy behavior; a count that kept
+            // the terms of its values never gets here (task T196)
             return Messages.getString("MetadataPanel.UpdateWarn");
         }
     }
