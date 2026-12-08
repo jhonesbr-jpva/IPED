@@ -46,7 +46,9 @@ import iped.viewers.api.IResultSetFilter;
  * The factories make each filter as the legacy {@code add*Filter} methods do
  * ({@code :87-107,131-147,201-223}): the field and the value escaped by
  * {@link QueryBuilder#escape}, the value trimmed, and the expression parsed
- * by the {@code QueryBuilder} of the case.
+ * by the {@code QueryBuilder} of the case; "empty" and "not empty" read the
+ * type of the field itself, not the one of its escaped name
+ * ({@link #emptyExpression}, DV-80).
  */
 public final class ColumnFilters implements IResultSetFilter {
 
@@ -263,10 +265,14 @@ public final class ColumnFilters implements IResultSetFilter {
     }
 
     /**
-     * {@code -field:[* TO *]} for a number, {@code -field:?*} for a text. As
-     * the legacy method, the type is the one of the escaped name of the
-     * field, so a numeric field with a character the query escapes counts as
-     * a text.
+     * {@code -field:[* TO *]} for a number, {@code -field:?*} for a text.
+     * The type is the one of the field. The legacy method reads the type of
+     * the escaped name ({@code TableHeaderFilterManager.java:87-107}), so a
+     * numeric field with a character the query escapes (the colon of most
+     * extracted metadata, as {@code tiff:ImageWidth}) got the expression of a
+     * text, which the parser of the numbers refuses: the legacy filter has no
+     * query, and every listing fails until the filters are cleared
+     * ({@code :177}; inventory divergence DV-80).
      */
     static String emptyExpression(String field) {
         return "-" + nonEmptyExpression(field);
@@ -274,8 +280,7 @@ public final class ColumnFilters implements IResultSetFilter {
 
     /** {@code field:[* TO *]} for a number, {@code field:?*} for a text, as {@link #emptyExpression}. */
     static String nonEmptyExpression(String field) {
-        String escaped = escape(field);
-        return escaped + (IndexItem.isNumeric(escaped) ? ":[* TO *]" : ":?*");
+        return escape(field) + (IndexItem.isNumeric(field) ? ":[* TO *]" : ":?*");
     }
 
     private static String escape(String text) {

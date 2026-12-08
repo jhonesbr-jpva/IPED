@@ -38,6 +38,8 @@ import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.SortedNumericDocValues;
 import org.apache.lucene.index.SortedSetDocValues;
 import org.apache.lucene.index.Term;
+import org.apache.lucene.search.BooleanClause.Occur;
+import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Query;
@@ -60,6 +62,7 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.localization.CategoryLocalization;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
+import iped.engine.search.QueryBuilder;
 import iped.engine.search.TimelineResults;
 import iped.engine.search.TimelineResults.TimeItemId;
 import iped.engine.task.index.IndexItem;
@@ -220,14 +223,23 @@ class ColumnFilterParityTest {
     }
 
     /**
-     * What a choice of an entry made: no filter, or the listing, the query of
-     * the column filters and the texts of the filters, sorted (the legacy
-     * manager keeps them in a hash map).
+     * What a choice of an entry made: no filter; a filter whose listing fails
+     * (the legacy manager with a filter without a query, {@code failure});
+     * or the listing, the query of the column filters and the texts of the
+     * filters, sorted (the legacy manager keeps them in a hash map).
      */
-    private record Outcome(boolean made, List<IItemId> items, Query query, List<String> labels) {
+    private record Outcome(boolean made, String failure, List<IItemId> items, Query query, List<String> labels) {
 
         static Outcome none() {
-            return new Outcome(false, List.of(), null, List.of());
+            return new Outcome(false, null, List.of(), null, List.of());
+        }
+
+        static Outcome failed(String failure) {
+            return new Outcome(true, failure, List.of(), null, List.of());
+        }
+
+        static Outcome listed(List<IItemId> items, Query query, List<String> labels) {
+            return new Outcome(true, null, items, query, labels);
         }
     }
 
@@ -261,6 +273,8 @@ class ColumnFilterParityTest {
         private int menus;
         private int choices;
         private int notMade;
+        /** Choices whose legacy listing fails and the RCP lists (DV-80). */
+        private int divergent;
 
         Comparison(Path caseDir, IPEDMultiSource source, String language) {
             this.caseDir = caseDir;
@@ -310,8 +324,9 @@ class ColumnFilterParityTest {
                         + String.join("\n", mismatches));
             }
             return "language " + language + ": " + menus + " menus equal to the legacy FieldValuePopupMenu, "
-                    + choices + " entries chosen with the same listing as the legacy TableHeaderFilterManager ("
-                    + notMade + " made no filter in both); listings " + counts;
+                    + choices + " entries chosen with the same outcome as the legacy TableHeaderFilterManager ("
+                    + notMade + " made no filter in both, " + divergent
+                    + " listed in the RCP where the legacy listing fails, DV-80); listings " + counts;
         }
 
         /**
@@ -562,7 +577,8 @@ class ColumnFilterParityTest {
                     clearFilters();
                     Outcome legacyOutcome = chooseLegacy(legacy, item);
                     Outcome rcpOutcome = chooseRcp(rcp, entry.kind(), chosenValue);
-                    compareOutcomes(target.label() + " " + key, legacyOutcome, rcpOutcome);
+                    compareOutcomes(target.label() + " " + key, legacyOutcome, rcpOutcome, target.field(),
+                            entry.kind());
                 }
             }
         }
@@ -653,9 +669,20 @@ class ColumnFilterParityTest {
             return legacyListing();
         }
 
+        /**
+         * The legacy listing with the filters of the manager; a filter
+         * without a query (its expression did not parse) fails every legacy
+         * listing, as {@code getQuery} fails ({@code TableHeaderFilterManager.java:177}).
+         */
         private Outcome legacyListing() {
             TableHeaderFilterManager manager = TableHeaderFilterManager.get();
-            Query query = manager.getQuery();
+            Query query;
+            try {
+                query = manager.getQuery();
+            } catch (RuntimeException e) {
+                LOGGER.info("The legacy listing fails: {}", e.toString());
+                return Outcome.failed(e.toString());
+            }
             List<String> labels = new ArrayList<>();
             for (IFilter filter : manager.getDefinedFilters()) {
                 labels.add(filter.toString());
@@ -664,7 +691,7 @@ class ColumnFilterParityTest {
             searcher.applyUIQueryFilters();
             MultiSearchResult result = searcher.doInBackground();
             labels.sort(null);
-            return new Outcome(true, items(result), query, labels);
+            return Outcome.listed(items(result), query, labels);
         }
 
         /** The RCP filter of {@code kind} for {@code value} in the slot, then the RCP listing. */
@@ -672,7 +699,9 @@ class ColumnFilterParityTest {
             ColumnFilter filter;
             try {
                 filter = menu.filterOf(kind, value, source);
-            } catch (NumberFormatException | UnsupportedOperationException e) {
+            } catch (NumberFormatException | UnsupportedOperationException | iped.exception.ParseException
+                    | iped.exception.QueryNodeException e) {
+                // as the value menu, which then changes nothing
                 return Outcome.none();
             }
             ColumnFilters.set(state, filter);
@@ -690,11 +719,40 @@ class ColumnFilterParityTest {
             check(String.join(", ", labels).equals(filters.label()), "the text of the filters " + labels);
             ResultSet listed = search.runSearch("");
             labels.sort(null);
-            return new Outcome(true, items(listed.result()), filters.query(), labels);
+            return Outcome.listed(items(listed.result()), filters.query(), labels);
         }
 
-        private void compareOutcomes(String what, Outcome legacy, Outcome rcp) {
+        /**
+         * Compares the outcomes of the choice of {@code kind} in the column
+         * of {@code field}: the same listing, query and filters; no filter in
+         * both. Where the legacy listing fails, only by the divergence DV-80:
+         * "empty" and "not empty" of a numeric field whose name the query
+         * escapes, which the RCP lists as the query of the numeric form
+         * ({@link #numericPresence}); any other legacy failure makes no filter
+         * in the RCP either (its expression does not parse there).
+         */
+        private void compareOutcomes(String what, Outcome legacy, Outcome rcp, String field,
+                FieldValueMenu.Kind kind) throws Exception {
             choices++;
+            if (legacy.failure() != null) {
+                boolean presence = kind == FieldValueMenu.Kind.EMPTY || kind == FieldValueMenu.Kind.NON_EMPTY;
+                boolean numericPresence = presence && IndexItem.isNumeric(field)
+                        && !QueryBuilder.escape(field).equals(field);
+                if (!numericPresence) {
+                    check(!rcp.made(), what + ": the legacy listing fails (" + legacy.failure()
+                            + "), the RCP made a filter");
+                    counts.put(what, "legacy listing fails, no RCP filter");
+                    return;
+                }
+                if (check(rcp.made() && rcp.failure() == null, what + ": no RCP listing")) {
+                    List<IItemId> expected = numericPresence(field, kind == FieldValueMenu.Kind.EMPTY);
+                    check(expected.equals(rcp.items()), what + ": " + rcp.items().size()
+                            + " items in the RCP listing, " + expected.size() + " in the listing of the numeric form");
+                    divergent++;
+                    counts.put(what, rcp.items().size() + " (DV-80: the legacy listing fails)");
+                }
+                return;
+            }
             if (!check(legacy.made() == rcp.made(), what + ": the legacy " + (legacy.made() ? "made" : "made no")
                     + " filter, the RCP " + (rcp.made() ? "made" : "made no") + " filter")) {
                 return;
@@ -715,6 +773,21 @@ class ColumnFilterParityTest {
             counts.put(what, String.valueOf(rcp.items().size()));
         }
 
+        /**
+         * The items with (or, {@code empty}, without) the numeric
+         * {@code field}: the listing of the expression of the numeric form,
+         * {@code field:[* TO *]}, through the legacy query parser and
+         * searcher, as the legacy listing composes it.
+         */
+        private List<IItemId> numericPresence(String field, boolean empty) throws Exception {
+            String expression = (empty ? "-" : "") + QueryBuilder.escape(field) + ":[* TO *]";
+            BooleanQuery.Builder and = new BooleanQuery.Builder();
+            and.add(new QueryBuilder(source).getQuery(expression), Occur.MUST);
+            and.add(new QueryBuilder(source).getQuery(""), Occur.MUST);
+            MultiSearchResult result = new IPEDSearcher(source, and.build()).multiSearch();
+            return items(result);
+        }
+
         // --------------------------------------------------------------
         // combinations
 
@@ -728,7 +801,8 @@ class ColumnFilterParityTest {
             clearFilters();
             chooseBoth(type, FieldValueMenu.Kind.EQUALS);
             Outcome[] two = chooseBoth(size, FieldValueMenu.Kind.GREATER_THAN);
-            compareOutcomes("type equals and size greater than", two[0], two[1]);
+            compareOutcomes("type equals and size greater than", two[0], two[1],
+                    size.field(), FieldValueMenu.Kind.GREATER_THAN);
 
             // a second filter of a column in the place of the first
             clearFilters();
@@ -736,7 +810,8 @@ class ColumnFilterParityTest {
             Outcome[] replaced = chooseBoth(name, FieldValueMenu.Kind.CONTAINS);
             check(TableHeaderFilterManager.get().getDefinedFilters().size() == 1
                     && ColumnFilters.of(state).filters().size() == 1, "a second filter of the name replaces the first");
-            compareOutcomes("name contains in the place of name equals", replaced[0], replaced[1]);
+            compareOutcomes("name contains in the place of name equals", replaced[0], replaced[1],
+                    name.field(), FieldValueMenu.Kind.CONTAINS);
 
             // with a filter of a category
             String category = categoryOf(size);
@@ -746,7 +821,8 @@ class ColumnFilterParityTest {
                 categories.query = categoryQuery;
                 state.setQueryFilter(FilterStateService.CATEGORIES, categoryQuery, category);
                 Outcome[] withCategory = chooseBoth(size, FieldValueMenu.Kind.LESS_THAN);
-                compareOutcomes("size less than with the category " + category, withCategory[0], withCategory[1]);
+                compareOutcomes("size less than with the category " + category, withCategory[0], withCategory[1],
+                        size.field(), FieldValueMenu.Kind.LESS_THAN);
             }
 
             // the value filter of a name with the duplicates filter: the column
@@ -758,10 +834,12 @@ class ColumnFilterParityTest {
                 state.setResultSetFilter(FilterStateService.DUPLICATES, SimilarityFilters.duplicates(source),
                         "duplicates");
                 Outcome[] withDuplicates = chooseBoth(duplicate, FieldValueMenu.Kind.EQUALS);
-                compareOutcomes("name equals with the duplicates filter", withDuplicates[0], withDuplicates[1]);
+                compareOutcomes("name equals with the duplicates filter", withDuplicates[0], withDuplicates[1],
+                        duplicate.field(), FieldValueMenu.Kind.EQUALS);
                 clearFilters();
                 Outcome[] alone = chooseBoth(duplicate, FieldValueMenu.Kind.EQUALS);
-                compareOutcomes("the same name equals without the duplicates filter", alone[0], alone[1]);
+                compareOutcomes("the same name equals without the duplicates filter", alone[0], alone[1],
+                        duplicate.field(), FieldValueMenu.Kind.EQUALS);
                 check(alone[1].items().size() > withDuplicates[1].items().size(),
                         "the duplicates filter drops the item of " + duplicate.label() + " before the column filter");
             } else {

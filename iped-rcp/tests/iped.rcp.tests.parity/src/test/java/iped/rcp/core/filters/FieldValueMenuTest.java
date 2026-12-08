@@ -152,8 +152,8 @@ class FieldValueMenuTest {
     /**
      * A number: "equals", "less than" and "greater than", with the ranges of
      * the text of the cell; "empty" and "not empty" read the type of the
-     * escaped name, as the legacy manager: a number with a colon in its name
-     * counts as a text.
+     * field, also for a number with a colon in its name, which the legacy
+     * manager took for a text by the type of the escaped name (DV-80).
      */
     @Test
     void aNumberHasTheRanges() throws Throwable {
@@ -163,7 +163,8 @@ class FieldValueMenuTest {
                     kinds(menu));
             assertEquals("t187\\:long:[* TO 1.234]", menu.expressionOf(Kind.LESS_THAN, "1.234"));
             assertEquals("t187\\:long:[1.234 TO *]", menu.expressionOf(Kind.GREATER_THAN, " 1.234 "));
-            assertEquals("-t187\\:long:?*", menu.expressionOf(Kind.EMPTY, null));
+            assertEquals("-t187\\:long:[* TO *]", menu.expressionOf(Kind.EMPTY, null));
+            assertEquals("t187\\:long:[* TO *]", menu.expressionOf(Kind.NON_EMPTY, null));
             FieldValueMenu plain = FieldValueMenu.of(fieldInfos, PLAIN_LONG, "7");
             assertEquals("-t187long:[* TO *]", plain.expressionOf(Kind.EMPTY, null));
             assertEquals("t187long:[* TO *]", plain.expressionOf(Kind.NON_EMPTY, null));
