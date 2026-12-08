@@ -19,7 +19,9 @@ iped-<ver>/
 ├── ui/                     # NOVO — produto RCP materializado por SO
 │   ├── iped-ui[.exe]       # launcher equinox nativo
 │   ├── iped-ui.ini         # -vm ../jre/bin (Windows); args fixos
-│   ├── plugins/            # bundles do produto (incl. iped.rcp.libs)
+│   ├── plugins/            # bundles do produto (incl. iped.rcp.libs); o iped.rcp.libs e o
+│   │                       #   iped.rcp.sleuthkit em pasta (T204): jars aninhados lidos no
+│   │                       #   lugar, sem extração na configuration/
 │   ├── configuration/
 │   ├── plugins-ext/        # drop-in de extensões de terceiros (vazio)
 │   └── progress/           # janela de progresso SWT do processamento (T098, FR-026): só
