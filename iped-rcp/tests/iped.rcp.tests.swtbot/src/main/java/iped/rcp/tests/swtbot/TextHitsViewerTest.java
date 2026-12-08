@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
+import org.apache.lucene.document.Document;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.TermQuery;
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -37,6 +38,9 @@ import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.layout.FillLayout;
+import org.eclipse.swt.widgets.Button;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
@@ -57,9 +61,11 @@ import org.slf4j.LoggerFactory;
 
 import iped.data.IItem;
 import iped.data.IItemId;
+import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.task.index.IndexItem;
+import iped.engine.task.index.IndexTask;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -78,6 +84,7 @@ import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.viewers.text.LuceneHitCollector;
 import iped.rcp.viewers.text.TextDocument;
+import iped.rcp.viewers.text.TextParseJob;
 import iped.utils.LocalizedFormat;
 
 /**
@@ -94,14 +101,20 @@ import iped.utils.LocalizedFormat;
  * and "next hit" in the Text part moves the selected row;</li>
  * <li>without highlight terms a hidden Text part does not load, and the Hits
  * part reads "No hits";</li>
- * <li>Ctrl+C in the text copies the whole lines of the selection, each ended by
- * CRLF (legacy {@code ATextViewer.java:256-275}); the test writes the system
- * clipboard and puts its former text back, and is skipped in a session that
- * cannot write the clipboard;</li>
+ * <li>Ctrl+C in the text copies the whole lines of the selection, each with
+ * the characters of its line break as spaces and ended by CRLF (legacy
+ * {@code ATextViewer.java:235,256-275}); the test writes the system clipboard
+ * and puts its former text back, and is skipped in a session that cannot write
+ * the clipboard;</li>
+ * <li>the text of an item of more than one block of 1,000,000 characters
+ * appears block by block while the parse goes on, with its hits, as the legacy
+ * viewer showed it ({@code TextParser.java:257-374}); a Cancel in the progress
+ * window, when the parse lasts long enough for it to open, keeps the text read
+ * until then;</li>
  * <li>a text of 100,000,000 characters (200 MB in the temporary file, fifty
  * times the 2,000,000-character cut of the bridged viewer) scrolls from end to
  * end while the UI thread never goes a second without processing events
- * (spike S4).</li>
+ * (spike S4), also while it grows block by block in the widget.</li>
  * </ul>
  * The parity of the hits themselves (count, offsets, highlighted terms) with
  * the legacy highlighter is {@code TextHitsParityTest} of the parity harness.
@@ -132,6 +145,10 @@ public class TextHitsViewerTest {
     private static final int LARGE_LINE_CHARS = 80;
     private static final int LARGE_BLOCK_CHARS = 1_000_000;
     private static final int CLIPBOARD_ATTEMPTS = 3;
+    /** Longest text of the item whose text grows block by block (bounds the parse). */
+    private static final long MAX_LARGE_ITEM_CHARS = 9_000_000L;
+    /** SWTBot id of the Cancel button of the parse progress ({@code TextDocumentLoader.PROGRESS_CANCEL_ID}). */
+    private static final String PROGRESS_CANCEL_ID = "iped.rcp.viewers.text.progress.cancel"; //$NON-NLS-1$
     private static final String CLIPBOARD_SENTINEL = "iped-t129-clipboard-sentinel"; //$NON-NLS-1$
 
     private final SWTBot bot = new SWTBot();
@@ -260,6 +277,155 @@ public class TextHitsViewerTest {
     }
 
     // ------------------------------------------------------------------
+    // the text grows block by block (legacy TextParser.java:257-374)
+
+    @Test
+    public void theTextOfALargeItemAppearsBlockByBlock() throws InterruptedException {
+        showPart(TEXT_PART_ID);
+        TextViewerPart textPart = part(TEXT_PART_ID, TextViewerPart.class);
+        HitsViewerPart hits = part(HITS_PART_ID, HitsViewerPart.class);
+        showPart(RESULTS_PART_ID);
+        SearchBarDriver.runSearch(bot, HITS_SEARCH, TIMEOUT_MS);
+        ItemId large = largeTextItem(service(SearchService.class).getCurrent());
+        assumeTrue("no text item of more than one block of text among the first results of '" + HITS_SEARCH + "'",
+                large != null);
+        showPart(TEXT_PART_ID);
+
+        select(large);
+        TextDocument document = waitTextShows(textPart, large);
+        int partial = sync(() -> textPart.textViewer().partialStatesShown());
+        assertTrue("the text of " + large + " appeared only at the end of its parse", partial >= 1);
+        assertTrue("a text of more than one block: " + document.textLength(),
+                document.textLength() > TextParseJob.BLOCK_SIZE);
+        assertFalse("the parse ended canceled", document.isCanceled());
+        StyledText text = sync(() -> textPart.textViewer().styledText());
+        assertEquals("characters in the widget", document.charCount(), (int) sync(text::getCharCount));
+        assertEquals("lines in the widget", document.lineCount(), (int) sync(text::getLineCount));
+        TextDocument listed = waitHitsListed(hits, large);
+        assertTrue("the Hits part lists another document", listed == document);
+        assertEquals("label of the Hits part", LocalizedFormat.format(document.hitCount()) + " " //$NON-NLS-1$
+                + label("TextParserListener.hits"), partLabel(HITS_PART_ID)); //$NON-NLS-1$
+        assertEquals("rows of the hits list", document.hitCount(), (int) sync(() -> hits.table().getItemCount()));
+        LOGGER.info("T129 growth: {} characters of {} shown in {} steps before the end of the parse, {} hits",
+                document.textLength(), large, partial, document.hitCount());
+        // the next selection closes this document: what the Cancel is compared with
+        String wholeText = sync(() -> document.parsedText(0, document.charCount()));
+        long wholeLength = document.textLength();
+        int wholeHits = document.hitCount();
+
+        // a Cancel in the progress window keeps the text read until then
+        select(large);
+        Button cancel = waitProgressCancel(textPart, large);
+        if (cancel == null) {
+            LOGGER.info("T129 growth: the parse of {} ended before its progress window opened; Cancel not tried",
+                    large);
+            return;
+        }
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            if (!cancel.isDisposed()) {
+                Event click = new Event();
+                cancel.notifyListeners(SWT.Selection, click);
+            }
+        });
+        TextDocument kept = waitTextShows(textPart, large);
+        TextDocument keptHits = waitHitsListed(hits, large);
+        assertTrue("the Hits part lists another document after the Cancel", keptHits == kept);
+        if (!kept.isCanceled()) {
+            LOGGER.info("T129 growth: the parse of {} ended before the Cancel took effect", large);
+            return;
+        }
+        assertTrue("the Cancel kept more text than the item has", kept.textLength() <= wholeLength);
+        assertTrue("the Cancel kept more hits than the item has", kept.hitCount() <= wholeHits);
+        String keptText = sync(() -> kept.parsedText(0, kept.charCount()));
+        assertEquals("the kept text is not the start of the text", wholeText.substring(0, keptText.length()),
+                keptText);
+        assertEquals("characters in the widget after the Cancel", kept.charCount(),
+                (int) sync(text::getCharCount));
+        assertEquals("rows of the hits list after the Cancel", kept.hitCount(),
+                (int) sync(() -> hits.table().getItemCount()));
+        LOGGER.info("T129 growth: Cancel kept {} of {} characters and {} of {} hits", kept.textLength(),
+                wholeLength, kept.hitCount(), wholeHits);
+    }
+
+    /**
+     * The Cancel button of the parse progress of {@code item}, once it opens,
+     * or {@code null} when the Text part shows the whole parse first.
+     */
+    private Button waitProgressCancel(TextViewerPart textPart, ItemId item) throws InterruptedException {
+        ViewerLoadCoordinator coordinator = sync(() -> ViewerLoadCoordinator.forWindow(window));
+        long deadline = System.currentTimeMillis() + TIMEOUT_MS;
+        while (System.currentTimeMillis() < deadline) {
+            Button found = sync(() -> {
+                for (Shell shell : Display.getDefault().getShells()) {
+                    Button button = findButton(shell, PROGRESS_CANCEL_ID);
+                    if (button != null && button.isVisible()) {
+                        return button;
+                    }
+                }
+                return null;
+            });
+            if (found != null) {
+                return found;
+            }
+            boolean done = sync(() -> {
+                ViewerInput current = coordinator.currentInput();
+                ViewerInput input = textPart.multiViewer().shownInput();
+                return current != null && input != null && !coordinator.isPending()
+                        && current.stamp() == input.stamp() && item.equals(input.itemId())
+                        && textPart.textViewer().shownStamp() == input.stamp()
+                        && textPart.textViewer().isShowingComplete();
+            });
+            if (done) {
+                return null;
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("neither the progress of the parse of " + item + " nor its whole text showed up");
+    }
+
+    private static Button findButton(Composite parent, String id) {
+        for (Control child : parent.getChildren()) {
+            if (child instanceof Button button && id.equals(button.getData(AbstractViewerPart.SWTBOT_KEY))) {
+                return button;
+            }
+            if (child instanceof Composite composite) {
+                Button found = findButton(composite, id);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A text item among the first results whose parsed text has more than
+     * one block of 1,000,000 characters and at most
+     * {@value #MAX_LARGE_ITEM_CHARS} (bounds the parse), or {@code null}.
+     */
+    private static ItemId largeTextItem(ResultSet result) {
+        IPEDMultiSource source = service(ICaseSessionManager.class).getSession().getSource();
+        try {
+            for (int row = 0; row < Math.min(result.size(), 20_000); row++) {
+                IItemId engineId = result.result().getItem(row);
+                Document doc = source.getReader().document(source.getLuceneId(engineId));
+                String size = doc.get(IndexTask.TEXT_SIZE);
+                String type = doc.get(IndexItem.CONTENTTYPE);
+                if (size == null || type == null || !type.startsWith("text/")) { //$NON-NLS-1$
+                    continue;
+                }
+                long chars = Long.parseLong(size);
+                if (chars > TextParseJob.BLOCK_SIZE * 3L / 2 && chars <= MAX_LARGE_ITEM_CHARS) {
+                    return new ItemId(engineId.getSourceId(), engineId.getId());
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            throw new AssertionError("could not read the text size of the results: " + e, e);
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------
     // Ctrl+C
 
     @Test
@@ -290,6 +456,10 @@ public class TextHitsViewerTest {
             Copy lines = copyWithCtrlC(textPart, line, line + 1, true);
             assertEquals("the Text part changed item; inputs " + inputs, shownItem, lines.item());
             assertEquals("Ctrl+C must copy the whole selected lines", lines.expected(), lines.copied());
+            // legacy ATextViewer.java:235: the line break of the first line copied as a space
+            String firstCopied = lines.copied().substring(0, lines.copied().indexOf("\r\n")); //$NON-NLS-1$
+            assertTrue("the line break of line " + line + " was not copied as a space: '" + firstCopied + "'",
+                    firstCopied.endsWith(" ")); //$NON-NLS-1$
 
             // no selection: the line of the caret
             Copy caretLine = copyWithCtrlC(textPart, line + 1, line + 1, false);
@@ -341,7 +511,7 @@ public class TextHitsViewerTest {
                 text.notifyListeners(SWT.KeyDown, event);
                 StringBuilder expected = new StringBuilder();
                 for (int line = first; line <= last; line++) {
-                    expected.append(document.line(line)).append("\r\n"); //$NON-NLS-1$
+                    expected.append(legacyCopy(document, line));
                 }
                 return new Copy(expected.toString(), clipboardText(), input == null ? null : input.itemId());
             });
@@ -377,14 +547,33 @@ public class TextHitsViewerTest {
         }
     }
 
-    /** First line followed by another, both with at least three characters; -1 for none. */
+    /**
+     * First line ended by a line break of the text and followed by another
+     * line, both with at least three characters; -1 for none.
+     */
     private static int twoFilledLines(TextDocument document) {
         for (int line = 0; line + 1 < Math.min(document.lineCount(), 200); line++) {
-            if (document.line(line).strip().length() >= 3 && document.line(line + 1).strip().length() >= 3) {
+            if (document.line(line).strip().length() >= 3 && document.line(line + 1).strip().length() >= 3
+                    && parsedLine(document, line).endsWith("\n")) { //$NON-NLS-1$
                 return line;
             }
         }
         return -1;
+    }
+
+    /** The text the parser gave for {@code line}: its own line break included, a break the document added not. */
+    private static String parsedLine(TextDocument document, int line) {
+        int next = line + 1 < document.lineCount() ? document.lineStart(line + 1) : document.charCount();
+        return document.parsedText(document.lineStart(line), next);
+    }
+
+    /**
+     * The legacy copy of {@code line} ({@code ATextViewer.java:235,256-275}):
+     * the text of the row with {@code '\n'} and {@code '\r'} as spaces, then
+     * CRLF.
+     */
+    private static String legacyCopy(TextDocument document, int line) {
+        return parsedLine(document, line).replace('\n', ' ').replace('\r', ' ') + "\r\n"; //$NON-NLS-1$
     }
 
     // ------------------------------------------------------------------
@@ -402,15 +591,8 @@ public class TextHitsViewerTest {
             // the reference the viewer takes over (released when it is disposed)
             assertTrue("the document was released", document.retain());
             UIThreadRunnable.syncExec((VoidResult) () -> {
-                Shell probe = new Shell(display);
-                probe.setText("T129 large text"); //$NON-NLS-1$
-                probe.setLayout(new FillLayout());
-                probe.setSize(900, 600);
-                TextViewerPart.SwtTextViewer textViewer = new TextViewerPart.SwtTextViewer(() -> null);
-                textViewer.createControl(probe, new ProbeHost(display));
-                shell.set(probe);
+                TextViewerPart.SwtTextViewer textViewer = probeViewer(display, "T129 large text", shell); //$NON-NLS-1$
                 viewer.set(textViewer);
-                probe.open();
                 textViewer.showDocument(document, 1);
             });
             StyledText text = sync(() -> viewer.get().styledText());
@@ -420,16 +602,7 @@ public class TextHitsViewerTest {
             UiHeartbeat heartbeat = UiHeartbeat.start(display, HEARTBEAT_MS);
             long gap;
             try {
-                step(() -> text.invokeAction(ST.TEXT_END));
-                step(() -> text.setTopIndex(text.getLineCount() / 2));
-                step(() -> text.invokeAction(ST.TEXT_START));
-                for (int i = 0; i < 20; i++) {
-                    step(() -> text.invokeAction(ST.PAGE_DOWN));
-                }
-                for (int i = 0; i < 10; i++) {
-                    step(() -> viewer.get().next(true));
-                }
-                step(() -> text.setTopIndex(text.getLineCount() - 1));
+                scrollFromEndToEnd(text, viewer.get());
             } finally {
                 gap = heartbeat.stopMillis();
             }
@@ -457,6 +630,92 @@ public class TextHitsViewerTest {
         deleteTree(dir);
     }
 
+    /**
+     * S4 while the text grows: the viewer shows the document from the start of
+     * its parse, the {@value #LARGE_TEXT_CHARS} characters are appended block
+     * by block, each announced to the UI thread as in the parse of the
+     * viewers, and the widget shows them as they come; the first hit becomes
+     * current as soon as it is there. Neither the growth nor the scroll that
+     * follows may hold the UI thread for a second.
+     */
+    @Test
+    public void aTextOfTwoHundredMegabytesGrowsAndScrollsWithoutFreezing() throws Exception {
+        Path dir = Files.createTempDirectory("iped-rcp-t129-");
+        Display display = Display.getDefault();
+        // the blocks are announced on the UI thread, as the parse of the viewers does
+        TextDocument.Builder builder = TextDocument.builder(dir, display::asyncExec);
+        TextDocument document = builder.document();
+        AtomicReference<Shell> shell = new AtomicReference<>();
+        AtomicReference<TextViewerPart.SwtTextViewer> viewer = new AtomicReference<>();
+        try {
+            // the reference the viewer takes over (released when it is disposed)
+            assertTrue("the document was released", document.retain());
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                TextViewerPart.SwtTextViewer textViewer = probeViewer(display, "T129 growing text", shell); //$NON-NLS-1$
+                viewer.set(textViewer);
+                // shown when the parse starts, before its first block
+                textViewer.showDocument(document, 1);
+            });
+            StyledText text = sync(() -> viewer.get().styledText());
+            assertEquals("characters in the widget before the first block", 0, (int) sync(text::getCharCount));
+
+            UiHeartbeat heartbeat = UiHeartbeat.start(display, HEARTBEAT_MS);
+            long growthGap;
+            long started = System.nanoTime();
+            try {
+                appendLargeText(builder);
+                builder.build(false);
+                waitUntil("the widget did not show the whole text", () -> sync(() -> viewer.get().isShowingComplete()));
+            } finally {
+                growthGap = heartbeat.stopMillis();
+            }
+            long growthMillis = (System.nanoTime() - started) / 1_000_000;
+            int partial = sync(() -> viewer.get().partialStatesShown());
+            assertEquals("text of the document", LARGE_TEXT_CHARS, document.textLength());
+            assertTrue("the widget showed the text only at the end of the parse", partial >= 2);
+            assertEquals("characters in the widget", document.charCount(), (int) sync(text::getCharCount));
+            assertEquals("lines in the widget", document.lineCount(), (int) sync(text::getLineCount));
+            // legacy auto-selection: the first hit became current when it arrived, and the text went to it
+            assertEquals("current hit while growing", 0, (int) sync(document::currentHit));
+            assertEquals("caret on the first hit", document.hitStart(0), (int) sync(text::getCaretOffset));
+
+            heartbeat = UiHeartbeat.start(display, HEARTBEAT_MS);
+            long scrollGap;
+            try {
+                scrollFromEndToEnd(text, viewer.get());
+            } finally {
+                scrollGap = heartbeat.stopMillis();
+            }
+            LOGGER.info("T129 S4 growing: {} characters in {} lines appended in {} ms, {} blocks shown while"
+                    + " growing; longest UI thread gap {} ms while growing and {} ms while scrolling (timer every"
+                    + " {} ms)", document.charCount(), document.lineCount(), growthMillis, partial, growthGap,
+                    scrollGap, HEARTBEAT_MS);
+            assertTrue("the UI thread went " + growthGap + " ms without processing events while the text grew",
+                    growthGap < MAX_UI_GAP_MS);
+            assertTrue("the UI thread went " + scrollGap + " ms without processing events while scrolling",
+                    scrollGap < MAX_UI_GAP_MS);
+            int last = document.lineCount() - 2;
+            assertEquals("a line at the end of the text", document.line(last), sync(() -> text.getLine(last)));
+            assertEquals("current hit after ten 'next'", 10, (int) sync(document::currentHit));
+            assertEquals("caret on the current hit", document.hitStart(10), (int) sync(text::getCaretOffset));
+        } finally {
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                if (viewer.get() != null) {
+                    viewer.get().dispose();
+                }
+                if (shell.get() != null && !shell.get().isDisposed()) {
+                    shell.get().dispose();
+                }
+            });
+            if (!builder.isBuilt()) {
+                builder.abort();
+            }
+            document.close();
+        }
+        assertTrue("the text file must go with the last reference", document.isReleased());
+        deleteTree(dir);
+    }
+
     /** One step of the scroll, then time for the UI thread to paint. */
     private static void step(Runnable action) throws InterruptedException {
         UIThreadRunnable.syncExec((VoidResult) action::run);
@@ -464,43 +723,79 @@ public class TextHitsViewerTest {
     }
 
     /**
-     * A document of {@value #LARGE_TEXT_CHARS} characters in lines of
-     * {@value #LARGE_LINE_CHARS}, with one hit (a fragment of 100 characters
-     * with a highlighted word) in the middle of every block of
-     * {@value #LARGE_BLOCK_CHARS} characters.
+     * A document of {@value #LARGE_TEXT_CHARS} characters ({@link #appendLargeText}).
      */
     private static TextDocument largeDocument(Path dir) throws IOException {
         TextDocument.Builder builder = TextDocument.builder(dir);
         try {
-            Random random = new Random(129);
-            StringBuilder line = new StringBuilder();
-            for (long written = 0; written < LARGE_TEXT_CHARS; written += LARGE_BLOCK_CHARS) {
-                StringBuilder block = new StringBuilder(LARGE_BLOCK_CHARS);
-                while (block.length() < LARGE_BLOCK_CHARS) {
-                    line.setLength(0);
-                    while (line.length() < LARGE_LINE_CHARS - 1) {
-                        line.append((char) ('a' + random.nextInt(26)));
-                        if (random.nextInt(6) == 0) {
-                            line.append(' ');
-                        }
-                    }
-                    line.setLength(LARGE_LINE_CHARS - 1);
-                    line.append('\n');
-                    block.append(line, 0, Math.min(line.length(), LARGE_BLOCK_CHARS - block.length()));
-                }
-                int middle = LARGE_BLOCK_CHARS / 2;
-                List<LuceneHitCollector.Fragment> fragments = List.of(
-                        new LuceneHitCollector.Fragment(0, middle, 0f, new int[0]),
-                        new LuceneHitCollector.Fragment(middle, middle + 100, 1f,
-                                new int[] { middle + 10, middle + 15 }),
-                        new LuceneHitCollector.Fragment(middle + 100, LARGE_BLOCK_CHARS, 0f, new int[0]));
-                assertTrue("the document is full", builder.append(block.toString(), fragments));
-            }
+            appendLargeText(builder);
             return builder.build(false);
         } catch (IOException | RuntimeException | Error e) {
             builder.abort();
             throw e;
         }
+    }
+
+    /**
+     * Appends {@value #LARGE_TEXT_CHARS} characters in lines of
+     * {@value #LARGE_LINE_CHARS}, in blocks of {@value #LARGE_BLOCK_CHARS}
+     * characters with one hit (a fragment of 100 characters with a highlighted
+     * word) in the middle of every block.
+     */
+    private static void appendLargeText(TextDocument.Builder builder) throws IOException {
+        Random random = new Random(129);
+        StringBuilder line = new StringBuilder();
+        for (long written = 0; written < LARGE_TEXT_CHARS; written += LARGE_BLOCK_CHARS) {
+            StringBuilder block = new StringBuilder(LARGE_BLOCK_CHARS);
+            while (block.length() < LARGE_BLOCK_CHARS) {
+                line.setLength(0);
+                while (line.length() < LARGE_LINE_CHARS - 1) {
+                    line.append((char) ('a' + random.nextInt(26)));
+                    if (random.nextInt(6) == 0) {
+                        line.append(' ');
+                    }
+                }
+                line.setLength(LARGE_LINE_CHARS - 1);
+                line.append('\n');
+                block.append(line, 0, Math.min(line.length(), LARGE_BLOCK_CHARS - block.length()));
+            }
+            int middle = LARGE_BLOCK_CHARS / 2;
+            List<LuceneHitCollector.Fragment> fragments = List.of(
+                    new LuceneHitCollector.Fragment(0, middle, 0f, new int[0]),
+                    new LuceneHitCollector.Fragment(middle, middle + 100, 1f,
+                            new int[] { middle + 10, middle + 15 }),
+                    new LuceneHitCollector.Fragment(middle + 100, LARGE_BLOCK_CHARS, 0f, new int[0]));
+            assertTrue("the document is full", builder.append(block.toString(), fragments));
+        }
+    }
+
+    /** The scroll of the S4 legs, each step followed by time for the UI thread to paint. */
+    private static void scrollFromEndToEnd(StyledText text, TextViewerPart.SwtTextViewer viewer)
+            throws InterruptedException {
+        step(() -> text.invokeAction(ST.TEXT_END));
+        step(() -> text.setTopIndex(text.getLineCount() / 2));
+        step(() -> text.invokeAction(ST.TEXT_START));
+        for (int i = 0; i < 20; i++) {
+            step(() -> text.invokeAction(ST.PAGE_DOWN));
+        }
+        for (int i = 0; i < 10; i++) {
+            step(() -> viewer.next(true));
+        }
+        step(() -> text.setTopIndex(text.getLineCount() - 1));
+    }
+
+    /** A probe shell with a Text viewer, outside the workbench. UI thread. */
+    private static TextViewerPart.SwtTextViewer probeViewer(Display display, String title,
+            AtomicReference<Shell> shell) {
+        Shell probe = new Shell(display);
+        probe.setText(title);
+        probe.setLayout(new FillLayout());
+        probe.setSize(900, 600);
+        TextViewerPart.SwtTextViewer textViewer = new TextViewerPart.SwtTextViewer(() -> null);
+        textViewer.createControl(probe, new ProbeHost(display));
+        shell.set(probe);
+        probe.open();
+        return textViewer;
     }
 
     // ------------------------------------------------------------------
@@ -513,8 +808,10 @@ public class TextHitsViewerTest {
             ViewerInput current = coordinator.currentInput();
             TextDocument document = hits.shownDocument();
             listed.set(document);
+            // the rows of the whole parse: the hits come block by block
             return document != null && current != null && !coordinator.isPending()
-                    && item.equals(current.itemId()) && hits.shownStamp() == current.stamp();
+                    && item.equals(current.itemId()) && hits.shownStamp() == current.stamp()
+                    && hits.isListingComplete();
         }));
         return listed.get();
     }
@@ -531,9 +828,11 @@ public class TextHitsViewerTest {
             ViewerInput current = coordinator.currentInput();
             ViewerInput input = textPart.multiViewer().shownInput();
             shown.set(textPart.textViewer().shownDocument());
+            // the text of the whole parse: it comes block by block
             return current != null && input != null && !coordinator.isPending() && current.stamp() == input.stamp()
                     && item.equals(input.itemId()) && shown.get() != null
-                    && textPart.textViewer().shownStamp() == input.stamp();
+                    && textPart.textViewer().shownStamp() == input.stamp()
+                    && textPart.textViewer().isShowingComplete();
         }));
         return shown.get();
     }

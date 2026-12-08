@@ -544,8 +544,10 @@ public class FacetHighlightViewerTest {
             ViewerInput current = coordinator.currentInput();
             TextDocument document = hits.shownDocument();
             listed.set(document);
+            // the rows of the whole parse: the hits come block by block (T129)
             return document != null && current != null && !coordinator.isPending()
-                    && item.equals(current.itemId()) && hits.shownStamp() == current.stamp();
+                    && item.equals(current.itemId()) && hits.shownStamp() == current.stamp()
+                    && hits.isListingComplete();
         }));
         return listed.get();
     }
@@ -558,9 +560,11 @@ public class FacetHighlightViewerTest {
             ViewerInput current = coordinator.currentInput();
             ViewerInput input = textPart.multiViewer().shownInput();
             shown.set(textPart.textViewer().shownDocument());
+            // the text of the whole parse: it comes block by block (T129)
             return current != null && input != null && !coordinator.isPending() && current.stamp() == input.stamp()
                     && item.equals(input.itemId()) && shown.get() != null
-                    && textPart.textViewer().shownStamp() == input.stamp();
+                    && textPart.textViewer().shownStamp() == input.stamp()
+                    && textPart.textViewer().isShowingComplete();
         }));
         return shown.get();
     }

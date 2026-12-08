@@ -16,7 +16,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
@@ -79,6 +82,17 @@ import iped.viewers.util.LuceneSimpleHTMLEncoder;
  * entities decoded). For every sampled item the RCP document must hold the
  * same text (without the line breaks it adds), the same hits (count and start
  * offset of each fragment in the text) and the same highlighted terms.
+ *
+ * <p>
+ * The growth (2026-12-08): the document is taken when the parse starts, as the
+ * Text and Hits parts take it, and must show after each block the text, hits
+ * and highlighted terms the legacy viewer showed after the same block (the
+ * rows and hits it inserted block by block, {@code TextParser.java:344-372});
+ * the copy of a line is the legacy text of the line with its line break as
+ * spaces, followed by CRLF ({@code ATextViewer.java:235,256-275}); and, on an
+ * item of several blocks, a Cancel after the first block keeps that block with
+ * its hits, as does closing the document, which also stops the parse and
+ * deletes the file.
  *
  * <p>
  * The highlight query is the one the RCP gives the viewers: the query of an
@@ -209,6 +223,10 @@ class TextHitsParityTest {
             int items = 0;
             int hits = 0;
             long longest = 0;
+            int mostBlocks = 0;
+            int copiedLines = 0;
+            int breakLines = 0;
+            String canceled = null;
             for (String search : SEARCHES) {
                 Query query = new IPEDSearcher(source, search).getQuery();
                 List<IItemId> sample = sample(source, search);
@@ -217,7 +235,13 @@ class TextHitsParityTest {
                     Compared compared = compare(source, id, analyzer, query, tmp);
                     searchHits += compared.hits();
                     longest = Math.max(longest, compared.textLength());
+                    mostBlocks = Math.max(mostBlocks, compared.blocks());
+                    copiedLines += compared.copiedLines();
+                    breakLines += compared.breakLines();
                     items++;
+                    if (canceled == null && compared.blocks() >= 2) {
+                        canceled = cancelKeepsTheTextRead(source, id, analyzer, query, tmp);
+                    }
                 }
                 hits += searchHits;
                 report.add(search + ": " + sample.size() + " items, " + searchHits + " hits");
@@ -227,9 +251,13 @@ class TextHitsParityTest {
             }
             assertTrue(longest > BRIDGED_CUT,
                     "no compared item has a text longer than the bridged cut; longest " + longest);
+            assertTrue(canceled != null, "no compared item has more than one block of text");
+            assertTrue(breakLines > 0, "no copied line ends with a line break of the text");
             return RESULT_LINE + String.format(Locale.ROOT,
-                    "%d items, %d hits, longest text %d characters, all equal to the legacy highlighter (%s)", items,
-                    hits, longest, String.join("; ", report));
+                    "%d items, %d hits, longest text %d characters in %d blocks, all equal to the legacy highlighter"
+                            + " block by block (%s); copy of %d lines (%d ended by a line break) as the legacy rows;"
+                            + " %s",
+                    items, hits, longest, mostBlocks, String.join("; ", report), copiedLines, breakLines, canceled);
         } finally {
             manager.close();
         }
@@ -271,22 +299,50 @@ class TextHitsParityTest {
         return small;
     }
 
-    /** The hits and the text length of a compared item. */
-    record Compared(int hits, long textLength) {
+    /**
+     * The hits, text length, blocks and copied lines of a compared item.
+     *
+     * @param blocks      blocks of text the document showed before its parse
+     *                    ended (as the legacy rows and hits came block by
+     *                    block)
+     * @param copiedLines lines whose copy was compared with the legacy rule
+     * @param breakLines  of those, lines ended by a line break of the text
+     *                    (copied with its spaces)
+     */
+    record Compared(int hits, long textLength, int blocks, int copiedLines, int breakLines) {
     }
+
+    /** Most lines from the start of a text whose copy is compared (besides the lines of every hit). */
+    static final int COPIED_LINES = 2_000;
 
     /**
      * Parses the text of {@code id} as the Text and Hits parts do and as the
      * legacy viewer did ({@link LegacyOracle}), with {@code query} as the
      * highlight query, and asserts that both give the same text, hits and
      * highlighted terms (also used by {@code FacetHighlightParityTest}).
+     *
+     * <p>
+     * The document is taken when the parse starts, as the parts take it, and
+     * every state it announces is compared with what the legacy viewer showed
+     * after the same block ({@link LegacyOracle#blocks}): the text, hits and
+     * highlighted terms grow block by block, the first state has no text and
+     * only the last one ends the parse. The copy of each line
+     * ({@link TextDocument#copyLines}) is the legacy text of the line with the
+     * characters of its line break as spaces, followed by CRLF
+     * ({@code ATextViewer.java:235,256-275}).
      */
     static Compared compare(IPEDMultiSource source, IItemId id, Analyzer analyzer, Query query, Path tmp)
             throws Exception {
         IItem item = source.getItemByItemId(id);
         IPEDSource atomic = source.getAtomicSourceBySourceId(id.getSourceId());
         String name = item.getPath() + " (" + item.getMediaType() + ")";
-        try (TextDocument document = new TextParseJob(item, atomic, analyzer, query, tmp).run(() -> false)) {
+        List<TextDocument.State> states = new ArrayList<>();
+        // the announcements run on the parse thread here, in the order they were made
+        TextParseJob job = new TextParseJob(item, atomic, analyzer, query, tmp).setUiExecutor(Runnable::run);
+        try (TextDocument document = job.run(() -> false, started -> {
+            states.add(started.state());
+            started.addGrowthListener(states::add);
+        })) {
             LegacyOracle oracle = LegacyOracle.parse(item, atomic, analyzer, query);
             String text = document.parsedText(0, document.charCount());
             assertEquals(oracle.text.length(), text.length(), "text length of " + name);
@@ -309,7 +365,138 @@ class TextHitsParityTest {
                 assertEquals(oracle.matchEnds.get(m).longValue(), document.textOffset(document.matchEnd(m)),
                         "end of highlighted term " + m + " of " + name);
             }
-            return new Compared(document.hitCount(), text.length());
+            assertGrewLikeTheLegacy(document, states, oracle, name);
+            int[] copied = assertCopiesLikeTheLegacy(document, oracle, name);
+            return new Compared(document.hitCount(), text.length(), oracle.blocks.size(), copied[0], copied[1]);
+        } finally {
+            item.dispose();
+        }
+    }
+
+    /**
+     * The states a document announced while it was parsed: the first one
+     * without text, then one per block with the text, hits and highlighted
+     * terms the legacy viewer showed after that block, and the end of the
+     * parse last.
+     */
+    private static void assertGrewLikeTheLegacy(TextDocument document, List<TextDocument.State> states,
+            LegacyOracle oracle, String name) {
+        assertFalse(states.isEmpty(), "the document of " + name + " was not handed out when the parse started");
+        TextDocument.State first = states.get(0);
+        assertEquals(0, first.charCount(), "text of " + name + " before the first block");
+        assertFalse(first.isComplete(), "the parse of " + name + " ended before the document was handed out");
+        TextDocument.State last = states.get(states.size() - 1);
+        assertTrue(last.isComplete() && !last.isCanceled(), "last state of " + name + ": " + last);
+        assertEquals(document.state().version(), last.version(), "the end of the parse of " + name
+                + " was not announced");
+        for (int i = 1; i < states.size(); i++) {
+            assertTrue(states.get(i).version() > states.get(i - 1).version(),
+                    "states of " + name + " out of order: " + states);
+        }
+        // the blocks: every state between the first and the end of the parse
+        List<TextDocument.State> blocks = states.subList(1, states.size() - 1);
+        assertEquals(oracle.blocks.size(), blocks.size(),
+                "blocks of " + name + " shown while the parse went on: " + blocks);
+        for (int b = 0; b < blocks.size(); b++) {
+            TextDocument.State state = blocks.get(b);
+            LegacyOracle.BlockEnd expected = oracle.blocks.get(b);
+            assertFalse(state.isComplete(), "block " + b + " of " + name + " ended the parse");
+            assertEquals(expected.textLength(), state.textLength(), "text after block " + b + " of " + name);
+            assertEquals(expected.hits(), state.hitCount(), "hits after block " + b + " of " + name);
+            assertEquals(expected.matches(), state.matchCount(),
+                    "highlighted terms after block " + b + " of " + name);
+            // the text shown then is the legacy text of those blocks
+            String shown = document.parsedText(0, state.charCount());
+            assertEquals(expected.textLength(), shown.length(), "text shown after block " + b + " of " + name);
+            int difference = firstDifference(oracle.text.subSequence(0, (int) expected.textLength()), shown);
+            assertEquals(-1, difference, "text shown after block " + b + " of " + name + " differs at " + difference);
+        }
+        assertEquals(oracle.text.length(), last.textLength(), "text at the end of the parse of " + name);
+    }
+
+    /**
+     * Compares the copy of the first {@value #COPIED_LINES} lines and of the
+     * lines of every hit with the legacy rule over the legacy text of the
+     * line.
+     *
+     * @return the lines compared and, of those, the ones ended by a line break
+     *         of the text
+     */
+    private static int[] assertCopiesLikeTheLegacy(TextDocument document, LegacyOracle oracle, String name) {
+        SortedSet<Integer> lines = new TreeSet<>();
+        for (int line = 0; line < Math.min(document.lineCount(), COPIED_LINES); line++) {
+            lines.add(line);
+        }
+        for (int hit = 0; hit < document.hitCount(); hit++) {
+            lines.add(document.lineAtOffset(document.hitStart(hit)));
+        }
+        int withBreak = 0;
+        for (int line : lines) {
+            int start = document.lineStart(line);
+            int next = line + 1 < document.lineCount() ? document.lineStart(line + 1) : document.charCount();
+            // the legacy text of the line: its own line break included, a break the document added not
+            String legacy = oracle.text.substring((int) document.textOffset(start), (int) document.textOffset(next));
+            String expected = legacy.replace('\n', ' ').replace('\r', ' ') + "\r\n";
+            assertEquals(expected, document.copyLines(line, line), "copy of line " + line + " of " + name);
+            if (legacy.endsWith("\n")) {
+                withBreak++;
+            }
+        }
+        return new int[] { lines.size(), withBreak };
+    }
+
+    /**
+     * The legacy Cancel ({@code TextParser.java:172-194}) keeps the text read
+     * until then: a parse canceled after its first block ends with that block,
+     * its hits and highlighted terms. Closing the document (a newer item in
+     * the viewers) stops the parse the same way and deletes its file once the
+     * parse let go of it.
+     *
+     * @return a description of what was checked
+     */
+    static String cancelKeepsTheTextRead(IPEDMultiSource source, IItemId id, Analyzer analyzer, Query query,
+            Path tmp) throws Exception {
+        IItem item = source.getItemByItemId(id);
+        IPEDSource atomic = source.getAtomicSourceBySourceId(id.getSourceId());
+        String name = item.getPath() + " (" + item.getMediaType() + ")";
+        try {
+            LegacyOracle oracle = LegacyOracle.parse(item, atomic, analyzer, query);
+            assertTrue(oracle.blocks.size() >= 2, name + " has a single block of text");
+            LegacyOracle.BlockEnd firstBlock = oracle.blocks.get(0);
+
+            // Cancel after the first block
+            AtomicReference<TextDocument> handed = new AtomicReference<>();
+            TextParseJob canceled = new TextParseJob(item, atomic, analyzer, query, tmp);
+            try (TextDocument document = canceled.run(
+                    () -> handed.get() != null && handed.get().state().textLength() > 0, handed::set)) {
+                assertTrue(document.isComplete() && document.isCanceled(), "canceled parse of " + name);
+                assertEquals(firstBlock.textLength(), document.textLength(), "text kept by the Cancel of " + name);
+                assertEquals(firstBlock.hits(), document.hitCount(), "hits kept by the Cancel of " + name);
+                assertEquals(firstBlock.matches(), document.matchCount(),
+                        "highlighted terms kept by the Cancel of " + name);
+                String kept = document.parsedText(0, document.charCount());
+                int difference = firstDifference(oracle.text.subSequence(0, (int) firstBlock.textLength()), kept);
+                assertEquals(-1, difference, "text kept by the Cancel of " + name + " differs at " + difference);
+            }
+
+            // the document closed after the first block: the parse stops and the file goes
+            AtomicReference<TextDocument> closed = new AtomicReference<>();
+            TextParseJob abandoned = new TextParseJob(item, atomic, analyzer, query, tmp).setUiExecutor(Runnable::run);
+            TextDocument document = abandoned.run(() -> false, started -> {
+                closed.set(started);
+                started.addGrowthListener(state -> {
+                    if (state.textLength() > 0 && !state.isComplete()) {
+                        started.close();
+                    }
+                });
+            });
+            assertTrue(document == closed.get() && document.isAbandoned(), "the document of " + name + " was not closed");
+            assertTrue(document.isComplete() && document.isCanceled(), "parse of the closed document of " + name);
+            assertEquals(firstBlock.textLength(), document.textLength(),
+                    "the parse of the closed document of " + name + " went on");
+            assertTrue(document.isReleased(), "the file of the closed document of " + name + " was kept");
+            return name + ": " + oracle.blocks.size() + " blocks, Cancel and close after the first kept "
+                    + firstBlock.textLength() + " characters and " + firstBlock.hits() + " hits";
         } finally {
             item.dispose();
         }
@@ -424,6 +611,16 @@ class TextHitsParityTest {
         final List<Long> hitStarts = new ArrayList<>();
         final List<Long> matchStarts = new ArrayList<>();
         final List<Long> matchEnds = new ArrayList<>();
+        /**
+         * What the legacy viewer showed after each block with text (the rows
+         * and hits it inserted then, {@code TextParser.java:344-372}): the
+         * characters, hits and highlighted terms so far.
+         */
+        final List<BlockEnd> blocks = new ArrayList<>();
+
+        /** The text, hits and highlighted terms after one block. */
+        record BlockEnd(long textLength, int hits, int matches) {
+        }
 
         static LegacyOracle parse(IItem item, IPEDSource source, Analyzer analyzer, Query query) throws Exception {
             StandardParser parser = new StandardParser();
@@ -469,6 +666,9 @@ class TextHitsParityTest {
                 // legacy getHighlightedFrags without a query: no fragment (the
                 // viewer showed nothing); the text is kept for the fork test
                 text.append(contents);
+                if (!contents.isEmpty()) {
+                    blocks.add(new BlockEnd(text.length(), hitStarts.size(), matchStarts.size()));
+                }
                 return;
             }
             TextFragment[] fragments = getHighlightedFrags(contents, IndexItem.CONTENT, FRAG_SIZE, analyzer, query);
@@ -482,6 +682,9 @@ class TextHitsParityTest {
                 if (hitStarts.size() < MAX_HITS && fragment.getScore() > 0) {
                     hitStarts.add(start);
                 }
+            }
+            if (!contents.isEmpty()) {
+                blocks.add(new BlockEnd(text.length(), hitStarts.size(), matchStarts.size()));
             }
         }
 
