@@ -44,7 +44,9 @@ import iped.viewers.api.IResultSetFilter;
  * viewers the faces to highlight (task T094), and its search runs with the
  * options of its options dialog ({@link FaceOptions}, task T174). A reference
  * may be an item of the case or an image file outside it
- * ({@link ExternalReferences}, task T107).
+ * ({@link ExternalReferences}, task T107); the filters panel reads the
+ * reference of an active similar images or faces search back from its slot to
+ * show it ({@link #similarityReference}, task T199).
  *
  * <p>
  * Near-live reload (task T196, inventory FI-11, FR-029): the duplicates, similar
@@ -443,7 +445,16 @@ public final class SimilarityFilters {
 
         /** {@code search} may be {@code null} for a filter that never filters nor is rebuilt (tests). */
         SimilarFacesFilter(IItem reference, SimilarFacesSearch search) {
-            this(null, reference, null, null, search);
+            this(reference, null, search);
+        }
+
+        /**
+         * A filter of {@code reference}, with its id in the case or
+         * {@code null} for an external reference; {@code search} may be
+         * {@code null} for a filter that never filters nor is rebuilt (tests).
+         */
+        SimilarFacesFilter(IItem reference, IItemId referenceId, SimilarFacesSearch search) {
+            this(null, reference, referenceId, null, search);
         }
 
         private SimilarFacesFilter(IPEDMultiSource source, IItem reference, IItemId referenceId, Set<Integer> faces,
@@ -525,6 +536,35 @@ public final class SimilarityFilters {
         return filterState.getResultSetFilter(FilterStateService.SIMILAR_FACES) instanceof SimilarFacesFilter faces
                 ? faces.reference()
                 : null;
+    }
+
+    /**
+     * The reference of the similar images or similar faces search whose filter
+     * slot {@code slot} holds (task T199, inventory SI-06): the reference item
+     * and its id in the case, {@code null} for an image file outside the case,
+     * as the legacy panel of the filter shows them
+     * ({@code SimilarImagesFilterPanel.setCurrentItem}, with the
+     * {@code external} flag of the search). {@code null} when the slot holds
+     * no similarity filter, also between the two legs a similar images search
+     * sets, and for any other slot. Any thread.
+     *
+     * @param slot {@link FilterStateService#SIMILAR_IMAGES} or
+     *             {@link FilterStateService#SIMILAR_FACES}
+     */
+    public static SimilarityReference similarityReference(FilterStateService filterState, String slot) {
+        if (filterState == null) {
+            return null;
+        }
+        IResultSetFilter filter = filterState.getResultSetFilter(slot);
+        if (FilterStateService.SIMILAR_IMAGES.equals(slot) && filter instanceof SimilarImagesFilter images
+                && images.reference != null) {
+            return new SimilarityReference(slot, images.reference, images.referenceId);
+        }
+        if (FilterStateService.SIMILAR_FACES.equals(slot) && filter instanceof SimilarFacesFilter faces
+                && faces.reference != null) {
+            return new SimilarityReference(slot, faces.reference, faces.referenceId);
+        }
+        return null;
     }
 
     /**

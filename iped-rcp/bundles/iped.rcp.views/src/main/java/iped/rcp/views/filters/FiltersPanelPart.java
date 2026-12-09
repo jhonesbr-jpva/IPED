@@ -42,6 +42,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.similarity.SimilarityActions;
 import iped.viewers.api.IQueryFilter;
 import iped.viewers.api.IResultSetFilter;
 import jakarta.annotation.PostConstruct;
@@ -84,6 +85,14 @@ import jakarta.inject.Inject;
  * The legacy filter dialog lists them, so the two cannot be seen nor edited
  * here meanwhile (inventory divergence DV-111); "New" still refuses their
  * names, as the dialog, which lists them, does.
+ *
+ * <p>
+ * After "Clear", each active similar images or similar faces filter has a
+ * control with the thumbnail of its reference, the legacy tips and an "x"
+ * (task T199, inventory SI-06; {@link SimilarityFilterControl}), as the
+ * legacy top bar has the panels of those filters after its clear-all button:
+ * a click takes out only that filter and lists again, and the control goes as
+ * soon as the filter is cleared, whatever clears it.
  */
 public class FiltersPanelPart {
 
@@ -141,7 +150,12 @@ public class FiltersPanelPart {
     private TreeViewer combinedViewer;
     private FilterTreeNode combinedRoot = FilterTreeNode.group(FilterTreeNode.Operand.OR);
 
+    /** The controls of the similar images and similar faces filters, after "Clear" (task T199). */
+    private SimilarityFilterControl similarImagesControl;
+    private SimilarityFilterControl similarFacesControl;
+
     private Runnable unsubscribe;
+    private Runnable unsubscribeSimilarity;
 
     @PostConstruct
     public void createComposite(Composite parent) {
@@ -248,15 +262,34 @@ public class FiltersPanelPart {
         duplicatesToggle.setData(SearchBarPart.SWTBOT_KEY, DUPLICATES_WIDGET_ID);
         duplicatesToggle.addListener(SWT.Selection, event -> toggleDuplicates());
 
-        Button clearAllButton = new Button(area, SWT.PUSH);
+        // "Clear" and, after it, the control of each active similarity filter, as the
+        // legacy top bar has the clear-all button and then the panels of the similar
+        // images and similar faces filters (App.java:578-588; task T199)
+        Composite clearRow = new Composite(area, SWT.NONE);
+        GridLayout clearLayout = new GridLayout(3, false);
+        clearLayout.marginWidth = 0;
+        clearLayout.marginHeight = 0;
+        clearRow.setLayout(clearLayout);
+        clearRow.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+        Button clearAllButton = new Button(clearRow, SWT.PUSH);
         clearAllButton.setText(Messages.getString("MetadataPanel.Clear"));
         clearAllButton.setData(SearchBarPart.SWTBOT_KEY, CLEAR_ALL_WIDGET_ID);
+        clearAllButton.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
         clearAllButton.addListener(SWT.Selection, event -> clearAll());
+
+        similarImagesControl = new SimilarityFilterControl(clearRow, FilterStateService.SIMILAR_IMAGES, filterState,
+                uiSync, this::clearSimilarity);
+        similarFacesControl = new SimilarityFilterControl(clearRow, FilterStateService.SIMILAR_FACES, filterState,
+                uiSync, this::clearSimilarity);
 
         activeFiltersLabel = new Label(area, SWT.WRAP);
         activeFiltersLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
         unsubscribe = filterState.addChangeListener(this::updateActiveFiltersLabel);
+        // the controls of the similarity filters follow their slots, from the filters of the moment on
+        unsubscribeSimilarity = filterState.addChangeListener(this::followSimilarityFilters);
+        followSimilarityFilters();
 
         // T195: the topics through the broker (never @UIEventTopic, whose e4
         // supplier could fail the creation of the part while one of them was
@@ -561,6 +594,24 @@ public class FiltersPanelPart {
         });
     }
 
+    /**
+     * The controls of the similarity filters follow their slots (task T199):
+     * on every change of the filters, from the thread that changed them.
+     */
+    private void followSimilarityFilters() {
+        similarImagesControl.follow();
+        similarFacesControl.follow();
+    }
+
+    /**
+     * A click on the control of a similarity filter takes out only that
+     * filter and lists again (task T199; legacy
+     * {@code SimilarImagesFilterActions.clear(true)}).
+     */
+    private void clearSimilarity(String slot) {
+        SimilarityActions.clearSimilarity(slot, filterState, searchService);
+    }
+
     @PreDestroy
     public void dispose() {
         // T195: no event reaches the part any more
@@ -569,6 +620,9 @@ public class FiltersPanelPart {
         }
         if (unsubscribe != null) {
             unsubscribe.run();
+        }
+        if (unsubscribeSimilarity != null) {
+            unsubscribeSimilarity.run();
         }
     }
 

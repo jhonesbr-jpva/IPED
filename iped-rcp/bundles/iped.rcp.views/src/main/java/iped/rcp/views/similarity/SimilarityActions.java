@@ -41,6 +41,7 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
+import iped.rcp.views.SearchJobs;
 
 /**
  * Similarity search actions of the results-table context menu (task T032,
@@ -74,6 +75,12 @@ import iped.rcp.core.session.SessionClosedException;
  * mode, and the search runs with the options chosen
  * ({@link SimilarityFilters#setSimilarFaces(FilterStateService, IPEDMultiSource, IItem, FaceOptions)});
  * Cancel searches nothing and leaves the filters as they were.
+ *
+ * <p>
+ * The control of an active similar images or faces filter in the filters
+ * panel shows the reference of the search, which the filter keeps with its id
+ * in the case or none for an external file, and its click takes out only that
+ * filter ({@link #clearSimilarity}, task T199, inventory SI-06).
  *
  * <p>
  * Test hooks: {@code -Diped.rcp.similarity.external.file} bypasses the native
@@ -370,6 +377,31 @@ public final class SimilarityActions {
             searchService.refresh();
             return Status.OK_STATUS;
         });
+    }
+
+    /**
+     * Takes out only the similar images or similar faces filter of
+     * {@code slot} and lists the results again: the click on the control of
+     * that filter in the filters panel (task T199, inventory SI-06), as the
+     * click on the legacy panel of the filter does
+     * ({@code SimilarImagesFilterActions.clear(true)},
+     * {@code SimilarImagesFilterActions.java:39-51}, and
+     * {@code SimilarFacesFilterPanel.clearFilterAndUpdate}). The other filters
+     * stay; the sort keys the score of the search replaced come back while the
+     * table is still sorted by score, through the slot-cleared notice of the
+     * filters (task T173, {@link SearchService#refreshByScore}). Nothing
+     * happens when the slot holds no filter, as the legacy clears only a set
+     * reference. UI thread.
+     *
+     * @param slot {@link FilterStateService#SIMILAR_IMAGES} or
+     *             {@link FilterStateService#SIMILAR_FACES}
+     */
+    public static void clearSimilarity(String slot, FilterStateService filterState, SearchService searchService) {
+        if (!filterState.getActiveFilters().containsKey(slot)) {
+            return;
+        }
+        filterState.clear(slot);
+        SearchJobs.refresh(searchService);
     }
 
     /**
