@@ -72,6 +72,21 @@ import iped.rcp.views.similarity.SimilarityActions;
  * (highlighted items, checked items and checked items to ZIP, then the three
  * file tree exports, of the whole case here), the two properties exports and
  * "Export indexed words" after "Clear search history" ({@link ExportActions}).
+ *
+ * <p>
+ * Task T153 (inventory TB-08, DS-07(k)) adds "Toggle Table Timeline View"
+ * after "Export indexed words" and a separator, before "Layout and
+ * appearance" ({@code MenuClass.java:209-219}): it toggles the timeline view
+ * of the results table as the toggle of the table toolbar does
+ * ({@link SearchJobs#setTimelineView}), and its check mark shows the mode of
+ * the {@link SearchService} (divergence DV-114: the legacy item is a plain
+ * item); and puts "Find similar documents" before the submenus of the similar
+ * images and faces, as the legacy ({@code MenuClass.java:286-320}).
+ *
+ * <p>
+ * Task T183 (inventory GA-09): the gallery gives as its highlighted rows every
+ * row of a selection larger than the cells it holds, so the items act on all
+ * of them.
  */
 public final class ResultMenu {
 
@@ -108,6 +123,12 @@ public final class ResultMenu {
     public static final String COPY_VIEWER_IMAGE_WIDGET_ID = "iped.rcp.views.results.copyViewerImage";
     public static final String GO_TO_PARENT_WIDGET_ID = "iped.rcp.views.results.goToParent";
     public static final String GO_TO_CHAT_WIDGET_ID = "iped.rcp.views.results.goToChat";
+
+    /** SWTBot id of the "toggle table timeline view" check item (task T153, TB-08). */
+    public static final String TOGGLE_TIMELINE_WIDGET_ID = "iped.rcp.views.results.toggleTimelineView";
+
+    /** SWTBot id of the "find similar documents" item (task T153). */
+    public static final String SIMILAR_DOCS_WIDGET_ID = "iped.rcp.views.results.similarDocs";
 
     /** SWTBot ids of the exports (task T152). */
     public static final String EXPORT_ITEMS_WIDGET_ID = "iped.rcp.views.results.exportItems";
@@ -433,6 +454,15 @@ public final class ResultMenu {
 
         new MenuItem(menu, SWT.SEPARATOR);
 
+        // legacy MenuClass.java:215-217: the timeline view of the results
+        // table, toggled exactly as by the toggle of the table toolbar (T153,
+        // TB-08); a check item that shows the mode of the service (DV-114)
+        MenuItem toggleTimeline = new MenuItem(menu, SWT.CHECK);
+        toggleTimeline.setText(legacy("App.ToggleTimelineView"));
+        toggleTimeline.setData(SearchBarPart.SWTBOT_KEY, TOGGLE_TIMELINE_WIDGET_ID);
+        toggleTimeline.addListener(SWT.Selection,
+                event -> SearchJobs.setTimelineView(searchService, !searchService.isTimelineView()));
+
         // legacy MenuClass.java:219-267: the "Layout and appearance" submenu
         // with the items the RCP ports ("Restore layout" and "Icon size"; the
         // panel layouts and the disposition are the proposal DV-22, the
@@ -479,8 +509,16 @@ public final class ResultMenu {
         new MenuItem(menu, SWT.SEPARATOR);
 
         // similarity searches (T032, FR-013) over the highlighted item or an
-        // image file outside the case (T107), in the submenus of the legacy
-        // MenuClass, enabled when the case was processed with the task
+        // image file outside the case (T107), in the order and the submenus
+        // of the legacy MenuClass (MenuClass.java:286-320: the similar
+        // documents first, T153), the image and face submenus enabled when
+        // the case was processed with the task
+        MenuItem similarDocs = new MenuItem(menu, SWT.PUSH);
+        similarDocs.setText(Messages.getString("MenuClass.FindSimilarDocs"));
+        similarDocs.setData(SearchBarPart.SWTBOT_KEY, SIMILAR_DOCS_WIDGET_ID);
+        similarDocs.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarDocuments(control.getShell(),
+                firstItem(source), sessionManager, filterState, searchService, uiSync));
+
         MenuItem similarImages = new MenuItem(menu, SWT.CASCADE);
         similarImages.setText(Messages.getString("MenuClass.FindSimilarImages"));
         Menu similarImagesMenu = new Menu(similarImages);
@@ -506,11 +544,6 @@ public final class ResultMenu {
         similarFacesExternal.setText(Messages.getString("MenuClass.FindSimilarFaces.External"));
         similarFacesExternal.addListener(SWT.Selection, event -> SimilarityActions
                 .searchSimilarFacesExternal(control.getShell(), sessionManager, filterState, searchService, uiSync));
-
-        MenuItem similarDocs = new MenuItem(menu, SWT.PUSH);
-        similarDocs.setText(Messages.getString("MenuClass.FindSimilarDocs"));
-        similarDocs.addListener(SWT.Selection, event -> SimilarityActions.searchSimilarDocuments(control.getShell(),
-                firstItem(source), sessionManager, filterState, searchService, uiSync));
 
         new MenuItem(menu, SWT.SEPARATOR);
 
@@ -548,6 +581,9 @@ public final class ResultMenu {
             exportPropsHighlighted.setEnabled(open);
             exportPropsChecked.setEnabled(open);
             exportIndexedWords.setEnabled(open);
+            // the mode of the service, whatever changed it (T153)
+            toggleTimeline.setEnabled(open);
+            toggleTimeline.setSelection(searchService.isTimelineView());
             goToParent.setEnabled(open);
             goToChat.setEnabled(NavigationActions.hasChat(firstItem(source.shown(), rows), sessionManager));
             // a viewer whose image is on the screen: the preview shown beside

@@ -295,7 +295,12 @@ public class ContextMenuViewsTest {
     /**
      * The items, in the groups of the legacy menu, in the table and in the
      * gallery (with the exports of task T152 in their legacy places); "Go to
-     * chat" only for a chat message.
+     * chat" only for a chat message. Since the T153 step of wave 4 (TB-08 and
+     * the order of the similarity items): "Toggle Table Timeline View" after
+     * "Export indexed words" and a separator, before "Layout and appearance"
+     * ({@code MenuClass.java:209-219}), and "Find similar documents" before
+     * the submenus of the similar images and faces
+     * ({@code MenuClass.java:286-320}).
      */
     @Test
     public void theMenuHasTheLegacyItemsInTheirGroups() throws Exception {
@@ -312,10 +317,17 @@ public class ContextMenuViewsTest {
                 "  " + legacy("MenuClass.ExportTree.Checked"), "  " + legacy("MenuClass.ExportTreeToZip.Checked"),
                 "----", legacy("MenuClass.ExportProps.Highlighed"), legacy("MenuClass.ExportProps.Checked"), "----",
                 legacy("MenuClass.ImportKeywords"), legacy("MenuClass.ClearSearches"),
-                legacy("MenuClass.ExportIndexedWords"), "----", legacy("MenuClass.LayoutAppearance"),
-                "  " + legacy("MenuClass.ResetLayout"), "  " + legacy("MenuClass.IconSize"),
-                legacy("MenuClass.CopyViewerImage"), "----", legacy("MenuClass.GoToParent"),
-                legacy("MenuClass.GoToChat"), "----");
+                legacy("MenuClass.ExportIndexedWords"), "----", legacy("App.ToggleTimelineView"),
+                legacy("MenuClass.LayoutAppearance"), "  " + legacy("MenuClass.ResetLayout"),
+                "  " + legacy("MenuClass.IconSize"), legacy("MenuClass.CopyViewerImage"), "----",
+                legacy("MenuClass.GoToParent"), legacy("MenuClass.GoToChat"), "----",
+                Messages.getString("MenuClass.FindSimilarDocs"), Messages.getString("MenuClass.FindSimilarImages"),
+                "  " + Messages.getString("MenuClass.FindSimilarImages.Current"),
+                "  " + Messages.getString("MenuClass.FindSimilarImages.External"),
+                Messages.getString("MenuClass.FindSimilarFaces"),
+                "  " + Messages.getString("MenuClass.FindSimilarFaces.Current"),
+                "  " + Messages.getString("MenuClass.FindSimilarFaces.External"), "----",
+                Messages.getString("MenuClass.OpenViewFile"));
         assertEquals("the items of the table menu", expected, itemsFrom(describe(table.contextMenu()), expected));
 
         // "Go to chat" of the legacy enableGoToChat: a message, a UFED message or a vCard with a sender and a recipient

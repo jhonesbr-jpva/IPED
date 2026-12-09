@@ -45,4 +45,31 @@ public final class SearchJobs {
         job.setUser(false);
         job.schedule();
     }
+
+    /**
+     * Turns the timeline view of the results table on or off and lists the
+     * results again in a background Job (task T081; legacy
+     * {@code TimelineListener.setTimelineTableView}): the toggle of the table
+     * toolbar and, since task T153, the "Toggle Table Timeline View" item of
+     * the context menu of the results views ({@code MenuClass.java:215-217}),
+     * which toggles exactly like the toggle. The sort keys follow the view
+     * ({@link SearchService#setTimelineView}).
+     */
+    public static void setTimelineView(SearchService searchService, boolean enabled) {
+        Job job = Job.create(Messages.getString("App.ToggleTimelineView"), (IProgressMonitor monitor) -> {
+            try {
+                searchService.setTimelineView(enabled);
+                return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                // no case open, or the case was closed meanwhile: nothing to list
+                LOGGER.debug("Timeline table view not applied: {}", e.getMessage());
+                return Status.CANCEL_STATUS;
+            } catch (RuntimeException e) {
+                LOGGER.error("Toggling the timeline table view failed", e);
+                return Status.error(e.getMessage(), e);
+            }
+        });
+        job.setUser(true);
+        job.schedule();
+    }
 }

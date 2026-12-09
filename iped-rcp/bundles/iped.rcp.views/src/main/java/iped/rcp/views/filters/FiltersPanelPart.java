@@ -575,11 +575,22 @@ public class FiltersPanelPart {
         SearchJobs.refresh(searchService);
     }
 
+    /**
+     * "Clear all filters": every filter goes, and so does the timeline view of
+     * the results table (task T153, inventory TB-08; legacy
+     * {@code TimelineListener.clearFilter}, {@code TimelineListener.java:41-44},
+     * a filterer of the clear-all after the similarity filterers,
+     * {@code App.java:852-859}), whose sort keys come back as when it is
+     * toggled off; then one listing, as before, the toggle of the table
+     * following the mode of the service.
+     */
     private void clearAll() {
         combinedRoot = FilterTreeNode.group(FilterTreeNode.Operand.OR);
         combinedViewer.setInput(new Object[] { combinedRoot });
         duplicatesToggle.setSelection(false);
         filterState.clearAll();
+        // no listing of its own: the refresh below lists without the view (T153)
+        searchService.clearTimelineView();
         SearchJobs.refresh(searchService);
     }
 

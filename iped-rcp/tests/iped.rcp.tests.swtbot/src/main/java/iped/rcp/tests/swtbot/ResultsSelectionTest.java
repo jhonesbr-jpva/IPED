@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -135,9 +134,6 @@ public class ResultsSelectionTest {
      * a row measured on Windows: 3.5 s at the fastest).
      */
     private static final long MAX_UI_HOLD_MS = 3_000;
-
-    /** Period of the empty tasks that time how long the UI thread is held. */
-    private static final long PING_MS = 50;
 
     private static final String RESULTS_TAB = Messages.getString("App.Table");
     private static final String GALLERY_TAB = Messages.getString("App.Gallery");
@@ -849,48 +845,6 @@ public class ResultsSelectionTest {
 
     // ------------------------------------------------------------------
     // workbench
-
-    /**
-     * Times the UI thread: from another thread, posts an empty task to it
-     * every {@value #PING_MS} ms and keeps the longest wait for one to run,
-     * until closed.
-     */
-    private static final class UiThreadHold {
-
-        private final AtomicLong longestMs = new AtomicLong();
-        private final Thread pinger;
-        private volatile boolean stopped;
-
-        UiThreadHold(Display display) {
-            pinger = new Thread(() -> {
-                while (!stopped && !display.isDisposed()) {
-                    long start = System.nanoTime();
-                    display.syncExec(() -> {
-                        // nothing: the time the UI thread takes to get to it
-                    });
-                    longestMs.accumulateAndGet((System.nanoTime() - start) / 1_000_000, Math::max);
-                    try {
-                        Thread.sleep(PING_MS);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                }
-            }, "T168 UI thread hold");
-            pinger.setDaemon(true);
-            pinger.start();
-        }
-
-        /** The longest wait so far, in milliseconds. */
-        long longestMs() {
-            return longestMs.get();
-        }
-
-        /** Stops the tasks, once the last one ran. */
-        void close() throws InterruptedException {
-            stopped = true;
-            pinger.join(WAIT_MS);
-        }
-    }
 
     private static Shell mainShell() {
         for (Shell candidate : Display.getDefault().getShells()) {

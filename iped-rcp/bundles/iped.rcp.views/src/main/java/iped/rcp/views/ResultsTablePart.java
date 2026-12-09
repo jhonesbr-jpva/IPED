@@ -296,9 +296,15 @@ public class ResultsTablePart {
         }
     };
 
+    /** SWTBot id of the timeline view toggle of the toolbar (task T153). */
+    public static final String TIMELINE_TOGGLE_WIDGET_ID = "iped.rcp.views.results.timelineToggle";
+
     private ToolItem timelineToggle;
     private Image timelineIconOff;
     private Image timelineIconOn;
+
+    /** Stops the listening to the timeline view mode of the service (task T153). */
+    private Runnable stopTimelineViewListener;
 
     /** Icons beside the names (task T110). */
     private ItemIconImages itemIcons;
@@ -408,11 +414,15 @@ public class ResultsTablePart {
         }
     }
 
-    /** The part goes: no event reaches it any more (task T195). */
+    /** The part goes: no event reaches it any more (task T195), nor a change of the timeline view (task T153). */
     @PreDestroy
     void unsubscribe() {
         if (subscriptions != null) {
             subscriptions.close();
+        }
+        if (stopTimelineViewListener != null) {
+            stopTimelineViewListener.run();
+            stopTimelineViewListener = null;
         }
     }
 
@@ -421,7 +431,10 @@ public class ResultsTablePart {
      * {@code timelineButton} / {@code TimelineListener}): flips the active
      * result set into one row per timestamp/event (the timeStamp/timeEvent
      * columns, visible by default, then show the per-row value). Same legacy
-     * art as the Swing UI ({@code time}/{@code timeon}).
+     * art as the Swing UI ({@code time}/{@code timeon}). Since task T153 the
+     * toggle shows the mode of the {@link SearchService} after any change,
+     * whatever changed it: the toggle, the item of the context menu, "Clear
+     * all filters" of the filters panel or a case close.
      */
     private void createToolBar(Composite parent) {
         ToolBar toolBar = new ToolBar(parent, SWT.FLAT | SWT.HORIZONTAL);
@@ -432,9 +445,12 @@ public class ResultsTablePart {
 
         timelineToggle = new ToolItem(toolBar, SWT.CHECK);
         timelineToggle.setToolTipText(Messages.getString("App.ToggleTimelineView"));
+        timelineToggle.setData(SearchBarPart.SWTBOT_KEY, TIMELINE_TOGGLE_WIDGET_ID);
         timelineToggle.setSelection(searchService.isTimelineView());
         updateTimelineIcon();
         timelineToggle.addListener(SWT.Selection, event -> toggleTimelineView());
+        // T153: the mode of the service, from the thread that changed it
+        stopTimelineViewListener = searchService.addTimelineViewListener(() -> uiSync.asyncExec(this::showTimelineView));
 
         toolBar.addListener(SWT.Dispose, event -> {
             disposeIcon(timelineIconOff);
@@ -442,25 +458,26 @@ public class ResultsTablePart {
         });
     }
 
-    /** Toggles the timeline table view off the UI thread (re-runs the query). */
+    /**
+     * Toggles the timeline table view off the UI thread (re-runs the query,
+     * {@link SearchJobs#setTimelineView}), as the item of the context menu
+     * does (task T153).
+     */
     private void toggleTimelineView() {
         updateTimelineIcon();
-        boolean enabled = timelineToggle.getSelection();
-        Job job = Job.create(Messages.getString("App.ToggleTimelineView"), (IProgressMonitor monitor) -> {
-            try {
-                searchService.setTimelineView(enabled);
-                return Status.OK_STATUS;
-            } catch (SessionClosedException e) {
-                // no case open, or the case was closed meanwhile: nothing to list
-                LOGGER.debug("Timeline table view not applied: {}", e.getMessage());
-                return Status.CANCEL_STATUS;
-            } catch (RuntimeException e) {
-                LOGGER.error("Toggling the timeline table view failed", e);
-                return Status.error(e.getMessage(), e);
-            }
-        });
-        job.setUser(true);
-        job.schedule();
+        SearchJobs.setTimelineView(searchService, timelineToggle.getSelection());
+    }
+
+    /**
+     * The toggle shows the timeline view mode of the service (task T153).
+     * UI thread.
+     */
+    private void showTimelineView() {
+        if (timelineToggle == null || timelineToggle.isDisposed()) {
+            return;
+        }
+        timelineToggle.setSelection(searchService.isTimelineView());
+        updateTimelineIcon();
     }
 
     private void updateTimelineIcon() {
@@ -1223,14 +1240,27 @@ public class ResultsTablePart {
      * Selects the rows another view selected in the result set the table
      * lists, without a selection event, scrolled to the lead row, which gets
      * the focus when it is selected, and keeps the item selection that view
-     * published as the selection of this part (task T106).
+     * published as the selection of this part (task T106). Since task T183
+     * (Ctrl+A of the gallery) more than half of the rows are highlighted as
+     * every row less the others ({@link #highlight}): the widget highlights a
+     * given row with a window message of its own on Windows, and only "every
+     * row" is a single message.
      */
     private void follow(int[] rows, int lead, SelectionContext selection) {
         int count = table.getItemCount();
         if (lead >= 0 && lead < count && Arrays.binarySearch(rows, lead) >= 0) {
             // focus (the anchor of Shift+click and Shift+arrows) and scroll on the lead
-            table.setSelection(lead);
-            table.select(rows);
+            highlight(rows, lead);
+        } else if (rows.length > count / 2) {
+            // a lead row out of the rows (a Ctrl+click took it out): every row less the others
+            table.selectAll();
+            int[] others = SelectionCarry.complement(rows, count);
+            if (others.length > 0) {
+                table.deselect(others);
+            }
+            if (lead >= 0 && lead < count) {
+                table.showItem(table.getItem(lead));
+            }
         } else {
             table.setSelection(rows);
             if (lead >= 0 && lead < count) {
@@ -1668,8 +1698,7 @@ public class ResultsTablePart {
         sortAscending = true;
         showSortIndicator();
         // the service resets the timeline view mode with the result set
-        timelineToggle.setSelection(searchService.isTimelineView());
-        updateTimelineIcon();
+        showTimelineView();
         // the next case starts with the saved columns, not with the ones the
         // automatic management chose for this case (T162)
         if (columns.restoreSaved()) {

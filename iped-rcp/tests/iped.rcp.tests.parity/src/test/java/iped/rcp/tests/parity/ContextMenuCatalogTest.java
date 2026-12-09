@@ -88,7 +88,9 @@ class ContextMenuCatalogTest {
             "KeywordListImporter.Msg.2", "MenuClass.ClearSearches", "MenuClass.LayoutAppearance",
             "MenuClass.ResetLayout", "MenuClass.IconSize", "CategoryTreeModel.RootName", "App.Gallery",
             "MenuListener.TableAndOthers", "MenuClass.CopyViewerImage", "MenuClass.GoToParent",
-            "MenuClass.GoToChat", "MenuListener.ChatNotFound");
+            "MenuClass.GoToChat", "MenuListener.ChatNotFound",
+            // the T153 step of wave 4: the timeline view item (TB-08)
+            "App.ToggleTimelineView");
 
     /**
      * The legacy texts of the exports of T152 (inventory EX-01, EX-02 and

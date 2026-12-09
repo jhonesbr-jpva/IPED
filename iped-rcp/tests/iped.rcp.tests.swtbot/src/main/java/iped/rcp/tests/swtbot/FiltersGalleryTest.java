@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -16,6 +17,8 @@ import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.e4.ui.model.application.MApplication;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
@@ -24,6 +27,7 @@ import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Shell;
@@ -48,11 +52,15 @@ import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.data.IItem;
 import iped.data.IItemId;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemAccessService;
@@ -87,8 +95,15 @@ import iped.rcp.views.bookmarks.BookmarkManagerDialog;
  * a cell and the check column of the table are the same state, both ways; and
  * Space and Ctrl/Alt+P act on the selected cells as in the table. Task T170
  * (GA-06): the right click opens the context menu of the table over the
- * selected cells. The checked states the tests change are put back, and so
- * are the bookmark files of the case ({@link CaseBookmarkFiles}).
+ * selected cells. Task T183 (GA-09): Ctrl+A of the gallery highlights and
+ * publishes every row of the case copy, the table following, without holding
+ * the UI thread more than a second (the probe of T168, {@link UiThreadHold});
+ * after Ctrl+A in the gallery or in the table, the menu, Space and the
+ * bookmark manager of the gallery act on every row, also above the cells the
+ * gallery selects; in a small result Ctrl+A selects every cell. The checked
+ * states the tests change are put back, and so are the bookmark files of the
+ * case ({@link CaseBookmarkFiles}). The T183 tests look the widgets up under
+ * the main window shell.
  */
 public class FiltersGalleryTest {
 
@@ -121,6 +136,8 @@ public class FiltersGalleryTest {
 
     /** Legacy category label: {@code Localized Name (1.234)}. */
     private static final Pattern CATEGORY_LABEL = Pattern.compile("^(.*) \\(([\\d.,\\u00A0\\u202F]+)\\)$");
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(FiltersGalleryTest.class);
 
     private final SWTBot bot = new SWTBot();
 
@@ -648,6 +665,382 @@ public class FiltersGalleryTest {
         }
     }
 
+    // ------------------------------------------------------------------
+    // T183: Ctrl+A in the gallery, and the menu and the keys of the gallery
+    // over every row of a selection larger than the cells it holds
+
+    /** Bookmark of the T183 tests; the tests are skipped when the case has it. */
+    private static final String CTRL_A_BOOKMARK = "T183 Ctrl+A àç";
+
+    /** The probe of T168: the UI thread may not be held longer than this by Ctrl+A of the gallery. */
+    private static final long MAX_CTRL_A_HOLD_MS = 1_000;
+
+    /** Most cells the gallery selects ({@code GalleryPart.MAX_SELECTED_CELLS}, contract of this test). */
+    private static final int MAX_SELECTED_CELLS = 10_000;
+
+    /** How long a bulk action over every row of the case (checks, a bookmark) may take. */
+    private static final long BULK_TIMEOUT_MS = 120_000;
+
+    /**
+     * Task T183 (GA-09): Ctrl+A in the gallery over the whole case (more cells
+     * than the gallery selects) highlights and publishes every row, and the
+     * results table highlights them all, without holding the UI thread more
+     * than a second; the lead cell alone stays selected in the gallery, and
+     * stands for every row: Space and "check highlighted items" of the menu of
+     * the gallery check every item of the case, and the bookmark manager the
+     * menu opens adds every one of them to a bookmark. A Ctrl+click on a cell
+     * then takes only its row out of the selection, as in the legacy gallery.
+     */
+    @Test
+    public void ctrlAInTheGalleryHighlightsEveryRowAndItsMenuAndKeysActOnThemAll() throws Exception {
+        assumeCase();
+        BookmarkService bookmarks = service(BookmarkService.class);
+        assumeTrue("the case already has the bookmark " + CTRL_A_BOOKMARK,
+                !bookmarks.getBookmarkNames().contains(CTRL_A_BOOKMARK));
+        CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
+        List<IItemId> checkedBefore = bookmarks.getCheckedItems();
+        SWTBot main = mainBot();
+        SWTBotTable table = null;
+        boolean created = false;
+        try {
+            table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+            ResultSet all = service(SearchService.class).getCurrent();
+            int total = all.size();
+            assumeTrue("the case must list more than " + MAX_SELECTED_CELLS + " items, it lists " + total,
+                    total > MAX_SELECTED_CELLS);
+            Gallery gallery = showGallery(main, total);
+
+            // Ctrl+A of the gallery, with the UI thread timed until the table followed
+            long longest;
+            try (UiThreadHold hold = new UiThreadHold(Display.getDefault())) {
+                assertTrue("the gallery must take Ctrl+A", pressSelectAll(gallery));
+                SWTBotTable shown = table;
+                waitUntil("the table must highlight every row",
+                        () -> highlightedCount(shown) == total && sharedSelectionSize() == total);
+                // the tasks the selection posted run too
+                Thread.sleep(500);
+                hold.close();
+                longest = hold.longestMs();
+            }
+            LOGGER.info("T183 Ctrl+A of the gallery over {} rows: the UI thread was held for {} ms at most", total,
+                    longest);
+            assertTrue("Ctrl+A of the gallery held the UI thread for " + longest + " ms (at most "
+                    + MAX_CTRL_A_HOLD_MS + " ms)", longest <= MAX_CTRL_A_HOLD_MS);
+            assertArrayEquals("the lead cell, the first one, stands for every row", new int[] { 0 },
+                    selectedRows(gallery));
+            assertEquals("the last item, never painted, is in the shared selection", itemOf(all, total - 1),
+                    sharedSelectionItem(total - 1));
+
+            // Space checks every item, as the first one is unchecked, and unchecks them again
+            ItemId first = itemOf(all, 0);
+            bookmarks.setCheckedEngine(allItems(all), false);
+            pressKey(gallery, ' ', ' ', 0);
+            waitUntil("Space of the gallery must check every item", () -> bookmarks.getTotalChecked() == total,
+                    BULK_TIMEOUT_MS);
+            pressKey(gallery, ' ', ' ', 0);
+            waitUntil("Space again must uncheck every item", () -> bookmarks.getTotalChecked() == 0, BULK_TIMEOUT_MS);
+            assertFalse(bookmarks.isChecked(first));
+
+            // the menu of the gallery over the lead cell acts on every row
+            String check = Messages.getString("MenuClass.CheckHighlighted");
+            String uncheck = Messages.getString("MenuClass.UnCheckHighlighted");
+            rightPress(gallery, 0);
+            new SWTBotCanvas(gallery).contextMenu().menu(check).click();
+            waitUntil("'check highlighted items' of the gallery must check every item",
+                    () -> bookmarks.getTotalChecked() == total, BULK_TIMEOUT_MS);
+            new SWTBotCanvas(gallery).contextMenu().menu(uncheck).click();
+            waitUntil("'uncheck highlighted items' of the gallery must uncheck every item",
+                    () -> bookmarks.getTotalChecked() == 0, BULK_TIMEOUT_MS);
+
+            // the bookmark manager of the menu of the gallery adds every row
+            bookmarks.createBookmark(CTRL_A_BOOKMARK);
+            created = true;
+            addEveryRowThroughTheManagerOfTheGallery(gallery, bookmarks, total);
+            assertTrue("the last item, never painted, is in the bookmark",
+                    bookmarks.getBookmarksOf(itemOf(all, total - 1)).contains(CTRL_A_BOOKMARK));
+
+            // a Ctrl+click takes only its row out of the selection, and the table follows
+            click(gallery, 1, SWT.MOD1);
+            SWTBotTable shown = table;
+            waitUntil("a Ctrl+click must take only its row out",
+                    () -> highlightedCount(shown) == total - 1 && !rowHighlighted(shown, 1)
+                            && sharedSelectionSize() == total - 1);
+            pressKey(gallery, ' ', ' ', 0);
+            waitUntil("Space must act on every row left", () -> bookmarks.getTotalChecked() == total - 1,
+                    BULK_TIMEOUT_MS);
+            assertFalse("the row taken out keeps its state", bookmarks.isChecked(itemOf(all, 1)));
+        } finally {
+            closeManagers();
+            try {
+                if (table != null) {
+                    unselectEveryRow(table);
+                }
+                putBackChecked(bookmarks, checkedBefore);
+                if (created && bookmarks.getBookmarkNames().contains(CTRL_A_BOOKMARK)) {
+                    bookmarks.deleteBookmark(CTRL_A_BOOKMARK);
+                }
+            } finally {
+                files.restore();
+            }
+        }
+    }
+
+    /**
+     * Task T183 (GA-09): after Ctrl+A in the results table (no row highlighted
+     * before: the gallery has no lead cell), a right click on any cell of the
+     * gallery keeps the selection of every row, so "check highlighted items"
+     * of its menu checks every item of the case; Space of the gallery does the
+     * same, and the bookmark manager of its menu adds every row.
+     */
+    @Test
+    public void afterCtrlAInTheTableTheMenuAndTheKeysOfTheGalleryActOnEveryRow() throws Exception {
+        assumeCase();
+        BookmarkService bookmarks = service(BookmarkService.class);
+        assumeTrue("the case already has the bookmark " + CTRL_A_BOOKMARK,
+                !bookmarks.getBookmarkNames().contains(CTRL_A_BOOKMARK));
+        CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
+        List<IItemId> checkedBefore = bookmarks.getCheckedItems();
+        SWTBot main = mainBot();
+        SWTBotTable table = null;
+        boolean created = false;
+        try {
+            table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+            ResultSet all = service(SearchService.class).getCurrent();
+            int total = all.size();
+            assumeTrue("the case must list more than " + MAX_SELECTED_CELLS + " items, it lists " + total,
+                    total > MAX_SELECTED_CELLS);
+            Gallery gallery = showGallery(main, total);
+            assertEquals("a new search highlights nothing", 0, highlightedCount(table));
+
+            assertTrue("the table must take Ctrl+A", pressSelectAll(table));
+            SWTBotTable shown = table;
+            waitUntil("Ctrl+A of the table must highlight every row",
+                    () -> highlightedCount(shown) == total && sharedSelectionSize() == total);
+            assertArrayEquals("without a lead row the gallery selects no cell", new int[0], selectedRows(gallery));
+
+            // Space of the gallery checks every item
+            bookmarks.setCheckedEngine(allItems(all), false);
+            pressKey(gallery, ' ', ' ', 0);
+            waitUntil("Space of the gallery must check every item", () -> bookmarks.getTotalChecked() == total,
+                    BULK_TIMEOUT_MS);
+            pressKey(gallery, ' ', ' ', 0);
+            waitUntil("Space again must uncheck every item", () -> bookmarks.getTotalChecked() == 0, BULK_TIMEOUT_MS);
+
+            // a right click on a cell of the selection keeps it, and the menu acts on every row
+            rightPress(gallery, 2);
+            assertArrayEquals("the right click must keep the selection, the cell standing for it", new int[] { 2 },
+                    selectedRows(gallery));
+            assertEquals("the table keeps every row highlighted", total, highlightedCount(table));
+            new SWTBotCanvas(gallery).contextMenu().menu(Messages.getString("MenuClass.CheckHighlighted")).click();
+            waitUntil("'check highlighted items' of the gallery must check every item",
+                    () -> bookmarks.getTotalChecked() == total, BULK_TIMEOUT_MS);
+            new SWTBotCanvas(gallery).contextMenu().menu(Messages.getString("MenuClass.UnCheckHighlighted")).click();
+            waitUntil("'uncheck highlighted items' of the gallery must uncheck every item",
+                    () -> bookmarks.getTotalChecked() == 0, BULK_TIMEOUT_MS);
+
+            bookmarks.createBookmark(CTRL_A_BOOKMARK);
+            created = true;
+            addEveryRowThroughTheManagerOfTheGallery(gallery, bookmarks, total);
+
+            // a click on the cell that stands for the selection selects it alone, and the table follows
+            click(gallery, 2, 0);
+            waitUntil("a click on the cell must select its row alone",
+                    () -> Arrays.equals(new int[] { 2 }, tableRows(shown)) && sharedSelectionSize() == 1);
+        } finally {
+            closeManagers();
+            try {
+                if (table != null) {
+                    unselectEveryRow(table);
+                }
+                putBackChecked(bookmarks, checkedBefore);
+                if (created && bookmarks.getBookmarkNames().contains(CTRL_A_BOOKMARK)) {
+                    bookmarks.deleteBookmark(CTRL_A_BOOKMARK);
+                }
+            } finally {
+                files.restore();
+            }
+        }
+    }
+
+    /**
+     * Task T183: in a result of at most {@value #MAX_SELECTED_CELLS} rows,
+     * Ctrl+A of the gallery selects every cell, and the table follows; Ctrl+A
+     * again changes nothing.
+     */
+    @Test
+    public void ctrlAInASmallResultSelectsEveryCell() throws Exception {
+        assumeCase();
+        SWTBot main = mainBot();
+        SWTBotTable table = null;
+        int rows = 0;
+        for (String query : List.of(IMAGES_QUERY, BasicProps.ISDIR + ":true", "type:png")) {
+            table = SearchBarDriver.runSearch(main, query, SEARCH_TIMEOUT_MS);
+            rows = table.rowCount();
+            if (rows >= 2 && rows <= MAX_SELECTED_CELLS) {
+                break;
+            }
+        }
+        assumeTrue("no query of the test lists between 2 and " + MAX_SELECTED_CELLS + " items", rows >= 2
+                && rows <= MAX_SELECTED_CELLS);
+        try {
+            Gallery gallery = showGallery(main, rows);
+            int count = rows;
+            assertTrue("the gallery must take Ctrl+A", pressSelectAll(gallery));
+            SWTBotTable shown = table;
+            waitUntil("Ctrl+A must select every cell, and the table every row",
+                    () -> selectedRows(gallery).length == count && highlightedCount(shown) == count
+                            && sharedSelectionSize() == count);
+            Object before = sharedSelection();
+            pressSelectAll(gallery);
+            assertSame("Ctrl+A again publishes nothing new", before, sharedSelection());
+        } finally {
+            unselectEveryRow(table);
+        }
+    }
+
+    /**
+     * Opens the bookmark manager from the menu of the gallery, adds the rows
+     * it acts on to {@link #CTRL_A_BOOKMARK} and closes it; the bookmark must
+     * then hold {@code total} items.
+     */
+    private void addEveryRowThroughTheManagerOfTheGallery(Gallery gallery, BookmarkService bookmarks, int total) {
+        new SWTBotCanvas(gallery).contextMenu().menu(Messages.getString("MenuClass.ManageBookmarks")).click();
+        SWTBotShell manager = waitForManager();
+        SWTBotTable list = manager.bot().tableWithId(BookmarkManagerDialog.TABLE_WIDGET_ID);
+        int bookmarkRow = rowOf(list, CTRL_A_BOOKMARK);
+        assertTrue("the manager must list the test bookmark", bookmarkRow >= 0);
+        list.select(bookmarkRow);
+        manager.bot().button(Messages.getString("BookmarksManager.Add")).click();
+        waitUntil("the bookmark must get every row (" + total + ")",
+                () -> bookmarks.getBookmarkCount(CTRL_A_BOOKMARK) == total, BULK_TIMEOUT_MS);
+        manager.bot().button(IDialogConstants.CLOSE_LABEL).click();
+        bot.waitUntil(Conditions.shellCloses(manager), DIALOG_TIMEOUT_MS);
+    }
+
+    /**
+     * Presses Ctrl+A in {@code control}: the key event goes through the
+     * filters of the display (the e4 key bindings) and the listeners of the
+     * control, as a key the user types.
+     *
+     * @return whether the control took the key
+     */
+    private static boolean pressSelectAll(Control control) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            Event event = new Event();
+            event.character = (char) 1; // what Windows reports for Ctrl+A
+            event.keyCode = 'a';
+            event.stateMask = SWT.MOD1;
+            event.doit = true;
+            control.notifyListeners(SWT.KeyDown, event);
+            return !event.doit;
+        });
+    }
+
+    private static boolean pressSelectAll(SWTBotTable table) {
+        return pressSelectAll(table.widget);
+    }
+
+    /**
+     * Unhighlights every row of the table as a click that leaves no row
+     * highlighted does (the rows deselected, then one selection event), and
+     * the gallery follows: a selection of every row stays out of the next
+     * tests.
+     */
+    private static void unselectEveryRow(SWTBotTable table) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            if (!table.widget.isDisposed()) {
+                table.widget.deselectAll();
+                table.widget.notifyListeners(SWT.Selection, new Event());
+            }
+        });
+    }
+
+    /** How many rows the table highlights (one window message, not one per row). */
+    private static int highlightedCount(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((IntResult) () -> table.widget.getSelectionCount());
+    }
+
+    /** Whether the table highlights {@code row}. */
+    private static boolean rowHighlighted(SWTBotTable table, int row) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> table.widget.isSelected(row));
+    }
+
+    /** The shared selection of the workbench (the item selection the viewers show), or {@code null}. */
+    private static SelectionContext sharedSelection() {
+        return UIThreadRunnable.syncExec((Result<SelectionContext>) () -> {
+            Shell shell = mainShell();
+            MWindow window = shell == null ? null : (MWindow) shell.getData("modelElement");
+            Object shared = window == null ? null
+                    : window.getContext().get(MApplication.class).getContext().get(UiEventTopics.SELECTION_KEY);
+            return shared instanceof SelectionContext selection ? selection : null;
+        });
+    }
+
+    private static int sharedSelectionSize() {
+        SelectionContext selection = sharedSelection();
+        return selection == null ? -1 : selection.selectedItems().size();
+    }
+
+    private static ItemId sharedSelectionItem(int index) {
+        SelectionContext selection = sharedSelection();
+        return selection == null || index >= selection.selectedItems().size() ? null
+                : selection.selectedItems().get(index);
+    }
+
+    private static ItemId itemOf(ResultSet resultSet, int row) {
+        IItemId itemId = resultSet.result().getItem(row);
+        return new ItemId(itemId.getSourceId(), itemId.getId());
+    }
+
+    /** The engine items of every row of {@code resultSet}. */
+    private static List<IItemId> allItems(ResultSet resultSet) {
+        List<IItemId> items = new ArrayList<>(resultSet.size());
+        for (int row = 0; row < resultSet.size(); row++) {
+            items.add(resultSet.result().getItem(row));
+        }
+        return items;
+    }
+
+    /** Unchecks every item checked now and checks the ones checked before the test. */
+    private static void putBackChecked(BookmarkService bookmarks, List<IItemId> checkedBefore) {
+        List<IItemId> checkedNow = bookmarks.getCheckedItems();
+        if (!checkedNow.isEmpty()) {
+            bookmarks.setCheckedEngine(checkedNow, false);
+        }
+        if (!checkedBefore.isEmpty()) {
+            bookmarks.setCheckedEngine(checkedBefore, true);
+        }
+    }
+
+    /** Shows the gallery tab of the main window and waits until it lists {@code rows} cells. */
+    private Gallery showGallery(SWTBot main, int rows) {
+        main.cTabItem(GALLERY_TAB).activate();
+        Gallery gallery = UIThreadRunnable.syncExec((Result<Gallery>) () -> findGallery(mainShell()));
+        assertNotNull("gallery part must publish its widget id", gallery);
+        waitForGalleryCount(gallery, rows);
+        return gallery;
+    }
+
+    /**
+     * A bot of the main window: a bot of the active shell finds nothing while
+     * another window of the desktop is in front (wave 4 lane C).
+     */
+    private static SWTBot mainBot() {
+        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) FiltersGalleryTest::mainShell);
+        assertNotNull("main workbench window not found", shell);
+        return new SWTBot(shell);
+    }
+
+    /** The shell of the main window of the workbench, or {@code null}. UI thread. */
+    private static Shell mainShell() {
+        for (Shell candidate : Display.getDefault().getShells()) {
+            if (candidate.getData("modelElement") instanceof MWindow) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
     /** A right click (mouse down and up of the third button) in the middle of the cell of {@code row}. */
     private static void rightPress(Gallery gallery, int row) {
         UIThreadRunnable.syncExec((VoidResult) () -> {
@@ -832,7 +1225,11 @@ public class FiltersGalleryTest {
     }
 
     private static void waitUntil(String message, BooleanSupplier condition) {
-        long deadline = System.currentTimeMillis() + 30_000;
+        waitUntil(message, condition, 30_000);
+    }
+
+    private static void waitUntil(String message, BooleanSupplier condition, long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
         while (!condition.getAsBoolean()) {
             if (System.currentTimeMillis() > deadline) {
                 throw new AssertionError(message);

@@ -57,6 +57,7 @@ import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SelectionCarry;
 import iped.rcp.views.bookmarks.BookmarkIcons;
 import iped.rcp.views.common.ExternalOpenUi;
+import iped.rcp.views.common.SelectAllKey;
 import iped.rcp.views.common.SwtImageData;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -106,6 +107,19 @@ import jakarta.inject.Inject;
  * of task T110, renewed and redrawn on every {@code bookmarks/CHANGED}, so a
  * new color shows at once), and the label row lists the bookmarks as its
  * tooltip, the names joined by " | " with "|" doubled.
+ *
+ * <p>
+ * Task T183 (GA-09, DV-25): Ctrl+A highlights and publishes every row of the
+ * result set the gallery lists, and the results table follows, as the legacy
+ * {@code GalleryTable.selectAll} ({@code GalleryTable.java:128-132}) and
+ * {@code GalleryListener.java:38-58}. A selection of more than
+ * {@link #MAX_SELECTED_CELLS} rows — that Ctrl+A, or a selection of the table
+ * the gallery follows — keeps at most one cell selected in the widget, the
+ * lead cell, which stands for the whole selection ({@link GalleryRows}): the
+ * menu and the keys of the gallery act on every row of it, a right click on a
+ * cell of it keeps it, a Ctrl+click takes a row out of it or adds one, and a
+ * click, an arrow or a Shift range start a selection of their own, as in the
+ * legacy gallery, whose selection has no limit.
  */
 public class GalleryPart {
 
@@ -206,6 +220,15 @@ public class GalleryPart {
     private int ctrlClickRow = -1;
     private Listener navigationFilter;
     private Listener mouseUpFilter;
+    private Listener mouseDownFilter;
+
+    /**
+     * The selection of more than {@link #MAX_SELECTED_CELLS} rows of the
+     * result set the gallery lists that its lead cell stands for (task T183:
+     * Ctrl+A, or a selection of the results table the gallery follows), or
+     * {@code null} when the selected cells are the whole selection. UI thread.
+     */
+    private GalleryRows.Shared shared;
 
     private ResultGallery gallery;
     private NoGroupRenderer groupRenderer;
@@ -305,19 +328,23 @@ public class GalleryPart {
         // up are handled here instead of by the widget
         navigationFilter = this::onNavigationKey;
         mouseUpFilter = this::beforeMouseUp;
+        mouseDownFilter = this::beforeMouseDown;
         Display display = gallery.getDisplay();
         display.addFilter(SWT.KeyDown, navigationFilter);
         display.addFilter(SWT.MouseUp, mouseUpFilter);
+        display.addFilter(SWT.MouseDown, mouseDownFilter);
         ResultSelectionLink.register(selectionLink);
         gallery.addListener(SWT.Dispose, event -> {
             ResultSelectionLink.unregister(selectionLink);
             event.display.removeFilter(SWT.KeyDown, navigationFilter);
             event.display.removeFilter(SWT.MouseUp, mouseUpFilter);
+            event.display.removeFilter(SWT.MouseDown, mouseDownFilter);
         });
         // T170: the right click opens the menu of the results table, at the
         // point of the click, over the selected cells; the widget selects the
         // cell under the pointer on the right mouse down when it is not
-        // selected, and keeps the selection when it is
+        // selected, and keeps the selection when it is. T183: over every row
+        // of a selection larger than the cells the gallery holds
         ResultMenu.create(gallery, new ResultMenu.Source() {
             @Override
             public ResultSet shown() {
@@ -326,7 +353,7 @@ public class GalleryPart {
 
             @Override
             public int[] highlightedRows() {
-                return selectedRows();
+                return actedRows();
             }
 
             @Override
@@ -552,21 +579,24 @@ public class GalleryPart {
     private void onSelection(Event event) {
         int clicked = ctrlClickRow;
         ctrlClickRow = -1;
+        // the selected cells are the selection now (T183)
+        shared = null;
         leadRow = anchorRow = clicked >= 0 ? clicked : rowOf(event.item instanceof GalleryItem item ? item : null);
-        publishSelection(leadRow);
+        publishSelection(selectedRows(), leadRow);
     }
 
     /**
-     * Publishes the selected cells, with the item of the lead cell as the
-     * active item, and has the results table follow them (task T106, legacy
-     * {@code GalleryListener}). As in the results table (task T151), the lead
-     * cell a Ctrl+click just took out of the selection is still the active
-     * item while other cells remain: the legacy gallery added its lead back
-     * to the rows of the table, whose viewers showed the lead row
-     * ({@code GalleryListener.java:54-57}); without cells, the empty selection.
+     * Publishes {@code rows} (ascending), with the item of the lead cell as
+     * the active item, and has the results table follow them (task T106,
+     * legacy {@code GalleryListener}): the selected cells, or every row of a
+     * selection larger than the cells the gallery holds (task T183). As in the
+     * results table (task T151), the lead cell a Ctrl+click just took out of
+     * the selection is still the active item while other cells remain: the
+     * legacy gallery added its lead back to the rows of the table, whose
+     * viewers showed the lead row ({@code GalleryListener.java:54-57});
+     * without cells, the empty selection.
      */
-    private void publishSelection(int lead) {
-        int[] rows = selectedRows();
+    private void publishSelection(int[] rows, int lead) {
         // the items of the selected rows of the result set the gallery lists (T168)
         SelectionContext context = SelectionCarry.contextOf(rendered, rows, lead, part.getElementId(), null);
         setPartSelection(context);
@@ -611,6 +641,19 @@ public class GalleryPart {
         }
         int[] rows = Arrays.stream(gallery.getSelection()).mapToInt(GalleryPart::rowOf).distinct().toArray();
         return SelectionCarry.inRange(rows, rendered);
+    }
+
+    /**
+     * The rows the menu, the keys and a new listing act on, ascending, as
+     * positions in the result set the gallery lists (task T183): every row of
+     * the selection the lead cell stands for above
+     * {@link #MAX_SELECTED_CELLS} ({@link GalleryRows#actedOn}; its rows are
+     * positions in that result set, which a new listing forgets), otherwise
+     * the rows of the selected cells. Not a copy: the caller does not change
+     * it.
+     */
+    private int[] actedRows() {
+        return GalleryRows.actedOn(selectedRows(), shared, renderedGeneration());
     }
 
     /** The item a cell shows (its row in the result set the gallery lists), or {@code null}. */
@@ -714,17 +757,59 @@ public class GalleryPart {
     /**
      * Keys of the gallery (task T106): the keys shared with the results table
      * ({@link ResultKeyActions}; the legacy gallery passed its key presses to
-     * the listeners of the table, {@code GalleryListener.java:95-99}). The
-     * navigation keys are handled before the widget by
-     * {@link #onNavigationKey}; Enter stays with the widget.
+     * the listeners of the table, {@code GalleryListener.java:95-99}), over
+     * every row of the selection (task T183, {@link #actedRows}), and Ctrl+A
+     * (task T183, {@link #selectEveryCell}). The navigation keys are handled
+     * before the widget by {@link #onNavigationKey}; Enter stays with the
+     * widget.
      */
     private void onKeyDown(Event event) {
         if (sessionManager.getSession() == null) {
             return;
         }
         // the selected rows of the result set the gallery lists (T168)
-        ResultKeyActions.handle(event, new ResultKeyActions.Target(selectedRows(), rendered, this::redrawGallery),
-                bookmarkService, sessionManager, uiSync);
+        if (ResultKeyActions.handle(event, new ResultKeyActions.Target(actedRows(), rendered, this::redrawGallery),
+                bookmarkService, sessionManager, uiSync)) {
+            return;
+        }
+        if (SelectAllKey.matches(event)) {
+            // the Nebula Gallery has no such key (T183)
+            event.doit = false;
+            selectEveryCell();
+        }
+    }
+
+    /**
+     * Ctrl+A of the gallery (task T183, inventory GA-09; legacy
+     * {@code GalleryTable.selectAll}, {@code GalleryTable.java:128-132}):
+     * highlights every row of the result set the gallery lists, painted or
+     * not, and publishes them as a selection by the user does, so the results
+     * table follows them ({@code GalleryListener.java:38-58}; the table
+     * highlights every row at once). Up to {@link #MAX_SELECTED_CELLS} rows
+     * every cell is selected; above that the lead cell stands for them
+     * ({@link GalleryRows.Shared}, DV-25). The lead and the anchor stay, as the
+     * legacy {@code selectAll} keeps them; without a lead, the first cell is
+     * the lead, where the lead of the legacy gallery starts. The gallery does
+     * not scroll. With every row highlighted already nothing changes, as the
+     * legacy {@code selectAll} of a table whose rows are all selected sends no
+     * selection event. UI thread.
+     */
+    private void selectEveryCell() {
+        ResultSet shown = rendered;
+        GalleryItem group = group();
+        if (shown == null || shown.size() == 0 || group == null || searchService.getCurrent() == null
+                || actedRows().length == shown.size()) {
+            return;
+        }
+        int size = shown.size();
+        int[] rows = SelectionCarry.allRows(size);
+        int lead = leadRow >= 0 && leadRow < size ? leadRow : 0;
+        int anchor = anchorRow >= 0 && anchorRow < size ? anchorRow : lead;
+        shared = GalleryRows.sharedOf(shown.generation(), rows, MAX_SELECTED_CELLS);
+        selectRows(group, shared == null ? rows : new int[] { lead }, anchor, -1);
+        leadRow = lead;
+        anchorRow = anchor;
+        publishSelection(rows, lead);
     }
 
     /**
@@ -779,7 +864,17 @@ public class GalleryPart {
             return;
         }
         if ((event.stateMask & SWT.MOD1) != 0) {
-            ctrlClickRow = rowOf(gallery.getItem(new Point(event.x, event.y)));
+            int clicked = rowOf(gallery.getItem(new Point(event.x, event.y)));
+            GalleryItem group = group();
+            if (shared != null && shared.generation() == renderedGeneration() && clicked >= 0 && group != null) {
+                // T183: the cell goes out of (or into) the selection its lead cell stands
+                // for, as the legacy toggles it in the whole selection; the widget, which
+                // holds only the lead cell, would toggle it in that cell alone
+                event.type = SWT.None;
+                toggleInShared(group, clicked);
+                return;
+            }
+            ctrlClickRow = clicked;
             // only for the selection event of this mouse up
             gallery.getDisplay().asyncExec(() -> ctrlClickRow = -1);
             return;
@@ -791,10 +886,71 @@ public class GalleryPart {
             return;
         }
         boolean extend = (event.stateMask & SWT.SHIFT) != 0;
-        if (extend || (gallery.getSelectionCount() > 1 && gallery.isCellSelected(cell))) {
+        // T183: a click on the lead cell that stands for a larger selection
+        // selects that cell alone, which the widget, holding only that cell,
+        // leaves as it is, without a selection event
+        if (extend || ((gallery.getSelectionCount() > 1 || shared != null) && gallery.isCellSelected(cell))) {
             event.type = SWT.None;
             moveLead(group, row, extend);
         }
+    }
+
+    /**
+     * Mouse-down of the gallery (display filter, task T183), before the
+     * widget, which selects on the right mouse down the cell under the pointer
+     * alone when it is not selected: a right click on a cell of the selection
+     * the lead cell stands for keeps that selection, as a right click on a
+     * selected cell does (the legacy gallery shows every cell of it selected),
+     * so the menu acts on every row of it. The cell stands for the selection
+     * from then on; the lead, the anchor and the published selection stay.
+     */
+    private void beforeMouseDown(Event event) {
+        GalleryRows.Shared selection = shared;
+        if (event.widget != gallery || gallery.isDisposed() || event.button != 3 || selection == null
+                || selection.generation() != renderedGeneration()) {
+            return;
+        }
+        GalleryItem cell = gallery.getItem(new Point(event.x, event.y));
+        int row = rowOf(cell);
+        GalleryItem group = group();
+        if (group != null && row >= 0 && selection.contains(row) && !gallery.isCellSelected(cell)) {
+            int count = group.getItemCount();
+            gallery.select(new GalleryItem[] { cell },
+                    anchorRow >= 0 && anchorRow < count ? group.getItem(anchorRow) : null);
+        }
+    }
+
+    /**
+     * A Ctrl+click on the cell of {@code row} while the lead cell stands for a
+     * larger selection (task T183; legacy {@code GalleryTable.changeSelection}
+     * with toggle, {@code GalleryTable.java:43-58}): the row goes out of the
+     * selection when it is in it, and into it otherwise; it becomes the lead
+     * and the anchor, and the selection is published. Above
+     * {@link #MAX_SELECTED_CELLS} rows the cell of the row stands for the
+     * selection when it is in it, and no cell when the click took it out (its
+     * item is still the active item, as after a Ctrl+click in the table, task
+     * T151). UI thread.
+     */
+    private void toggleInShared(GalleryItem group, int row) {
+        int[] before = shared.rows();
+        int at = Arrays.binarySearch(before, row);
+        int[] rows;
+        if (at >= 0) {
+            rows = new int[before.length - 1];
+            System.arraycopy(before, 0, rows, 0, at);
+            System.arraycopy(before, at + 1, rows, at, before.length - at - 1);
+        } else {
+            int insert = -at - 1;
+            rows = new int[before.length + 1];
+            System.arraycopy(before, 0, rows, 0, insert);
+            rows[insert] = row;
+            System.arraycopy(before, insert, rows, insert + 1, before.length - insert);
+        }
+        anchorRow = leadRow = row;
+        shared = GalleryRows.sharedOf(renderedGeneration(), rows, MAX_SELECTED_CELLS);
+        int[] cells = shared == null ? rows : at >= 0 ? new int[0] : new int[] { row };
+        selectRows(group, cells, row, -1);
+        publishSelection(rows, row);
     }
 
     /**
@@ -805,6 +961,8 @@ public class GalleryPart {
      * {@link #MAX_SELECTED_CELLS} cells selects only the lead cell.
      */
     private void moveLead(GalleryItem group, int row, boolean extend) {
+        // the selected cells are the selection now (T183)
+        shared = null;
         if (!extend || anchorRow < 0 || anchorRow >= group.getItemCount()) {
             anchorRow = row;
         }
@@ -819,7 +977,7 @@ public class GalleryPart {
             Arrays.setAll(rows, i -> from + i);
         }
         selectRows(group, rows, anchorRow, row);
-        publishSelection(row);
+        publishSelection(selectedRows(), row);
     }
 
     /** Double click: opens the item of the cell externally (task T127). */
@@ -857,10 +1015,10 @@ public class GalleryPart {
 
     /**
      * Selects the rows the table selected in the result set the gallery lists
-     * (at most {@link #MAX_SELECTED_CELLS}, otherwise the lead row alone),
-     * scrolled to the lead row, which becomes the anchor, and keeps the item
-     * selection the table published as the selection of this part (task
-     * T106).
+     * (at most {@link #MAX_SELECTED_CELLS}, otherwise the lead row alone, which
+     * stands for them all, task T183), scrolled to the lead row, which becomes
+     * the anchor, and keeps the item selection the table published as the
+     * selection of this part (task T106).
      */
     private void follow(int[] rows, int lead, SelectionContext selection) {
         GalleryItem group = group();
@@ -868,7 +1026,8 @@ public class GalleryPart {
             return;
         }
         int count = group.getItemCount();
-        int[] shown = rows.length <= MAX_SELECTED_CELLS ? rows : lead >= 0 ? new int[] { lead } : new int[0];
+        shared = GalleryRows.sharedOf(renderedGeneration(), rows, MAX_SELECTED_CELLS);
+        int[] shown = shared == null ? rows : lead >= 0 ? new int[] { lead } : new int[0];
         int newLead = lead >= 0 && lead < count ? lead : shown.length > 0 ? shown[0] : -1;
         selectRows(group, shown, newLead, newLead);
         anchorRow = leadRow = newLead;
@@ -957,8 +1116,9 @@ public class GalleryPart {
         if (linked != null && linked.generation() != next.generation()) {
             linked = null;
         }
+        // every row of the selection, also above the cells the gallery holds (T183)
         int[] highlighted = linked != null || ResultSelectionLink.followsLeader(selectionLink) ? new int[0]
-                : selectedRows();
+                : actedRows();
         int lead = Arrays.binarySearch(highlighted, leadRow) >= 0 ? leadRow : -1;
         SelectionCarry.Carried carried = highlighted.length == 0 ? null
                 : SelectionCarry.carry(previous, highlighted, lead, next);
@@ -966,6 +1126,7 @@ public class GalleryPart {
         galleryEpoch++;
         disposeAllImages();
         anchorRow = leadRow = -1;
+        shared = null;
         rendered = next;
         // reset the virtual group: clearAll invalidates cached tiles, clears
         // the selection, and the next paint re-asks the group item count
@@ -984,18 +1145,20 @@ public class GalleryPart {
     /**
      * The gallery without the results table: highlights the rows
      * {@link #list} carried to {@code next} (at most
-     * {@link #MAX_SELECTED_CELLS}, otherwise the lead row alone) and publishes
-     * their items when they changed (task T168). UI thread.
+     * {@link #MAX_SELECTED_CELLS}, otherwise the lead row alone, which stands
+     * for them all, task T183) and publishes their items when they changed
+     * (task T168). UI thread.
      */
     private void keepHighlighted(ResultSet next, SelectionCarry.Carried carried) {
-        int[] rows = carried.rows().length <= MAX_SELECTED_CELLS ? carried.rows()
-                : new int[] { carried.lead() };
+        shared = GalleryRows.sharedOf(next.generation(), carried.rows(), MAX_SELECTED_CELLS);
+        int[] rows = shared == null ? carried.rows() : new int[] { carried.lead() };
         GalleryItem group = group();
         if (group != null && rows.length > 0) {
             selectRows(group, rows, carried.lead(), carried.lead());
             anchorRow = leadRow = carried.lead();
         }
-        SelectionContext context = SelectionCarry.contextOf(next, rows, carried.lead(), part.getElementId(),
+        // every carried row, also above the cells the gallery holds (T183)
+        SelectionContext context = SelectionCarry.contextOf(next, carried.rows(), carried.lead(), part.getElementId(),
                 partSelection);
         if (context != partSelection) {
             setPartSelection(context);
@@ -1011,6 +1174,7 @@ public class GalleryPart {
                 gallery.setItemCount(0);
                 rendered = null;
                 pendingLink = null;
+                shared = null;
                 anchorRow = leadRow = -1;
                 // drop the part's own selection too: e4 replays a part's last
                 // selection when the part is tracked again

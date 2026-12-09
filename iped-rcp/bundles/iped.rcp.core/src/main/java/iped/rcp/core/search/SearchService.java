@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -34,6 +35,7 @@ import iped.engine.search.QueryBuilder;
 import iped.engine.search.TimelineResults;
 import iped.exception.ParseException;
 import iped.exception.QueryNodeException;
+import iped.properties.BasicProps;
 import iped.rcp.api.ISearchService;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.UiEventTopics;
@@ -117,6 +119,17 @@ import iped.rcp.core.session.SourceSnapshot;
  * keys the score replaced for the slot of its filter, and clearing that slot
  * gives them back while the session is still sorted by score, as the legacy
  * {@code SimilarImagesFilterActions} and {@code SimilarFacesFilterActions} do.
+ *
+ * <p>
+ * The timeline view of the results table changes the sort keys too (task T153,
+ * inventory TB-08; legacy {@code TimelineListener.updateSortingColumn},
+ * {@code TimelineListener.java:71-96}): turning it on sorts by the time stamp,
+ * oldest first, unless the session is already sorted by it, and keeps the keys
+ * it replaced; turning it off gives them back while the session is still
+ * sorted by the time stamp, and forgets them either way. "Clear all filters"
+ * turns the view off ({@link #clearTimelineView()}) before its own listing,
+ * as the legacy {@code TimelineListener} is a filterer of the clear-all
+ * ({@code TimelineListener.java:41-44}, {@code App.java:852-859}).
  */
 @Component(service = { ISearchService.class, SearchService.class })
 public class SearchService implements ISearchService {
@@ -154,9 +167,10 @@ public class SearchService implements ISearchService {
     private final AtomicLong requests = new AtomicLong();
 
     /**
-     * Guards {@link #active}, {@link #lastQueryText}, {@link #sortKeys} and
-     * {@link #keysBeforeScore} against a concurrent session close, and the
-     * reads of the near-live refresh against a concurrent install.
+     * Guards {@link #active}, {@link #lastQueryText}, {@link #sortKeys},
+     * {@link #keysBeforeScore}, {@link #keysBeforeTimeline} and the changes of
+     * {@link #timelineView} against a concurrent session close, and the reads
+     * of the near-live refresh against a concurrent install.
      */
     private final Object installLock = new Object();
     private volatile Active active;
@@ -180,6 +194,24 @@ public class SearchService implements ISearchService {
      * nothing. Guarded by {@link #installLock}.
      */
     private final Map<String, KeptKeys> keysBeforeScore = new HashMap<>();
+
+    /** The sort key of the timeline view of the table: the time stamp, oldest first (task T153). */
+    private static final SortKeys BY_TIME_STAMP = new SortKeys(BasicProps.TIMESTAMP, true);
+
+    /**
+     * The sort keys the timeline view replaced by the time stamp when it was
+     * turned on (task T153, inventory TB-08; legacy
+     * {@code TimelineListener.timelinePrevSortKeys}), or null when it kept
+     * none: the session was already sorted by the time stamp, or the view is
+     * off. Guarded by {@link #installLock}.
+     */
+    private KeptKeys keysBeforeTimeline;
+
+    /**
+     * Listeners of the timeline view mode (task T153): told after each change,
+     * on the thread that changed it, outside {@link #installLock}.
+     */
+    private final List<Runnable> timelineViewListeners = new CopyOnWriteArrayList<>();
 
     /** {@link #MAX_RESORTED_ROWS}; smaller in the headless tests. */
     private final int maxResortedRows;
@@ -332,7 +364,9 @@ public class SearchService implements ISearchService {
      * active result set is expanded to one row per timestamp/event of each item
      * ({@link TimelineResults#expandTimestamps}). It is a view mode of the
      * active result only, so it is applied in {@link #runSearch} (not in the
-     * {@link ISearchService} count/search API used by third parties).
+     * {@link ISearchService} count/search API used by third parties). Changed
+     * under {@link #installLock}, with the sort keys that follow it (task
+     * T153); read without it.
      */
     private volatile boolean timelineView;
 
@@ -734,17 +768,106 @@ public class SearchService implements ISearchService {
 
     /**
      * Toggles the timeline table view and re-runs the active query so the
-     * result set is (un)expanded. No-op when the flag does not change.
+     * result set is (un)expanded. No-op when the flag does not change. The
+     * sort keys of the session follow the view (task T153, inventory TB-08):
+     * turning it on sorts by the time stamp, oldest first, unless the session
+     * is already sorted by it, and keeps the keys it replaced; turning it off
+     * gives them back while the session is still sorted by the time stamp
+     * ({@link #switchTimelineView}). The listing arrives sorted by the new
+     * keys, with a single {@code results/CHANGED}.
      *
      * @return the result set listed, or {@code null} when a newer listing
      *         request installed its result set first (superseded, T194)
+     * @throws SessionClosedException when no session is open (the mode
+     *                                changes anyway, and a case opened next
+     *                                lists in it), or when the session was
+     *                                closed or replaced before the listing
+     *                                finished
      */
     public ResultSet setTimelineView(boolean enabled) {
-        if (timelineView == enabled) {
+        if (!switchTimelineView(enabled)) {
             return getCurrent();
         }
-        timelineView = enabled;
         return refresh();
+    }
+
+    /**
+     * Turns the timeline table view off without listing (task T153, inventory
+     * TB-08): "Clear all filters" of the filters panel calls it before its own
+     * refresh, so the view goes off within that single listing, as the legacy
+     * {@code TimelineListener} is a filterer of the clear-all
+     * ({@code clearFilter}, {@code TimelineListener.java:41-44};
+     * {@code App.java:852-859}). The sort keys it kept come back as
+     * {@link #setTimelineView(boolean) setTimelineView(false)} gives them back;
+     * the caller lists the results again.
+     *
+     * @return whether the view was on
+     */
+    public boolean clearTimelineView() {
+        return switchTimelineView(false);
+    }
+
+    /**
+     * Sets the timeline view mode and the sort keys that follow it (task T153,
+     * inventory TB-08; legacy {@code TimelineListener.updateSortingColumn},
+     * {@code TimelineListener.java:71-96}): on, when the first sort key of the
+     * session is not the time stamp, in either direction, its keys (none: the
+     * engine order) are kept and the time stamp, oldest first, becomes the sort
+     * key; off, the kept keys are the sort keys again if the time stamp is
+     * still the first one (a sort chosen while the view was on stays), and are
+     * forgotten either way. Installs nothing; the listeners of the mode hear
+     * of the change.
+     *
+     * @return whether the mode changed
+     */
+    private boolean switchTimelineView(boolean enabled) {
+        synchronized (installLock) {
+            if (timelineView == enabled) {
+                return false;
+            }
+            timelineView = enabled;
+            SortKeys keys = sortKeys;
+            boolean byTimeStamp = keys != null && BY_TIME_STAMP.field().equals(keys.field());
+            if (enabled) {
+                if (!byTimeStamp) {
+                    keysBeforeTimeline = new KeptKeys(keys);
+                    sortKeys = BY_TIME_STAMP;
+                }
+            } else if (keysBeforeTimeline != null) {
+                if (byTimeStamp) {
+                    sortKeys = keysBeforeTimeline.keys();
+                    LOGGER.debug("Timeline view off: sort keys {} given back in place of {}",
+                            keysBeforeTimeline.keys(), keys);
+                }
+                keysBeforeTimeline = null;
+            }
+        }
+        timelineViewChanged();
+        return true;
+    }
+
+    /**
+     * {@code listener} hears of each change of the timeline view mode (task
+     * T153), on the thread that changed it (a job, or the thread that closed
+     * the session), outside the locks of the service: the results table shows
+     * the mode on its toggle, whatever changed it (the toggle, the context
+     * menu, "Clear all filters", a case close).
+     *
+     * @return the action that stops the listening
+     */
+    public Runnable addTimelineViewListener(Runnable listener) {
+        timelineViewListeners.add(listener);
+        return () -> timelineViewListeners.remove(listener);
+    }
+
+    private void timelineViewChanged() {
+        for (Runnable listener : timelineViewListeners) {
+            try {
+                listener.run();
+            } catch (RuntimeException e) {
+                LOGGER.warn("A listener of the timeline view mode failed", e);
+            }
+        }
     }
 
     /**
@@ -1005,20 +1128,27 @@ public class SearchService implements ISearchService {
 
     /**
      * Clears the active result set, the last query, the sort keys (task T164)
-     * with the ones kept by the similarity searches (task T173) and the
-     * timeline view mode. Runs when the case session closes.
+     * with the ones kept by the similarity searches (task T173) and by the
+     * timeline view (task T153), and the timeline view mode. Runs when the
+     * case session closes.
      */
     public void clear() {
+        boolean timelineWasOn;
         synchronized (installLock) {
             active = null;
             lastQueryText = null;
             sortKeys = null;
             keysBeforeScore.clear();
+            keysBeforeTimeline = null;
+            timelineWasOn = timelineView;
             timelineView = false;
             // the cached highlight holds the result set, and through its
             // searcher the source, of the closed case (task T096)
             highlightCache.set(null);
             highlightQueryCache.set(null);
+        }
+        if (timelineWasOn) {
+            timelineViewChanged();
         }
     }
 
