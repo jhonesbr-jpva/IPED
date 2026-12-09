@@ -75,12 +75,14 @@ import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.bookmarks.CheckedCount;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 import iped.rcp.views.RelatedItemsQueries;
+import iped.rcp.views.SearchBarPart;
 import iped.utils.LocalizedFormat;
 
 /**
@@ -237,7 +239,8 @@ public class AuxTablesTest {
      * The Aceite of T172: a click on the check box of an item in the subitems
      * tab checks it in the results table and in the gallery, and the count of
      * checked items follows; a second click, with the gallery shown, puts the
-     * state and the count back.
+     * state and the count back. The counter of the "check/uncheck all" box of
+     * the search bar follows both clicks (task T185, inventory TB-15).
      */
     @Test
     public void aCheckInTheSubitemsTabChecksTheItemInTheTableAndTheGallery() throws Exception {
@@ -259,6 +262,9 @@ public class AuxTablesTest {
         waitUntil("the check box of the subitems tab must set " + child, () -> bookmarks.isChecked(child) == !before,
                 WAIT_MS);
         assertEquals("the count of checked items must follow", totalAfter, bookmarks.getTotalChecked());
+        String counterAfter = counterOf(totalAfter);
+        waitUntil("the box of the search bar must count '" + counterAfter + "' (T185)",
+                () -> counterAfter.equals(checkAllBoxText()), WAIT_MS);
         waitUntil("the results table must show the state set in the subitems tab",
                 () -> tableChecked(table, relation.childRow()) == !before, WAIT_MS);
         waitUntil("the subitems tab must keep showing the state it set",
@@ -274,6 +280,11 @@ public class AuxTablesTest {
         clickCheckBox(subitems, child);
         waitUntil("a second click must put the state back", () -> bookmarks.isChecked(child) == before, WAIT_MS);
         assertEquals("the count of checked items must go back", totalBefore, bookmarks.getTotalChecked());
+        String counterBefore = counterOf(totalBefore);
+        waitUntil("the box of the search bar must count '" + counterBefore + "' again (T185)",
+                () -> counterBefore.equals(checkAllBoxText()), WAIT_MS);
+        LOGGER.info("T185 TB-15: the box of the search bar followed the check box of the subitems tab: '{}' -> '{}'"
+                + " -> '{}'", counterBefore, counterAfter, counterBefore);
         waitUntil("the gallery must show the state put back",
                 () -> Boolean.valueOf(before).equals(galleryChecked(gallery, relation.childRow())), WAIT_MS);
         bot.cTabItem(RESULTS_TAB).activate();
@@ -813,6 +824,43 @@ public class AuxTablesTest {
             event.doit = true;
             gallery.notifyListeners(SWT.KeyDown, event);
         });
+    }
+
+    /**
+     * The text the "check/uncheck all" box of the search bar shows for
+     * {@code checked} items of the open case (task T185), in the localized
+     * format of the UI thread.
+     */
+    private String counterOf(int checked) {
+        int total = sessions.getSession().getSource().getTotalItems();
+        return UIThreadRunnable.syncExec((Result<String>) () -> new CheckedCount(checked, total).text());
+    }
+
+    /** The text of the "check/uncheck all" box of the search bar (task T185), or {@code null}. */
+    private static String checkAllBoxText() {
+        return UIThreadRunnable.syncExec((Result<String>) () -> {
+            Control box = findById(mainShell(), SearchBarPart.CHECK_ALL_WIDGET_ID);
+            return box instanceof org.eclipse.swt.widgets.Button button ? button.getText() : null;
+        });
+    }
+
+    /** UI thread: the control under {@code parent} with the SWTBot id {@code id}, or {@code null}. */
+    private static Control findById(Composite parent, String id) {
+        if (parent == null) {
+            return null;
+        }
+        for (Control child : parent.getChildren()) {
+            if (id.equals(child.getData(SWTBOT_KEY))) {
+                return child;
+            }
+            if (child instanceof Composite composite) {
+                Control nested = findById(composite, id);
+                if (nested != null) {
+                    return nested;
+                }
+            }
+        }
+        return null;
     }
 
     private static Gallery findGallery(Composite parent) {

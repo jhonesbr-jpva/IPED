@@ -7,15 +7,21 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Hashtable;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
@@ -25,10 +31,13 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.results.BoolResult;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
+import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
@@ -39,10 +48,19 @@ import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
+import org.osgi.framework.ServiceRegistration;
+import org.osgi.service.event.EventConstants;
+import org.osgi.service.event.EventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.data.IItemId;
+import iped.engine.data.IPEDMultiSource;
+import iped.engine.data.IPEDSource;
 import iped.properties.BasicProps;
+import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.bookmarks.CheckedCount;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
@@ -76,6 +94,29 @@ import iped.viewers.api.IResultSetFilter;
  * shared by every UI test class: the filter is always let go and its slot
  * cleared, the search ends before the next test, and the search history is
  * put back.
+ *
+ * <p>
+ * The "check/uncheck all" box at the end of the bar (task T185, inventory
+ * TB-15; legacy {@code App.checkBox}, {@code AppListener.java:166-181},
+ * {@code BookmarksController.java:97-99}):
+ * <ul>
+ * <li>its text counts the checked items and the items of the case in the
+ * localized format ({@code "0 / 502.283"} on the case copy with no item
+ * checked), unticked without a checked item, and it follows Space and the
+ * "check/uncheck highlighted items" of the context menu of the results table
+ * (the check box of the related items: {@code AuxTablesTest});</li>
+ * <li>a click with no item checked checks every item of the case (the count
+ * of the legacy {@code checkAll} over the documents of the case), with one
+ * {@code bookmarks/CHANGED}, without holding the UI thread, and the counter
+ * and the check column show them; a click with items checked asks the legacy
+ * question, which "No" answers without a change and "Yes" by unchecking every
+ * item;</li>
+ * <li>without a case the box is off with the {@code "0"} of the legacy box,
+ * and the case opened again shows its checked items.</li>
+ * </ul>
+ * Those tests put back the checked items and, byte for byte, the bookmark
+ * files of the case ({@link CaseBookmarkFiles}), and look the widgets up
+ * under the main window shell.
  */
 public class SearchBarTest {
 
@@ -94,28 +135,46 @@ public class SearchBarTest {
 
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
 
+    /** The longest the box may hold the UI thread while it checks every item of the case (task T185). */
+    private static final long MAX_CHECK_ALL_HOLD_MS = 1_000;
+    /** How long a bulk change of the checked items of the whole case may take. */
+    private static final long BULK_TIMEOUT_MS = 120_000;
+    /** How long the test waits for a late {@code bookmarks/CHANGED} after the change it counts. */
+    private static final long QUIET_MS = 2_000;
+    /** The data of an event of the e4 broker ({@code IEventBroker.DATA}). */
+    private static final String EVENT_DATA = "org.eclipse.e4.data";
+
     private final SWTBot bot = new SWTBot();
 
+    private ICaseSessionManager sessions;
     private SearchService searchService;
     private FilterStateService filters;
+    private BookmarkService bookmarks;
     private List<String> historyBefore;
     /** The filter that holds the searches of the test, always let go after it. */
     private HoldingFilter hold;
+    /** The bookmark files of the case before a test of the box (task T185), put back after it. */
+    private CaseBookmarkFiles bookmarkFiles;
+    /** The items checked before a test of the box (task T185), checked again after it. */
+    private List<IItemId> checkedBefore;
 
     @Before
     public void caseOpen() {
         String caseDir = System.getProperty(OpenRecentCasesTest.CASE_DIR_PROP);
         assumeTrue("set -Dcase.dir=<reference case> to run the search bar test", caseDir != null && !caseDir.isBlank());
-        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        sessions = service(ICaseSessionManager.class);
         waitUntil("the case session must be ready", () -> sessions.getState() == SessionState.READY, OPEN_TIMEOUT_MS);
         searchService = service(SearchService.class);
         filters = service(FilterStateService.class);
+        bookmarks = service(BookmarkService.class);
         historyBefore = ui(SearchHistory::load);
     }
 
     @After
     public void leaveTheBarAsFound() {
         List<Throwable> failures = new ArrayList<>();
+        attempt(failures, SearchBarTest::closeTheQuestion);
+        attempt(failures, this::putBackTheCheckedItems);
         attempt(failures, () -> {
             if (hold != null) {
                 hold.letGo();
@@ -223,6 +282,167 @@ public class SearchBarTest {
         assertEquals("the listed query stays", before.queryText(), after.queryText());
         LOGGER.info("T151 BU-03: the cancel stopped '{}'; the listing stayed at generation {}", FOLDERS,
                 before.generation());
+    }
+
+    // ------------------------------------------------------------------
+    // T185: the "check/uncheck all" box
+
+    /**
+     * TB-15: with no item checked the box shows {@code "0 / <items of the
+     * case>"} in the localized format ({@code "0 / 502.283"} on the case copy),
+     * unticked; Space on a highlighted row and the "check highlighted items" and
+     * "uncheck highlighted items" of the context menu of the results table
+     * change the count, and the tick follows.
+     */
+    @Test
+    public void theBoxCountsTheCheckedItemsAndFollowsSpaceAndTheMenu() throws Exception {
+        recordTheCheckedItems();
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        int total = caseTotal();
+        assertEquals("the listing of the case has every item of the case", total, searchService.getCurrent().size());
+        assumeTrue("the case needs three items", total >= 3);
+        uncheckEveryItem();
+        String shown = waitForTheBox(0, total);
+        LOGGER.info("T185 TB-15: with no item checked the box shows '{}'", shown);
+
+        // Space on a highlighted row checks it, and again unchecks it
+        select(table, new int[] { 0 }, 0);
+        assertFalse("Space must not reach the table", pressSpace(table));
+        waitForTheBox(1, total);
+        assertTrue("the first row is checked", tableChecked(table, 0));
+        assertFalse("Space must not reach the table", pressSpace(table));
+        waitForTheBox(0, total);
+
+        // the items of the context menu of the results table
+        select(table, new int[] { 0, 1, 2 }, 2);
+        table.contextMenu().menu(Messages.getString("MenuClass.CheckHighlighted")).click();
+        shown = waitForTheBox(3, total);
+        LOGGER.info("T185 TB-15: 'check highlighted items' on three rows: the box shows '{}'", shown);
+        table.contextMenu().menu(Messages.getString("MenuClass.UnCheckHighlighted")).click();
+        waitForTheBox(0, total);
+    }
+
+    /**
+     * TB-15: a click on the box with no item checked checks every item of
+     * the case, the items of the legacy {@code checkAll} (every document of
+     * the case, also the ones the listing does not show): one
+     * {@code bookmarks/CHANGED}, the UI thread never held for long, and the
+     * counter and the check column show them all. Then a click asks the legacy
+     * question: "No" changes nothing, and "Yes" unchecks every item.
+     */
+    @Test
+    public void aClickChecksEveryItemOfTheCaseAndAnotherUnchecksThemOnlyAfterYes() throws Exception {
+        recordTheCheckedItems();
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        int total = caseTotal();
+        int legacyChecked = legacyCheckAllCount();
+        assertEquals("the legacy check all marks every item of the case", total, legacyChecked);
+        uncheckEveryItem();
+        waitForTheBox(0, total);
+
+        List<Object> changes = new CopyOnWriteArrayList<>();
+        ServiceRegistration<EventHandler> registration = countBookmarkChanges(changes);
+        long longest;
+        try (UiThreadHold probe = new UiThreadHold(Display.getDefault())) {
+            Thread.sleep(2 * UiThreadHold.PING_MS);
+            clickTheBox();
+            waitUntil("the click must check every item of the case", () -> bookmarks.getTotalChecked() == legacyChecked,
+                    BULK_TIMEOUT_MS);
+            waitForTheBox(legacyChecked, total);
+            Thread.sleep(QUIET_MS);
+            probe.close();
+            longest = probe.longestMs();
+        } finally {
+            registration.unregister();
+        }
+        String shown = boxText();
+        LOGGER.info("T185 TB-15: the click with no item checked checked {} items ('{}'), with {} bookmarks/CHANGED;"
+                + " the UI thread was held {} ms at most", legacyChecked, shown, changes.size(), longest);
+        assertEquals("one bookmarks/CHANGED for the whole case", 1, changes.size());
+        assertTrue("checking every item held the UI thread for " + longest + " ms (at most " + MAX_CHECK_ALL_HOLD_MS
+                + " ms)", longest <= MAX_CHECK_ALL_HOLD_MS);
+        assertTrue("the check column shows the first row checked", tableChecked(table, 0));
+        assertTrue("the check column shows the last row checked", tableChecked(table, total - 1));
+
+        // "No" changes nothing
+        clickTheBox();
+        answerTheQuestion(IDialogConstants.NO_LABEL);
+        waitForTheBox(legacyChecked, total);
+        assertEquals("'No' unchecks nothing", legacyChecked, bookmarks.getTotalChecked());
+
+        // "Yes" unchecks every item
+        clickTheBox();
+        answerTheQuestion(IDialogConstants.YES_LABEL);
+        waitUntil("'Yes' must uncheck every item", () -> bookmarks.getTotalChecked() == 0, BULK_TIMEOUT_MS);
+        waitForTheBox(0, total);
+        assertFalse("the check column shows the first row unchecked", tableChecked(table, 0));
+        assertFalse("the check column shows the last row unchecked", tableChecked(table, total - 1));
+    }
+
+    /**
+     * TB-15: with a few items checked, the click asks the legacy question
+     * ({@code AppListener.UncheckAll}, titled {@code AppListener.UncheckAll.Title});
+     * "No" keeps the same items checked, and "Yes" unchecks them.
+     */
+    @Test
+    public void withSomeItemsCheckedTheClickAsksAndNoKeepsThem() throws Exception {
+        recordTheCheckedItems();
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        int total = caseTotal();
+        assumeTrue("the case needs three items", total >= 3);
+        uncheckEveryItem();
+        ResultSet listed = searchService.getCurrent();
+        List<IItemId> three = List.of(listed.result().getItem(0), listed.result().getItem(1),
+                listed.result().getItem(2));
+        bookmarks.setCheckedEngine(three, true);
+        waitForTheBox(3, total);
+
+        clickTheBox();
+        answerTheQuestion(IDialogConstants.NO_LABEL);
+        waitForTheBox(3, total);
+        assertEquals("'No' keeps the same items checked", new HashSet<>(three),
+                new HashSet<>(bookmarks.getCheckedItems()));
+        assertTrue("the check column keeps the rows checked", tableChecked(table, 0) && tableChecked(table, 2));
+
+        clickTheBox();
+        answerTheQuestion(IDialogConstants.YES_LABEL);
+        waitForTheBox(0, total);
+        assertEquals("'Yes' unchecks every item", List.of(), bookmarks.getCheckedItems());
+        assertFalse("the check column shows the rows unchecked", tableChecked(table, 0) || tableChecked(table, 2));
+    }
+
+    /**
+     * TB-15: without a case the box is off, unticked, with the {@code "0"}
+     * of the legacy box before a case loads; the case opened again shows the
+     * checked items the close saved.
+     */
+    @Test
+    public void theBoxIsOffWithoutACaseAndCountsTheCaseOpenedAgain() throws Exception {
+        recordTheCheckedItems();
+        SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        int total = caseTotal();
+        assumeTrue("the case needs two items", total >= 2);
+        uncheckEveryItem();
+        ResultSet listed = searchService.getCurrent();
+        bookmarks.setCheckedEngine(List.of(listed.result().getItem(0), listed.result().getItem(1)), true);
+        waitForTheBox(2, total);
+
+        // never fails while the case is closed: the case must open again for the next tests
+        boolean[] offWithoutACase = new boolean[1];
+        String[] stateWithoutACase = new String[1];
+        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, () -> {
+            offWithoutACase[0] = pollUntil(() -> ui(() -> {
+                Button box = checkAllBox();
+                return box != null && SearchBarPart.NO_CASE_TEXT.equals(box.getText()) && !box.getSelection()
+                        && !box.isEnabled();
+            }), WAIT_MS);
+            stateWithoutACase[0] = boxState();
+        });
+        assertTrue("without a case the box must be off, unticked, with '" + SearchBarPart.NO_CASE_TEXT + "': "
+                + stateWithoutACase[0], offWithoutACase[0]);
+        String shown = waitForTheBox(2, caseTotal());
+        LOGGER.info("T185 TB-15: off with '{}' while the case was closed; the case opened again shows '{}'",
+                SearchBarPart.NO_CASE_TEXT, shown);
     }
 
     // ------------------------------------------------------------------
@@ -360,6 +580,233 @@ public class SearchBarTest {
     }
 
     // ------------------------------------------------------------------
+    // the check/uncheck all box (task T185)
+
+    /**
+     * Records the bookmark files of the case and its checked items, which
+     * {@link #putBackTheCheckedItems()} puts back after the test.
+     */
+    private void recordTheCheckedItems() throws Exception {
+        bookmarkFiles = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        checkedBefore = bookmarks.getCheckedItems();
+    }
+
+    /**
+     * Once the box ends what it runs: unchecks every item checked now, checks
+     * the ones checked before the test, then puts back the bookmark files of
+     * the case byte for byte. Nothing without {@link #recordTheCheckedItems()}.
+     */
+    private void putBackTheCheckedItems() throws Exception {
+        if (bookmarkFiles == null) {
+            return;
+        }
+        CaseBookmarkFiles files = bookmarkFiles;
+        bookmarkFiles = null;
+        try {
+            waitUntil(() -> "the job of the box must end: " + boxState(), () -> !checkAllJobRunning(),
+                    BULK_TIMEOUT_MS);
+            if (sessions.getSession() != null) {
+                uncheckEveryItem();
+                if (!checkedBefore.isEmpty()) {
+                    bookmarks.setCheckedEngine(checkedBefore, true);
+                }
+            }
+        } finally {
+            files.restore();
+        }
+    }
+
+    /** Unchecks every item checked now. */
+    private void uncheckEveryItem() {
+        List<IItemId> checked = bookmarks.getCheckedItems();
+        if (!checked.isEmpty()) {
+            bookmarks.setCheckedEngine(checked, false);
+        }
+    }
+
+    /** The items of the open case, as the engine counts them (the legacy {@code appCase.getTotalItems()}). */
+    private int caseTotal() {
+        return sessions.getSession().getSource().getTotalItems();
+    }
+
+    /**
+     * How many items the legacy check all marks, counted on the engine: the
+     * id of every document of each case ({@code BitmapBookmarks.checkAll}),
+     * each one once.
+     */
+    private int legacyCheckAllCount() {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        int count = 0;
+        for (IPEDSource atomic : source.getAtomicSources()) {
+            BitSet ids = new BitSet();
+            atomic.getLuceneIdStream().forEach(luceneId -> ids.set(atomic.getId(luceneId)));
+            count += ids.cardinality();
+        }
+        return count;
+    }
+
+    /** UI thread or not: the box of the bar under the main window shell, or {@code null}. */
+    private static Button checkAllBox() {
+        return UIThreadRunnable.syncExec((Result<Button>) () -> {
+            Shell shell = mainShell();
+            return shell == null ? null
+                    : find(shell, SearchBarPart.CHECK_ALL_WIDGET_ID) instanceof Button box ? box : null;
+        });
+    }
+
+    /** The text of the box. */
+    private static String boxText() {
+        return ui(() -> {
+            Button box = checkAllBox();
+            return box == null ? null : box.getText();
+        });
+    }
+
+    /** The text, the tick and the state of the box, for the failure messages. */
+    private static String boxState() {
+        return ui(() -> {
+            Button box = checkAllBox();
+            return box == null ? "no box"
+                    : "'" + box.getText() + "', " + (box.getSelection() ? "ticked" : "unticked") + ", "
+                            + (box.isEnabled() ? "on" : "off");
+        });
+    }
+
+    /**
+     * Waits until the box shows {@code checked} of {@code total} items in the
+     * localized format of the UI thread, ticked when {@code checked > 0}, and
+     * on, and the session has {@code checked} items checked.
+     *
+     * @return the text of the box
+     */
+    private String waitForTheBox(int checked, int total) {
+        String expected = ui(() -> new CheckedCount(checked, total).text());
+        waitUntil(() -> "the box must show '" + expected + "', " + (checked > 0 ? "ticked" : "unticked")
+                + " and on, with " + checked + " items checked (" + bookmarks.getTotalChecked() + "): "
+                + boxState(), () -> bookmarks.getTotalChecked() == checked && ui(() -> {
+                    Button box = checkAllBox();
+                    return box != null && expected.equals(box.getText()) && box.getSelection() == (checked > 0)
+                            && box.isEnabled();
+                }), BULK_TIMEOUT_MS);
+        return expected;
+    }
+
+    /**
+     * A click on the box as the platform sends it: the tick flips, then the
+     * selection event. Asynchronous: the click may open the question, which
+     * the test answers.
+     */
+    private static void clickTheBox() {
+        Button box = checkAllBox();
+        assertNotNull("the search bar must have the check/uncheck all box", box);
+        UIThreadRunnable.asyncExec(() -> {
+            if (!box.isDisposed()) {
+                box.setSelection(!box.getSelection());
+                box.notifyListeners(SWT.Selection, new Event());
+            }
+        });
+    }
+
+    /** Waits for the legacy question of the box, presses {@code button} and waits for it to close. */
+    private void answerTheQuestion(String button) {
+        waitUntil("the legacy question must open", () -> questionShell() != null, WAIT_MS);
+        SWTBotShell question = new SWTBotShell(questionShell());
+        question.bot().button(button).click();
+        bot.waitUntil(Conditions.shellCloses(question), WAIT_MS);
+    }
+
+    /**
+     * The visible shell titled {@code AppListener.UncheckAll.Title} with the
+     * message {@code AppListener.UncheckAll}, or {@code null}.
+     */
+    private static Shell questionShell() {
+        String title = Messages.getString("AppListener.UncheckAll.Title");
+        String message = Messages.getString("AppListener.UncheckAll");
+        return UIThreadRunnable.syncExec((Result<Shell>) () -> {
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && shell.isVisible() && title.equals(shell.getText())
+                        && hasLabel(shell, message)) {
+                    return shell;
+                }
+            }
+            return null;
+        });
+    }
+
+    /** Closes a question of the box a failed test left open. */
+    private static void closeTheQuestion() {
+        Shell question = questionShell();
+        if (question != null) {
+            new SWTBotShell(question).close();
+        }
+    }
+
+    private static boolean hasLabel(Composite parent, String text) {
+        for (Control child : parent.getChildren()) {
+            if (child instanceof Label label && text.equals(label.getText())) {
+                return true;
+            }
+            if (child instanceof Composite composite && hasLabel(composite, text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the box waits for its job: off while a case is open. */
+    private boolean checkAllJobRunning() {
+        return sessions.getSession() != null && ui(() -> {
+            Button box = checkAllBox();
+            return box != null && !box.isEnabled();
+        });
+    }
+
+    /** Records the payload of every {@code bookmarks/CHANGED} published while registered. */
+    private static ServiceRegistration<EventHandler> countBookmarkChanges(List<Object> changes) {
+        BundleContext context = FrameworkUtil.getBundle(SearchBarTest.class).getBundleContext();
+        Hashtable<String, Object> properties = new Hashtable<>();
+        properties.put(EventConstants.EVENT_TOPIC, UiEventTopics.BOOKMARKS_CHANGED);
+        return context.registerService(EventHandler.class,
+                event -> changes.add(String.valueOf(event.getProperty(EVENT_DATA))), properties);
+    }
+
+    /** Highlights the rows as a click does: the rows selected, then one selection event for the lead row. */
+    private static void select(SWTBotTable table, int[] rows, int lead) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            table.widget.deselectAll();
+            table.widget.select(rows);
+            Event event = new Event();
+            event.item = table.widget.getItem(lead);
+            table.widget.notifyListeners(SWT.Selection, event);
+        });
+    }
+
+    /**
+     * Space on the results table, as the platform sends it.
+     *
+     * @return whether the key still goes to the table ({@code doit})
+     */
+    private static boolean pressSpace(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((BoolResult) () -> {
+            Event event = new Event();
+            event.character = ' ';
+            event.keyCode = ' ';
+            event.doit = true;
+            table.widget.notifyListeners(SWT.KeyDown, event);
+            return event.doit;
+        });
+    }
+
+    /** The check box of a row of the results table, the row filled when read (virtual table). */
+    private static boolean tableChecked(SWTBotTable table, int row) {
+        return UIThreadRunnable.syncExec((BoolResult) () -> {
+            TableItem item = table.widget.getItem(row);
+            item.getText(0); // fills a row the table cleared
+            return item.getChecked();
+        });
+    }
+
+    // ------------------------------------------------------------------
     // workbench
 
     private static Shell mainShell() {
@@ -399,6 +846,23 @@ public class SearchBarTest {
     }
 
     private void waitUntil(String failureMessage, BooleanSupplier check, long timeoutMs) {
+        waitUntil(() -> failureMessage, check, timeoutMs);
+    }
+
+    /** Whether {@code check} holds within {@code timeoutMs}, without failing the test. */
+    private static boolean pollUntil(BooleanSupplier check, long timeoutMs) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (!check.getAsBoolean()) {
+            if (System.currentTimeMillis() > deadline) {
+                return false;
+            }
+            Thread.sleep(100);
+        }
+        return true;
+    }
+
+    /** {@link #waitUntil(String, BooleanSupplier, long)} with the failure message made when it fails. */
+    private void waitUntil(Supplier<String> failureMessage, BooleanSupplier check, long timeoutMs) {
         bot.waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
@@ -407,7 +871,7 @@ public class SearchBarTest {
 
             @Override
             public String getFailureMessage() {
-                return failureMessage;
+                return failureMessage.get();
             }
         }, timeoutMs);
     }

@@ -92,7 +92,7 @@ public class SearchBarPart {
     public static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
 
     /** Text of the box without a case: the one of the legacy box before a case loads ({@code App.java:554}). */
-    static final String NO_CASE_TEXT = "0"; //$NON-NLS-1$
+    public static final String NO_CASE_TEXT = "0"; //$NON-NLS-1$
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SearchBarPart.class);
 

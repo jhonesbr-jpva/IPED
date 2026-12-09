@@ -86,7 +86,10 @@ import iped.utils.LocalizedFormat;
  * of the list, and "Update" saves the comment box, as typed, as the comment
  * of the selected bookmark;</li>
  * <li>"Edit", "Update" and "Delete" without a selected bookmark, and "Edit"
- * and "Update" with more than one, give the legacy warnings.</li>
+ * and "Update" with more than one, give the legacy warnings;</li>
+ * <li>a double click on a bookmark, the only one selected, opens "Edit" on it,
+ * and with two selected does nothing (task T188, inventory BM-09;
+ * {@code BookmarksManager.java:231-240}).</li>
  * </ul>
  * The color of a bookmark ("Edit", BM-02) has its evidence in
  * {@code TableIconsTest.theGalleryAndTheBookmarkManagerShowTheBookmarkIcons}
@@ -427,6 +430,110 @@ public class BookmarkManagerTest {
             // the shared selection goes back to the one of the table
             table.select(1);
         }
+    }
+
+    /**
+     * BM-09 (task T188, legacy {@code BookmarksManager.java:231-240}): a
+     * double click on a bookmark of the list, the only one selected, opens
+     * "Edit" on it, as the button does, and its OK renames that bookmark;
+     * with two bookmarks selected the double click does nothing: no edit
+     * dialog, no warning, the selection as it was.
+     */
+    @Test
+    public void aDoubleClickOnTheOnlySelectedBookmarkOpensEditAndWithTwoDoesNothing() throws Exception {
+        bookmarks.createBookmark(FIRST);
+        bookmarks.createBookmark(OTHER);
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", TIMEOUT_MS);
+        SWTBotShell manager = openManager(table);
+        SWTBotTable list = manager.bot().tableWithId(BookmarkManagerDialog.TABLE_WIDGET_ID);
+        waitForTheRow(list, FIRST, 0, "");
+        waitForTheRow(list, OTHER, 0, "");
+
+        // the double click selects the row, then opens "Edit" on it
+        list.doubleClick(rowOf(list, OTHER), 0);
+        SWTBotShell edit = waitForShell(Messages.getString("BookmarksManager.Edit.Title"));
+        SWTBotText editName = edit.bot().textWithId(BookmarkEditDialog.NAME_WIDGET_ID);
+        assertEquals("the double click edits the bookmark clicked", OTHER, editName.getText());
+        editName.setText(RENAMED);
+        edit.bot().button(Messages.getString("Ok")).click();
+        bot.waitUntil(Conditions.shellCloses(edit), TIMEOUT_MS);
+        waitUntil("the edit of the double click must rename the bookmark clicked",
+                () -> testBookmarks().equals(Set.of(FIRST, RENAMED)));
+        waitUntil("the list must show the new name", () -> rowIndex(list, RENAMED) >= 0 && rowIndex(list, OTHER) < 0);
+
+        // with two bookmarks selected the double click does nothing
+        int firstRow = rowOf(list, FIRST);
+        int renamedRow = rowOf(list, RENAMED);
+        list.select(firstRow, renamedRow);
+        Set<Shell> shellsBefore = visibleShells();
+        doubleClickKeepingTheSelection(list, renamedRow);
+        Thread.sleep(1_500);
+        Set<Shell> opened = new HashSet<>(visibleShells());
+        opened.removeAll(shellsBefore);
+        assertEquals("with two bookmarks selected the double click opens nothing", Set.of(), opened);
+        assertEquals("the two bookmarks stay selected", Set.of(FIRST, RENAMED), new HashSet<>(selectedNames(list)));
+        assertEquals("the bookmarks stay as they were", Set.of(FIRST, RENAMED), testBookmarks());
+        close(manager);
+    }
+
+    /**
+     * The events of a double click on the row {@code row} of the list, as the
+     * platform sends them after the click that started it, without the click
+     * selecting the row alone (as SWTBot's {@code doubleClick} does): a
+     * Shift+double click keeps a range of rows selected. Asynchronous, as a
+     * dialog could open; then waits until the events were handled.
+     */
+    private static void doubleClickKeepingTheSelection(SWTBotTable list, int row) {
+        UIThreadRunnable.asyncExec(() -> {
+            if (list.widget.isDisposed()) {
+                return;
+            }
+            TableItem item = list.widget.getItem(row);
+            org.eclipse.swt.graphics.Rectangle bounds = item.getBounds(0);
+            Event doubleClick = new Event();
+            doubleClick.button = 1;
+            doubleClick.count = 2;
+            doubleClick.x = bounds.x + bounds.width / 2;
+            doubleClick.y = bounds.y + bounds.height / 2;
+            list.widget.notifyListeners(SWT.MouseDoubleClick, doubleClick);
+            Event defaultSelection = new Event();
+            defaultSelection.item = item;
+            list.widget.notifyListeners(SWT.DefaultSelection, defaultSelection);
+        });
+        // the events above ran (a modal dialog they opened would run this in its loop)
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+        });
+    }
+
+    /** The visible shells, the workbench window included. */
+    private static Set<Shell> visibleShells() {
+        return UIThreadRunnable.syncExec((Result<Set<Shell>>) () -> {
+            Set<Shell> shells = new HashSet<>();
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && shell.isVisible()) {
+                    shells.add(shell);
+                }
+            }
+            return shells;
+        });
+    }
+
+    /**
+     * The widgets of the main window, looked up under its shell: a bot of the
+     * active shell finds nothing while another window of the desktop is in
+     * front (wave 4, lane C).
+     */
+    private static SWTBot mainBot() {
+        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) () -> {
+            for (Shell candidate : Display.getDefault().getShells()) {
+                if (!candidate.isDisposed() && candidate.getData("modelElement") instanceof MWindow) {
+                    return candidate;
+                }
+            }
+            return null;
+        });
+        assertNotNull("main workbench window not found", shell);
+        return new SWTBot(shell);
     }
 
     /** The context of the workbench window. */
