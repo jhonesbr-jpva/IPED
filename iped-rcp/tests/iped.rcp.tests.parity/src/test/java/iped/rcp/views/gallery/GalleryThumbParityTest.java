@@ -73,6 +73,14 @@ import iped.viewers.util.ImageMetadataUtil;
  * color: the old conversion drew with SrcOver onto a transparent image).
  *
  * <p>
+ * Since task T189 both paths keep the legacy {@code errorImg} of
+ * {@code GalleryModel}: an empty THUMB field (a thumbnail the processing could
+ * not make) and a view image or preview that no reader decodes give no
+ * thumbnail and the error icon, with no other attempt; the old path below
+ * follows the legacy there, and the state of the cell (unsupported, error)
+ * must match too.
+ *
+ * <p>
  * The comparison runs in a child JVM whose only case is the reference copy
  * ({@link Child}). The engine configuration is loaded once per process and
  * belongs to the first case a JVM opens (iped-rcp/CLAUDE.md §4.3), and its
@@ -267,7 +275,8 @@ class GalleryThumbParityTest {
         GalleryThumbProvider.Thumb actual = provider.decode(id);
         String label = id + " " + doc.get(IndexItem.PATH) + " (" + mediaType + ")";
         assertEquals(expected.name(), actual.name(), label);
-        assertEquals(expected.unsupported(), actual.unsupported(), label);
+        assertEquals(expected.state().unsupported(), actual.state().unsupported(), label);
+        assertEquals(expected.state().error(), actual.state().error(), label + ": error icon");
         if (expected.image() == null) {
             assertNull(actual.image(), label + ": no thumbnail on the old path");
             tally.bothEmpty++;
@@ -325,9 +334,15 @@ class GalleryThumbParityTest {
     /**
      * The gallery decode pipeline as it was before T122 ({@code GalleryThumbProvider}
      * at {@code 3a05cca2b} and its {@code SwtImages.toImageData}), the reference of
-     * the comparison.
+     * the comparison, with the legacy {@code errorImg} of {@code GalleryModel}
+     * (task T189): the sampled items are images and videos, never unsupported
+     * unless a folder, so their state is the error icon exactly when no
+     * thumbnail comes out.
      */
     private static final class LegacyPipeline {
+
+        /** The legacy {@code errorImg} ({@code GalleryModel.java:96}), compared by identity. */
+        private static final BufferedImage ERROR_IMG = new BufferedImage(1, 1, BufferedImage.TYPE_BYTE_BINARY);
 
         private final IPEDMultiSource source;
         private final int thumbSize;
@@ -357,6 +372,8 @@ class GalleryThumbParityTest {
                     byte[] thumb = bytesRef.bytes;
                     if (thumb.length > 0) {
                         image = ImageIO.read(new ByteArrayInputStream(thumb));
+                    } else {
+                        image = ERROR_IMG;
                     }
                 }
                 if (image == null) {
@@ -393,14 +410,18 @@ class GalleryThumbParityTest {
                         image = externalConverter().getImage(stream, thumbSize, false, size);
                     }
                 }
-                if (image != null) {
+                if (image != null && image != ERROR_IMG) {
+                    if (unsupported) {
+                        return new GalleryThumbProvider.Thumb(name, null, new GalleryCellState(true, null, false));
+                    }
                     if (image.getWidth() > thumbSize * 2 || image.getHeight() > thumbSize * 2) {
                         image = ImageUtil.resizeImage(image, thumbSize, thumbSize);
                     }
-                    return new GalleryThumbProvider.Thumb(name, toImageData(image), false);
+                    return new GalleryThumbProvider.Thumb(name, toImageData(image), GalleryCellState.THUMBNAIL);
                 }
             } catch (Throwable e) {
                 LOGGER.warn("Old pipeline failed on item {}", id, e);
+                return new GalleryThumbProvider.Thumb(name, null, new GalleryCellState(unsupported, null, true));
             } finally {
                 if (stream != null) {
                     try {
@@ -410,7 +431,7 @@ class GalleryThumbParityTest {
                     }
                 }
             }
-            return new GalleryThumbProvider.Thumb(name, null, unsupported);
+            return new GalleryThumbProvider.Thumb(name, null, new GalleryCellState(unsupported, null, !unsupported));
         }
 
         private BufferedImage getViewImage(int docId, String hash, boolean isVideo) throws IOException {
@@ -426,13 +447,15 @@ class GalleryThumbParityTest {
             }
             File hashFile = Util.getFileFromHash(baseFolder, hash, ext);
             if (hashFile.exists()) {
-                return ImageIO.read(hashFile);
+                BufferedImage image = ImageIO.read(hashFile);
+                return image != null ? image : ERROR_IMG;
             }
             try {
                 PreviewKey key = new PreviewKey(new HashValue(hash).getBytes());
                 AtomicReference<BufferedImage> result = new AtomicReference<>();
                 PreviewRepositoryManager.get(baseFolder.getParentFile()).consumePreview(key, inputStream -> {
-                    result.set(ImageIO.read(inputStream));
+                    BufferedImage image = ImageIO.read(inputStream);
+                    result.set(image != null ? image : ERROR_IMG);
                 });
                 return result.get();
             } catch (Exception e) {

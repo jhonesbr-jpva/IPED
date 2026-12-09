@@ -1,5 +1,7 @@
 package iped.rcp.views.gallery;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -12,6 +14,7 @@ import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.graphics.Region;
 import org.eclipse.swt.widgets.Display;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,10 +41,56 @@ import iped.rcp.views.bookmarks.BookmarkIconRaster;
  * does not fit. The row is as high as the font or the icon, whichever is
  * higher, and has the selection background when the cell is selected, as the
  * default label row has.
+ *
+ * <p>
+ * Task T189 (inventory GA-08; legacy {@code GalleryThumbLabel},
+ * {@code GalleryCellRenderer.java:128-178}): a cell without its thumbnail
+ * shows in the thumbnail area what the part answers for it ({@link Face}): the
+ * folder or type icon, or the legacy error icon ({@code ErrorIcon}, drawn
+ * here), beside a text — "..." while the thumbnail loads, the legacy notice in
+ * the warning color — wrapped to the room left and centered line by line, the
+ * icon and the text centered as one in the area, as the legacy label with an
+ * icon and an HTML text centered ({@code <center>}) lays them out. What was
+ * drawn is kept on the cell ({@link GalleryPart#FACE_KEY}).
  */
 final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CheckBoxItemRenderer.class);
+
+    /** Side of the legacy error icon ({@code ErrorIcon}), in points. */
+    static final int ERROR_ICON_SIZE = 32;
+
+    /** Width of the cross of the legacy error icon ({@code ErrorIcon}: {@code BasicStroke(4)}). */
+    private static final int ERROR_CROSS_WIDTH = 4;
+
+    /** Distance of the cross of the legacy error icon from its sides. */
+    private static final int ERROR_CROSS_INSET = 10;
+
+    /** Gap between the icon and the text of a cell without a thumbnail (legacy {@code JLabel} icon-text gap). */
+    static final int FACE_GAP = 4;
+
+    /** Room kept on each side of the text of a cell without a thumbnail. */
+    private static final int FACE_MARGIN = 3;
+
+    /**
+     * What the thumbnail area of a cell without its thumbnail shows (task
+     * T189), as the part answers it.
+     *
+     * @param text
+     *            the text, or {@code null}
+     * @param textColor
+     *            the color of the text, or {@code null} for the color of the
+     *            labels
+     * @param icon
+     *            the resource of the folder or type icon,
+     *            {@link GalleryPart#ERROR_ICON}, or {@code null}
+     * @param iconImage
+     *            the image of the folder or type icon, or {@code null} (the
+     *            error icon is drawn; a type icon that cannot be read is left
+     *            out)
+     */
+    record Face(String text, Color textColor, String icon, Image iconImage) {
+    }
 
     /** Side of the box, in points (SWT scales the drawing with the monitor zoom). */
     static final int BOX_SIZE = 13;
@@ -63,6 +112,7 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
     private final Predicate<GalleryItem> checked;
     private final Consumer<GalleryItem> drawn;
     private final Function<GalleryItem, Image> bookmarkIcon;
+    private final Function<GalleryItem, Face> face;
 
     /** Height of the label row of the last cell drawn, 0 before the first one. UI thread. */
     private int labelRow;
@@ -72,12 +122,16 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
      * @param drawn        told about every cell of an item being drawn (UI thread)
      * @param bookmarkIcon the bookmark icon of a cell that shows an item, or
      *                     {@code null} when its item has no bookmark (task T171)
+     * @param face         what a cell that shows an item draws without its
+     *                     thumbnail, or {@code null} when it shows its
+     *                     thumbnail (task T189)
      */
     CheckBoxItemRenderer(Predicate<GalleryItem> checked, Consumer<GalleryItem> drawn,
-            Function<GalleryItem, Image> bookmarkIcon) {
+            Function<GalleryItem, Image> bookmarkIcon, Function<GalleryItem, Face> face) {
         this.checked = checked;
         this.drawn = drawn;
         this.bookmarkIcon = bookmarkIcon;
+        this.face = face;
         // the label row of the cells of items is drawn here (T171)
         setShowLabels(false);
     }
@@ -112,6 +166,19 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
         gc.setFont(getFont(item));
         labelRow = Math.max(gc.getFontMetrics().getHeight(), BookmarkIconRaster.CANVAS);
         super.draw(gc, item, index, x, y, width, height - labelRow - LABEL_GAP);
+        Face shown;
+        try {
+            shown = face.apply(item);
+        } catch (RuntimeException e) {
+            // the session is closing: nothing in place of the thumbnail
+            LOGGER.debug("Gallery cell drawn without its face: {}", e.toString());
+            shown = null;
+        }
+        if (shown != null) {
+            drawFace(gc, item, shown, x, y, width, height - labelRow - LABEL_GAP);
+        } else {
+            item.setData(GalleryPart.FACE_KEY, null);
+        }
         Image icon;
         try {
             icon = bookmarkIcon.apply(item);
@@ -168,6 +235,151 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
                 gc.drawText(shown, left, y + (height - gc.getFontMetrics().getHeight()) / 2, true);
             }
         } finally {
+            gc.setForeground(oldForeground);
+            gc.setBackground(oldBackground);
+        }
+    }
+
+    /**
+     * Draws what a cell shows without its thumbnail in its thumbnail area
+     * {@code (x, y, width, height)} (task T189) and keeps it on the cell
+     * ({@link GalleryPart.CellFace}): the icon, then the text wrapped to the
+     * room left beside it, each line centered in the text, the text centered
+     * on the icon and both centered in the area (legacy {@code JLabel} with
+     * the default text position, centered). Clipped to the area.
+     */
+    private void drawFace(GC gc, GalleryItem item, Face shown, int x, int y, int width, int height) {
+        boolean errorIcon = GalleryPart.ERROR_ICON.equals(shown.icon());
+        Image iconImage = errorIcon || shown.iconImage() == null || shown.iconImage().isDisposed() ? null
+                : shown.iconImage();
+        int iconWidth = errorIcon ? ERROR_ICON_SIZE : iconImage == null ? 0 : iconImage.getBounds().width;
+        int iconHeight = errorIcon ? ERROR_ICON_SIZE : iconImage == null ? 0 : iconImage.getBounds().height;
+        boolean hasText = shown.text() != null && !shown.text().isEmpty();
+        int gap = iconWidth > 0 && hasText ? FACE_GAP : 0;
+        List<String> lines = hasText ? wrap(gc, shown.text(), width - 2 * FACE_MARGIN - iconWidth - gap)
+                : List.of();
+        int lineHeight = gc.getFontMetrics().getHeight();
+        int textWidth = 0;
+        for (String line : lines) {
+            textWidth = Math.max(textWidth, gc.textExtent(line).x);
+        }
+        int textHeight = lines.size() * lineHeight;
+        int left = x + Math.max(0, (width - iconWidth - gap - textWidth) / 2);
+        int middle = y + height / 2;
+
+        Region oldClipping = new Region(gc.getDevice());
+        Color oldForeground = gc.getForeground();
+        Rectangle iconBounds = null;
+        Rectangle textBounds = null;
+        Color textColor = null;
+        try {
+            gc.getClipping(oldClipping);
+            Region clipping = new Region(gc.getDevice());
+            try {
+                clipping.add(oldClipping);
+                clipping.intersect(x, y, width, height);
+                gc.setClipping(clipping);
+            } finally {
+                clipping.dispose();
+            }
+            if (iconWidth > 0) {
+                int top = middle - iconHeight / 2;
+                if (errorIcon) {
+                    drawErrorIcon(gc, left, top);
+                } else {
+                    gc.drawImage(iconImage, left, top);
+                }
+                iconBounds = new Rectangle(left - x, top - y, iconWidth, iconHeight);
+            }
+            if (!lines.isEmpty()) {
+                textColor = shown.textColor() != null ? shown.textColor()
+                        : isSelected() ? getSelectionForegroundColor() : labelColor(item);
+                gc.setForeground(textColor);
+                int textLeft = left + iconWidth + gap;
+                int top = middle - textHeight / 2;
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = lines.get(i);
+                    int lineLeft = textLeft + (textWidth - gc.textExtent(line).x) / 2;
+                    gc.drawText(line, lineLeft, top + i * lineHeight, true);
+                }
+                textBounds = new Rectangle(textLeft - x, top - y, textWidth, textHeight);
+            }
+        } finally {
+            gc.setForeground(oldForeground);
+            gc.setClipping(oldClipping);
+            oldClipping.dispose();
+        }
+        item.setData(GalleryPart.FACE_KEY, new GalleryPart.CellFace(hasText ? shown.text() : null,
+                textColor == null ? null : textColor.getRGB(), textBounds, shown.icon(), iconImage, iconBounds));
+    }
+
+    /** The color of the labels of a cell that is not selected (the default renderer's). */
+    private Color labelColor(GalleryItem item) {
+        Color itemForeground = getForeground(item);
+        return itemForeground != null ? itemForeground : getForegroundColor();
+    }
+
+    /**
+     * {@code text} in lines no wider than {@code room}, broken at spaces; a
+     * word wider than the room has a line of its own (clipped by the cell).
+     */
+    static List<String> wrap(GC gc, String text, int room) {
+        List<String> lines = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : text.trim().split("\\s+")) { //$NON-NLS-1$
+            if (line.length() == 0) {
+                line.append(word);
+            } else if (gc.textExtent(line + " " + word).x <= room) { //$NON-NLS-1$
+                line.append(' ').append(word);
+            } else {
+                lines.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            }
+        }
+        if (line.length() > 0) {
+            lines.add(line.toString());
+        }
+        return lines;
+    }
+
+    /**
+     * The legacy error icon ({@code ErrorIcon}) with its top-left corner at
+     * {@code (x, y)}: a white square with a black outline and a red cross,
+     * {@value #ERROR_ICON_SIZE} points wide, drawn without antialiasing as
+     * the legacy {@code Graphics2D} draws it (a plain GC draws so; an advanced
+     * one is told to, without turning a plain one advanced).
+     */
+    static void drawErrorIcon(GC gc, int x, int y) {
+        Display display = gc.getDevice() instanceof Display d ? d : Display.getCurrent();
+        Color oldForeground = gc.getForeground();
+        Color oldBackground = gc.getBackground();
+        int oldLineWidth = gc.getLineWidth();
+        int oldLineCap = gc.getLineCap();
+        int oldAntialias = gc.getAntialias();
+        try {
+            if (gc.getAdvanced()) {
+                gc.setAntialias(SWT.OFF);
+            }
+            int side = ERROR_ICON_SIZE - 2;
+            gc.setBackground(display.getSystemColor(SWT.COLOR_WHITE));
+            gc.fillRectangle(x + 1, y + 1, side, side);
+            gc.setLineWidth(1);
+            gc.setForeground(display.getSystemColor(SWT.COLOR_BLACK));
+            gc.drawRectangle(x + 1, y + 1, side, side);
+            gc.setForeground(display.getSystemColor(SWT.COLOR_RED));
+            gc.setLineWidth(ERROR_CROSS_WIDTH);
+            gc.setLineCap(SWT.CAP_SQUARE);
+            int near = ERROR_CROSS_INSET;
+            int far = ERROR_ICON_SIZE - ERROR_CROSS_INSET;
+            gc.drawLine(x + near, y + near, x + far, y + far);
+            gc.drawLine(x + near, y + far, x + far, y + near);
+        } finally {
+            gc.setLineCap(oldLineCap);
+            gc.setLineWidth(oldLineWidth);
+            if (gc.getAdvanced()) {
+                gc.setAntialias(oldAntialias);
+            }
             gc.setForeground(oldForeground);
             gc.setBackground(oldBackground);
         }

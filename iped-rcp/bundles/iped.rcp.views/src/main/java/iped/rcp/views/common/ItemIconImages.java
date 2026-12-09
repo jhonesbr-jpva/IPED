@@ -22,7 +22,9 @@ import iped.rcp.core.items.ItemIcons;
  * category icons, T066: the PNG of the iped-app jar the {@code iped.rcp.libs}
  * wrapper embeds, read through a wrapper class and scaled by
  * {@link SwtImageData#scaledTo}). One instance per control or part, which
- * disposes it; the cache is bounded by the legacy icon set. UI thread.
+ * disposes it; the cache is bounded by the legacy icon set. UI thread. Since
+ * task T189 the gallery has its own instances, at the gallery icon size, for
+ * the folder and type icons of its cells without a thumbnail.
  */
 public final class ItemIconImages {
 
@@ -40,15 +42,21 @@ public final class ItemIconImages {
     /**
      * Display size at 100% of these images: the "tables and others" size of
      * "Icon size" when they were created ({@link IconSizes#TABLES}, task
-     * T153; {@link #ICON_SIZE} by default).
+     * T153; {@link #ICON_SIZE} by default), or the size given (task T189).
      */
     private final int size;
     /** By resource path; a resource that cannot be read caches {@code null}. */
     private final Map<String, Image> cache = new HashMap<>();
 
+    /** Images at the "tables and others" size of "Icon size" ({@link IconSizes#TABLES}). */
     public ItemIconImages(Display display) {
+        this(display, IconSizes.get(IconSizes.TABLES));
+    }
+
+    /** Images at {@code size} points at 100% (task T189: the gallery icon size). */
+    public ItemIconImages(Display display, int size) {
         this.display = display;
-        this.size = IconSizes.get(IconSizes.TABLES);
+        this.size = size;
     }
 
     /** The display size at 100% of these images. */

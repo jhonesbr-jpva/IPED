@@ -29,6 +29,7 @@ import iped.parsers.util.MetadataUtil;
 import iped.properties.ExtraProperties;
 import iped.rcp.core.awt.AwtImages;
 import iped.rcp.core.image.ArgbImage;
+import iped.rcp.core.items.ItemIcons;
 import iped.rcp.views.common.SwtImageData;
 import iped.utils.HashValue;
 
@@ -43,6 +44,17 @@ import iped.utils.HashValue;
  * {@link SwtImageData} turns them into image data: this class names no AWT
  * type. Instances are driven by the gallery's worker pool, never by the UI
  * thread.
+ *
+ * <p>
+ * Task T189 (inventory GA-08): besides the thumbnail, the decode says what a
+ * cell without one shows ({@link GalleryCellState}), as the legacy
+ * {@code GalleryValue}: the folder or type icon of an unsupported item, or the
+ * error icon when nothing came out of the decode or it failed. As in the
+ * legacy, an empty THUMB field (the mark the processing leaves when it could
+ * not make the thumbnail: "zero size thumb means thumb error",
+ * {@code ThumbTask}) and a view image or preview of the case that no reader
+ * decodes are the legacy {@code errorImg}: the error icon, with no other
+ * attempt.
  */
 class GalleryThumbProvider {
 
@@ -54,8 +66,18 @@ class GalleryThumbProvider {
      */
     static final int MAX_TSK_POOL_SIZE = 20;
 
-    /** Decode outcome: display name + optional image (null = icon/unsupported). */
-    record Thumb(String name, ImageData image, boolean unsupported) {
+    /**
+     * The legacy {@code errorImg} (task T189): stands for a thumbnail the
+     * processing could not make and for a view image that does not decode;
+     * compared by identity, never shown.
+     */
+    private static final ArgbImage FAILED = new ArgbImage(1, 1, new int[1]);
+
+    /**
+     * Decode outcome: the display name, the thumbnail ({@code null} without
+     * one) and what the cell shows without it (task T189).
+     */
+    record Thumb(String name, ImageData image, GalleryCellState state) {
     }
 
     private final IPEDMultiSource source;
@@ -92,10 +114,12 @@ class GalleryThumbProvider {
         InputStream stream = null;
         String name = "";
         boolean unsupported = false;
+        ItemIcons.Icon icon = null;
         try {
             int docId = source.getLuceneId(id);
             Document doc = source.getSearcher().doc(docId);
             name = String.valueOf(doc.get(IndexItem.NAME));
+            failReadForTests(id);
 
             if (logRendering) {
                 LOGGER.info("Gallery rendering {}", doc.get(IndexItem.PATH));
@@ -108,9 +132,8 @@ class GalleryThumbProvider {
                     && ((!isSupportedVideo(mediaType) && !isAnimationImage(doc, mediaType))
                             || useVideoThumbsInGallery)) {
                 byte[] thumb = bytesRef.bytes;
-                if (thumb.length > 0) {
-                    image = AwtImages.decode(thumb);
-                }
+                // an empty thumbnail: the processing could not make one (legacy errorImg, T189)
+                image = thumb.length > 0 ? AwtImages.decode(thumb) : FAILED;
             }
 
             if (image == null) {
@@ -119,10 +142,16 @@ class GalleryThumbProvider {
                     image = getViewImage(docId, hash, isSupportedVideo(mediaType) || isAnimationImage(doc, mediaType));
                 }
 
+                // T189: the folder icon, or the icon of the type, at the gallery
+                // icon size (legacy getFolderIconGallery and getFileIconGallery:
+                // the media type, the type, else the file icon, the drive icon of
+                // the roots of the table not included)
                 if (Boolean.parseBoolean(doc.get(IndexItem.ISDIR))) {
                     unsupported = true;
+                    icon = ItemIcons.folder();
                 } else if (image == null && !isSupportedImage(mediaType) && !isSupportedVideo(mediaType)) {
                     unsupported = true;
+                    icon = ItemIcons.forItem(false, false, mediaType, doc.get(IndexItem.TYPE));
                 }
 
                 if (image == null && !unsupported && isSupportedImage(mediaType)) {
@@ -151,15 +180,26 @@ class GalleryThumbProvider {
                 }
             }
 
-            if (image != null) {
+            if (image != null && image != FAILED) {
+                if (unsupported) {
+                    // a folder with an image: the legacy shows its icon and the
+                    // notice, not the image (GalleryCellRenderer.java:164-167)
+                    return new Thumb(name, null, new GalleryCellState(true, icon, icon == null));
+                }
                 // resize only if too large (> 2x the desired thumb size)
                 if (image.width() > getThumbSize() * 2 || image.height() > getThumbSize() * 2) {
                     image = AwtImages.resizeIfLarger(image, getThumbSize());
                 }
-                return new Thumb(name, SwtImageData.toImageData(image), false);
+                return new Thumb(name, SwtImageData.toImageData(image), GalleryCellState.THUMBNAIL);
             }
+            // nothing came out: the error icon, unless the folder or type icon
+            // stands for the item (legacy GalleryModel.java:287-289)
+            return new Thumb(name, null, new GalleryCellState(unsupported, icon, icon == null));
         } catch (Throwable e) {
             LOGGER.warn("Error rendering gallery thumb of item {}", id, e);
+            // the error icon takes the place of the folder or type icon (legacy
+            // GalleryModel.java:304-306)
+            return new Thumb(name, null, new GalleryCellState(unsupported, icon, true));
         } finally {
             if (stream != null) {
                 try {
@@ -169,10 +209,28 @@ class GalleryThumbProvider {
                 }
             }
         }
-        return new Thumb(name, null, unsupported);
     }
 
-    /** Legacy {@code GalleryModel.getViewImage}: thumb/preview from the case. */
+    /**
+     * Test hook (task T189): reading the item that the system property
+     * {@link GalleryPart#FAIL_READ_PROP} names ({@code <source id>:<item id>})
+     * fails, as a read error of its content does, so a test shows the error
+     * icon on a case whose items all read.
+     */
+    private static void failReadForTests(IItemId id) throws IOException {
+        String item = System.getProperty(GalleryPart.FAIL_READ_PROP);
+        if (item != null && item.equals(id.getSourceId() + ":" + id.getId())) { //$NON-NLS-1$
+            throw new IOException("Simulated read failure of gallery item " + item + " (" //$NON-NLS-1$ //$NON-NLS-2$
+                    + GalleryPart.FAIL_READ_PROP + ")"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Legacy {@code GalleryModel.getViewImage}: thumb/preview from the case;
+     * {@link #FAILED} when the file or the preview exists but no reader
+     * decodes it (legacy {@code errorImg}, task T189), {@code null} without
+     * one.
+     */
     private ArgbImage getViewImage(int docId, String hash, boolean isVideo) throws IOException {
         File modulesDir = source.getAtomicSource(docId).getModuleDir();
         File baseFolder;
@@ -188,13 +246,17 @@ class GalleryThumbProvider {
 
         File hashFile = Util.getFileFromHash(baseFolder, hash, ext);
         if (hashFile.exists()) {
-            return AwtImages.decode(Files.readAllBytes(hashFile.toPath()));
+            ArgbImage image = AwtImages.decode(Files.readAllBytes(hashFile.toPath()));
+            return image != null ? image : FAILED;
         }
         try {
             PreviewKey key = new PreviewKey(new HashValue(hash).getBytes());
             AtomicReference<ArgbImage> result = new AtomicReference<>();
             PreviewRepositoryManager.get(baseFolder.getParentFile()).consumePreview(key, inputStream -> {
-                result.set(AwtImages.decode(inputStream.readAllBytes()));
+                // a preview that is not an image, such as the HTML preview of a
+                // database or a link file, is the legacy errorImg too
+                ArgbImage image = AwtImages.decode(inputStream.readAllBytes());
+                result.set(image != null ? image : FAILED);
             });
             return result.get();
         } catch (Exception e) {

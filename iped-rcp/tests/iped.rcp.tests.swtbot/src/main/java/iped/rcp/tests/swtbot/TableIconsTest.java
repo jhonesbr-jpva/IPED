@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.apache.lucene.analysis.Analyzer;
@@ -81,7 +82,9 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItemId;
 import iped.engine.Version;
 import iped.engine.data.IPEDMultiSource;
+import iped.parsers.util.MetadataUtil;
 import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
@@ -100,6 +103,7 @@ import iped.rcp.views.bookmarks.BookmarkColorGrid;
 import iped.rcp.views.bookmarks.BookmarkEditDialog;
 import iped.rcp.views.bookmarks.BookmarkIconRaster;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
+import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.common.ItemIconImages;
 import iped.rcp.views.gallery.GalleryPart;
 import iped.rcp.views.common.SwtImageData;
@@ -128,7 +132,11 @@ import iped.utils.LocalizedFormat;
  * its color; its "Edit" opens the legacy grid of the standard colors with the
  * color of the bookmark checked, in an extra cell when the palette does not
  * have it, and a cell chosen there colors the bookmark in the list and in the
- * gallery.</li>
+ * gallery;</li>
+ * <li>task T189 (inventory GA-08): the gallery cells without a thumbnail show
+ * the folder or type icon at the gallery icon size with the legacy notice in
+ * the warning color, the legacy error icon, or "..." while they load, and a
+ * new gallery icon size makes their icons again at once.</li>
  * </ul>
  * The painted cells are read back from the screen ({@link GC#copyArea}), which
  * also saves screenshots under {@code target/t110-screenshots} of this module.
@@ -176,6 +184,9 @@ public class TableIconsTest {
 
     private static final String SCREENSHOT_DIR = "t110-screenshots";
 
+    /** The text of a gallery cell whose thumbnail loads, as its name and in place of the thumbnail (T189). */
+    private static final String LOADING = "...";
+
     private static final long TIMEOUT_MS = 120_000;
     private static final long PAINT_TIMEOUT_MS = 30_000;
     private static final long DIALOG_TIMEOUT_MS = 30_000;
@@ -189,6 +200,12 @@ public class TableIconsTest {
     private final List<MPart> shownBefore = new ArrayList<>();
     private CTabFolder auxFolder;
     private int auxTabBefore = -1;
+
+    /** The gallery icon size before the T189 leg changed it, put back after the test; null when it did not. */
+    private Integer gallerySizeBefore;
+
+    /** The item whose read the T189 leg made fail ({@link GalleryPart#FAIL_READ_PROP}); null when none. */
+    private String hookedItem;
 
     @Before
     public void snapshotTheCase() throws Exception {
@@ -218,6 +235,20 @@ public class TableIconsTest {
 
     @After
     public void leaveTheCaseAsFound() throws Exception {
+        // T189: no read of an item fails any more, and the gallery icon size is the one of before
+        if (hookedItem != null) {
+            System.clearProperty(GalleryPart.FAIL_READ_PROP);
+            hookedItem = null;
+        }
+        if (gallerySizeBefore != null) {
+            int size = gallerySizeBefore;
+            gallerySizeBefore = null;
+            try {
+                UIThreadRunnable.syncExec((VoidResult) () -> IconSizes.set(IconSizes.GALLERY, size));
+            } catch (RuntimeException e) {
+                LOGGER.warn("Could not put the gallery icon size back to {}", size, e);
+            }
+        }
         try {
             if (created && bookmarks.getBookmarkNames().contains(BOOKMARK)) {
                 bookmarks.deleteBookmark(BOOKMARK);
@@ -511,6 +542,137 @@ public class TableIconsTest {
         } finally {
             closeDialogs();
         }
+    }
+
+    /**
+     * Task T189 (inventory GA-08; legacy
+     * {@code GalleryModel.java:250-259,287-289,304-306} and
+     * {@code GalleryCellRenderer.java:135-136,151-178}), on the case copy:
+     * <ul>
+     * <li>a folder ({@code isDir:true}), a document ({@code type:pdf}: the
+     * copy was processed without document thumbnails) and an item of a type
+     * without thumbnail ({@code type:txt}) show, in place of a thumbnail, the
+     * folder icon or the icon of their type at the gallery icon size (the
+     * legacy {@code getFolderIconGallery} and {@code getFileIconGallery}, with
+     * the pixels of the legacy PNG at that size) beside the legacy notice
+     * {@code UnsupportedIcon.Unavailable} in the warning color of the theme,
+     * read from the cell ({@link GalleryPart#FACE_KEY}) and from the screen,
+     * and their name in the label row;</li>
+     * <li>an image whose thumbnail the processing could not make (an empty
+     * THUMB among the first rows of {@code hasThumb:false}, when the copy has
+     * one) and an image whose read fails (the test hook
+     * {@link GalleryPart#FAIL_READ_PROP}, after it showed its thumbnail) show
+     * the legacy error icon alone;</li>
+     * <li>a cell drawn before its decode ends shows "..." as its name and in
+     * place of the thumbnail;</li>
+     * <li>a new gallery icon size of "Icon size" makes the icons of the cells
+     * again at once, at the new size.</li>
+     * </ul>
+     * Screenshots {@code t189-*} under {@code target/t110-screenshots}. The
+     * widgets are looked up under the main window; the gallery icon size and
+     * the hook are put back after the test.
+     */
+    @Test
+    public void theGalleryCellsWithoutThumbnailShowTheIconAndTheNoticeOfTheLegacy() throws Exception {
+        String sizesFile = System.getProperty(IconSizes.FILE_PROP);
+        assumeTrue("the icon size file of the tests must be set (argLine of the module)",
+                sizesFile != null && !sizesFile.isBlank());
+        assertFalse("never the icon sizes of the user: " + sizesFile, Path.of(sizesFile).toAbsolutePath().normalize()
+                .startsWith(Path.of(System.getProperty("user.home"), ".iped").toAbsolutePath().normalize()));
+        SWTBot main = mainBot();
+        String notice = Messages.getString("UnsupportedIcon.Unavailable");
+        int size = UIThreadRunnable.syncExec((Result<Integer>) () -> IconSizes.get(IconSizes.GALLERY));
+
+        // a folder: "..." while it loads, then the folder icon and the notice
+        Listed folders = listInGallery(main, "isDir:true");
+        assumeTrue("the case needs folders", folders != null);
+        Gallery gallery = folders.gallery();
+        RGB warning = warningColor(gallery);
+        int last = folders.size() - 1;
+        Object[] loading = UIThreadRunnable.syncExec((Result<Object[]>) () -> {
+            // drawn for the first time: its decode cannot end inside this runnable
+            GalleryItem cell = paintedCell(gallery, last);
+            GalleryPart.CellFace face = cell.getData(GalleryPart.FACE_KEY) instanceof GalleryPart.CellFace drawn
+                    ? drawn
+                    : null;
+            ImageData dots = face == null || face.textBounds() == null ? null
+                    : capture(gallery, () -> absolute(gallery, last, face.textBounds()));
+            saveScreenshot(gallery, "t189-loading.png");
+            return new Object[] { face, cell.getText(), dots };
+        });
+        GalleryPart.CellFace dots = (GalleryPart.CellFace) loading[0];
+        assertNotNull("a cell drawn before its decode ends must draw in place of a thumbnail", dots);
+        assertEquals("'...' in place of the thumbnail while it loads", LOADING, dots.text());
+        assertNull("no icon while the thumbnail loads", dots.icon());
+        assertEquals("'...' as the name while the thumbnail loads", LOADING, loading[1]);
+        assertTrue("the dots must be painted", countNear((ImageData) loading[2], dots.textColor()) >= 3);
+        assertIconAndNotice(folders, last, ItemIcons.folder(), notice, size, warning, "the last folder");
+        assertIconAndNotice(folders, 0, ItemIcons.folder(), notice, size, warning, "the first folder");
+        assertEquals("the folder icon of the legacy gallery", "/iped/app/ui/tree/folder-closed.png",
+                ItemIcons.folder().resource());
+        saveScreenshot(gallery, "t189-folders.png");
+
+        // a document and an item of a type without thumbnail: the icon of the type and the notice
+        for (String[] kind : new String[][] { { "type:pdf", "/pdf.png", "documents" },
+                { "type:txt", "/txt.png", "types" } }) {
+            Listed listed = listInGallery(main, kind[0]);
+            assumeTrue("the case needs items of " + kind[0], listed != null);
+            int row = firstRow(listed.resultSet(), ROWS_CHECKED, doc -> !isDir(doc) && !isImageOrVideo(doc)
+                    && doc.getBinaryValue(BasicProps.THUMB) == null);
+            assumeTrue("the case needs an item of " + kind[0] + " without thumbnail", row >= 0);
+            Document doc = storedFields(listed.resultSet(), row);
+            ItemIcons.Icon icon = ItemIcons.forItem(false, false, doc.get(BasicProps.CONTENTTYPE),
+                    doc.get(BasicProps.TYPE));
+            assertTrue("the legacy icon of the type of " + doc.get(BasicProps.NAME) + ": " + icon.resource(),
+                    icon.resource().endsWith(kind[1]));
+            assertIconAndNotice(listed, row, icon, notice, size, warning,
+                    doc.get(BasicProps.NAME) + " (" + kind[0] + ")");
+            saveScreenshot(listed.gallery(), "t189-" + kind[2] + ".png");
+        }
+
+        // an image whose thumbnail the processing could not make: the error icon alone
+        Listed failed = listInGallery(main, "hasThumb:false");
+        int emptyThumb = failed == null ? -1 : firstRow(failed.resultSet(), ROWS_CHECKED, doc -> isStillImage(doc)
+                && doc.getBinaryValue(BasicProps.THUMB) != null && doc.getBinaryValue(BasicProps.THUMB).length == 0);
+        if (emptyThumb >= 0) {
+            assertErrorIcon(failed, emptyThumb, "an image with an empty thumbnail");
+            saveScreenshot(failed.gallery(), "t189-thumb-error.png");
+        } else {
+            LOGGER.info("No image with an empty thumbnail among the first {} rows of hasThumb:false", ROWS_CHECKED);
+        }
+
+        // an image whose read fails (test hook): its thumbnail, then the error icon alone
+        Listed images = listInGallery(main, "type:png");
+        assumeTrue("the case needs PNG images", images != null);
+        int imageRow = firstRow(images.resultSet(), ROWS_CHECKED, doc -> isStillImage(doc)
+                && doc.getBinaryValue(BasicProps.THUMB) != null && doc.getBinaryValue(BasicProps.THUMB).length > 0);
+        assumeTrue("the case needs a PNG image with a thumbnail", imageRow >= 0);
+        IItemId image = images.resultSet().result().getItem(imageRow);
+        assertNull("an image with a thumbnail draws nothing in its place", decodedFace(images.gallery(), imageRow));
+        hookedItem = image.getSourceId() + ":" + image.getId();
+        System.setProperty(GalleryPart.FAIL_READ_PROP, hookedItem);
+        Listed hooked = listInGallery(main, "type:png");
+        int hookedRow = rowOf(hooked.resultSet(), image);
+        assertTrue("the image must be listed again", hookedRow >= 0);
+        assertErrorIcon(hooked, hookedRow, "an image whose read fails");
+        saveScreenshot(hooked.gallery(), "t189-read-failure.png");
+        System.clearProperty(GalleryPart.FAIL_READ_PROP);
+        hookedItem = null;
+
+        // a new gallery icon size makes the icons again at once
+        Listed again = listInGallery(main, "isDir:true");
+        assertIconAndNotice(again, 0, ItemIcons.folder(), notice, size, warning, "a folder");
+        int newSize = size == IconSizes.MAX ? size - IconSizes.STEP : size + IconSizes.STEP;
+        gallerySizeBefore = size;
+        UIThreadRunnable.syncExec((VoidResult) () -> IconSizes.set(IconSizes.GALLERY, newSize));
+        waitUntil("the folder icon must take the gallery icon size " + newSize + " at once", () -> {
+            GalleryPart.CellFace face = drawnFace(again.gallery(), 0);
+            return face != null && face.iconBounds() != null && face.iconBounds().width == newSize
+                    && UIThreadRunnable.syncExec((Result<Integer>) () -> face.iconImage() == null
+                            || face.iconImage().isDisposed() ? -1 : face.iconImage().getImageData(100).width) == newSize;
+        });
+        assertIconAndNotice(again, 0, ItemIcons.folder(), notice, newSize, warning, "a folder at " + newSize);
+        saveScreenshot(again.gallery(), "t189-folders-" + newSize + ".png");
     }
 
     // ------------------------------------------------------------------
@@ -902,6 +1064,239 @@ public class TableIconsTest {
     }
 
     // ------------------------------------------------------------------
+    // Gallery cells without a thumbnail (T189)
+
+    /** A listing shown in the gallery: the gallery and the result set it lists. */
+    private record Listed(Gallery gallery, ResultSet resultSet) {
+
+        int size() {
+            return resultSet.size();
+        }
+    }
+
+    /**
+     * Runs {@code query} with the results table at the front, highlights no
+     * row (the gallery follows the table) and shows the gallery once it lists
+     * the result; {@code null} when the query finds nothing.
+     */
+    private Listed listInGallery(SWTBot main, String query) {
+        main.cTabItem(RESULTS_TAB).activate();
+        SWTBotTable table = SearchBarDriver.runSearch(main, query, TIMEOUT_MS);
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            // one deselect and one event: SWTBot's unselect is O(n^2) on a large listing
+            table.widget.deselectAll();
+            table.widget.notifyListeners(SWT.Selection, new Event());
+        });
+        ResultSet listed = service(SearchService.class).getCurrent();
+        if (listed == null || listed.size() == 0) {
+            return null;
+        }
+        main.cTabItem(GALLERY_TAB).activate();
+        Gallery gallery = UIThreadRunnable.syncExec((Result<Gallery>) () -> {
+            MPart part = partService().findPart(GALLERY_PART_ID);
+            return part != null && part.getWidget() instanceof Control control ? descendant(control, Gallery.class)
+                    : null;
+        });
+        assertNotNull("the gallery part must show its gallery", gallery);
+        waitUntil("the gallery must list the " + listed.size() + " cells of " + query, () -> UIThreadRunnable
+                .syncExec((Result<Boolean>) () -> !gallery.isDisposed() && gallery.getItemCount() > 0
+                        && gallery.getItem(0).getItemCount() == listed.size()));
+        return new Listed(gallery, listed);
+    }
+
+    /**
+     * The warning color of the theme the gallery shows: the {@code Gallery.warning}
+     * of the legacy {@code DarkTheme} on a dark background, else the red of
+     * the legacy light themes ({@code GalleryCellRenderer.java:151-156}).
+     */
+    private static RGB warningColor(Gallery gallery) {
+        RGB background = UIThreadRunnable.syncExec((Result<RGB>) () -> gallery.getBackground().getRGB());
+        boolean dark = 0.299 * background.red + 0.587 * background.green + 0.114 * background.blue < 128;
+        return dark ? new RGB(200, 100, 100) : new RGB(255, 0, 0);
+    }
+
+    /** The cell of a row drawn now, and what it drew in place of a thumbnail ({@code null}: its thumbnail). */
+    private static GalleryPart.CellFace drawnFace(Gallery gallery, int row) {
+        return UIThreadRunnable.syncExec((Result<GalleryPart.CellFace>) () -> paintedCell(gallery, row)
+                .getData(GalleryPart.FACE_KEY) instanceof GalleryPart.CellFace face ? face : null);
+    }
+
+    /**
+     * What the cell of a row draws in place of a thumbnail once its decode
+     * ended, also its name; {@code null} when it shows its thumbnail.
+     */
+    private GalleryPart.CellFace decodedFace(Gallery gallery, int row) {
+        GalleryPart.CellFace[] seen = new GalleryPart.CellFace[1];
+        waitUntil("the gallery cell of row " + row + " must end loading", () -> UIThreadRunnable
+                .syncExec((Result<Boolean>) () -> {
+                    GalleryItem cell = paintedCell(gallery, row);
+                    GalleryPart.CellFace face = cell.getData(GalleryPart.FACE_KEY) instanceof GalleryPart.CellFace drawn
+                            ? drawn
+                            : null;
+                    seen[0] = face;
+                    return face == null ? cell.getImage() != null
+                            : !LOADING.equals(face.text()) && !LOADING.equals(cell.getText());
+                }));
+        return seen[0];
+    }
+
+    /**
+     * The cell of a row shows the legacy icon of its kind at {@code size}
+     * points with the pixels of the legacy PNG, the notice in the warning
+     * color and its name, in the cell data and on the screen.
+     */
+    private void assertIconAndNotice(Listed listed, int row, ItemIcons.Icon icon, String notice, int size,
+            RGB warning, String what) throws IOException {
+        Gallery gallery = listed.gallery();
+        GalleryPart.CellFace face = decodedFace(gallery, row);
+        assertNotNull(what + " must draw in place of a thumbnail", face);
+        assertEquals(what + ": the legacy icon", icon.resource(), face.icon());
+        assertEquals(what + ": the legacy notice", notice, face.text());
+        assertEquals(what + ": the notice in the warning color of the theme", warning, face.textColor());
+        assertNotNull(what + ": the image of the icon", face.iconImage());
+        assertLegacyPicture(icon.resource(), face.iconImage(), size);
+        assertEquals(what + ": the icon drawn at the gallery icon size", size, face.iconBounds().width);
+        assertEquals(what + ": the icon drawn at the gallery icon size", size, face.iconBounds().height);
+        IItemId itemId = listed.resultSet().result().getItem(row);
+        String name = storedFields(listed.resultSet(), row).get(BasicProps.NAME);
+        assertEquals(what + ": the name in the label row", name, UIThreadRunnable
+                .syncExec((Result<String>) () -> gallery.getItem(0).getItem(row).getText()));
+        waitUntil(what + ": the notice must be painted in the warning color", () -> countNear(
+                capture(gallery, () -> absolute(gallery, row, face.textBounds())), warning) >= MIN_PIXELS);
+        RGB background = UIThreadRunnable.syncExec((Result<RGB>) () -> gallery.getBackground().getRGB());
+        waitUntil(what + ": the icon must be painted", () -> {
+            ImageData shot = capture(gallery, () -> absolute(gallery, row, face.iconBounds()));
+            return shot != null && countAway(shot, background) * 5 >= shot.width * shot.height;
+        });
+        LOGGER.info("{} ({}): {} at {} points, '{}' in {}", what, itemId, face.icon(), size, face.text(),
+                face.textColor());
+    }
+
+    /** The cell of a row shows the legacy error icon alone, in the cell data and on the screen. */
+    private void assertErrorIcon(Listed listed, int row, String what) {
+        Gallery gallery = listed.gallery();
+        GalleryPart.CellFace face = decodedFace(gallery, row);
+        assertNotNull(what + " must draw in place of a thumbnail", face);
+        assertEquals(what + ": the legacy error icon", GalleryPart.ERROR_ICON, face.icon());
+        assertNull(what + ": no notice beside the error icon", face.text());
+        assertEquals(what + ": the error icon is 32 points wide", 32, face.iconBounds().width);
+        assertEquals(what + ": the error icon is 32 points high", 32, face.iconBounds().height);
+        waitUntil(what + ": the error icon must be painted (a white square, a red cross)", () -> {
+            ImageData shot = capture(gallery, () -> absolute(gallery, row, face.iconBounds()));
+            return countColor(shot, 0xFF0000) >= 30 && countColor(shot, 0xFFFFFF) >= 100
+                    && countColor(shot, 0x000000) >= 30;
+        });
+        LOGGER.info("{} ({}): the error icon", what, listed.resultSet().result().getItem(row));
+    }
+
+    /** UI thread: the area of a cell given relative to it, the cell scrolled into view. */
+    private static Rectangle absolute(Gallery gallery, int row, Rectangle relative) {
+        if (relative == null) {
+            return new Rectangle(0, 0, 0, 0);
+        }
+        GalleryItem cell = gallery.getItem(0).getItem(row);
+        gallery.showItem(cell);
+        Rectangle bounds = cell.getBounds();
+        return new Rectangle(bounds.x + relative.x, bounds.y + relative.y, relative.width, relative.height)
+                .intersection(gallery.getClientArea());
+    }
+
+    /** The first of the first {@code max} rows of a listing whose stored fields pass {@code wanted}, or -1. */
+    private static int firstRow(ResultSet listed, int max, Predicate<Document> wanted) throws IOException {
+        for (int row = 0; row < Math.min(max, listed.size()); row++) {
+            if (wanted.test(storedFields(listed, row))) {
+                return row;
+            }
+        }
+        return -1;
+    }
+
+    /** The stored fields of the item of a row that pick its gallery cell. */
+    private static Document storedFields(ResultSet listed, int row) throws IOException {
+        IPEDMultiSource source = service(ICaseSessionManager.class).getSession().getSource();
+        Set<String> fields = Set.of(BasicProps.NAME, BasicProps.ISDIR, BasicProps.CONTENTTYPE, BasicProps.TYPE,
+                BasicProps.THUMB, ExtraProperties.ANIMATION_FRAMES_PROP);
+        return source.getReader().document(source.getLuceneId(listed.result().getItem(row)), fields);
+    }
+
+    /** The row of an item in a listing, or -1. */
+    private static int rowOf(ResultSet listed, IItemId item) {
+        for (int row = 0; row < listed.size(); row++) {
+            IItemId shown = listed.result().getItem(row);
+            if (shown.getSourceId() == item.getSourceId() && shown.getId() == item.getId()) {
+                return row;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isDir(Document doc) {
+        return Boolean.parseBoolean(doc.get(BasicProps.ISDIR));
+    }
+
+    private static boolean isImageOrVideo(Document doc) {
+        String mediaType = doc.get(BasicProps.CONTENTTYPE);
+        return MetadataUtil.isImageType(mediaType) || MetadataUtil.isVideoType(mediaType);
+    }
+
+    /** An image that is not a sequence nor animated: the gallery decodes its THUMB field. */
+    private static boolean isStillImage(Document doc) {
+        String mediaType = doc.get(BasicProps.CONTENTTYPE);
+        return MetadataUtil.isImageType(mediaType) && !MetadataUtil.isImageSequence(mediaType)
+                && doc.get(ExtraProperties.ANIMATION_FRAMES_PROP) == null;
+    }
+
+    /** Opaque pixels whose channels are all within 96 of {@code color}; 0 without pixels or color. */
+    private static int countNear(ImageData data, RGB color) {
+        if (data == null || color == null) {
+            return 0;
+        }
+        int count = 0;
+        for (int y = 0; y < data.height; y++) {
+            for (int x = 0; x < data.width; x++) {
+                RGB pixel = data.palette.getRGB(data.getPixel(x, y));
+                if (alpha(data, x, y) == 255 && Math.abs(pixel.red - color.red) <= 96
+                        && Math.abs(pixel.green - color.green) <= 96 && Math.abs(pixel.blue - color.blue) <= 96) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** Pixels with a channel more than 32 away from {@code background}. */
+    private static int countAway(ImageData data, RGB background) {
+        int count = 0;
+        for (int y = 0; y < data.height; y++) {
+            for (int x = 0; x < data.width; x++) {
+                RGB pixel = data.palette.getRGB(data.getPixel(x, y));
+                if (Math.abs(pixel.red - background.red) > 32 || Math.abs(pixel.green - background.green) > 32
+                        || Math.abs(pixel.blue - background.blue) > 32) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * A bot of the main window: a bot of the active shell finds nothing while
+     * another window of the desktop is in front (wave 4 lane C).
+     */
+    private static SWTBot mainBot() {
+        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) () -> {
+            for (Shell candidate : Display.getDefault().getShells()) {
+                if (candidate.getData("modelElement") instanceof MWindow) { //$NON-NLS-1$
+                    return candidate;
+                }
+            }
+            return null;
+        });
+        assertNotNull("main workbench window not found", shell);
+        return new SWTBot(shell);
+    }
+
+    // ------------------------------------------------------------------
     // Pictures
 
     /**
@@ -910,10 +1305,15 @@ public class TableIconsTest {
      * color for nearly all pixels (a wrong icon differs in most of them).
      */
     private static void assertLegacyPicture(String resource, Image image) throws IOException {
+        assertLegacyPicture(resource, image, ItemIconImages.ICON_SIZE);
+    }
+
+    /** The same at {@code size} points (task T189: the gallery icon size). */
+    private static void assertLegacyPicture(String resource, Image image, int size) throws IOException {
         ImageData expected;
         try (InputStream in = Version.class.getResourceAsStream(resource)) {
             assertNotNull("missing resource " + resource, in);
-            expected = SwtImageData.scaledTo(new ImageData(in), ItemIconImages.ICON_SIZE, ItemIconImages.ICON_SIZE);
+            expected = SwtImageData.scaledTo(new ImageData(in), size, size);
         }
         ImageData shown = UIThreadRunnable.syncExec((Result<ImageData>) () -> image.getImageData(100));
         assertEquals("width of " + resource, expected.width, shown.width);

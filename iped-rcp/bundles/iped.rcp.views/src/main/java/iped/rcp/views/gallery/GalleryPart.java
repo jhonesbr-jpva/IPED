@@ -20,10 +20,12 @@ import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.nebula.widgets.gallery.NoGroupRenderer;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageDataProvider;
 import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
@@ -57,6 +59,8 @@ import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SelectionCarry;
 import iped.rcp.views.bookmarks.BookmarkIcons;
 import iped.rcp.views.common.ExternalOpenUi;
+import iped.rcp.views.common.IconSizes;
+import iped.rcp.views.common.ItemIconImages;
 import iped.rcp.views.common.SelectAllKey;
 import iped.rcp.views.common.SwtImageData;
 import jakarta.annotation.PostConstruct;
@@ -120,6 +124,18 @@ import jakarta.inject.Inject;
  * cell of it keeps it, a Ctrl+click takes a row out of it or adds one, and a
  * click, an arrow or a Shift range start a selection of their own, as in the
  * legacy gallery, whose selection has no limit.
+ *
+ * <p>
+ * Task T189 (GA-08, legacy {@code GalleryModel.java:250-259,287-289,305-306}
+ * and {@code GalleryCellRenderer.java:135-136,158-178}): a cell without a
+ * thumbnail shows, in place of it, "..." while the thumbnail loads (also as
+ * the name, as the legacy value of a cell being loaded); the folder icon or
+ * the icon of the type of an item that has no thumbnail by its kind
+ * ({@link GalleryCellState}), at the gallery icon size of "Icon size"
+ * ({@link IconSizes#GALLERY}, the images made again when it changes), with the
+ * legacy notice {@code UnsupportedIcon.Unavailable} in the warning color of the
+ * theme; and the legacy error icon when nothing came out of the decode or it
+ * failed. What a cell drew is kept on it ({@link #FACE_KEY}).
  */
 public class GalleryPart {
 
@@ -139,7 +155,73 @@ public class GalleryPart {
      */
     public static final String BOOKMARK_ICON_KEY = "iped.rcp.views.gallery.bookmarkIcon";
 
+    /**
+     * Data key of a cell with what it drew in place of a thumbnail (task
+     * T189), a {@link CellFace}, set when the cell is drawn; none while it
+     * shows its thumbnail.
+     */
+    public static final String FACE_KEY = "iped.rcp.views.gallery.face";
+
+    /** The icon of a {@link CellFace} that is the legacy error icon ({@code ErrorIcon}). */
+    public static final String ERROR_ICON = "ErrorIcon"; //$NON-NLS-1$
+
+    /**
+     * Test hook (task T189): the system property naming an item,
+     * {@code <source id>:<item id>}, whose read fails in the decode of its
+     * thumbnail, as a read error of its content does, so a test shows the
+     * error icon on a case whose items all read. Never set in the product.
+     */
+    public static final String FAIL_READ_PROP = "iped.rcp.gallery.failRead"; //$NON-NLS-1$
+
+    /**
+     * What a cell drew in place of a thumbnail (task T189, inventory GA-08),
+     * kept on the cell under {@link #FACE_KEY}. Bounds are relative to the
+     * top-left corner of the cell; the drawn picture is the screen's.
+     *
+     * @param text
+     *            "..." while the thumbnail loads, the legacy notice
+     *            {@code UnsupportedIcon.Unavailable} with the icon of an item
+     *            that has no thumbnail by its kind, or {@code null} beside the
+     *            error icon alone
+     * @param textColor
+     *            the color of the text: the warning color of the theme for the
+     *            notice, the color of the labels for "..."; {@code null}
+     *            without text
+     * @param textBounds
+     *            where the text was drawn, {@code null} without text
+     * @param icon
+     *            the resource of the folder or type icon
+     *            ({@code ItemIcons.Icon.resource()}), {@link #ERROR_ICON}, or
+     *            {@code null} without icon
+     * @param iconImage
+     *            the image of the folder or type icon, at the gallery icon
+     *            size; {@code null} for the error icon, which is drawn, and
+     *            without icon
+     * @param iconBounds
+     *            where the icon was drawn, {@code null} without icon
+     */
+    public record CellFace(String text, RGB textColor, Rectangle textBounds, String icon, Image iconImage,
+            Rectangle iconBounds) {
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(GalleryPart.class);
+
+    /**
+     * Text of a cell whose thumbnail loads, as its name and in place of the
+     * thumbnail (legacy {@code GalleryModel.getValueAt} and
+     * {@code GalleryThumbLabel.setValue}; task T189).
+     */
+    static final String LOADING_TEXT = "..."; //$NON-NLS-1$
+
+    /**
+     * Color of the notice under a dark theme: the {@code Gallery.warning} of
+     * the legacy {@code DarkTheme}; the light themes of the legacy have no such
+     * key and paint it red (task T189).
+     */
+    private static final RGB DARK_WARNING = new RGB(200, 100, 100);
+
+    /** Data key of a cell with the state its decode left ({@link GalleryCellState}, task T189). */
+    private static final String STATE_KEY = "iped.rcp.views.gallery.state"; //$NON-NLS-1$
 
     /** Same bound as the legacy GalleryModel image cache. */
     private static final int IMAGE_CACHE_SIZE = 1000;
@@ -252,6 +334,15 @@ public class GalleryPart {
     private BookmarkIcons bookmarkIcons;
 
     /**
+     * The folder and type icons of the cells without a thumbnail (task T189),
+     * at the gallery icon size, made again when it changes. UI thread.
+     */
+    private ItemIconImages galleryIcons;
+
+    /** The notice color of a dark theme ({@link #DARK_WARNING}), made on first use. UI thread. */
+    private Color darkWarning;
+
+    /**
      * The result set the cells show (task T168), or null before the first one
      * and after a case close: the cells, their check boxes and the keys
      * resolve against it, by position. Set on the UI thread.
@@ -266,7 +357,14 @@ public class GalleryPart {
 
     /** Bumps on every reset so stale decode completions are dropped. */
     private volatile long galleryEpoch;
-    private final Set<IItemId> pendingDecodes = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Items whose decode is queued or running, for the cells of the current
+     * listing: a new listing starts a new set (task T189), so a decode of the
+     * previous one still queued never keeps a cell of the new one from asking
+     * for its thumbnail, which it then never got.
+     */
+    private volatile Set<IItemId> pendingDecodes = ConcurrentHashMap.newKeySet();
 
     /** LRU thumbnail cache; eviction disposes the SWT image (UI thread only). */
     private final LinkedHashMap<IItemId, Image> imageCache = new LinkedHashMap<>(128, 0.75f, true) {
@@ -310,7 +408,13 @@ public class GalleryPart {
         gallery.setGroupRenderer(groupRenderer);
 
         bookmarkIcons = new BookmarkIcons(gallery.getDisplay());
-        gallery.setItemRenderer(new CheckBoxItemRenderer(this::isChecked, this::onCellDrawn, this::bookmarkIconOf));
+        // T189: the folder and type icons at the gallery icon size of "Icon
+        // size", made again at once when it changes
+        galleryIcons = new ItemIconImages(gallery.getDisplay(), IconSizes.get(IconSizes.GALLERY));
+        Runnable stopIconSize = IconSizes.addListener(IconSizes.GALLERY, this::applyIconSize);
+        gallery.addListener(SWT.Dispose, event -> stopIconSize.run());
+        gallery.setItemRenderer(
+                new CheckBoxItemRenderer(this::isChecked, this::onCellDrawn, this::bookmarkIconOf, this::faceOf));
 
         gallery.addListener(SWT.SetData, this::fillItem);
         gallery.addListener(SWT.Selection, this::onSelection);
@@ -494,24 +598,30 @@ public class GalleryPart {
         item.setData(itemId);
         item.setData(ResultGallery.ROW_KEY, index);
         item.setData(DECODE_KEY, null);
+        // T189: "..." until the decode ends, as the name and in place of the
+        // thumbnail (legacy GalleryModel.getValueAt)
+        item.setData(STATE_KEY, null);
+        item.setData(FACE_KEY, null);
+        item.setText(LOADING_TEXT);
 
         Image cached = imageCache.get(itemId);
         if (cached != null && !cached.isDisposed()) {
             item.setImage(cached);
             imageUsers.put(itemId, item);
         }
-        // otherwise the thumbnail is decoded when the cell is drawn
-        // (onCellDrawn): cells created only to be selected (a selection of the
-        // table, a Shift range) decode nothing
+        // the thumbnail, the name and the state are decoded when the cell is
+        // drawn (onCellDrawn): cells created only to be selected (a selection
+        // of the table, a Shift range) decode nothing
     }
 
     /**
      * A cell of an item is being drawn (renderer callback, UI thread): asks
-     * for its thumbnail once, unless it already has one.
+     * once for its thumbnail, its name and its state (task T189: also a cell
+     * that got its image from the cache, whose name and state the decode
+     * brings).
      */
     private void onCellDrawn(GalleryItem item) {
-        if (item.getImage() != null || item.getData(DECODE_KEY) != null
-                || !(item.getData() instanceof IItemId itemId)) {
+        if (item.getData(DECODE_KEY) != null || !(item.getData() instanceof IItemId itemId)) {
             return;
         }
         item.setData(DECODE_KEY, Boolean.TRUE);
@@ -520,7 +630,8 @@ public class GalleryPart {
 
     private void scheduleDecode(IItemId itemId, GalleryItem item) {
         GalleryThumbProvider provider = provider();
-        if (provider == null || executor == null || !pendingDecodes.add(itemId)) {
+        Set<IItemId> pending = pendingDecodes;
+        if (provider == null || executor == null || !pending.add(itemId)) {
             return;
         }
         final long epoch = galleryEpoch;
@@ -535,20 +646,27 @@ public class GalleryPart {
                 }
                 uiSync.asyncExec(() -> applyThumb(epoch, itemId, item, thumb));
             } finally {
-                pendingDecodes.remove(itemId);
+                pending.remove(itemId);
             }
         });
     }
 
-    /** UI thread: create/cache the SWT image and update the tile. */
+    /**
+     * UI thread: create/cache the SWT image and update the tile, with the
+     * name and the state the decode found (task T189).
+     */
     private void applyThumb(long epoch, IItemId itemId, GalleryItem item, GalleryThumbProvider.Thumb thumb) {
         if (epoch != galleryEpoch || gallery.isDisposed() || item.isDisposed()) {
             return;
         }
         item.setText(thumb.name());
-        if (thumb.image() != null && !imageCache.containsKey(itemId)) {
-            Image image = new Image(gallery.getDisplay(), thumb.image());
-            imageCache.put(itemId, image);
+        item.setData(STATE_KEY, thumb.state());
+        if (thumb.image() != null) {
+            Image image = imageCache.get(itemId);
+            if (image == null || image.isDisposed()) {
+                image = new Image(gallery.getDisplay(), thumb.image());
+                imageCache.put(itemId, image);
+            }
             imageUsers.put(itemId, item);
             item.setImage(image);
         }
@@ -561,12 +679,82 @@ public class GalleryPart {
             if (gallery != null && !gallery.isDisposed() && user != null && !user.isDisposed()
                     && user.getImage() == image) {
                 user.setImage(null);
+                // T189: the cell asks for its thumbnail again when it is drawn
+                // next, showing "..." meanwhile, as the legacy cache asks again
+                // for a value it let go (before, the cell stayed empty)
+                user.setData(DECODE_KEY, null);
+                user.setData(STATE_KEY, null);
+                user.setText(LOADING_TEXT);
             }
         } catch (org.eclipse.swt.SWTException e) {
             // item disposed concurrently with the eviction: ignore
         }
         if (!image.isDisposed()) {
             image.dispose();
+        }
+    }
+
+    /**
+     * What the thumbnail area of a cell shows without its thumbnail (task
+     * T189, renderer callback, UI thread), by the look of the state its decode
+     * left ({@link GalleryCellState#lookOf}); {@code null} for a cell that
+     * shows its thumbnail.
+     */
+    private CheckBoxItemRenderer.Face faceOf(GalleryItem cell) {
+        GalleryCellState state = cell.getData(STATE_KEY) instanceof GalleryCellState found ? found : null;
+        return switch (GalleryCellState.lookOf(state, cell.getImage() != null)) {
+            case LOADING -> new CheckBoxItemRenderer.Face(LOADING_TEXT, null, null, null);
+            case ICON_NOTICE -> new CheckBoxItemRenderer.Face(notice(), warningColor(), state.icon().resource(),
+                    galleryIcons.get(state.icon()));
+            case ERROR_NOTICE -> new CheckBoxItemRenderer.Face(notice(), warningColor(), ERROR_ICON, null);
+            case ERROR -> new CheckBoxItemRenderer.Face(null, null, ERROR_ICON, null);
+            case THUMBNAIL -> null;
+        };
+    }
+
+    /** The legacy notice of a cell without a thumbnail ({@code GalleryCellRenderer.java:135-136}). */
+    private static String notice() {
+        return Messages.getString("UnsupportedIcon.Unavailable"); //$NON-NLS-1$
+    }
+
+    /**
+     * The warning color of the theme (legacy {@code Gallery.warning}): red
+     * under a light theme, as the legacy light themes have no such color
+     * ({@code GalleryCellRenderer.java:151-156}), and the color of the legacy
+     * {@code DarkTheme} under a dark one, told by the background of the
+     * gallery (task T189). UI thread.
+     */
+    private Color warningColor() {
+        if (!isDark(gallery.getBackground().getRGB())) {
+            return gallery.getDisplay().getSystemColor(SWT.COLOR_RED);
+        }
+        if (darkWarning == null) {
+            darkWarning = new Color(gallery.getDisplay(), DARK_WARNING);
+        }
+        return darkWarning;
+    }
+
+    /** Whether {@code rgb} is a dark background (perceived luminance below the middle). */
+    static boolean isDark(RGB rgb) {
+        return rgb != null && (0.299 * rgb.red + 0.587 * rgb.green + 0.114 * rgb.blue) < 128;
+    }
+
+    /**
+     * "Icon size" changed the gallery icon size (task T189, legacy
+     * {@code MenuListener.java:522-524}: {@code IconManager.setGalleryIconSize}
+     * and the gallery repainted): the folder and type icons are made again at
+     * the new size and the cells drawn again; the images of the old size are
+     * disposed. UI thread.
+     */
+    private void applyIconSize() {
+        if (gallery == null || gallery.isDisposed()) {
+            return;
+        }
+        ItemIconImages previous = galleryIcons;
+        galleryIcons = new ItemIconImages(gallery.getDisplay(), IconSizes.get(IconSizes.GALLERY));
+        gallery.redraw();
+        if (previous != null) {
+            previous.dispose();
         }
     }
 
@@ -1124,6 +1312,8 @@ public class GalleryPart {
                 : SelectionCarry.carry(previous, highlighted, lead, next);
 
         galleryEpoch++;
+        // the cells of the new listing ask for their decodes in a set of their own (T189)
+        pendingDecodes = ConcurrentHashMap.newKeySet();
         disposeAllImages();
         anchorRow = leadRow = -1;
         shared = null;
@@ -1234,7 +1424,7 @@ public class GalleryPart {
             executor = null;
         }
         thumbProvider = null;
-        pendingDecodes.clear();
+        pendingDecodes = ConcurrentHashMap.newKeySet();
     }
 
     @PreDestroy
@@ -1250,6 +1440,13 @@ public class GalleryPart {
         disposeIcon(zoomOutIcon);
         if (bookmarkIcons != null) {
             bookmarkIcons.dispose();
+        }
+        // T189: the folder and type icons and the notice color of a dark theme
+        if (galleryIcons != null) {
+            galleryIcons.dispose();
+        }
+        if (darkWarning != null) {
+            darkWarning.dispose();
         }
     }
 
