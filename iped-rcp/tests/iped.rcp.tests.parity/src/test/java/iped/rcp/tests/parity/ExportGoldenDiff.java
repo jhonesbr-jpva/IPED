@@ -309,10 +309,28 @@ final class ExportGoldenDiff {
         while (i < Math.min(mine.size(), other.size()) && mine.get(i).equals(other.get(i))) {
             i++;
         }
-        out.add(path + ": " + mine.size() + " rows in the Swing file, " + other.size()
-                + " in the RCP one; first different sorted row: Swing "
-                + (i < mine.size() ? clip(mine.get(i)) : "none") + " | RCP "
-                + (i < other.size() ? clip(other.get(i)) : "none"));
+        if (i < mine.size() && i < other.size()) {
+            String a = mine.get(i);
+            String c = other.get(i);
+            int at = 0;
+            while (at < Math.min(a.length(), c.length()) && a.charAt(at) == c.charAt(at)) {
+                at++;
+            }
+            out.add(path + ": " + mine.size() + " rows in the Swing file, " + other.size()
+                    + " in the RCP one; first different sorted row, from character " + at + ": Swing "
+                    + clip(around(a, at)) + " | RCP " + clip(around(c, at)));
+        } else {
+            out.add(path + ": " + mine.size() + " rows in the Swing file, " + other.size()
+                    + " in the RCP one; first different sorted row: Swing "
+                    + (i < mine.size() ? clip(mine.get(i)) : "none") + " | RCP "
+                    + (i < other.size() ? clip(other.get(i)) : "none"));
+        }
+    }
+
+    /** The text of {@code row} from a little before {@code at}: where two rows start to differ. */
+    private static String around(String row, int at) {
+        int start = Math.max(0, at - 40);
+        return (start > 0 ? "..." : "") + row.substring(start);
     }
 
     private static boolean isCsv(String path) {

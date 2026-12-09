@@ -231,7 +231,8 @@ class ExportGoldenDiffTest {
                 + "\"a.crt\";\"3\"\r\n", StandardCharsets.UTF_8);
         diff.compareReports("report", golden, rcp);
         assertEquals(List.of("report: Lista de Arquivos.csv: 2 rows in the Swing file, 2 in the RCP one; first"
-                + " different sorted row: Swing '\"a.crt\";\"1\"' | RCP '\"a.crt\";\"3\"'"), diff.differences());
+                + " different sorted row, from character 9: Swing '\"a.crt\";\"1\"' | RCP '\"a.crt\";\"3\"'"),
+                diff.differences());
     }
 
     /** Writes a file; {@code modified} -1 leaves the time of the write (an undated item). */
