@@ -182,7 +182,7 @@ class ExportGoldenDiffTest {
         Path golden = tmp.resolve("golden");
         Path rcp = tmp.resolve("rcp");
         String item = "<div class=\"row\"><span class=\"bkmkColLeft bkmkValue labelBorderless clrBkgrnd\""
-                + " width=\"100%\" border=\"1\">%s</span><span class=\"bkmkColRight bkmkValue\">%s</span></div>\n";
+                + " width=\"100%%\" border=\"1\">%s</span><span class=\"bkmkColRight bkmkValue\">%s</span></div>\n";
         Files.createDirectories(golden.resolve("relatorio"));
         Files.createDirectories(rcp.resolve("relatorio"));
         Files.writeString(golden.resolve("relatorio/bookmark(1).html"),

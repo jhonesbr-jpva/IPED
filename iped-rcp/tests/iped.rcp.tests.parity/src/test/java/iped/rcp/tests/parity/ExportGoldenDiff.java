@@ -238,8 +238,8 @@ final class ExportGoldenDiff {
     }
 
     private static void comparePage(Leg out, String path, Path golden, Path rcp) throws IOException {
-        String mine = Files.readString(golden, StandardCharsets.UTF_8);
-        String other = Files.readString(rcp, StandardCharsets.UTF_8);
+        String mine = page(golden);
+        String other = page(rcp);
         List<String> expectedLinks = links(mine);
         List<String> actualLinks = links(other);
         if (!expectedLinks.equals(actualLinks)) {
@@ -273,6 +273,16 @@ final class ExportGoldenDiff {
         }
     }
 
+    /**
+     * The text of a report page, as UTF-8 with the malformed bytes replaced:
+     * the report generation writes its pages in UTF-8, but copies some pages
+     * of its templates as they are (the help page {@code ajuda.htm} of the
+     * pt-BR templates is ISO-8859-1), and the structure is in ASCII markup.
+     */
+    private static String page(Path file) throws IOException {
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+    }
+
     /** The names of the properties of the items of a report page, in order. */
     static List<String> properties(String page) {
         List<String> names = new ArrayList<>();
@@ -292,7 +302,7 @@ final class ExportGoldenDiff {
         TreeSet<String> names = new TreeSet<>();
         for (var entry : reportTree(report).entrySet()) {
             if (!entry.getValue().dir() && isPage(entry.getKey())) {
-                names.addAll(properties(Files.readString(report.resolve(entry.getKey()), StandardCharsets.UTF_8)));
+                names.addAll(properties(page(report.resolve(entry.getKey()))));
             }
         }
         return names;

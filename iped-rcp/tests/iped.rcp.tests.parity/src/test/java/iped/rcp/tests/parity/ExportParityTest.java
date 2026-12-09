@@ -154,6 +154,9 @@ class ExportParityTest {
     /** The longest one report generation of the T190 legs may take. */
     private static final Duration REPORT_TIMEOUT = Duration.ofMinutes(20);
 
+    /** The line {@code HTMLReportTask.finish} logs with the properties it read, before the sorted set. */
+    private static final String SELECTED_PROPERTIES_LOG = "Selected report properties: ";
+
     /** How an output is compared. */
     enum Kind {
         FOLDER, ZIP, TEXT
@@ -352,7 +355,9 @@ class ExportParityTest {
      * the case ({@code HTMLReportTask} of {@code <case>/iped/lib}), which reads
      * the file from the home folder of its user. The structure is the one of
      * {@link ExportGoldenDiff#compareReports}, which compares the names of the
-     * properties of the items too. And the reports show the choice: against the
+     * properties of the items too. Each report generation logs the properties
+     * it read ({@code HTMLReportTask.finish}): the choice of the file, or the
+     * basic properties without it. And the reports show the choice: against the
      * reports without a file (the basic properties of the engine), two basic
      * properties less and the two other properties of the choice more.
      *
@@ -425,6 +430,15 @@ class ExportParityTest {
             assertFalse(Files.exists(rcpBasic.home.resolve(ReportPropertySelection.HOME_FILE)),
                     "the report generation writes no file of the choice");
 
+            // what each report generation read (HTMLReportTask logs it): the file, or the basic properties
+            String chosenLine = SELECTED_PROPERTIES_LOG + new TreeSet<>(ReportPropertiesParityTest.CHOICE);
+            String basicLine = SELECTED_PROPERTIES_LOG + new TreeSet<>(ReportPropertySelection.BASIC);
+            for (ReportRun report : List.of(rcpChosen, legacyChosen, rcpBasic, legacyBasic)) {
+                String expected = report == rcpChosen || report == legacyChosen ? chosenLine : basicLine;
+                assertTrue(report.logContains(expected),
+                        () -> "the report " + report.label + " did not read '" + expected + "':\n" + report.run.logTails());
+            }
+
             ExportGoldenDiff diff = new ExportGoldenDiff();
             diff.compareReports("report with the chosen properties", legacyChosen.output, rcpChosen.output);
             diff.compareReports("report without a file", legacyBasic.output, rcpBasic.output);
@@ -441,8 +455,8 @@ class ExportParityTest {
             less.removeAll(chosen);
             assertEquals(new TreeSet<>(Set.of(IndexItem.CONTENTTYPE, IndexItem.EXT)), more,
                     "the properties of the choice that are not basic, by name (" + chosen + ")");
-            assertEquals(new TreeSet<>(Set.of(engineCatalog.getProperty("HTMLReportTask.ItemHash"),
-                    engineCatalog.getProperty("HTMLReportTask.ItemAccessed"))), less,
+            assertEquals(new TreeSet<>(Set.of(engineCatalog.getProperty("HTMLReportTask.ItemHash").trim(),
+                    engineCatalog.getProperty("HTMLReportTask.ItemAccessed").trim())), less,
                     "the basic properties left out of the choice, by label (" + basic + ")");
             assertEquals(logsBefore, listing(moduleDir.toPath().resolve("log")), "a report logged into the case");
             System.out.println("T190 report parity: " + items + " items of " + T190_BOOKMARK + "; with the file of the"
@@ -501,6 +515,16 @@ class ExportParityTest {
 
         String seconds() {
             return run == null ? "-" : String.valueOf(run.elapsed.toSeconds());
+        }
+
+        /** Whether the log of this report generation has a line containing {@code text}. */
+        boolean logContains(String text) throws IOException {
+            Path log = work.resolve(label + ".log");
+            if (!Files.isRegularFile(log)) {
+                return false;
+            }
+            // the log is UTF-8 with the localized messages of the engine; a stray byte must not fail the read
+            return new String(Files.readAllBytes(log), StandardCharsets.UTF_8).contains(text);
         }
     }
 
