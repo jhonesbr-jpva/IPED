@@ -994,6 +994,8 @@ class NearLiveReloadTest {
                 assertTrue(listed > 0, count.field() + ": the chosen values list items");
                 assertTrue(boundTo(filters, FilterStateService.METADATA, third),
                         count.field() + ": rebuilt over the new source");
+                System.out.println("T196 'Filter' of a count made before two reloads: " + count.field() + " "
+                        + count.keys() + " lists " + listed + " items");
                 filters.clear(FilterStateService.METADATA);
             }
             assertEquals(List.of(), errors.errors(), "nothing logged at ERROR");
@@ -1055,6 +1057,8 @@ class NearLiveReloadTest {
             }
             assertEquals(before, after, "the same item, time stamp and event");
             assertEquals(rowText(listed, lead), rowText(refreshed, carried.lead()), "the lead row");
+            System.out.println("T196 timeline view: " + highlighted.length + " of " + listed.size()
+                    + " rows highlighted stay highlighted across a reload, the lead too");
         } finally {
             search.setTimelineView(false);
         }
