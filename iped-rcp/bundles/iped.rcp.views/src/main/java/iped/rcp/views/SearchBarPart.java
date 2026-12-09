@@ -171,6 +171,9 @@ public class SearchBarPart {
      */
     private boolean browsingEntries;
 
+    /** UI thread only: how many searches the bar was asked for (Enter, the run button, a chosen entry). */
+    private long searchesAsked;
+
     @PostConstruct
     public void createComposite(Composite parent) {
         Composite bar = new Composite(parent, SWT.NONE);
@@ -283,6 +286,7 @@ public class SearchBarPart {
     }
 
     private void runSearch() {
+        searchesAsked++;
         String queryText = queryCombo.getText();
         if (QueryChoices.isSeparator(queryText, separator)) {
             // the separator is no query (legacy AppListener.java:126-128): the
@@ -551,7 +555,9 @@ public class SearchBarPart {
      * Windows, the keys in the open list): the selection it makes chooses
      * nothing. Enter in the open list closes it without a default selection
      * (win32 {@code Combo.wmKeyDown}): the entry it shows is searched once the
-     * list closed, as the legacy searches the entry chosen in its list.
+     * list closed, as the legacy searches the entry chosen in its list, unless
+     * the bar searched meanwhile (a platform that sends the default selection
+     * there too).
      */
     private void onComboKey(Event event) {
         if (event.keyCode == SWT.SHIFT || event.keyCode == SWT.CTRL || event.keyCode == SWT.ALT
@@ -560,8 +566,9 @@ public class SearchBarPart {
         }
         browseEntries();
         if ((event.keyCode == SWT.CR || event.keyCode == SWT.KEYPAD_CR) && queryCombo.getListVisible()) {
+            long asked = searchesAsked;
             queryCombo.getDisplay().asyncExec(() -> {
-                if (!queryCombo.isDisposed()) {
+                if (!queryCombo.isDisposed() && searchesAsked == asked) {
                     runSearch();
                 }
             });
