@@ -20,6 +20,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.bookmarks.CheckedCount;
 import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
@@ -58,6 +60,24 @@ import jakarta.inject.Inject;
  * with a bar and a cancel button ({@link ProgressPopup}). The cancel stops the
  * search ({@link SearchService.SearchCancel}) and the listing stays as it was,
  * as in the legacy; the run button is enabled again at once.
+ *
+ * <p>
+ * At the end of the bar, as at the end of the legacy {@code topPanel}
+ * ({@code App.java:554,598}), the "check/uncheck all" box (task T185,
+ * inventory TB-15): its text counts the checked items and the items of the
+ * case, {@code "checked / total"} in the localized number format
+ * ({@link CheckedCount}, legacy {@code BookmarksController.updateUI},
+ * {@code BookmarksController.java:97-99}; in a multicase the totals of every
+ * case), and it is ticked while some item is checked. It shows the count anew
+ * at every {@code bookmarks/CHANGED} and when a case opens, is switched,
+ * reloaded near-live or closed; without a case it is off, with the
+ * {@code "0"} the legacy box shows before a case loads. A click with no item
+ * checked checks every item of the case, also the ones the listing does not
+ * show; with some item checked it asks the legacy question
+ * ({@code AppListener.UncheckAll}) and unchecks every item on "Yes" only
+ * ({@code AppListener.java:166-181}). Either runs in a job, the box off until
+ * it ends, with one save and one {@code bookmarks/CHANGED}, which the results
+ * views repaint ({@link BookmarkService#checkAll}, {@link BookmarkService#clearChecked}).
  */
 public class SearchBarPart {
 
@@ -65,13 +85,22 @@ public class SearchBarPart {
     public static final String QUERY_WIDGET_ID = "iped.rcp.views.searchbar.query";
     public static final String RUN_WIDGET_ID = "iped.rcp.views.searchbar.run";
 
+    /** SWTBot widget id of the "check/uncheck all" box (task T185). */
+    public static final String CHECK_ALL_WIDGET_ID = "iped.rcp.views.searchbar.checkAll";
+
     /** SWT data key SWTBot uses to look widgets up (shared by all parts). */
     public static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
+
+    /** Text of the box without a case: the one of the legacy box before a case loads ({@code App.java:554}). */
+    static final String NO_CASE_TEXT = "0"; //$NON-NLS-1$
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SearchBarPart.class);
 
     @Inject
     private SearchService searchService;
+
+    @Inject
+    private BookmarkService bookmarkService;
 
     @Inject
     private ICaseSessionManager sessionManager;
@@ -87,6 +116,11 @@ public class SearchBarPart {
 
     private Combo queryCombo;
     private Button runButton;
+    /** The "check/uncheck all" box with the counter (task T185). */
+    private Button checkAllBox;
+
+    /** UI thread only: a job of the box checks or unchecks every item; the box waits for it. */
+    private boolean checkAllRunning;
 
     /**
      * UI thread only: the session whose initial listing was scheduled (one
@@ -105,7 +139,7 @@ public class SearchBarPart {
     @PostConstruct
     public void createComposite(Composite parent) {
         Composite bar = new Composite(parent, SWT.NONE);
-        GridLayout layout = new GridLayout(2, false);
+        GridLayout layout = new GridLayout(3, false);
         layout.marginHeight = 4;
         bar.setLayout(layout);
 
@@ -123,13 +157,22 @@ public class SearchBarPart {
         runButton.setData(SWTBOT_KEY, RUN_WIDGET_ID);
         runButton.addListener(SWT.Selection, event -> runSearch());
 
-        // T195: the topic through the broker (never @UIEventTopic, whose e4
+        // the box at the end of the bar, as at the end of the legacy topPanel (T185)
+        checkAllBox = new Button(bar, SWT.CHECK);
+        checkAllBox.setData(SWTBOT_KEY, CHECK_ALL_WIDGET_ID);
+        checkAllBox.addListener(SWT.Selection, event -> onCheckAllBox());
+
+        // T195: the topics through the broker (never @UIEventTopic, whose e4
         // supplier could fail the creation of the part while it was being
         // delivered); a case passed on the command line opens before the
         // workbench renders: its case/OPENED went out before this part existed
-        subscriptions = new UiEventSubscriptions(eventBroker).on(UiEventTopics.CASE_OPENED, Object.class,
-                this::onCaseOpened);
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.CASE_OPENED, Object.class, this::onCaseOpened)
+                .on(UiEventTopics.BOOKMARKS_CHANGED, Object.class, payload -> showCheckedCount())
+                .on(UiEventTopics.CASE_RELOADED, Object.class, payload -> showCheckedCount())
+                .on(UiEventTopics.CASE_CLOSED, Object.class, payload -> showCheckedCount());
         listOpenCase();
+        showCheckedCount();
     }
 
     /** The part goes: no event reaches it any more (task T195). */
@@ -147,6 +190,7 @@ public class SearchBarPart {
      */
     private void onCaseOpened(Object payload) {
         listOpenCase();
+        showCheckedCount();
     }
 
     /**
@@ -264,6 +308,100 @@ public class SearchBarPart {
         if (!runButton.isDisposed()) {
             runButton.setEnabled(runningSearches == 0);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // "check/uncheck all" box (task T185)
+
+    /**
+     * Shows the checked items and the items of the open case in the box,
+     * ticked while some item is checked; without a case the box is off and
+     * shows {@link #NO_CASE_TEXT} (legacy {@code BookmarksController.updateUI},
+     * which reads the counts on the event thread too). UI thread.
+     *
+     * @return the counts shown, or {@code null} without a case or when they
+     *         could not be read
+     */
+    private CheckedCount showCheckedCount() {
+        if (checkAllBox == null || checkAllBox.isDisposed()) {
+            return null;
+        }
+        CheckedCount count;
+        try {
+            count = bookmarkService.checkedCount();
+        } catch (RuntimeException e) {
+            // the checked items read while another job changed them, or the
+            // case closing: that change publishes bookmarks/CHANGED (or
+            // case/CLOSED) when it ends, which shows the box again
+            LOGGER.debug("The checked items were not counted: {}", e.toString());
+            return null;
+        }
+        String text = count == null ? NO_CASE_TEXT : count.text();
+        if (!text.equals(checkAllBox.getText())) {
+            checkAllBox.setText(text);
+            checkAllBox.requestLayout();
+        }
+        checkAllBox.setSelection(count != null && count.anyChecked());
+        checkAllBox.setEnabled(count != null && !checkAllRunning);
+        return count;
+    }
+
+    /**
+     * A click on the box (legacy {@code AppListener.java:166-181}): with no
+     * item checked, checks every item of the case; with some item checked,
+     * asks the legacy question and unchecks every item on "Yes" only. The
+     * click flipped the tick: the box shows the state of the case again at
+     * once, as the legacy {@code updateUI} does, until the job changes it.
+     * UI thread.
+     */
+    private void onCheckAllBox() {
+        CheckedCount count = showCheckedCount();
+        CaseSession session = sessionManager.getSession();
+        if (count == null || session == null || checkAllRunning) {
+            return;
+        }
+        boolean check = !count.anyChecked();
+        if (!check && !MessageDialog.openQuestion(checkAllBox.getShell(),
+                Messages.getString("AppListener.UncheckAll.Title"), //$NON-NLS-1$
+                Messages.getString("AppListener.UncheckAll"))) { //$NON-NLS-1$
+            return;
+        }
+        runCheckAll(session, check);
+    }
+
+    /**
+     * Checks ({@code check}) or unchecks every item of {@code session} in a
+     * job: {@code IMultiBookmarks.checkAll} goes over the whole case. The box
+     * waits until it ends; a case closed or switched before it acts cancels
+     * it, and nothing is written. UI thread.
+     */
+    private void runCheckAll(CaseSession session, boolean check) {
+        checkAllRunning = true;
+        checkAllBox.setEnabled(false);
+        Job job = Job.create(Messages.getString("App.Wait"), (IProgressMonitor monitor) -> { //$NON-NLS-1$
+            try {
+                if (check) {
+                    bookmarkService.checkAll(session);
+                } else {
+                    bookmarkService.clearChecked(session);
+                }
+                return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                // the case was closed or switched before the items were changed
+                LOGGER.debug("{} of every item cancelled: {}", check ? "Check" : "Uncheck", e.getMessage());
+                return Status.CANCEL_STATUS;
+            } catch (RuntimeException e) {
+                LOGGER.error("{} of every item failed", check ? "Check" : "Uncheck", e);
+                return Status.error(e.getMessage(), e);
+            } finally {
+                uiSync.asyncExec(() -> {
+                    checkAllRunning = false;
+                    showCheckedCount();
+                });
+            }
+        });
+        job.setUser(true);
+        job.schedule();
     }
 
     /**

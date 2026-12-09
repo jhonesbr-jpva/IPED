@@ -92,6 +92,11 @@ import iped.utils.LocalizedFormat;
  * the legacy question, with Yes and No; after a delete or a rename the list,
  * like the legacy list listed again, has no selection and the boxes are
  * empty.
+ *
+ * <p>
+ * Task T188 (inventory BM-09): a double click on a bookmark of the list opens
+ * "Edit" on it when it is the only one selected, as the legacy list does
+ * ({@code BookmarksManager.java:231-240}).
  */
 public class BookmarkManagerDialog extends Dialog {
 
@@ -224,6 +229,7 @@ public class BookmarkManagerDialog extends Dialog {
         bookmarksTable.setLayoutData(tableData);
         bookmarksTable.addListener(SWT.KeyDown, this::onListKey);
         bookmarksTable.addListener(SWT.Selection, event -> showSelected());
+        bookmarksTable.addListener(SWT.DefaultSelection, event -> onListDoubleClick());
         bookmarkIcons = new BookmarkIcons(bookmarksTable.getDisplay());
         bookmarksTable.addListener(SWT.Dispose, event -> bookmarkIcons.dispose());
 
@@ -516,6 +522,20 @@ public class BookmarkManagerDialog extends Dialog {
         } else {
             bookmarksTable.deselectAll();
             showSelected();
+        }
+    }
+
+    /**
+     * A double click in the list (task T188, inventory BM-09; legacy
+     * {@code BookmarksManager.java:231-240}): with exactly one bookmark
+     * selected, "Edit" opens on it, as the button does; with more than one,
+     * nothing happens, without the warning of the button. The platform sends
+     * the default selection of the list for the double click on a row; Enter
+     * keeps its dialog role and does not reach the list (DV-28).
+     */
+    private void onListDoubleClick() {
+        if (bookmarksTable.getSelectionCount() == 1) {
+            editBookmark();
         }
     }
 

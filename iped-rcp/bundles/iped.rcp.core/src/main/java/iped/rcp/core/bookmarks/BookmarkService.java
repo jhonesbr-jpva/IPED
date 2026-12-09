@@ -60,6 +60,11 @@ import iped.search.IMultiSearchResult;
  * bookmark name (or {@code null} for bulk changes such as checked-state
  * edits), except the messages selected in the chat viewer
  * ({@link #setChatMessageSelected}), which no view shows.
+ *
+ * <p>
+ * The "check/uncheck all" box of the search bar (task T185) counts through
+ * {@link #checkedCount()} and acts through {@link #checkAll(CaseSession)} and
+ * {@link #clearChecked(CaseSession)}.
  */
 @Component(service = { IBookmarkService.class, BookmarkService.class })
 public class BookmarkService implements IBookmarkService {
@@ -247,6 +252,92 @@ public class BookmarkService implements IBookmarkService {
     /** Total of checked items in the session. */
     public int getTotalChecked() {
         return bookmarks().getTotalChecked();
+    }
+
+    // ------------------------------------------------------------------
+    // "Check/uncheck all" box of the search bar (task T185)
+    // ------------------------------------------------------------------
+
+    /**
+     * The checked items and the items of the open session, the counter of the
+     * "check/uncheck all" box of the search bar (task T185, inventory TB-15;
+     * legacy {@code BookmarksController.updateUI},
+     * {@code BookmarksController.java:97-99}): the totals of every case of a
+     * multicase, as the engine sums them. Reads two counters in memory, without
+     * I/O.
+     *
+     * @return the counts, or {@code null} when no case is open
+     */
+    public CheckedCount checkedCount() {
+        CaseSession session = sessionManager != null ? sessionManager.getSession() : null;
+        if (session == null) {
+            return null;
+        }
+        IPEDMultiSource source = session.getSource();
+        return new CheckedCount(source.getMultiBookmarks().getTotalChecked(), source.getTotalItems());
+    }
+
+    /**
+     * "Check all" of the box of the search bar (task T185, legacy
+     * {@code AppListener.java:166-181} with no item checked): checks every item
+     * of every case of {@code session}, also the ones the listing does not show
+     * ({@code IMultiBookmarks.checkAll}, which goes over the whole case), then
+     * saves once and publishes one change, which the results views repaint.
+     * Long on a large case: never on the UI thread.
+     *
+     * @throws SessionClosedException when {@code session} is not the open
+     *                                session, or stops being it before the
+     *                                items are checked: nothing is written
+     */
+    public void checkAll(CaseSession session) {
+        setAllChecked(session, true);
+    }
+
+    /**
+     * "Uncheck all" of the box of the search bar (task T185, legacy
+     * {@code AppListener.java:166-181} after "Yes"): unchecks every item of
+     * every case of {@code session} ({@code IMultiBookmarks.clearChecked}),
+     * then saves once and publishes one change.
+     *
+     * @throws SessionClosedException when {@code session} is not the open
+     *                                session, or stops being it before the
+     *                                items are unchecked: nothing is written
+     */
+    public void clearChecked(CaseSession session) {
+        setAllChecked(session, false);
+    }
+
+    /**
+     * Checks or unchecks every item of {@code session} on the source it reads
+     * between two near-live reloads ({@link ICaseSessionManager#runBetweenReloads}):
+     * a reload saves the bookmarks of the source it replaces before it opens
+     * the new one, so a change made to the replaced source in between would
+     * never reach the new one.
+     */
+    private void setAllChecked(CaseSession session, boolean checked) {
+        Objects.requireNonNull(session, "session");
+        if (sessionManager == null || sessionManager.getSession() != session) {
+            throw new SessionClosedException("The case session of the action is no longer open");
+        }
+        boolean[] done = new boolean[1];
+        sessionManager.runBetweenReloads(() -> {
+            if (sessionManager.getSession() != session) {
+                return;
+            }
+            IMultiBookmarks marks = session.getSource().getMultiBookmarks();
+            if (checked) {
+                marks.checkAll();
+            } else {
+                marks.clearChecked();
+            }
+            marks.saveState();
+            done[0] = true;
+        });
+        if (!done[0]) {
+            throw new SessionClosedException("The case session was closed before its items were "
+                    + (checked ? "checked" : "unchecked"));
+        }
+        publish(null);
     }
 
     // ------------------------------------------------------------------
