@@ -51,9 +51,15 @@ import org.apache.commons.compress.archivers.zip.ZipFile;
  * line reported.</li>
  * <li>HTML reports (EX-03, IB-03), equivalent in structure: the same relative
  * file paths; in each page, the same links and sources ({@code href},
- * {@code src}) in the same order and the same number of table rows; any
+ * {@code src}) in the same order, the same number of table rows and, since
+ * task T190, the same names of the properties of the items (the
+ * {@code bkmkColLeft} cells of the item template of the report generation:
+ * the properties the report shows, the chosen ones), in the same order; any
  * other file byte for byte. The texts of a page (the date of the report, the
- * case information) are not compared.</li>
+ * case information, the values of the properties) are not compared, nor is
+ * the case folder {@value #REPORT_CASE_FOLDER} of the report output (the
+ * portable case of the report: its index, the copy of the application and
+ * the logs).</li>
  * </ul>
  */
 final class ExportGoldenDiff {
@@ -66,6 +72,17 @@ final class ExportGoldenDiff {
 
     private static final Pattern LINK = Pattern.compile("(?i)\\b(?:href|src)\\s*=\\s*[\"']([^\"']*)[\"']");
     private static final Pattern ROW = Pattern.compile("(?i)<tr[\\s>]");
+
+    /** The case folder of a report output, not compared: the portable case of the report. */
+    static final String REPORT_CASE_FOLDER = "iped";
+
+    /**
+     * The name cell of a property of an item in a report page (the
+     * {@code templates/item.html} of the report generation,
+     * {@code HTMLReportTask.fillItemProperty}).
+     */
+    private static final Pattern PROPERTY = Pattern
+            .compile("(?is)<span\\s+class=\"bkmkColLeft[^\"]*\"[^>]*>(.*?)</span>");
 
     private final List<String> differences = new ArrayList<>();
 
@@ -191,8 +208,8 @@ final class ExportGoldenDiff {
             out.end();
             return;
         }
-        TreeMap<String, Entry> expected = tree(golden);
-        TreeMap<String, Entry> actual = tree(rcp);
+        TreeMap<String, Entry> expected = reportTree(golden);
+        TreeMap<String, Entry> actual = reportTree(rcp);
         for (var entry : expected.entrySet()) {
             String path = entry.getKey();
             Entry other = actual.get(path);
@@ -241,6 +258,44 @@ final class ExportGoldenDiff {
         if (expectedRows != actualRows) {
             out.add(path + ": " + expectedRows + " table rows in the Swing page, " + actualRows + " in the RCP one");
         }
+        List<String> expectedProperties = properties(mine);
+        List<String> actualProperties = properties(other);
+        if (!expectedProperties.equals(actualProperties)) {
+            int i = 0;
+            while (i < Math.min(expectedProperties.size(), actualProperties.size())
+                    && expectedProperties.get(i).equals(actualProperties.get(i))) {
+                i++;
+            }
+            out.add(path + ": " + expectedProperties.size() + " item properties in the Swing page, "
+                    + actualProperties.size() + " in the RCP one; first difference at property " + i + ": Swing "
+                    + (i < expectedProperties.size() ? clip(expectedProperties.get(i)) : "none") + " | RCP "
+                    + (i < actualProperties.size() ? clip(actualProperties.get(i)) : "none"));
+        }
+    }
+
+    /** The names of the properties of the items of a report page, in order. */
+    static List<String> properties(String page) {
+        List<String> names = new ArrayList<>();
+        Matcher matcher = PROPERTY.matcher(page);
+        while (matcher.find()) {
+            names.add(matcher.group(1).trim());
+        }
+        return names;
+    }
+
+    /**
+     * The names of the properties the pages of a report output show (task
+     * T190): every item property name of every page, outside the case folder
+     * {@value #REPORT_CASE_FOLDER}.
+     */
+    static TreeSet<String> propertyNames(Path report) throws IOException {
+        TreeSet<String> names = new TreeSet<>();
+        for (var entry : reportTree(report).entrySet()) {
+            if (!entry.getValue().dir() && isPage(entry.getKey())) {
+                names.addAll(properties(Files.readString(report.resolve(entry.getKey()), StandardCharsets.UTF_8)));
+            }
+        }
+        return names;
     }
 
     private static boolean isPage(String path) {
@@ -272,6 +327,14 @@ final class ExportGoldenDiff {
 
     /** A file or folder under the root of an export. */
     private record Entry(boolean dir, long size, long modified, boolean undated) {
+    }
+
+    /** The files and folders of a report output, without its case folder {@value #REPORT_CASE_FOLDER}. */
+    private static TreeMap<String, Entry> reportTree(Path root) throws IOException {
+        TreeMap<String, Entry> entries = tree(root);
+        entries.keySet().removeIf(path -> path.equals(REPORT_CASE_FOLDER + "/")
+                || path.startsWith(REPORT_CASE_FOLDER + "/"));
+        return entries;
     }
 
     private static TreeMap<String, Entry> tree(Path root) throws IOException {

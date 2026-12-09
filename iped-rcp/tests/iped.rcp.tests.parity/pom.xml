@@ -317,11 +317,17 @@
                          (the legacy color tests run in child JVMs with their
                          own user.home). The icon sizes go there too
                          (IconSizes.FILE_PROP, T153): no test reads or writes
-                         ~/.iped/UiIconSize.txt. -->
+                         ~/.iped/UiIconSize.txt. So does the choice of the
+                         properties of the HTML report
+                         (ReportPropertySelection.FILE_PROP, T190): no test
+                         reads or writes ~/.iped/reportProps.dat (the legacy
+                         code and the report generations run in child JVMs
+                         with their own user.home). -->
                     <argLine>-Xmx4g
                         -Djava.security.manager=allow
                         -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
                         -Diped.rcp.iconsize.file=${project.build.directory}/UiIconSize.txt
+                        -Diped.rcp.reportprops.file=${project.build.directory}/reportProps.dat
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED

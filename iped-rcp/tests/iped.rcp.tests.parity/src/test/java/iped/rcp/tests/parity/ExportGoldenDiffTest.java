@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.Date;
 import java.util.List;
+import java.util.TreeSet;
 
 import org.apache.commons.compress.archivers.zip.X000A_NTFS;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
@@ -24,8 +25,9 @@ import org.junit.jupiter.api.io.TempDir;
  * at another time, ZIP entries with another DOS time, a page with other
  * texts) and what it reports (a missing, extra or changed file, another item
  * date, a ZIP entry with another content or date, the first different line of
- * a text file, other links or rows of a report page), with the cap of the
- * lines per leg.
+ * a text file, other links or rows of a report page, and since task T190 other
+ * names of the item properties of a page), with the cap of the lines per leg,
+ * and that the case folder of a report output is not compared.
  */
 class ExportGoldenDiffTest {
 
@@ -168,6 +170,44 @@ class ExportGoldenDiffTest {
         assertTrue(all.contains("files/a.txt: other bytes in the RCP report"), all);
         assertTrue(all.contains("not in the Swing report: extra.htm"), all);
         assertEquals(4, diff.differences().size(), all);
+    }
+
+    /**
+     * Task T190: the names of the item properties of a page are part of the
+     * structure (other values are not), and the case folder of a report output
+     * is not compared.
+     */
+    @Test
+    void reportsShowTheSamePropertiesOfTheItems() throws IOException {
+        Path golden = tmp.resolve("golden");
+        Path rcp = tmp.resolve("rcp");
+        String item = "<div class=\"row\"><span class=\"bkmkColLeft bkmkValue labelBorderless clrBkgrnd\""
+                + " width=\"100%\" border=\"1\">%s</span><span class=\"bkmkColRight bkmkValue\">%s</span></div>\n";
+        Files.createDirectories(golden.resolve("relatorio"));
+        Files.createDirectories(rcp.resolve("relatorio"));
+        Files.writeString(golden.resolve("relatorio/bookmark(1).html"),
+                String.format(item, "Nome", "<b>a.crt</b>") + String.format(item, "contentType", "text/plain"),
+                StandardCharsets.UTF_8);
+        Files.writeString(rcp.resolve("relatorio/bookmark(1).html"),
+                String.format(item, "Nome", "<b>b.crt</b>") + String.format(item, "contentType", "text/x"),
+                StandardCharsets.UTF_8);
+        // the portable case of each report: another index, not compared
+        Files.createDirectories(golden.resolve("iped/index"));
+        Files.createDirectories(rcp.resolve("iped/index"));
+        Files.writeString(golden.resolve("iped/index/segments_1"), "1", StandardCharsets.UTF_8);
+        Files.writeString(rcp.resolve("iped/index/segments_2"), "22", StandardCharsets.UTF_8);
+
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        diff.compareReports("report", golden, rcp);
+        assertEquals(List.of(), diff.differences(), "other values and another case folder, same structure");
+        assertEquals(new TreeSet<>(List.of("Nome", "contentType")), ExportGoldenDiff.propertyNames(rcp));
+
+        Files.writeString(rcp.resolve("relatorio/bookmark(1).html"),
+                String.format(item, "Nome", "<b>a.crt</b>") + String.format(item, "ext", "crt"),
+                StandardCharsets.UTF_8);
+        diff.compareReports("report", golden, rcp);
+        assertEquals(List.of("report: relatorio/bookmark(1).html: 2 item properties in the Swing page, 2 in the RCP"
+                + " one; first difference at property 1: Swing 'contentType' | RCP 'ext'"), diff.differences());
     }
 
     /** Writes a file; {@code modified} -1 leaves the time of the write (an undated item). */

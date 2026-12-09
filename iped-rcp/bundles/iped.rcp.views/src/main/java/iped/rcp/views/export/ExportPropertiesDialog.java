@@ -43,6 +43,13 @@ import iped.rcp.views.SearchBarPart;
  * bookmark and score columns by their localized headers), the names the
  * legacy file of the choice holds and the CSV header shows
  * ({@code iped.rcp.core.export.PropertySelection}).
+ *
+ * <p>
+ * The same dialog chooses the properties of the HTML report
+ * ({@link #forReport}, task T190, parity inventory EX-03), as the legacy
+ * {@code ColumnsSelectReportUI} subclass of {@code ColumnsSelectUI} does:
+ * without "Select visible columns", and with properties the report needs
+ * always checked and shown disabled (checking them off does nothing).
  */
 public final class ExportPropertiesDialog extends Dialog {
 
@@ -56,7 +63,12 @@ public final class ExportPropertiesDialog extends Dialog {
     private static final int SELECT_VISIBLE_ID = IDialogConstants.CLIENT_ID + 1;
 
     private final List<Group> groups;
+
+    /** Asked by "Select visible columns"; null without that button (the report dialog). */
     private final Supplier<Set<String>> visibleColumns;
+
+    /** Legacy names always checked, which cannot be unchecked (the report dialog). */
+    private final Set<String> required;
 
     /** Check state of every field of every group, by legacy name (legacy {@code allCheckBoxesState}). */
     private final Map<String, Boolean> checked = new LinkedHashMap<>();
@@ -74,15 +86,39 @@ public final class ExportPropertiesDialog extends Dialog {
      */
     public ExportPropertiesDialog(Shell parent, List<Group> groups, Set<String> initial,
             Supplier<Set<String>> visibleColumns) {
+        this(parent, groups, initial, visibleColumns, Set.of());
+    }
+
+    private ExportPropertiesDialog(Shell parent, List<Group> groups, Set<String> initial,
+            Supplier<Set<String>> visibleColumns, Set<String> required) {
         super(parent);
         this.groups = groups;
         this.visibleColumns = visibleColumns;
+        this.required = Set.copyOf(required);
         for (Group group : groups) {
             for (String field : group.fields()) {
                 checked.putIfAbsent(FieldGroups.legacyName(field), Boolean.FALSE);
             }
         }
         checkOnly(initial);
+    }
+
+    /**
+     * "Choose Properties" of the HTML report (task T190, parity inventory
+     * EX-03): the legacy {@code ColumnsSelectReportUI}, without the "Select
+     * visible columns" button ({@code showCheckVisibleColsButton}) and with
+     * {@code required} always checked and disabled
+     * ({@code disableRequiredPropertiesCheckBoxes}): they are part of the
+     * choice even when no group lists them, as the legacy puts them in its
+     * check states.
+     *
+     * @param groups   the field groups of the open case ({@link FieldGroups#of})
+     * @param initial  the legacy names checked when the dialog opens
+     * @param required the legacy names always checked
+     */
+    public static ExportPropertiesDialog forReport(Shell parent, List<Group> groups, Set<String> initial,
+            Set<String> required) {
+        return new ExportPropertiesDialog(parent, groups, initial, null, required);
     }
 
     /** The title of the dialog, the legacy {@code ReportDialog.PropertiesDialogTitle}. */
@@ -147,7 +183,9 @@ public final class ExportPropertiesDialog extends Dialog {
         toggle.addListener(SWT.Selection, event -> {
             boolean value = toggle.getSelection();
             for (TableItem item : list.getItems()) {
-                checked.put(legacyNameOf(item), value);
+                String name = legacyNameOf(item);
+                // a required field stays checked (the legacy report dialog checks it again)
+                checked.put(name, value || required.contains(name));
             }
             refreshList();
         });
@@ -160,6 +198,11 @@ public final class ExportPropertiesDialog extends Dialog {
         list.setData(SearchBarPart.SWTBOT_KEY, LIST_WIDGET_ID);
         list.addListener(SWT.Selection, event -> {
             if (event.detail == SWT.CHECK && event.item instanceof TableItem item) {
+                if (required.contains(legacyNameOf(item))) {
+                    // a disabled check box of the legacy dialog: the check cannot be taken off
+                    item.setChecked(true);
+                    return;
+                }
                 checked.put(legacyNameOf(item), item.getChecked());
                 updateToggle();
                 updateOk();
@@ -172,16 +215,18 @@ public final class ExportPropertiesDialog extends Dialog {
 
     @Override
     protected void createButtonsForButtonBar(Composite parent) {
-        Button selectVisible = createButton(parent, SELECT_VISIBLE_ID, legacy("ColumnsManager.SelectVisible"), //$NON-NLS-1$
-                false);
-        selectVisible.setData(SearchBarPart.SWTBOT_KEY, SELECT_VISIBLE_WIDGET_ID);
+        if (visibleColumns != null) {
+            Button selectVisible = createButton(parent, SELECT_VISIBLE_ID, legacy("ColumnsManager.SelectVisible"), //$NON-NLS-1$
+                    false);
+            selectVisible.setData(SearchBarPart.SWTBOT_KEY, SELECT_VISIBLE_WIDGET_ID);
+        }
         createButton(parent, IDialogConstants.OK_ID, IDialogConstants.OK_LABEL, true);
         updateOk();
     }
 
     @Override
     protected void buttonPressed(int buttonId) {
-        if (buttonId == SELECT_VISIBLE_ID) {
+        if (buttonId == SELECT_VISIBLE_ID && visibleColumns != null) {
             checkOnly(visibleColumns.get());
             refreshList();
             return;
@@ -189,10 +234,17 @@ public final class ExportPropertiesDialog extends Dialog {
         super.buttonPressed(buttonId);
     }
 
-    /** Checks the fields of {@code names} and unchecks the others (legacy {@code checkOnlySelectedProperties}). */
+    /**
+     * Checks the fields of {@code names} and the required ones and unchecks the
+     * others (legacy {@code checkOnlySelectedProperties}, then
+     * {@code disableRequiredPropertiesCheckBoxes} in the report dialog).
+     */
     private void checkOnly(Set<String> names) {
         for (Map.Entry<String, Boolean> entry : checked.entrySet()) {
-            entry.setValue(names.contains(entry.getKey()));
+            entry.setValue(names.contains(entry.getKey()) || required.contains(entry.getKey()));
+        }
+        for (String name : required) {
+            checked.put(name, Boolean.TRUE);
         }
     }
 
@@ -211,6 +263,10 @@ public final class ExportPropertiesDialog extends Dialog {
                 item.setText(FieldGroups.labelOf(field));
                 item.setData(field);
                 item.setChecked(Boolean.TRUE.equals(checked.get(FieldGroups.legacyName(field))));
+                if (required.contains(FieldGroups.legacyName(field))) {
+                    // shown as the disabled check box of the legacy dialog (a system color: not disposed)
+                    item.setForeground(list.getDisplay().getSystemColor(SWT.COLOR_WIDGET_DISABLED_FOREGROUND));
+                }
             }
         } finally {
             list.setRedraw(true);

@@ -5,15 +5,16 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.jface.dialogs.Dialog;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.wizard.Wizard;
 import org.eclipse.jface.wizard.WizardPage;
@@ -40,8 +41,14 @@ import iped.data.IMultiBookmarks;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.ReportInfo;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.export.ReportCommand;
+import iped.rcp.core.export.ReportPropertySelection;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.metadata.FieldGroups;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.SearchBarPart;
+import iped.rcp.views.export.ExportPropertiesDialog;
 import iped.utils.LocalizedFormat;
 
 /**
@@ -52,7 +59,16 @@ import iped.utils.LocalizedFormat;
  * plain-classpath child JVM running {@code iped.app.bootstrap.Bootstrap}
  * with {@code -Diped.ui.report} over a bookmark state snapshot ({@code
  * .iped} temp file), reading the engine from the case's own {@code lib/}
- * (self-contained case contract).
+ * (self-contained case contract). The state and the command are the ones of
+ * {@link ReportCommand}, which the parity harness runs too.
+ *
+ * <p>
+ * The options page has the legacy "Properties" button (task T190, parity
+ * inventory EX-03): "Choose Properties" of the report
+ * ({@link ExportPropertiesDialog#forReport}, legacy
+ * {@code ColumnsSelectReportUI}) over the file the report generation reads,
+ * {@code ~/.iped/reportProps.dat} ({@link ReportPropertySelection}), saved on
+ * OK in the legacy format.
  *
  * <p>
  * Rule (task T123, FR-026/FR-031): the report command never carries
@@ -63,13 +79,10 @@ import iped.utils.LocalizedFormat;
  */
 public class ReportWizard extends Wizard {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(ReportWizard.class);
+    /** SWTBot id of the "Properties" button of the options page (task T190). */
+    public static final String PROPERTIES_BUTTON_WIDGET_ID = "iped.rcp.views.report.properties";
 
-    /** Same switch the legacy UI passes to the child JVM (Bootstrap.UI_REPORT_SYS_PROP). */
-    private static final String UI_REPORT_SYS_PROP = "iped.ui.report";
-    private static final String BOOTSTRAP_MAIN = "iped.app.bootstrap.Bootstrap";
-    private static final String SEARCH_APP_JAR = "lib/iped-search-app.jar";
-    private static final String NO_LINKED_ITEMS_OPTION = "--nolinkeditems";
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReportWizard.class);
 
     private final ICaseSessionManager sessionManager;
     private final BookmarkService bookmarkService;
@@ -116,46 +129,25 @@ public class ReportWizard extends Wizard {
         IMultiBookmarks bookmarks = source.getMultiBookmarks();
 
         // bookmark selection travels inside the state snapshot (legacy flow)
-        Set<String> noContent = new HashSet<>();
+        Map<String, Boolean> inReport = new LinkedHashMap<>();
+        Set<String> noContent = new LinkedHashSet<>();
         for (TableItem item : optionsPage.bookmarksTable.getItems()) {
             String name = item.getText(0);
-            bookmarks.setInReport(name, item.getChecked());
+            inReport.put(name, item.getChecked());
             if (Boolean.TRUE.equals(item.getData("nocontent"))) {
                 noContent.add(name);
             }
         }
         File input = File.createTempFile("report", ".iped");
-        bookmarks.saveState(input);
+        ReportCommand.writeState(bookmarks, inReport, input);
 
         File caseInfoFile = caseInfoPage.toReportInfo().writeReportInfoFile();
 
         File moduleDir = source.getAtomicSources().get(0).getModuleDir();
-        String javaBin = "java";
-        if (System.getProperty("os.name").toLowerCase().startsWith("windows")) {
-            javaBin = new File(moduleDir, "jre\\bin\\java.exe").getAbsolutePath();
-        }
-        List<String> cmd = new ArrayList<>(Arrays.asList(javaBin, "-cp",
-                new File(moduleDir, SEARCH_APP_JAR).getAbsolutePath(), "-D" + UI_REPORT_SYS_PROP, BOOTSTRAP_MAIN,
-                "-d", input.getAbsolutePath(), "-o", output.getAbsolutePath()));
-        cmd.addAll(Arrays.asList("-asap", caseInfoFile.getAbsolutePath()));
-
-        String keywords = optionsPage.keywordsText.getText().trim();
-        if (!keywords.isEmpty()) {
-            cmd.addAll(Arrays.asList("-l", keywords));
-        }
-        if (optionsPage.noAttachs.getSelection()) {
-            cmd.add("--nopstattachs");
-        }
-        if (optionsPage.noLinkedItems.getSelection()) {
-            cmd.add(NO_LINKED_ITEMS_OPTION);
-        }
-        if (optionsPage.append.getSelection()) {
-            cmd.add("--append");
-        }
-        for (String label : noContent) {
-            cmd.add("-nocontent");
-            cmd.add(label);
-        }
+        List<String> cmd = ReportCommand.command(moduleDir, input,
+                new ReportCommand.Options(output, caseInfoFile, optionsPage.keywordsText.getText(),
+                        optionsPage.noAttachs.getSelection(), optionsPage.noLinkedItems.getSelection(),
+                        optionsPage.append.getSelection(), noContent));
 
         LOGGER.info("Report command: {}", cmd);
         ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -291,7 +283,46 @@ public class ReportWizard extends Wizard {
             append.setToolTipText(Messages.getString("ReportDialog.AppendWarning"));
             append.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1));
 
+            // the properties of the report (T190): the legacy label, and its
+            // button below it on the left (ReportDialog.java:95-100)
+            Label propertiesLabel = new Label(content, SWT.NONE);
+            propertiesLabel.setText(Messages.getString("ReportDialog.PropertiesLabel"));
+            GridData propertiesLabelData = new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1);
+            propertiesLabelData.verticalIndent = 10;
+            propertiesLabel.setLayoutData(propertiesLabelData);
+            Button properties = new Button(content, SWT.PUSH);
+            properties.setText(Messages.getString("ReportDialog.PropertiesButton"));
+            properties.setData(SearchBarPart.SWTBOT_KEY, PROPERTIES_BUTTON_WIDGET_ID);
+            properties.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false, 3, 1));
+            properties.addListener(SWT.Selection, event -> chooseProperties());
+
             setControl(content);
+        }
+
+        /**
+         * "Properties" (legacy {@code ReportDialog.actionPerformed}, which opens
+         * {@code ColumnsSelectReportUI}): "Choose Properties" over the file the
+         * report generation reads, opened with the saved choice or the basic
+         * properties of the report, and saved on OK, as the legacy dialog saves
+         * it; closing the dialog keeps the file. The file is read again at each
+         * opening, as the legacy dialog is created again.
+         */
+        private void chooseProperties() {
+            CaseSession session = sessionManager.getSession();
+            IPEDMultiSource source = session == null ? null : session.getSource();
+            File file = ReportPropertySelection.file();
+            ExportPropertiesDialog dialog = ExportPropertiesDialog.forReport(getShell(), FieldGroups.of(source),
+                    ReportPropertySelection.initial(file), ReportPropertySelection.REQUIRED);
+            if (dialog.open() != Dialog.OK) {
+                return;
+            }
+            try {
+                ReportPropertySelection.save(file, dialog.selection());
+                LOGGER.info("Saved the report properties to {}", file); //$NON-NLS-1$
+            } catch (IOException e) {
+                // the legacy dialog prints the error and closes: the report keeps the last saved choice
+                LOGGER.warn("Could not save the report properties to {}", file, e); //$NON-NLS-1$
+            }
         }
     }
 

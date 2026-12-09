@@ -41,7 +41,11 @@
              ~/.iped/UiIconSize.txt, and the saved filters
              (-Diped.rcp.savedfilters.file, SavedFiltersStore.FILE_PROP, T151)
              into target/, so the filters panel never reads or writes
-             ~/.iped/ipedFilters*.txt. -->
+             ~/.iped/ipedFilters*.txt, and the choice of the properties of
+             the HTML report (-Diped.rcp.reportprops.file,
+             ReportPropertySelection.FILE_PROP, T190) into target/, so the
+             "Properties" button of the report wizard never reads or writes
+             ~/.iped/reportProps.dat. -->
         <iped.install.dir></iped.install.dir>
         <!-- T048/US6 opt-in hooks (default empty = legs assumption-skipped):
              - dropins.dir: a folder whose *.jar are installed at BOOT by
@@ -170,6 +174,7 @@
                         -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
                         -Diped.rcp.iconsize.file=${project.build.directory}/UiIconSize.txt
                         -Diped.rcp.savedfilters.file=${project.build.directory}/ipedFilters.txt
+                        -Diped.rcp.reportprops.file=${project.build.directory}/reportProps.dat
                         -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED

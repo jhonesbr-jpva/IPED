@@ -1,7 +1,9 @@
 package iped.rcp.tests.parity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
@@ -13,12 +15,14 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,6 +30,10 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
@@ -41,6 +49,7 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItemId;
 import iped.data.IMultiBookmarks;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.data.ReportInfo;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.task.index.IndexItem;
@@ -54,6 +63,8 @@ import iped.rcp.core.export.ItemFileExporter;
 import iped.rcp.core.export.ItemZipExporter;
 import iped.rcp.core.export.PropertiesCsvExporter;
 import iped.rcp.core.export.PropertySelection;
+import iped.rcp.core.export.ReportCommand;
+import iped.rcp.core.export.ReportPropertySelection;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
@@ -89,6 +100,14 @@ import iped.rcp.core.session.ICaseSessionManager;
  * items, that every item was exported, that each ZIP has the MD5 the export
  * gives, and that the golden comparison finds no difference between two such
  * exports made at different times.
+ *
+ * <p>
+ * Task T190 (EX-03) adds a headless oracle of the HTML report that needs no
+ * golden: {@link #theRcpReportShowsTheChosenPropertiesAsTheLegacyReportWithTheSameFile}
+ * generates, with the report generation of the case, the report the RCP
+ * wizard launches with the properties file the RCP saved and the report of the
+ * legacy command with the same file, and compares them in structure, the
+ * names of the item properties included; and the same without a file.
  *
  * <p>
  * The exports read item content, so they run in a child JVM whose only case is
@@ -127,6 +146,13 @@ class ExportParityTest {
     static final String DONE_LINE = "T152-EXPORT-DONE";
     static final String SKIP_LINE = "T152-EXPORT-SKIP ";
     static final String FAILED_LINE = "T152-EXPORT-FAILED ";
+
+    /** The bookmark of the report legs of task T190, created in memory only. */
+    static final String T190_BOOKMARK = "T190 relatorio";
+    static final String REPORT_STATE_LINE = "T190-REPORT-STATE|";
+
+    /** The longest one report generation of the T190 legs may take. */
+    private static final Duration REPORT_TIMEOUT = Duration.ofMinutes(20);
 
     /** How an output is compared. */
     enum Kind {
@@ -309,6 +335,221 @@ class ExportParityTest {
             }
         }
         return diff;
+    }
+
+    // ------------------------------------------------------------------
+    // Task T190: the properties of the HTML report
+
+    /**
+     * Task T190 (EX-03), the headless oracle of the report with the chosen
+     * properties, which does not need the Swing golden of the roteiro: the
+     * report the RCP wizard launches ({@link ReportCommand}: the bookmark state
+     * and the command of the wizard) with the file of the properties the RCP
+     * saved ({@link ReportPropertySelection}) has the structure of the report
+     * of the legacy command ({@link LegacyReportCommand},
+     * {@code ReportDialog.generateReport}) with the same file, and so does the
+     * pair of reports without a file. Both are made by the report generation of
+     * the case ({@code HTMLReportTask} of {@code <case>/iped/lib}), which reads
+     * the file from the home folder of its user. The structure is the one of
+     * {@link ExportGoldenDiff#compareReports}, which compares the names of the
+     * properties of the items too. And the reports show the choice: against the
+     * reports without a file (the basic properties of the engine), two basic
+     * properties less and the two other properties of the choice more.
+     *
+     * <p>
+     * The report shows the items of {@code report.query} of the fixed set, put
+     * in memory into a new bookmark {@value #T190_BOOKMARK} by a child JVM that
+     * opens the case with the RCP session and writes the state as the wizard
+     * writes it, with only that bookmark in the report; the bookmark files of
+     * the case are put back. Each report JVM runs with a {@code user.home} of
+     * the test (no report reads or writes the {@code ~/.iped} of the user), its
+     * log in the work folder (not in the {@code iped/log} of the case), without
+     * the progress window ({@code --nogui}) and with the temporary folders of
+     * the test: the same for the two commands, which otherwise run as the
+     * dialogs launch them. The work folder (about 1 GB per report, which
+     * carries a copy of the application of the case) is deleted at the end,
+     * unless {@code -Diped.test.keep=true}.
+     */
+    @Test
+    void theRcpReportShowsTheChosenPropertiesAsTheLegacyReportWithTheSameFile() throws Exception {
+        String caseDir = caseDir();
+        File moduleDir = new File(caseDir, "iped");
+        assumeTrue(new File(moduleDir, ReportCommand.SEARCH_APP_JAR).isFile(),
+                "the case has no " + ReportCommand.SEARCH_APP_JAR + ": it cannot generate its report");
+        assumeTrue(!isWindows() || new File(moduleDir, "jre/bin/java.exe").isFile(),
+                "the case has no jre/bin/java.exe: it cannot generate its report on Windows");
+        List<String> logsBefore = listing(moduleDir.toPath().resolve("log"));
+        Path work = Files.createTempDirectory("iped-rcp-t190-report-").toRealPath();
+        try {
+            // the bookmark state and the case information of the wizard
+            File state = work.resolve("report.iped").toFile();
+            File info = work.resolve("case-info.report").toFile();
+            CaseBookmarkFiles caseBookmarks = CaseBookmarkFiles.snapshot(List.of(Path.of(caseDir)));
+            List<String> lines;
+            try {
+                lines = ChildJvm.run(ReportStateChild.class, CHILD_TIMEOUT, caseDir, state.toString(),
+                        info.toString());
+            } finally {
+                caseBookmarks.restore();
+            }
+            Optional<String> skip = lines.stream().filter(line -> line.startsWith(SKIP_LINE)).findFirst();
+            assumeTrue(skip.isEmpty(), () -> skip.orElseThrow().substring(SKIP_LINE.length()));
+            String items = lines.stream().filter(line -> line.startsWith(REPORT_STATE_LINE)).findFirst()
+                    .map(line -> line.substring(REPORT_STATE_LINE.length()))
+                    .orElseThrow(() -> new AssertionError("the child wrote no report state:\n" + String.join("\n", lines)));
+
+            // the file of the choice: saved by the RCP, and the same file for the legacy command
+            Path rcpHome = work.resolve("home-rcp");
+            Path legacyHome = work.resolve("home-legacy");
+            Path rcpFile = rcpHome.resolve(ReportPropertySelection.HOME_FILE);
+            ReportPropertySelection.save(rcpFile.toFile(), ReportPropertiesParityTest.CHOICE);
+            Path legacyFile = legacyHome.resolve(ReportPropertySelection.HOME_FILE);
+            Files.createDirectories(legacyFile.getParent());
+            Files.copy(rcpFile, legacyFile);
+
+            ReportRun rcpChosen = new ReportRun("rcp-chosen", work, rcpHome);
+            ReportRun legacyChosen = new ReportRun("legacy-chosen", work, legacyHome);
+            runTogether(rcpChosen.start(ReportCommand.command(moduleDir, state, rcpChosen.options(info))),
+                    legacyChosen.start(LegacyReportCommand.of(moduleDir, state, legacyChosen.output.toFile(), info,
+                            "", false, false, false, List.of())));
+            assertTrue(Files.isRegularFile(rcpFile) && Files.isRegularFile(legacyFile),
+                    "the report generation keeps the file of the choice");
+
+            // without a file: the basic properties of the engine
+            ReportRun rcpBasic = new ReportRun("rcp-basic", work, Files.createDirectories(work.resolve("home-rcp-basic")));
+            ReportRun legacyBasic = new ReportRun("legacy-basic", work,
+                    Files.createDirectories(work.resolve("home-legacy-basic")));
+            runTogether(rcpBasic.start(ReportCommand.command(moduleDir, state, rcpBasic.options(info))),
+                    legacyBasic.start(LegacyReportCommand.of(moduleDir, state, legacyBasic.output.toFile(), info, "",
+                            false, false, false, List.of())));
+            assertFalse(Files.exists(rcpBasic.home.resolve(ReportPropertySelection.HOME_FILE)),
+                    "the report generation writes no file of the choice");
+
+            ExportGoldenDiff diff = new ExportGoldenDiff();
+            diff.compareReports("report with the chosen properties", legacyChosen.output, rcpChosen.output);
+            diff.compareReports("report without a file", legacyBasic.output, rcpBasic.output);
+            assertTrue(diff.differences().isEmpty(), () -> "the RCP report differs in structure from the report of the"
+                    + " legacy command with the same file:\n" + String.join("\n", diff.differences()));
+
+            // the choice is in the pages: two basic properties less, its two other properties more
+            Set<String> chosen = ExportGoldenDiff.propertyNames(rcpChosen.output);
+            Set<String> basic = ExportGoldenDiff.propertyNames(rcpBasic.output);
+            Properties engineCatalog = engineCatalog(moduleDir);
+            Set<String> more = new TreeSet<>(chosen);
+            more.removeAll(basic);
+            Set<String> less = new TreeSet<>(basic);
+            less.removeAll(chosen);
+            assertEquals(new TreeSet<>(Set.of(IndexItem.CONTENTTYPE, IndexItem.EXT)), more,
+                    "the properties of the choice that are not basic, by name (" + chosen + ")");
+            assertEquals(new TreeSet<>(Set.of(engineCatalog.getProperty("HTMLReportTask.ItemHash"),
+                    engineCatalog.getProperty("HTMLReportTask.ItemAccessed"))), less,
+                    "the basic properties left out of the choice, by label (" + basic + ")");
+            assertEquals(logsBefore, listing(moduleDir.toPath().resolve("log")), "a report logged into the case");
+            System.out.println("T190 report parity: " + items + " items of " + T190_BOOKMARK + "; with the file of the"
+                    + " choice " + ReportPropertiesParityTest.CHOICE + " the RCP report (" + rcpChosen.seconds() + " s) has"
+                    + " the structure of the report of the legacy command (" + legacyChosen.seconds() + " s), and so"
+                    + " without a file (" + rcpBasic.seconds() + " s, " + legacyBasic.seconds() + " s); properties with"
+                    + " the file " + chosen + ", without it " + basic);
+        } finally {
+            ExternalSimilarityParityTest.cleanUp(work);
+        }
+    }
+
+    /** One report generation of the T190 legs: its folder, its home folder and its run. */
+    private static final class ReportRun {
+
+        private final String label;
+        private final Path work;
+        private final Path home;
+        private final Path output;
+        private ProcessingRun run;
+
+        ReportRun(String label, Path work, Path home) {
+            this.label = label;
+            this.work = work;
+            this.home = home;
+            this.output = work.resolve(label);
+        }
+
+        /** The options of the wizard with its default checks, into the folder of this report. */
+        ReportCommand.Options options(File info) {
+            return new ReportCommand.Options(output.toFile(), info, "", false, false, false, List.of());
+        }
+
+        /**
+         * The process of {@code command} with the home folder of this report,
+         * the temporary folders of the test, its log in the work folder and no
+         * progress window.
+         */
+        Callable<ReportRun> start(List<String> command) throws IOException {
+            Path tmp = Files.createDirectories(work.resolve("tmp-" + label));
+            List<String> args = new ArrayList<>(command);
+            args.add(1, "-Duser.home=" + home);
+            args.add(2, "-Djava.io.tmpdir=" + tmp);
+            args.addAll(List.of("-log", work.resolve(label + ".log").toString(), "--nogui"));
+            ProcessBuilder builder = new ProcessBuilder(args).directory(work.toFile());
+            for (String variable : List.of("TMP", "TEMP", "TMPDIR")) {
+                builder.environment().put(variable, tmp.toString());
+            }
+            builder.environment().put(ExternalSimilarityParityTest.NO_BYTECODE_ENV, "1");
+            return () -> {
+                run = ProcessingRun.run("t190-" + label, builder, work.resolve(label + "-console.log"),
+                        work.resolve(label + ".log"), REPORT_TIMEOUT);
+                return this;
+            };
+        }
+
+        String seconds() {
+            return run == null ? "-" : String.valueOf(run.elapsed.toSeconds());
+        }
+    }
+
+    /** Runs two report generations at the same time and fails on one that failed. */
+    private static void runTogether(Callable<ReportRun> first, Callable<ReportRun> second) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<ReportRun>> runs = pool.invokeAll(List.of(first, second));
+            for (Future<ReportRun> future : runs) {
+                ReportRun report = future.get();
+                if (!report.run.succeeded()) {
+                    fail(report.run.failureReport());
+                }
+                assertTrue(Files.isDirectory(report.output), "the report " + report.label + " wrote no folder");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** The catalog of the engine in the language of the case, which the report generation uses. */
+    private static Properties engineCatalog(File moduleDir) throws IOException {
+        Properties local = new Properties();
+        try (Reader reader = Files.newBufferedReader(moduleDir.toPath().resolve("LocalConfig.txt"),
+                StandardCharsets.UTF_8)) {
+            local.load(reader);
+        }
+        String locale = local.getProperty("locale", "").trim();
+        String suffix = locale.isEmpty() || locale.equals("en") ? "" : "_" + locale.replace('-', '_');
+        Properties catalog = new Properties();
+        Path file = moduleDir.toPath().resolve("localization").resolve("iped-engine-messages" + suffix + ".properties");
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            catalog.load(reader);
+        }
+        return catalog;
+    }
+
+    /** The names of the files in {@code folder}, sorted; none when it does not exist. */
+    private static List<String> listing(Path folder) throws IOException {
+        if (!Files.isDirectory(folder)) {
+            return List.of();
+        }
+        try (Stream<Path> files = Files.list(folder)) {
+            return files.map(path -> path.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
     }
 
     // ------------------------------------------------------------------
@@ -626,6 +867,86 @@ class ExportParityTest {
             print.println(LEG_LINE + leg.output + "|items=" + items + "|exported=" + exported + "|failure="
                     + (failure == null ? "-" : failure.toString().replace('|', '/').replace('\n', ' ')) + "|md5="
                     + (md5 == null ? "-" : md5));
+        }
+    }
+
+    /**
+     * Entry point of the child JVM of the report legs of task T190:
+     * {@code <case> <state file> <case information file>}. Opens the case with
+     * the RCP session, puts the items of {@code report.query} of the fixed set
+     * into a new bookmark {@value #T190_BOOKMARK}, in memory only, and writes
+     * what the wizard writes when only that bookmark is checked and the case
+     * information was left empty: the bookmark state of the report
+     * ({@link ReportCommand#writeState}) and the case information
+     * ({@code ReportInfo.writeReportInfoFile}, moved to the given file). Prints
+     * the number of items, or the reason to skip; on a failure it prints the
+     * failure and exits with status 1.
+     */
+    static final class ReportStateChild {
+
+        private ReportStateChild() {
+        }
+
+        public static void main(String[] args) {
+            PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+            int status = 0;
+            ICaseSessionManager manager = new CaseSessionService();
+            try {
+                CaseSession session = manager.open(List.of(Path.of(args[0])));
+                IPEDMultiSource source = session.getSource();
+                Properties set = new Properties();
+                try (InputStream in = ExportParityTest.class.getResourceAsStream(FIXED_SET)) {
+                    if (in == null) {
+                        throw new IOException("no " + FIXED_SET + " beside " + ExportParityTest.class.getName());
+                    }
+                    set.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+                }
+                IMultiBookmarks marks = source.getMultiBookmarks();
+                if (marks.getBookmarkSet().contains(T190_BOOKMARK)) {
+                    throw new Skip("the case already has a bookmark " + T190_BOOKMARK);
+                }
+                String query = set.getProperty("report.query").trim();
+                List<IItemId> ids = new ArrayList<>();
+                for (IItemId id : new IPEDSearcher(source, query).multiSearch().getIterator()) {
+                    ids.add(id);
+                }
+                if (ids.isEmpty()) {
+                    throw new Skip("the case has no result of report.query " + query);
+                }
+                marks.addBookmark(ids, T190_BOOKMARK);
+                Map<String, Boolean> inReport = new LinkedHashMap<>();
+                for (String name : marks.getBookmarkSet()) {
+                    inReport.put(name, T190_BOOKMARK.equals(name));
+                }
+                ReportCommand.writeState(marks, inReport, new File(args[1]));
+
+                // the case information page of the wizard with its fields empty
+                ReportInfo info = new ReportInfo();
+                info.reportNumber = "";
+                info.reportDate = "";
+                info.reportTitle = "";
+                info.fillExaminersFromText("");
+                info.caseNumber = "";
+                info.requestForm = "";
+                info.requestDate = "";
+                info.requester = "";
+                info.labCaseNumber = "";
+                info.labCaseDate = "";
+                info.fillEvidenceFromText("");
+                Files.move(info.writeReportInfoFile().toPath(), Path.of(args[2]), StandardCopyOption.REPLACE_EXISTING);
+                out.println(REPORT_STATE_LINE + ids.size());
+                out.println(DONE_LINE);
+            } catch (Skip e) {
+                out.println(SKIP_LINE + e.getMessage());
+            } catch (Throwable e) {
+                LOGGER.error("T190 report state child failed", e);
+                out.println(FAILED_LINE + e);
+                status = 1;
+            } finally {
+                manager.close();
+            }
+            // threads of the engine would keep the JVM alive after the session closed
+            System.exit(status);
         }
     }
 }
