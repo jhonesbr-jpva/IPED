@@ -545,8 +545,9 @@ public final class SimilarityFilters {
      * as the legacy panel of the filter shows them
      * ({@code SimilarImagesFilterPanel.setCurrentItem}, with the
      * {@code external} flag of the search). {@code null} when the slot holds
-     * no similarity filter, also between the two legs a similar images search
-     * sets, and for any other slot. Any thread.
+     * no similarity filter — also while a similar images search has set its
+     * query leg and not yet its score leg in an empty slot — and for any
+     * other slot. Any thread.
      *
      * @param slot {@link FilterStateService#SIMILAR_IMAGES} or
      *             {@link FilterStateService#SIMILAR_FACES}
