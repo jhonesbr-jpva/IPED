@@ -57,7 +57,11 @@ import org.apache.commons.compress.archivers.zip.ZipFile;
  * the properties the report shows, the chosen ones), in the same order; the
  * CSV file list of the report ({@code ExportCSVTask}, whose rows the
  * processing workers write in the order they process the items) with the same
- * header and the same rows in any order; any other file byte for byte. The
+ * header and the same rows in any order, its dates ({@code Date.toString()})
+ * without the name of the time zone, which a processing writes for the same
+ * zone as an abbreviation in some rows and as a GMT offset in others
+ * ({@code BRT} and {@code GMT-03:00}, varying from one generation of the
+ * same items to the next); any other file byte for byte. The
  * texts of a page (the date of the report, the case information, the values
  * of the properties) are not compared, nor is the case folder
  * {@value #REPORT_CASE_FOLDER} of the report output (the portable case of the
@@ -74,6 +78,14 @@ final class ExportGoldenDiff {
 
     private static final Pattern LINK = Pattern.compile("(?i)\\b(?:href|src)\\s*=\\s*[\"']([^\"']*)[\"']");
     private static final Pattern ROW = Pattern.compile("(?i)<tr[\\s>]");
+
+    /**
+     * A date of the CSV file list of a report ({@code Date.toString()},
+     * {@code EEE MMM dd HH:mm:ss zzz yyyy}): the date and the year in groups,
+     * the name of the time zone between them.
+     */
+    private static final Pattern CSV_DATE = Pattern
+            .compile("([A-Z][a-z]{2} [A-Z][a-z]{2} \\d{2} \\d{2}:\\d{2}:\\d{2}) [^ \"]+ (\\d{4})");
 
     /** The case folder of a report output, not compared: the portable case of the report. */
     static final String REPORT_CASE_FOLDER = "iped";
@@ -292,8 +304,8 @@ final class ExportGoldenDiff {
      * other lines in any order, the first different one reported.
      */
     private static void compareRows(Leg out, String path, Path golden, Path rcp) throws IOException {
-        List<String> mine = new ArrayList<>(page(golden).lines().toList());
-        List<String> other = new ArrayList<>(page(rcp).lines().toList());
+        List<String> mine = new ArrayList<>(page(golden).lines().map(ExportGoldenDiff::withoutZones).toList());
+        List<String> other = new ArrayList<>(page(rcp).lines().map(ExportGoldenDiff::withoutZones).toList());
         String mineHeader = mine.isEmpty() ? null : mine.remove(0);
         String otherHeader = other.isEmpty() ? null : other.remove(0);
         if (!Objects.equals(mineHeader, otherHeader)) {
@@ -331,6 +343,11 @@ final class ExportGoldenDiff {
     private static String around(String row, int at) {
         int start = Math.max(0, at - 40);
         return (start > 0 ? "..." : "") + row.substring(start);
+    }
+
+    /** A row of a CSV file list with the names of the time zones of its dates taken out. */
+    static String withoutZones(String row) {
+        return CSV_DATE.matcher(row).replaceAll("$1 <zone> $2");
     }
 
     private static boolean isCsv(String path) {

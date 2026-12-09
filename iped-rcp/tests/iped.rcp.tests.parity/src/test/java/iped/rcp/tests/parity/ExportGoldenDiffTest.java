@@ -213,19 +213,25 @@ class ExportGoldenDiffTest {
     /**
      * Task T190: the file list of a report (the CSV of {@code ExportCSVTask},
      * written in the order the workers process the items) has the same header
-     * and the same rows, in any order.
+     * and the same rows, in any order, its dates compared without the name of
+     * the time zone ({@code BRT} or {@code GMT-03:00} for the same zone).
      */
     @Test
     void theFileListOfAReportHasTheSameRowsInAnyOrder() throws IOException {
         Path golden = Files.createDirectories(tmp.resolve("golden"));
         Path rcp = Files.createDirectories(tmp.resolve("rcp"));
         Files.writeString(golden.resolve("Lista de Arquivos.csv"), "\"Nome\";\"Tamanho\"\r\n\"a.crt\";\"1\"\r\n"
-                + "\"b.crt\";\"2\"\r\n", StandardCharsets.UTF_8);
+                + "\"b.crt\";\"2\"\r\n\"c.crt\";\"Tue Oct 28 21:05:09 BRT 2025\"\r\n", StandardCharsets.UTF_8);
         Files.writeString(rcp.resolve("Lista de Arquivos.csv"), "\"Nome\";\"Tamanho\"\r\n\"b.crt\";\"2\"\r\n"
-                + "\"a.crt\";\"1\"\r\n", StandardCharsets.UTF_8);
+                + "\"c.crt\";\"Tue Oct 28 21:05:09 GMT-03:00 2025\"\r\n\"a.crt\";\"1\"\r\n", StandardCharsets.UTF_8);
         ExportGoldenDiff diff = new ExportGoldenDiff();
         diff.compareReports("report", golden, rcp);
-        assertEquals(List.of(), diff.differences(), "the same rows in another order");
+        assertEquals(List.of(), diff.differences(), "the same rows in another order, a zone written otherwise");
+        assertTrue(!ExportGoldenDiff.withoutZones("\"Tue Oct 28 21:05:09 BRT 2025\"")
+                .equals(ExportGoldenDiff.withoutZones("\"Tue Oct 28 21:05:10 BRT 2025\"")), "another time differs");
+
+        Files.writeString(golden.resolve("Lista de Arquivos.csv"), "\"Nome\";\"Tamanho\"\r\n\"a.crt\";\"1\"\r\n"
+                + "\"b.crt\";\"2\"\r\n", StandardCharsets.UTF_8);
 
         Files.writeString(rcp.resolve("Lista de Arquivos.csv"), "\"Nome\";\"Tamanho\"\r\n\"b.crt\";\"2\"\r\n"
                 + "\"a.crt\";\"3\"\r\n", StandardCharsets.UTF_8);
