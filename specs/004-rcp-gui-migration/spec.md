@@ -500,8 +500,8 @@ bancada sem alteração no produto base.
   aprovadas pelo usuário (Clarifications 2026-12-08, DS-11 (b) e CI-09 (a)): o
   mapeamento de contêiner de fonte movido, gravado como na UI atual em
   `iped/data/newDataSourceLocations.txt`, e os caminhos novos da imagem do Sleuthkit
-  movida, gravados como na UI atual no `sleuth.db` de um caso gravável; as demais
-  escritas no caso seguem a decisão I1.
+  movida, quando o usuário a relocaliza na abertura, gravados como na UI atual no
+  `sleuth.db` de um caso gravável; as demais escritas no caso seguem a decisão I1.
 - **FR-005**: Bookmarks e filtros salvos gravados pela nova UI MUST permanecer no
   formato atual do caso, legíveis por qualquer ferramenta que hoje os consome (e
   vice-versa).
