@@ -118,6 +118,15 @@ mvn -P rcp clean install                          # passada única: release com 
 
 O CI (`.github/workflows/maven.yml`) instala várias dependências nativas (`libscca-utils`, `rifiuti2`, `libevtx-utils`, `pff-tools`, `libesedb-utils`, `tesseract-ocr-por`, `imagemagick`, `python3-pip` + `jep==4.0.3`, libagdb). Replique localmente se for rodar todos os testes.
 
+### Casos de referência (máquina de desenvolvimento)
+
+Dados locais da máquina de desenvolvimento, fora do repositório, usados nos testes e nas medições. Os originais são **somente leitura**: nunca os abra, altere ou passe como `-Dcase.dir`.
+- **`F:\test_yara_java21`**: o caso de referência das suítes da GUI RCP (cerca de 502 mil itens). Os testes usam as cópias descartáveis `F:\test_yara_java21_uitest` (`-Dcase.dir`) e `F:\test_yara_java21_uitest2` (`-Dcase.dir2`); ver [iped-rcp/CLAUDE.md](iped-rcp/CLAUDE.md) §12.1.
+- **Caso maior, do teste de bancada**: a única imagem `.E01` de `E:\reference-test-image` (68 GB) e o caso `F:\test_IPED_4.3.1_reference_image`, processado dela pelo IPED 4.3.1 (Java 11, Sleuthkit 4.12.0.p1, perfil `forensic`, em 2026-10-23): 2.318.160 itens indexados, 677.043 subitens, 515.975 itens de carving, 77 minutos de processamento e 76 GB de caso (65 GB de índice). É a linha de base do teste de bancada (agente `iped-bench-test`, kit em `F:\iped_compare_tools\bench\`, com o `README.md`); todo caso que se compara com ele é processado com o `iped\LocalConfig.txt` dele (locale, `indexTemp`, `numThreads` e base de hashes) e fica em `F:\agent-generated-iped-case-for-bench\`.
+  - A imagem é evidência sensível: nunca a copie, mova ou altere, e nunca escreva o nome do arquivo nem nomes de pastas de usuário de dentro dela fora das pastas de caso e do kit (nem em documentação, scripts, logs de agente ou relatórios). Resolva o caminho em tempo de execução (o único `*.E01` da pasta).
+  - Não abra o caso original numa UI do 4.4.0 (Swing ou RCP): o Sleuthkit 4.15 atualizaria o schema do `sleuth.db` dele no próprio lugar, e a UI grava estado no caso. Para olhar o original, use o `IPED-SearchApp.exe` do próprio caso (IPED 4.3.1); para testes de UI do 4.4.0, uma cópia descartável (76 GB).
+  - Todo processamento regrava o `~/.iped/ipedRoot.txt` do usuário com a instalação usada (o `Main` de processamento grava a raiz a cada execução, também pelo New Case da GUI RCP): guarde o arquivo antes e restaure-o depois.
+
 ## 6. Como rodar
 
 Estrutura do release (`target/release/iped-<version>/`):
