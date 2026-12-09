@@ -22,10 +22,12 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -203,7 +205,7 @@ public class ExternalSimilarityTest {
     private static final String FILTERS_TAB = Messages.getString("App.appliedFilters");
 
     /** The label the bookmark tree gives the filter of "[No Bookmarks]" (T199). */
-    private static final String BOOKMARK_FILTER_LABEL = Messages.getString("BookmarksTreeModel.NoBookmarks");
+    private static final String NO_BOOKMARKS_LABEL = Messages.getString("BookmarksTreeModel.NoBookmarks");
 
     /** Title of the options dialog of the similar faces, the legacy one (T174). */
     private static final String FACES_DIALOG = legacy("MenuClass.FindSimilarFaces");
@@ -835,23 +837,32 @@ public class ExternalSimilarityTest {
     // SI-06: the controls of the similarity filters in the filters panel (T199)
 
     /**
-     * T199 (SI-06): sorted by name, with a bookmark filter on, the external
-     * similar images search shows, after "Clear" of the filters panel, the
-     * control of its filter: the thumbnail of the image painted on the light
-     * rounded rectangle with the red outline and the "x", and the legacy tips
-     * — over the thumbnail the kind of filter, the external reference and its
-     * name, over the "x" the remove tip. A click on the "x" takes out only the
-     * similar images filter: the bookmark filter stays, the listing is again
-     * the one of before the search, sorted by name (T173), and the control
-     * goes. It goes too when the filter is cleared another way: a new search
-     * shows it again with the new reference, and "Clear" takes it away with
-     * every filter.
+     * T199 (SI-06): sorted by name, with a bookmark filter on — the items of
+     * a bookmark of the case, listed from the whole case, or, in a case
+     * without bookmarked items, the items of {@code name:a*} without
+     * bookmarks —, the external similar images search shows, after "Clear"
+     * of the filters panel, the control of its filter: the thumbnail of the
+     * image painted on the light rounded rectangle with the red outline and
+     * the "x", and the legacy tips — over the thumbnail the kind of filter,
+     * the external reference and its name, over the "x" the remove tip. A
+     * click on the "x" takes out only the similar images filter: the bookmark
+     * filter stays, the listing is again the one of before the search, row by
+     * row, sorted by name (T173), and the control goes. It goes too when the
+     * filter is cleared another way: a new search shows it again with the new
+     * reference, and "Clear" takes it away with every filter.
      */
     @Test
     public void theControlOfTheSimilarImagesShowsTheReferenceAndItsXClearsOnlyThatFilter() throws Exception {
         enableTask(ImageSimilarityTask.enableParam, true);
-        SWTBotTable table = listSortedByName(NAMES_WITH_A);
-        ResultSet bookmarked = filterByBookmarks(table);
+        listSortedByName(NAMES_WITH_A);
+        String bookmarkFilter = setBookmarkFilter(true);
+        // the whole case through the bookmark filter, or name:a* without bookmarks, still by name (T164)
+        SWTBotTable table = SearchBarDriver.runSearch(main.bot(),
+                NO_BOOKMARKS_LABEL.equals(bookmarkFilter) ? NAMES_WITH_A : "", SEARCH_TIMEOUT_MS);
+        ResultSet bookmarked = searchService.getCurrent();
+        assertEquals("the sort of the session follows the search", BasicProps.NAME, bookmarked.sortField());
+        LOGGER.info("T199: '{}' lists {} items through the bookmark filter {}", bookmarked.queryText(),
+                bookmarked.size(), bookmarkFilter);
         try (FiltersTab filtersTab = new FiltersTab()) {
             waitForHidden(SimilarityFilterControl.IMAGES_WIDGET_ID);
             waitForHidden(SimilarityFilterControl.FACES_WIDGET_ID);
@@ -869,7 +880,7 @@ public class ExternalSimilarityTest {
             Map<String, String> active = filterState.getActiveFilters();
             assertFalse("the x takes out the similar images filter: " + active,
                     active.containsKey(FilterStateService.SIMILAR_IMAGES));
-            assertEquals("the bookmark filter stays: " + active, BOOKMARK_FILTER_LABEL,
+            assertEquals("the bookmark filter stays: " + active, bookmarkFilter,
                     active.get(FilterStateService.BOOKMARKS));
             assertSameListing(bookmarked, listed, table);
             waitForHidden(SimilarityFilterControl.IMAGES_WIDGET_ID);
@@ -900,7 +911,7 @@ public class ExternalSimilarityTest {
     @Test
     public void theControlOfTheSimilarFacesOfAnExternalFaceClearsOnlyThatFilter() throws Exception {
         SWTBotTable table = listSortedByName(NAMES_WITH_A);
-        filterByBookmarks(table);
+        String bookmarkFilter = setBookmarkFilter(true);
         SearchBarDriver.runSearch(main.bot(), NOTHING, SEARCH_TIMEOUT_MS);
         ResultSet before = searchService.getCurrent();
         assertEquals("the sort of the session", BasicProps.NAME, before.sortField());
@@ -925,7 +936,7 @@ public class ExternalSimilarityTest {
             assertFalse("the x takes out the similar faces filter: " + active,
                     active.containsKey(FilterStateService.SIMILAR_FACES));
             assertNull("with the reference the viewers highlight", SimilarityFilters.similarFacesReference(filterState));
-            assertEquals("the bookmark filter stays: " + active, BOOKMARK_FILTER_LABEL,
+            assertEquals("the bookmark filter stays: " + active, bookmarkFilter,
                     active.get(FilterStateService.BOOKMARKS));
             assertEquals("the query of before the search", NOTHING, listed.queryText());
             assertEquals("the sort of before the search comes back", BasicProps.NAME, listed.sortField());
@@ -951,7 +962,10 @@ public class ExternalSimilarityTest {
                 + " reference case): the faces leg of T199 needs a case with face_encodings", countOf(WITH_FACES) > 0);
         enableTask(FaceRecognitionConfig.enableParam, true);
         SWTBotTable table = listSortedByName(WITH_FACES);
-        ResultSet bookmarked = filterByBookmarks(table);
+        long beforeTheFilter = generation();
+        String bookmarkFilter = setBookmarkFilter(false);
+        searchService.refresh();
+        ResultSet bookmarked = waitForListing(beforeTheFilter, table, "the bookmark filter");
         assumeTrue("no item with faces and without bookmarks", bookmarked.size() > 0);
         String name = sessions.getSession().getSource().getItemByItemId(bookmarked.result().getItem(0)).getName();
         try (FiltersTab filtersTab = new FiltersTab()) {
@@ -965,7 +979,7 @@ public class ExternalSimilarityTest {
             Map<String, String> active = filterState.getActiveFilters();
             assertFalse("the x takes out the similar faces filter: " + active,
                     active.containsKey(FilterStateService.SIMILAR_FACES));
-            assertEquals("the bookmark filter stays: " + active, BOOKMARK_FILTER_LABEL,
+            assertEquals("the bookmark filter stays: " + active, bookmarkFilter,
                     active.get(FilterStateService.BOOKMARKS));
             assertSameListing(bookmarked, listed, table);
             waitForHidden(SimilarityFilterControl.FACES_WIDGET_ID);
@@ -978,21 +992,32 @@ public class ExternalSimilarityTest {
     // helpers of the controls of the similarity filters (T199)
 
     /**
-     * Sets the filter of the items without bookmarks, as the bookmark tree
-     * sets it when "[No Bookmarks]" is chosen, and waits for the listing
-     * through it, still sorted by name (T199): the other filter, which the "x"
-     * of a similarity filter leaves on.
+     * Sets a bookmark filter as the bookmark tree sets it, with its label
+     * (T199): the other filter, which the "x" of a similarity filter leaves
+     * on. With {@code ofABookmark}, the items of the first bookmark of the
+     * case, by name, that has items — a filter that narrows the whole case —
+     * when there is one; otherwise the items without bookmarks ("[No
+     * Bookmarks]"). The caller lists through it.
+     *
+     * @return the label of the filter
      */
-    private ResultSet filterByBookmarks(SWTBotTable table) {
-        long before = generation();
+    private String setBookmarkFilter(boolean ofABookmark) throws Exception {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        if (ofABookmark) {
+            MultiSearchResult all = new IPEDSearcher(source, "").multiSearch();
+            for (String name : new TreeSet<>(source.getMultiBookmarks().getBookmarkSet())) {
+                if (source.getMultiBookmarks().filterBookmarks(all, Set.of(name)).getLength() > 0) {
+                    Set<String> names = new LinkedHashSet<>(List.of(name));
+                    filterState.setResultSetFilter(FilterStateService.BOOKMARKS,
+                            BookmarkFilters.selection(names, false), names.toString());
+                    return names.toString();
+                }
+            }
+            LOGGER.info("T199: the case has no bookmarked item: the bookmark filter is {}", NO_BOOKMARKS_LABEL);
+        }
         filterState.setResultSetFilter(FilterStateService.BOOKMARKS, BookmarkFilters.selection(Set.of(), true),
-                BOOKMARK_FILTER_LABEL);
-        searchService.refresh();
-        ResultSet listed = waitForListing(before, table, "the bookmark filter");
-        assertEquals("the sort of the session follows the filter", BasicProps.NAME, listed.sortField());
-        LOGGER.info("T199: '{}' lists {} items with the bookmark filter {}", listed.queryText(), listed.size(),
-                BOOKMARK_FILTER_LABEL);
-        return listed;
+                NO_BOOKMARKS_LABEL);
+        return NO_BOOKMARKS_LABEL;
     }
 
     /** Waits until the table lists a result set newer than {@code before}, its columns settled (T199). */
