@@ -710,10 +710,17 @@ public class FiltersGalleryTest {
                     total > MAX_SELECTED_CELLS);
             Gallery gallery = showGallery(main, total);
 
-            // Ctrl+A of the gallery, with the UI thread timed until the table followed
+            // Ctrl+A of the gallery, with the UI thread timed until the table followed: by the
+            // probe of T168, and by the time the key itself took on the UI thread (the table
+            // follows within it, through the selection link)
             long longest;
+            long keyMs;
             try (UiThreadHold hold = new UiThreadHold(Display.getDefault())) {
+                // the probe pings before the key
+                Thread.sleep(2 * UiThreadHold.PING_MS);
+                long start = System.nanoTime();
                 assertTrue("the gallery must take Ctrl+A", pressSelectAll(gallery));
+                keyMs = (System.nanoTime() - start) / 1_000_000;
                 SWTBotTable shown = table;
                 waitUntil("the table must highlight every row",
                         () -> highlightedCount(shown) == total && sharedSelectionSize() == total);
@@ -722,10 +729,12 @@ public class FiltersGalleryTest {
                 hold.close();
                 longest = hold.longestMs();
             }
-            LOGGER.info("T183 Ctrl+A of the gallery over {} rows: the UI thread was held for {} ms at most", total,
-                    longest);
+            LOGGER.info("T183 Ctrl+A of the gallery over {} rows: the key took {} ms on the UI thread, which the "
+                    + "probe saw held for {} ms at most", total, keyMs, longest);
             assertTrue("Ctrl+A of the gallery held the UI thread for " + longest + " ms (at most "
                     + MAX_CTRL_A_HOLD_MS + " ms)", longest <= MAX_CTRL_A_HOLD_MS);
+            assertTrue("Ctrl+A of the gallery took " + keyMs + " ms on the UI thread (at most " + MAX_CTRL_A_HOLD_MS
+                    + " ms)", keyMs <= MAX_CTRL_A_HOLD_MS);
             assertArrayEquals("the lead cell, the first one, stands for every row", new int[] { 0 },
                     selectedRows(gallery));
             assertEquals("the last item, never painted, is in the shared selection", itemOf(all, total - 1),
