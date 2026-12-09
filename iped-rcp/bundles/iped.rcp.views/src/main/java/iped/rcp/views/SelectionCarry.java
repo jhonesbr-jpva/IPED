@@ -3,6 +3,7 @@ package iped.rcp.views;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -148,8 +149,11 @@ public final class SelectionCarry {
                 newLead >= 0 ? newLead : found[0]);
     }
 
-    /** {@link #keysOf}: the rows are matched by their items, without keys. */
-    private static final List<Object> KEPT_AS_ITEMS = List.of();
+    /**
+     * {@link #keysOf}: the rows are matched by their items, without keys. A
+     * list of its own, compared by identity: no list of keys is this one.
+     */
+    private static final List<Object> KEPT_AS_ITEMS = Collections.unmodifiableList(new ArrayList<>(0));
 
     /**
      * What identifies the highlighted {@code rows} of {@code previous} among

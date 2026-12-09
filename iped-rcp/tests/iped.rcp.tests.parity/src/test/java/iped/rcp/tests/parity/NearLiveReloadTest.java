@@ -646,29 +646,32 @@ class NearLiveReloadTest {
     }
 
     /**
-     * T196 (a) on the case, guarded by its capability: the similar images
-     * filter of an item of the case follows two reloads
-     * ({@link #similarImagesFollowTwoReloads}). The copy of the reference case
-     * has no similarity features: the leg on a processed case
-     * ({@link #similarImagesFilterFollowsTwoReloadsInAProcessedCase}) covers it.
+     * T196 (a) on the case, each leg guarded by the capability of the case:
+     * the similar images filter of an item of the case
+     * ({@link #similarImagesFollowTwoReloads}) and the similar faces filter of
+     * an item of the case ({@link #similarFacesFollowTwoReloads}) follow two
+     * reloads. Skipped when the case has neither image similarity features nor
+     * face encodings, as the copy of the reference case: the leg on a
+     * processed case ({@link #similarImagesFilterFollowsTwoReloadsInAProcessedCase})
+     * covers the similar images filter, and no case at hand has face
+     * encodings.
      */
     @Test
-    void similarImagesFilterFollowsTwoReloads() throws Exception {
-        List<String> lines = similarImagesFollowTwoReloads(sessions, filters, search, null);
-        assumeTrue(lines != null, "case has no imageSimilarity features (task disabled?)");
-        lines.forEach(line -> System.out.println("T196 " + line));
-    }
-
-    /**
-     * T196 (a), guarded by the capability of the case: the similar faces filter
-     * of an item of the case follows two reloads
-     * ({@link #similarFacesFollowTwoReloads}).
-     */
-    @Test
-    void similarFacesFilterFollowsTwoReloads() throws Exception {
-        List<String> lines = similarFacesFollowTwoReloads(sessions, filters, search);
-        assumeTrue(lines != null, "case has no face features (face recognition disabled?)");
-        lines.forEach(line -> System.out.println("T196 " + line));
+    void similarityFiltersOfTheCaseFollowTwoReloads() throws Exception {
+        List<String> images = similarImagesFollowTwoReloads(sessions, filters, search, null);
+        List<String> faces = similarFacesFollowTwoReloads(sessions, filters, search);
+        if (images == null) {
+            System.out.println("T196 similar images of the case: the case has no imageSimilarity features");
+        } else {
+            images.forEach(line -> System.out.println("T196 " + line));
+        }
+        if (faces == null) {
+            System.out.println("T196 similar faces of the case: the case has no face encodings");
+        } else {
+            faces.forEach(line -> System.out.println("T196 " + line));
+        }
+        assumeTrue(images != null || faces != null,
+                "case has neither imageSimilarity features nor face encodings (tasks disabled?)");
     }
 
     /**
