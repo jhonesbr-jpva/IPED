@@ -27,6 +27,15 @@ import iped.engine.graph.GraphImportRunner.ImportListener;
  * + antlr 4.13.x). They must not run in this process, which never loads the embedded engine.
  * See {@link GraphImportRunner} and {@code iped.engine.graph.server.GraphPostImport}.
  * </p>
+ *
+ * <p>
+ * The import may normalize the CSV files in place without changing their logical content: before the
+ * Neo4j 5 bulk import, {@link GraphImportRunner} pads the data rows that are shorter than their header.
+ * Callers must therefore pass writable folders. The processing passes {@code <case>/iped/neo4j/csv},
+ * which {@link GraphTask} compresses afterwards, so a processed case keeps the padded rows. The
+ * multi-case graph of the analysis UI passes the copies prepared by
+ * {@link GraphFileWriter#prepareMultiCaseCSVs(File, List)}, so the source cases are not changed.
+ * </p>
  */
 public class GraphGenerator {
 
@@ -34,10 +43,26 @@ public class GraphGenerator {
 
     private static final String POST_IMPORT_CLASS = "iped.engine.graph.server.GraphPostImport";
 
+    /** Same as {@link #generate(ImportListener, File, File...)}, without a listener. */
     public boolean generate(File output, File... input) throws IOException {
         return this.generate(null, output, input);
     }
 
+    /**
+     * Imports the CSV files listed by the import argument files of {@code input} into a database under
+     * {@code output} and, when the import succeeds, runs the post-import operations. The import may pad
+     * the CSV files in place (see the class documentation), so the folders must be writable.
+     *
+     * @param listener
+     *            receives the import output, may be {@code null}
+     * @param output
+     *            the database home ({@code NEO4J_HOME}); the import runs in its {@code csv} folder, against
+     *            which the relative paths of the argument files are resolved
+     * @param input
+     *            folders holding the {@code import-tool-args-<suffix>.txt} files written by
+     *            {@link GraphFileWriter}
+     * @return {@code true} when the database was imported; an import failure is logged, not thrown
+     */
     public boolean generate(ImportListener listener, File output, File... input) throws IOException {
         boolean imported = importDB(listener, output, input);
 
