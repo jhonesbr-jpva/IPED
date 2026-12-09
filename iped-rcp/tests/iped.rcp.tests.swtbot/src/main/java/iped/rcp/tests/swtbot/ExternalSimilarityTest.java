@@ -43,10 +43,13 @@ import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabItem;
+import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageLoader;
 import org.eclipse.swt.graphics.PaletteData;
 import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.widgets.Canvas;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -103,12 +106,14 @@ import iped.engine.task.index.IndexItem.KnnVector;
 import iped.engine.task.similarity.ImageSimilarityTask;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
+import iped.rcp.core.filters.BookmarkFilters;
 import iped.rcp.core.filters.ExternalReferences;
 import iped.rcp.core.filters.ExternalReferences.FaceEncoder;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.ReferenceFaces;
 import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.filters.SimilarityFilters.FaceOptions;
+import iped.rcp.core.filters.SimilarityReference;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.ResultSorter;
@@ -117,6 +122,8 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.filters.FiltersPanelPart;
+import iped.rcp.views.filters.SimilarityFilterControl;
+import iped.rcp.views.filters.SimilarityFilterGeometry;
 import iped.rcp.views.similarity.FaceSelection;
 import iped.rcp.views.similarity.SimilarFacesOptionsDialog;
 import iped.rcp.views.similarity.SimilarityActions;
@@ -156,6 +163,16 @@ import iped.rcp.views.similarity.SimilarityActions;
  * {@code SimilarityActions}; the dialog of the highlighted item needs a case
  * with {@code face_encodings} and is skipped on the copies of the reference
  * case.</li>
+ * <li>(task T199, inventory SI-06) with a bookmark filter on, an active
+ * similar images or faces filter has its control after "Clear" in the filters
+ * panel: the thumbnail of the reference, painted with the outline and the
+ * "x", and the legacy tips; a click on the "x" takes out only that filter,
+ * the bookmark filter stays, the sort of before the search comes back (T173)
+ * and the control goes, as it goes when "Clear" takes every filter out. The
+ * faces of an external face come from the stub of the face recognition; the
+ * similar faces of the highlighted item need a case with
+ * {@code face_encodings} and are skipped on the copies of the reference
+ * case.</li>
  * </ul>
  * The reference copy of the case was processed without the image similarity
  * and the face recognition, so the test switches them on in memory for the
@@ -184,6 +201,9 @@ public class ExternalSimilarityTest {
     private static final String WITH_FACES = ExtraProperties.FACE_COUNT + ":[1 TO *]";
 
     private static final String FILTERS_TAB = Messages.getString("App.appliedFilters");
+
+    /** The label the bookmark tree gives the filter of "[No Bookmarks]" (T199). */
+    private static final String BOOKMARK_FILTER_LABEL = Messages.getString("BookmarksTreeModel.NoBookmarks");
 
     /** Title of the options dialog of the similar faces, the legacy one (T174). */
     private static final String FACES_DIALOG = legacy("MenuClass.FindSimilarFaces");
@@ -256,6 +276,8 @@ public class ExternalSimilarityTest {
         if (filterState != null) {
             attempt(failures, () -> filterState.clear(FilterStateService.SIMILAR_IMAGES));
             attempt(failures, () -> filterState.clear(FilterStateService.SIMILAR_FACES));
+            // the other filter of the T199 tests
+            attempt(failures, () -> filterState.clear(FilterStateService.BOOKMARKS));
         }
         if (attributeNames != null) {
             for (String name : REFERENCE_ATTRIBUTES) {
@@ -810,6 +832,463 @@ public class ExternalSimilarityTest {
     }
 
     // ------------------------------------------------------------------
+    // SI-06: the controls of the similarity filters in the filters panel (T199)
+
+    /**
+     * T199 (SI-06): sorted by name, with a bookmark filter on, the external
+     * similar images search shows, after "Clear" of the filters panel, the
+     * control of its filter: the thumbnail of the image painted on the light
+     * rounded rectangle with the red outline and the "x", and the legacy tips
+     * — over the thumbnail the kind of filter, the external reference and its
+     * name, over the "x" the remove tip. A click on the "x" takes out only the
+     * similar images filter: the bookmark filter stays, the listing is again
+     * the one of before the search, sorted by name (T173), and the control
+     * goes. It goes too when the filter is cleared another way: a new search
+     * shows it again with the new reference, and "Clear" takes it away with
+     * every filter.
+     */
+    @Test
+    public void theControlOfTheSimilarImagesShowsTheReferenceAndItsXClearsOnlyThatFilter() throws Exception {
+        enableTask(ImageSimilarityTask.enableParam, true);
+        SWTBotTable table = listSortedByName(NAMES_WITH_A);
+        ResultSet bookmarked = filterByBookmarks(table);
+        try (FiltersTab filtersTab = new FiltersTab()) {
+            waitForHidden(SimilarityFilterControl.IMAGES_WIDGET_ID);
+            waitForHidden(SimilarityFilterControl.FACES_WIDGET_ID);
+
+            searchSimilarImagesOf(writePng(work.resolve("reference.png")), table);
+            Canvas control = waitForControl(SimilarityFilterControl.IMAGES_WIDGET_ID, "reference.png");
+            assertTrue("an image file outside the case", referenceOf(control).external());
+            assertArrayEquals("the thumbnail of the external search, the picture of 320 x 240 in 256 x 192",
+                    new int[] { 256, 192 }, thumbnailOf(control));
+            assertPainted(control);
+            assertTips(control, "ImageSimilarity", true, "reference.png");
+            waitForHidden(SimilarityFilterControl.FACES_WIDGET_ID);
+
+            ResultSet listed = clickTheX(control, table);
+            Map<String, String> active = filterState.getActiveFilters();
+            assertFalse("the x takes out the similar images filter: " + active,
+                    active.containsKey(FilterStateService.SIMILAR_IMAGES));
+            assertEquals("the bookmark filter stays: " + active, BOOKMARK_FILTER_LABEL,
+                    active.get(FilterStateService.BOOKMARKS));
+            assertSameListing(bookmarked, listed, table);
+            waitForHidden(SimilarityFilterControl.IMAGES_WIDGET_ID);
+            LOGGER.info("T199: the x of the similar images control listed '{}' again by {} ({} items), {} kept",
+                    listed.queryText(), listed.sortField(), listed.size(), active.keySet());
+
+            // cleared another way: a new search shows the control again, "Clear" takes it away
+            searchSimilarImagesOf(writePng(work.resolve("again.png")), table);
+            waitForControl(SimilarityFilterControl.IMAGES_WIDGET_ID, "again.png");
+            clearTheFilters(table);
+            waitForHidden(SimilarityFilterControl.IMAGES_WIDGET_ID);
+        }
+    }
+
+    /**
+     * T199 (SI-06): the control of the similar faces filter of an external
+     * face — the faces of the picture come from the stub of the face
+     * recognition, as in the T174 tests — with a bookmark filter on and the
+     * table sorted by name: the thumbnail of the picture, painted, and the
+     * legacy tips of the similar faces filter; the "x" takes out only that
+     * filter, with the reference the viewers highlight, the bookmark filter
+     * stays and the sort by name comes back (T173). The query lists nothing
+     * ({@link #NOTHING}): the filter scores every listed item with the
+     * {@code face_encodings} of the case, which the copies of the reference
+     * case do not have; the similar faces of an item of the case are
+     * {@link #theControlOfTheSimilarFacesOfAnItemOfTheCaseClearsOnlyThatFilter}.
+     */
+    @Test
+    public void theControlOfTheSimilarFacesOfAnExternalFaceClearsOnlyThatFilter() throws Exception {
+        SWTBotTable table = listSortedByName(NAMES_WITH_A);
+        filterByBookmarks(table);
+        SearchBarDriver.runSearch(main.bot(), NOTHING, SEARCH_TIMEOUT_MS);
+        ResultSet before = searchService.getCurrent();
+        assertEquals("the sort of the session", BasicProps.NAME, before.sortField());
+        try (FiltersTab filtersTab = new FiltersTab()) {
+            waitForHidden(SimilarityFilterControl.FACES_WIDGET_ID);
+            try (JobWatch search = searchExternalFaces(writePng(work.resolve("faces.png")), PICTURE_FACES)) {
+                SWTBotShell dialog = waitForShell(FACES_DIALOG);
+                dialog.bot().button(legacy("Ok")).click();
+                bot.waitUntil(Conditions.shellCloses(dialog), UI_TIMEOUT_MS);
+                assertEquals("OK ends the search", IStatus.OK, search.await().getSeverity());
+            }
+            waitForSortedResult(before.generation());
+            Canvas control = waitForControl(SimilarityFilterControl.FACES_WIDGET_ID, "faces.png");
+            assertTrue("an image file outside the case", referenceOf(control).external());
+            assertNotNull("the thumbnail of the picture", thumbnailOf(control));
+            assertPainted(control);
+            assertTips(control, "FaceSimilarity", true, "faces.png");
+            waitForHidden(SimilarityFilterControl.IMAGES_WIDGET_ID);
+
+            ResultSet listed = clickTheX(control, table);
+            Map<String, String> active = filterState.getActiveFilters();
+            assertFalse("the x takes out the similar faces filter: " + active,
+                    active.containsKey(FilterStateService.SIMILAR_FACES));
+            assertNull("with the reference the viewers highlight", SimilarityFilters.similarFacesReference(filterState));
+            assertEquals("the bookmark filter stays: " + active, BOOKMARK_FILTER_LABEL,
+                    active.get(FilterStateService.BOOKMARKS));
+            assertEquals("the query of before the search", NOTHING, listed.queryText());
+            assertEquals("the sort of before the search comes back", BasicProps.NAME, listed.sortField());
+            assertTrue(listed.sortAscending());
+            waitForHidden(SimilarityFilterControl.FACES_WIDGET_ID);
+            LOGGER.info("T199: the x of the similar faces control of an external face listed '{}' by {}, {} kept",
+                    listed.queryText(), listed.sortField(), active.keySet());
+        }
+    }
+
+    /**
+     * T199 (SI-06): the control of the similar faces of the highlighted item,
+     * a reference of the case, with a bookmark filter on and the table sorted
+     * by name: the tips name the reference face of the case, and the "x"
+     * takes out only the similar faces filter and lists again what was listed
+     * before the search, sorted by name (T173). Needs a case processed with
+     * the face recognition (items with {@code face_encodings}); the copies of
+     * the reference case have none, so the test is skipped there.
+     */
+    @Test
+    public void theControlOfTheSimilarFacesOfAnItemOfTheCaseClearsOnlyThatFilter() throws Exception {
+        assumeTrue("the case has no item with faces (processed without the face recognition, as the copies of the"
+                + " reference case): the faces leg of T199 needs a case with face_encodings", countOf(WITH_FACES) > 0);
+        enableTask(FaceRecognitionConfig.enableParam, true);
+        SWTBotTable table = listSortedByName(WITH_FACES);
+        ResultSet bookmarked = filterByBookmarks(table);
+        assumeTrue("no item with faces and without bookmarks", bookmarked.size() > 0);
+        String name = sessions.getSession().getSource().getItemByItemId(bookmarked.result().getItem(0)).getName();
+        try (FiltersTab filtersTab = new FiltersTab()) {
+            waitForHidden(SimilarityFilterControl.FACES_WIDGET_ID);
+            searchSimilarFacesOfTheFirstRow(table);
+            Canvas control = waitForControl(SimilarityFilterControl.FACES_WIDGET_ID, name);
+            assertFalse("an item of the case", referenceOf(control).external());
+            assertTips(control, "FaceSimilarity", false, name);
+
+            ResultSet listed = clickTheX(control, table);
+            Map<String, String> active = filterState.getActiveFilters();
+            assertFalse("the x takes out the similar faces filter: " + active,
+                    active.containsKey(FilterStateService.SIMILAR_FACES));
+            assertEquals("the bookmark filter stays: " + active, BOOKMARK_FILTER_LABEL,
+                    active.get(FilterStateService.BOOKMARKS));
+            assertSameListing(bookmarked, listed, table);
+            waitForHidden(SimilarityFilterControl.FACES_WIDGET_ID);
+            LOGGER.info("T199: the x of the similar faces control of {} listed '{}' again by {} ({} items)", name,
+                    listed.queryText(), listed.sortField(), listed.size());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // helpers of the controls of the similarity filters (T199)
+
+    /**
+     * Sets the filter of the items without bookmarks, as the bookmark tree
+     * sets it when "[No Bookmarks]" is chosen, and waits for the listing
+     * through it, still sorted by name (T199): the other filter, which the "x"
+     * of a similarity filter leaves on.
+     */
+    private ResultSet filterByBookmarks(SWTBotTable table) {
+        long before = generation();
+        filterState.setResultSetFilter(FilterStateService.BOOKMARKS, BookmarkFilters.selection(Set.of(), true),
+                BOOKMARK_FILTER_LABEL);
+        searchService.refresh();
+        ResultSet listed = waitForListing(before, table, "the bookmark filter");
+        assertEquals("the sort of the session follows the filter", BasicProps.NAME, listed.sortField());
+        LOGGER.info("T199: '{}' lists {} items with the bookmark filter {}", listed.queryText(), listed.size(),
+                BOOKMARK_FILTER_LABEL);
+        return listed;
+    }
+
+    /** Waits until the table lists a result set newer than {@code before}, its columns settled (T199). */
+    private ResultSet waitForListing(long before, SWTBotTable table, String what) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                ResultSet current = searchService.getCurrent();
+                return current != null && current.generation() > before && table.rowCount() == current.size()
+                        && SearchBarDriver.columnsSettled(table) >= current.generation();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                ResultSet current = searchService.getCurrent();
+                return what + " did not list a new result: active "
+                        + (current == null ? "none" : "generation " + current.generation() + " (before " + before + ")")
+                        + ", table rows=" + table.rowCount() + ", columns settled for generation "
+                        + SearchBarDriver.columnsSettled(table);
+            }
+        }, SEARCH_TIMEOUT_MS);
+        return searchService.getCurrent();
+    }
+
+    /**
+     * {@code listed}, the listing the "x" of a similarity filter made, is
+     * {@code expected}, the listing of before the search: the same query, the
+     * same rows in the same order and the same sort, with its indicator
+     * (T199, T173).
+     */
+    private static void assertSameListing(ResultSet expected, ResultSet listed, SWTBotTable table) {
+        assertEquals("the query of before the search is listed again", expected.queryText(), listed.queryText());
+        assertFalse("a result set of a query is not a sort", listed.fromSort());
+        assertEquals("the sort of before the search comes back", expected.sortField(), listed.sortField());
+        assertEquals("the sort direction of before the search", expected.sortAscending(), listed.sortAscending());
+        assertEquals("the rows of before the search", expected.size(), listed.size());
+        for (int i = 0; i < expected.size(); i++) {
+            IItemId before = expected.result().getItem(i);
+            IItemId after = listed.result().getItem(i);
+            if (!before.equals(after)) {
+                fail("row " + i + " holds " + after.getSourceId() + "/" + after.getId() + ", before the search "
+                        + before.getSourceId() + "/" + before.getId());
+            }
+        }
+        assertEquals("the indicator of the sort of before the search",
+                expected.sortField() + (expected.sortAscending() ? " UP" : " DOWN"), indicatorOf(table));
+    }
+
+    /**
+     * The tab of the filters panel shown until closed, then the tab its stack
+     * showed before (T199); looked up under the main window.
+     */
+    private final class FiltersTab implements AutoCloseable {
+
+        private final SWTBotCTabItem tab;
+        private final CTabItem previous;
+
+        FiltersTab() {
+            tab = main.bot().cTabItem(FILTERS_TAB);
+            previous = UIThreadRunnable.syncExec((Result<CTabItem>) () -> tab.widget.getParent().getSelection());
+            tab.activate();
+        }
+
+        @Override
+        public void close() {
+            if (previous != null && previous != tab.widget
+                    && UIThreadRunnable.syncExec((Result<Boolean>) () -> !previous.isDisposed())) {
+                new SWTBotCTabItem(previous).activate();
+            }
+        }
+    }
+
+    /** The control of a similarity filter with the SWTBot id {@code id}, or null before the panel exists. */
+    private Canvas control(String id) {
+        Shell shell = main.widget;
+        return UIThreadRunnable.syncExec((Result<Canvas>) () -> shell.isDisposed() ? null : find(shell, id));
+    }
+
+    private static Canvas find(Control control, String id) {
+        if (control instanceof Canvas canvas && id.equals(canvas.getData(SearchBarPart.SWTBOT_KEY))) {
+            return canvas;
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                Canvas found = find(child, id);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Waits until the control {@code id} shows the reference {@code name}, laid out at the legacy size (T199). */
+    private Canvas waitForControl(String id, String name) {
+        AtomicReference<Canvas> shown = new AtomicReference<>();
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                Canvas control = control(id);
+                shown.set(control);
+                return control != null && UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+                    Rectangle area = control.getClientArea();
+                    return control.getVisible()
+                            && control.getData(SimilarityFilterControl.REFERENCE_KEY) instanceof SimilarityReference r
+                            && name.equals(r.name()) && area.width == SimilarityFilterGeometry.WIDTH
+                            && area.height == SimilarityFilterGeometry.HEIGHT;
+                });
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the control " + id + " does not show " + name + ": " + describe(shown.get());
+            }
+        }, UI_TIMEOUT_MS);
+        return shown.get();
+    }
+
+    /** Waits until the control {@code id} is hidden, with no reference (T199). */
+    private void waitForHidden(String id) {
+        AtomicReference<Canvas> hidden = new AtomicReference<>();
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                Canvas control = control(id);
+                hidden.set(control);
+                return control != null && UIThreadRunnable.syncExec((Result<Boolean>) () -> !control.getVisible()
+                        && control.getData(SimilarityFilterControl.REFERENCE_KEY) == null);
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the control " + id + " is not hidden: " + describe(hidden.get());
+            }
+        }, UI_TIMEOUT_MS);
+    }
+
+    /** What a control shows, for the failure messages. */
+    private static String describe(Canvas control) {
+        if (control == null) {
+            return "no such control in the main window";
+        }
+        return UIThreadRunnable.syncExec((StringResult) () -> control.isDisposed() ? "disposed"
+                : "visible=" + control.getVisible() + ", reference="
+                        + control.getData(SimilarityFilterControl.REFERENCE_KEY) + ", client area "
+                        + control.getClientArea());
+    }
+
+    private static SimilarityReference referenceOf(Canvas control) {
+        return UIThreadRunnable.syncExec((Result<SimilarityReference>) () -> (SimilarityReference) control
+                .getData(SimilarityFilterControl.REFERENCE_KEY));
+    }
+
+    private static int[] thumbnailOf(Canvas control) {
+        return UIThreadRunnable
+                .syncExec((Result<int[]>) () -> (int[]) control.getData(SimilarityFilterControl.THUMBNAIL_KEY));
+    }
+
+    /** Where the parts of the control are, as it lays them out. UI thread. */
+    private static SimilarityFilterGeometry.Placement placementOf(Canvas control) {
+        Rectangle area = control.getClientArea();
+        int[] thumbnail = (int[]) control.getData(SimilarityFilterControl.THUMBNAIL_KEY);
+        return SimilarityFilterGeometry.of(area.width, area.height, thumbnail == null ? 0 : thumbnail[0],
+                thumbnail == null ? 0 : thumbnail[1]);
+    }
+
+    /**
+     * The control as it paints itself, painted into an image (its paint
+     * listener with the GC of the image): the red outline on the left, the
+     * picture of {@link #writePng} in the middle of the thumbnail — its
+     * gradients there, about {@code 0x8080}60 —, the dark gray "x" and the
+     * light background above it (T199).
+     */
+    private static void assertPainted(Canvas control) {
+        int[] pixels = UIThreadRunnable.syncExec((Result<int[]>) () -> {
+            Rectangle area = control.getClientArea();
+            SimilarityFilterGeometry.Placement placement = placementOf(control);
+            Image image = new Image(control.getDisplay(), area.width, area.height);
+            try {
+                GC gc = new GC(image);
+                try {
+                    Event paint = new Event();
+                    paint.gc = gc;
+                    paint.width = area.width;
+                    paint.height = area.height;
+                    control.notifyListeners(SWT.Paint, paint);
+                } finally {
+                    gc.dispose();
+                }
+                ImageData data = image.getImageData();
+                int closeX = placement.closeX();
+                int closeY = placement.closeY();
+                int darkest = 0xFFFFFF;
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int rgb = rgbAt(data, closeX + dx, closeY + dy);
+                        if (brightness(rgb) < brightness(darkest)) {
+                            darkest = rgb;
+                        }
+                    }
+                }
+                return new int[] { rgbAt(data, SimilarityFilterGeometry.INSET, area.height / 2),
+                        rgbAt(data, placement.imageX() + placement.imageWidth() / 2,
+                                placement.imageY() + placement.imageHeight() / 2),
+                        darkest, rgbAt(data, closeX, closeY - SimilarityFilterGeometry.CLOSE_SIZE - 3) };
+            } finally {
+                image.dispose();
+            }
+        });
+        String painted = String.format("outline %06x, thumbnail %06x, x %06x, background %06x", pixels[0], pixels[1],
+                pixels[2], pixels[3]);
+        LOGGER.info("T199: the control paints {}", painted);
+        int outline = pixels[0];
+        assertTrue("the red outline: " + painted,
+                red(outline) > 0xC0 && green(outline) < 0x70 && blue(outline) < 0x70);
+        int thumbnail = pixels[1];
+        assertTrue("the middle of the picture in the thumbnail: " + painted, Math.abs(red(thumbnail) - 0x80) < 0x28
+                && Math.abs(green(thumbnail) - 0x80) < 0x28 && Math.abs(blue(thumbnail) - 0x60) < 0x28);
+        int cross = pixels[2];
+        assertTrue("the dark gray x: " + painted, brightness(cross) < 0x90 && Math.abs(red(cross) - green(cross)) < 0x18
+                && Math.abs(green(cross) - blue(cross)) < 0x18);
+        int background = pixels[3];
+        assertTrue("the light background: " + painted,
+                red(background) > 0xD8 && green(background) > 0xD8 && blue(background) > 0xD8);
+    }
+
+    private static int rgbAt(ImageData data, int x, int y) {
+        org.eclipse.swt.graphics.RGB rgb = data.palette.getRGB(data.getPixel(x, y));
+        return rgb.red << 16 | rgb.green << 8 | rgb.blue;
+    }
+
+    private static int red(int rgb) {
+        return (rgb >> 16) & 0xFF;
+    }
+
+    private static int green(int rgb) {
+        return (rgb >> 8) & 0xFF;
+    }
+
+    private static int blue(int rgb) {
+        return rgb & 0xFF;
+    }
+
+    private static int brightness(int rgb) {
+        return Math.max(red(rgb), Math.max(green(rgb), blue(rgb)));
+    }
+
+    /**
+     * The legacy tips of the control (T199): over the "x" the remove tip,
+     * over the thumbnail the kind of filter, the kind of reference and its
+     * name, as the pointer moves there.
+     */
+    private static void assertTips(Canvas control, String kind, boolean external, String name) {
+        String reference = legacy(kind + ".FilterTipTitle") + "\n"
+                + legacy(kind + (external ? ".FilterTipExternal" : ".FilterTipInternal")) + ": " + name;
+        String remove = legacy(kind + ".RemoveFilter");
+        String[] tips = UIThreadRunnable.syncExec((Result<String[]>) () -> {
+            SimilarityFilterGeometry.Placement placement = placementOf(control);
+            String overTheX = tipAt(control, placement.closeX(), placement.closeY());
+            String overTheThumbnail = tipAt(control, placement.split() - 2, placement.closeY());
+            String rightOfTheThumbnail = tipAt(control, placement.split(), placement.closeY());
+            return new String[] { overTheX, overTheThumbnail, rightOfTheThumbnail };
+        });
+        LOGGER.info("T199: the tips of the control: '{}' and '{}'", tips[1].replace('\n', '|'), tips[0]);
+        assertEquals("the tip over the x", remove, tips[0]);
+        assertEquals("the tip over the thumbnail", reference, tips[1]);
+        assertEquals("the tip from the right edge of the thumbnail on", remove, tips[2]);
+        for (String tip : tips) {
+            assertFalse("raw key: " + tip, tip.contains("!"));
+        }
+    }
+
+    /** The tip of the control once the pointer moves to {@code x}, {@code y}. UI thread. */
+    private static String tipAt(Canvas control, int x, int y) {
+        Event move = new Event();
+        move.x = x;
+        move.y = y;
+        control.notifyListeners(SWT.MouseMove, move);
+        return control.getToolTipText();
+    }
+
+    /**
+     * Clicks the "x" of the control of a similarity filter and waits until
+     * the table lists the result of the clear (T199).
+     */
+    private ResultSet clickTheX(Canvas control, SWTBotTable table) {
+        long before = generation();
+        int[] center = UIThreadRunnable.syncExec((Result<int[]>) () -> {
+            SimilarityFilterGeometry.Placement placement = placementOf(control);
+            return new int[] { placement.closeX(), placement.closeY() };
+        });
+        new SWTBotCanvas(control).click(center[0], center[1]);
+        return waitForListing(before, table, "the x of the control");
+    }
+
+    // ------------------------------------------------------------------
     // helpers
 
     /**
@@ -1087,13 +1566,15 @@ public class ExternalSimilarityTest {
      * tab the filters stack showed is selected again (T173).
      */
     private ResultSet clearTheFilters(SWTBotTable table) {
-        SWTBotCTabItem filtersTab = bot.cTabItem(FILTERS_TAB);
+        // under the main window: a bot of the active shell finds nothing while another
+        // window of the desktop is in front (finding of wave 4, lane C, step 1)
+        SWTBotCTabItem filtersTab = main.bot().cTabItem(FILTERS_TAB);
         CTabItem previous = UIThreadRunnable.syncExec((Result<CTabItem>) () -> filtersTab.widget.getParent()
                 .getSelection());
         long before = generation();
         filtersTab.activate();
         try {
-            bot.buttonWithId(FiltersPanelPart.CLEAR_ALL_WIDGET_ID).click();
+            main.bot().buttonWithId(FiltersPanelPart.CLEAR_ALL_WIDGET_ID).click();
         } finally {
             if (previous != null && previous != filtersTab.widget) {
                 new SWTBotCTabItem(previous).activate();

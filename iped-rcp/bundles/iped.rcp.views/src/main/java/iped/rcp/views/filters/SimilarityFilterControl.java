@@ -72,7 +72,11 @@ public final class SimilarityFilterControl {
     /** Data key of the canvas: the {@link SimilarityReference} shown; absent while the control is hidden. */
     public static final String REFERENCE_KEY = "iped.rcp.views.filters.similarity.reference";
 
-    /** Data key of the canvas: the width and height ({@code int[]}) of the thumbnail shown; absent without one. */
+    /**
+     * Data key of the canvas: the width and height ({@code int[]}) of the
+     * thumbnail shown, as the control lays it out
+     * ({@link SimilarityFilterGeometry#of}); absent without one.
+     */
     public static final String THUMBNAIL_KEY = "iped.rcp.views.filters.similarity.thumbnail";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SimilarityFilterControl.class);
@@ -242,8 +246,9 @@ public final class SimilarityFilterControl {
         }
         shown = reference;
         boolean visible = reference != null;
+        Rectangle bounds = image == null ? null : image.getBounds();
         canvas.setData(REFERENCE_KEY, reference);
-        canvas.setData(THUMBNAIL_KEY, image == null ? null : new int[] { thumbnail.width, thumbnail.height });
+        canvas.setData(THUMBNAIL_KEY, bounds == null ? null : new int[] { bounds.width, bounds.height });
         canvas.setToolTipText(reference == null ? null : reference.referenceTip());
         ((GridData) canvas.getLayoutData()).exclude = !visible;
         canvas.setVisible(visible);
