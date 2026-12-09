@@ -210,6 +210,30 @@ class ExportGoldenDiffTest {
                 + " one; first difference at property 1: Swing 'contentType' | RCP 'ext'"), diff.differences());
     }
 
+    /**
+     * Task T190: the file list of a report (the CSV of {@code ExportCSVTask},
+     * written in the order the workers process the items) has the same header
+     * and the same rows, in any order.
+     */
+    @Test
+    void theFileListOfAReportHasTheSameRowsInAnyOrder() throws IOException {
+        Path golden = Files.createDirectories(tmp.resolve("golden"));
+        Path rcp = Files.createDirectories(tmp.resolve("rcp"));
+        Files.writeString(golden.resolve("Lista de Arquivos.csv"), "\"Nome\";\"Tamanho\"\r\n\"a.crt\";\"1\"\r\n"
+                + "\"b.crt\";\"2\"\r\n", StandardCharsets.UTF_8);
+        Files.writeString(rcp.resolve("Lista de Arquivos.csv"), "\"Nome\";\"Tamanho\"\r\n\"b.crt\";\"2\"\r\n"
+                + "\"a.crt\";\"1\"\r\n", StandardCharsets.UTF_8);
+        ExportGoldenDiff diff = new ExportGoldenDiff();
+        diff.compareReports("report", golden, rcp);
+        assertEquals(List.of(), diff.differences(), "the same rows in another order");
+
+        Files.writeString(rcp.resolve("Lista de Arquivos.csv"), "\"Nome\";\"Tamanho\"\r\n\"b.crt\";\"2\"\r\n"
+                + "\"a.crt\";\"3\"\r\n", StandardCharsets.UTF_8);
+        diff.compareReports("report", golden, rcp);
+        assertEquals(List.of("report: Lista de Arquivos.csv: 2 rows in the Swing file, 2 in the RCP one; first"
+                + " different sorted row: Swing '\"a.crt\";\"1\"' | RCP '\"a.crt\";\"3\"'"), diff.differences());
+    }
+
     /** Writes a file; {@code modified} -1 leaves the time of the write (an undated item). */
     private static void file(Path file, String content, long modified) throws IOException {
         Files.createDirectories(file.getParent());

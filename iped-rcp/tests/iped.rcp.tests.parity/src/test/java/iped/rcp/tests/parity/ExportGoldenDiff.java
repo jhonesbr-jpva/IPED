@@ -54,12 +54,14 @@ import org.apache.commons.compress.archivers.zip.ZipFile;
  * {@code src}) in the same order, the same number of table rows and, since
  * task T190, the same names of the properties of the items (the
  * {@code bkmkColLeft} cells of the item template of the report generation:
- * the properties the report shows, the chosen ones), in the same order; any
- * other file byte for byte. The texts of a page (the date of the report, the
- * case information, the values of the properties) are not compared, nor is
- * the case folder {@value #REPORT_CASE_FOLDER} of the report output (the
- * portable case of the report: its index, the copy of the application and
- * the logs).</li>
+ * the properties the report shows, the chosen ones), in the same order; the
+ * CSV file list of the report ({@code ExportCSVTask}, whose rows the
+ * processing workers write in the order they process the items) with the same
+ * header and the same rows in any order; any other file byte for byte. The
+ * texts of a page (the date of the report, the case information, the values
+ * of the properties) are not compared, nor is the case folder
+ * {@value #REPORT_CASE_FOLDER} of the report output (the portable case of the
+ * report: its index, the copy of the application and the logs).</li>
  * </ul>
  */
 final class ExportGoldenDiff {
@@ -225,6 +227,8 @@ final class ExportGoldenDiff {
             }
             if (isPage(path)) {
                 comparePage(out, path, golden.resolve(path), rcp.resolve(path));
+            } else if (isCsv(path)) {
+                compareRows(out, path, golden.resolve(path), rcp.resolve(path));
             } else if (entry.getValue().size() != other.size() || !md5(golden.resolve(path)).equals(md5(rcp.resolve(path)))) {
                 out.add(path + ": other bytes in the RCP report");
             }
@@ -281,6 +285,38 @@ final class ExportGoldenDiff {
      */
     private static String page(Path file) throws IOException {
         return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * A CSV file of a report: the same first line (the header) and the same
+     * other lines in any order, the first different one reported.
+     */
+    private static void compareRows(Leg out, String path, Path golden, Path rcp) throws IOException {
+        List<String> mine = new ArrayList<>(page(golden).lines().toList());
+        List<String> other = new ArrayList<>(page(rcp).lines().toList());
+        String mineHeader = mine.isEmpty() ? null : mine.remove(0);
+        String otherHeader = other.isEmpty() ? null : other.remove(0);
+        if (!Objects.equals(mineHeader, otherHeader)) {
+            out.add(path + ": header Swing " + clip(mineHeader) + " | RCP " + clip(otherHeader));
+            return;
+        }
+        Collections.sort(mine);
+        Collections.sort(other);
+        if (mine.equals(other)) {
+            return;
+        }
+        int i = 0;
+        while (i < Math.min(mine.size(), other.size()) && mine.get(i).equals(other.get(i))) {
+            i++;
+        }
+        out.add(path + ": " + mine.size() + " rows in the Swing file, " + other.size()
+                + " in the RCP one; first different sorted row: Swing "
+                + (i < mine.size() ? clip(mine.get(i)) : "none") + " | RCP "
+                + (i < other.size() ? clip(other.get(i)) : "none"));
+    }
+
+    private static boolean isCsv(String path) {
+        return path.toLowerCase(java.util.Locale.ROOT).endsWith(".csv");
     }
 
     /** The names of the properties of the items of a report page, in order. */

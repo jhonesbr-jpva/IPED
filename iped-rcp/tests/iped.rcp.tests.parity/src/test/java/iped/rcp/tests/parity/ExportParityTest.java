@@ -385,6 +385,7 @@ class ExportParityTest {
                 "the case has no jre/bin/java.exe: it cannot generate its report on Windows");
         List<String> logsBefore = listing(moduleDir.toPath().resolve("log"));
         Path work = Files.createTempDirectory("iped-rcp-t190-report-").toRealPath();
+        boolean passed = false;
         try {
             // the bookmark state and the case information of the wizard
             File state = work.resolve("report.iped").toFile();
@@ -464,9 +465,40 @@ class ExportParityTest {
                     + " the structure of the report of the legacy command (" + legacyChosen.seconds() + " s), and so"
                     + " without a file (" + rcpBasic.seconds() + " s, " + legacyBasic.seconds() + " s); properties with"
                     + " the file " + chosen + ", without it " + basic);
+            passed = true;
         } finally {
-            ExternalSimilarityParityTest.cleanUp(work);
+            boolean left = deleteReportWork(work);
+            // checked only after a pass: a failure of the legs must not be hidden by this one
+            if (passed) {
+                assertFalse(left, "the work folder " + work + " of the report legs was left behind");
+            }
         }
+    }
+
+    /**
+     * Deletes the work folder of the T190 legs, unless
+     * {@code -Diped.test.keep=true}: the files a report exports are read-only
+     * ({@code ExportFileTask} marks them so), which a delete refuses on
+     * Windows, so they are made writable first.
+     *
+     * @return whether the folder was left behind although it was to be deleted
+     */
+    private static boolean deleteReportWork(Path work) {
+        String keep = System.getProperty(CaseCreationEquivalenceTest.KEEP_PROP);
+        boolean toDelete = keep == null || keep.isBlank() || "false".equalsIgnoreCase(keep.trim());
+        if (toDelete && Files.isDirectory(work)) {
+            try (Stream<Path> files = Files.walk(work)) {
+                files.filter(Files::isRegularFile).forEach(file -> {
+                    if (!file.toFile().canWrite() && !file.toFile().setWritable(true)) {
+                        LOGGER.warn("Could not make {} writable", file);
+                    }
+                });
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn("Could not list the work folder {}: {}", work, e.toString());
+            }
+        }
+        ExternalSimilarityParityTest.cleanUp(work);
+        return toDelete && Files.exists(work);
     }
 
     /** One report generation of the T190 legs: its folder, its home folder and its run. */
