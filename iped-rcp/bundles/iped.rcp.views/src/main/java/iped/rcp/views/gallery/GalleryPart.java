@@ -175,8 +175,8 @@ public class GalleryPart {
 
     /**
      * What a cell drew in place of a thumbnail (task T189, inventory GA-08),
-     * kept on the cell under {@link #FACE_KEY}. Bounds are relative to the
-     * top-left corner of the cell; the drawn picture is the screen's.
+     * kept on the cell under {@link #FACE_KEY} each time it is drawn. Bounds
+     * are in points, relative to the top-left corner of the cell.
      *
      * @param text
      *            "..." while the thumbnail loads, the legacy notice

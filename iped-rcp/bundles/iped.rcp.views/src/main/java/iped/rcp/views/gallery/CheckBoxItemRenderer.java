@@ -170,7 +170,7 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
         try {
             shown = face.apply(item);
         } catch (RuntimeException e) {
-            // the session is closing: nothing in place of the thumbnail
+            // a cell that cannot answer draws nothing in place of the thumbnail
             LOGGER.debug("Gallery cell drawn without its face: {}", e.toString());
             shown = null;
         }

@@ -268,11 +268,14 @@ public class TableIconsTest {
                             partService().showPart(part, PartState.VISIBLE);
                         }
                     });
+                    // the results table at the front first: the search below waits for it,
+                    // and a test that ends on the gallery (T171, T189) hides it
+                    SWTBot main = mainBot();
+                    main.cTabItem(RESULTS_TAB).activate();
                     ResultSet current = service(SearchService.class).getCurrent();
                     if (current != null && !current.queryText().isEmpty()) {
-                        SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
+                        SearchBarDriver.runSearch(main, "", TIMEOUT_MS);
                     }
-                    bot.cTabItem(RESULTS_TAB).activate();
                 } catch (RuntimeException e) {
                     // workbench in a bad state: the test already failed elsewhere
                     LOGGER.warn("Could not restore the workbench after the test", e);
@@ -605,7 +608,8 @@ public class TableIconsTest {
         assertEquals("'...' in place of the thumbnail while it loads", LOADING, dots.text());
         assertNull("no icon while the thumbnail loads", dots.icon());
         assertEquals("'...' as the name while the thumbnail loads", LOADING, loading[1]);
-        assertTrue("the dots must be painted", countNear((ImageData) loading[2], dots.textColor()) >= 3);
+        RGB background = UIThreadRunnable.syncExec((Result<RGB>) () -> gallery.getBackground().getRGB());
+        assertTrue("the dots must be painted", countText((ImageData) loading[2], dots.textColor(), background) >= 3);
         assertIconAndNotice(folders, last, ItemIcons.folder(), notice, size, warning, "the last folder");
         assertIconAndNotice(folders, 0, ItemIcons.folder(), notice, size, warning, "the first folder");
         assertEquals("the folder icon of the legacy gallery", "/iped/app/ui/tree/folder-closed.png",
@@ -1161,8 +1165,9 @@ public class TableIconsTest {
         String name = storedFields(listed.resultSet(), row).get(BasicProps.NAME);
         assertEquals(what + ": the name in the label row", name, UIThreadRunnable
                 .syncExec((Result<String>) () -> gallery.getItem(0).getItem(row).getText()));
-        waitUntil(what + ": the notice must be painted in the warning color", () -> countNear(
-                capture(gallery, () -> absolute(gallery, row, face.textBounds())), warning) >= MIN_PIXELS);
+        RGB background = UIThreadRunnable.syncExec((Result<RGB>) () -> gallery.getBackground().getRGB());
+        waitUntil(what + ": the notice must be painted in the warning color", () -> countText(
+                capture(gallery, () -> absolute(gallery, row, face.textBounds())), warning, background) >= MIN_PIXELS);
         waitUntil(what + ": the icon must be painted where the cell says", () -> paintedShare(
                 capture(gallery, () -> absolute(gallery, row, face.iconBounds())), face.iconImage(),
                 face.iconBounds().width) >= MIN_SAME_PIXELS);
@@ -1244,22 +1249,35 @@ public class TableIconsTest {
                 && doc.get(ExtraProperties.ANIMATION_FRAMES_PROP) == null;
     }
 
-    /** Opaque pixels whose channels are all within 96 of {@code color}; 0 without pixels or color. */
-    private static int countNear(ImageData data, RGB color) {
-        if (data == null || color == null) {
+    /**
+     * Pixels of text painted in {@code color} on {@code background}: nearer to
+     * the color than to the background and clearly off the background. The
+     * text is drawn with the subpixel antialiasing of the system (ClearType
+     * colors the edges of the glyphs), so few pixels have the color itself.
+     */
+    private static int countText(ImageData data, RGB color, RGB background) {
+        if (data == null || color == null || background == null) {
             return 0;
         }
         int count = 0;
         for (int y = 0; y < data.height; y++) {
             for (int x = 0; x < data.width; x++) {
                 RGB pixel = data.palette.getRGB(data.getPixel(x, y));
-                if (alpha(data, x, y) == 255 && Math.abs(pixel.red - color.red) <= 96
-                        && Math.abs(pixel.green - color.green) <= 96 && Math.abs(pixel.blue - color.blue) <= 96) {
+                boolean offBackground = Math.abs(pixel.red - background.red) > 64
+                        || Math.abs(pixel.green - background.green) > 64 || Math.abs(pixel.blue - background.blue) > 64;
+                if (offBackground && distance(pixel, color) < distance(pixel, background)) {
                     count++;
                 }
             }
         }
         return count;
+    }
+
+    private static double distance(RGB a, RGB b) {
+        int red = a.red - b.red;
+        int green = a.green - b.green;
+        int blue = a.blue - b.blue;
+        return Math.sqrt(red * red + green * green + blue * blue);
     }
 
     /**
