@@ -166,14 +166,15 @@ public final class SelectionCarry {
      */
     private static List<Object> keysOf(ResultSet previous, int[] rows, ResultSet next,
             Function<ResultSet, LeafReader> readers) {
-        List<IItemId> items = new ArrayList<>(rows.length);
         boolean timeline = false;
         for (int row : rows) {
-            IItemId item = previous.result().getItem(row);
-            timeline |= item instanceof TimeItemId;
-            items.add(item);
+            if (previous.result().getItem(row) instanceof TimeItemId) {
+                timeline = true;
+                break;
+            }
         }
         if (!timeline) {
+            // the common case, also for every row of a large result: no list is built
             return KEPT_AS_ITEMS;
         }
         try {
@@ -181,6 +182,10 @@ public final class SelectionCarry {
             LeafReader into = readers.apply(next);
             if (from == null || into == null || from == into) {
                 return KEPT_AS_ITEMS;
+            }
+            List<IItemId> items = new ArrayList<>(rows.length);
+            for (int row : rows) {
+                items.add(previous.result().getItem(row));
             }
             return new ArrayList<>(TimelineRowKeys.keysIn(items, from, into));
         } catch (IOException | RuntimeException e) {
