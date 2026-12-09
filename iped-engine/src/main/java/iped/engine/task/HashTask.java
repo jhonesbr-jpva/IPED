@@ -26,9 +26,10 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.commons.codec.binary.Hex;
@@ -120,6 +121,17 @@ public class HashTask extends AbstractTask {
         }
     }
 
+    /**
+     * Hashes the item with every configured algorithm. A worker reuses its task
+     * instance, digests included, for all its items, so this method never returns,
+     * not even with an exception, while a hashing job of the item may still be
+     * running, and it always leaves the digests and the eDonkey state reset. An item
+     * whose content is not completely read and hashed gets no hash: after a failed
+     * read (with the ioError attribute for an IOException), a failed digest update
+     * or hashing job, Error included for a job, or an interruption, whose status is
+     * kept for the worker. An Error thrown on the worker thread, by the read or by
+     * an inline digest update, is propagated.
+     */
     public void process(IItem evidence) {
 
         if (evidence.isQueueEnd()) {
@@ -162,6 +174,10 @@ public class HashTask extends AbstractTask {
                 defaultHash = false;
             }
 
+        } catch (InterruptedException e) {
+            // not completely hashed: no hash, and the worker must still see the interruption
+            Thread.currentThread().interrupt();
+
         } catch (Exception e) {
             if (e instanceof IOException) {
                 evidence.setExtraAttribute("ioError", "true");
@@ -169,13 +185,19 @@ public class HashTask extends AbstractTask {
             }
             LOGGER.warn("{} Error computing hash {}\t{}", Thread.currentThread().getName(), evidence.getPath(), //$NON-NLS-1$
                     e.toString());
+
+        } finally {
+            // the next item of this worker reuses the digests: discard what this item left
+            // in them after a failure or an interruption (a complete hash already reset them)
+            resetDigests();
         }
     }
 
     /**
      * Single-chunk items (the vast majority): updating the digests inline is
-     * cheaper than one executor round-trip + latch per algorithm, and there is
-     * no next chunk to overlap with anyway.
+     * cheaper than one executor round-trip + wait per algorithm, and there is
+     * no next chunk to overlap with anyway. Throws InterruptedException, with the
+     * interrupt status cleared, if the read was interrupted.
      */
     private void hashSequential(InputStream in) throws Exception {
         if (seqBuf == null) {
@@ -191,11 +213,19 @@ public class HashTask extends AbstractTask {
                 }
             }
         }
+        // an interrupted read never produces a hash
+        if (Thread.interrupted()) {
+            throw new InterruptedException();
+        }
     }
 
     /**
      * Multi-chunk items: double buffering overlaps reading the next chunk with
      * digesting the current one, and the digests of a chunk run in parallel.
+     * Never returns, not even with an exception, while one of its hashing jobs
+     * may still be running. A failed job, Error included, is rethrown on the
+     * worker thread; an interrupted read throws InterruptedException, with the
+     * interrupt status cleared.
      */
     private void hashPipelined(InputStream in) throws Exception {
 
@@ -204,47 +234,72 @@ public class HashTask extends AbstractTask {
         byte[] tempBuf = null;
         int len;
 
-        AtomicReference<CountDownLatch> countDown = new AtomicReference<>(null);
-        AtomicReference<Exception> ex = new AtomicReference<Exception>(null);
+        // each hashing job releases one permit when it ends
+        Semaphore finishedJobs = new Semaphore(0);
+        // jobs submitted and not waited for yet: they may still be running
+        int pendingJobs = 0;
+        AtomicReference<Throwable> jobFailure = new AtomicReference<>(null);
 
-        while ((len = in.read(readBuf)) >= 0 && !Thread.currentThread().isInterrupted()) {
+        try {
+            while ((len = in.read(readBuf)) >= 0 && !Thread.currentThread().isInterrupted()) {
 
-            if (countDown.get() != null) {
-                countDown.get().await();
-            }
+                // wait for the jobs of the previous chunk
+                finishedJobs.acquire(pendingJobs);
+                pendingJobs = 0;
 
-            countDown.set(new CountDownLatch(digestMap.size()));
+                throwIfJobFailed(jobFailure);
 
-            // swap hashBuf <-> readBuf
-            tempBuf = hashBuf;
-            hashBuf = readBuf;
-            readBuf = tempBuf;
+                // swap hashBuf <-> readBuf
+                tempBuf = hashBuf;
+                hashBuf = readBuf;
+                readBuf = tempBuf;
 
-            final int currLen = len;
-            final byte[] currHashBuf = hashBuf;
-            for (String algo : digestMap.keySet()) {
-                executorService.execute(() -> {
-                    try {
-                        if (!algo.equals(HASH.EDONKEY.toString())) {
-                            digestMap.get(algo).update(currHashBuf, 0, currLen);
-                        } else {
-                            updateEd2k(currHashBuf, currLen);
+                final int currLen = len;
+                final byte[] currHashBuf = hashBuf;
+                for (String algo : digestMap.keySet()) {
+                    executorService.execute(() -> {
+                        try {
+                            if (!algo.equals(HASH.EDONKEY.toString())) {
+                                digestMap.get(algo).update(currHashBuf, 0, currLen);
+                            } else {
+                                updateEd2k(currHashBuf, currLen);
+                            }
+                        } catch (Throwable t) {
+                            // Errors too: otherwise they would only end this pool thread and the item would
+                            // get a hash without this chunk; nothing is allocated here, as an
+                            // OutOfMemoryError could strike again
+                            jobFailure.set(t);
+                        } finally {
+                            finishedJobs.release();
                         }
-                    } catch (Exception e) {
-                        ex.set(e);
-                    } finally {
-                        countDown.get().countDown();
-                    }
-                });
+                    });
+                    pendingJobs++;
+                }
             }
 
-            if (ex.get() != null) {
-                throw ex.get();
-            }
+            // wait for the jobs of the last chunk; throws InterruptedException if the thread is
+            // interrupted, even without pending jobs, so an interrupted read never produces a hash
+            finishedJobs.acquire(pendingJobs);
+            pendingJobs = 0;
+
+            throwIfJobFailed(jobFailure);
+
+        } finally {
+            // after a failure or an interruption, the jobs already submitted may still update the
+            // digests: wait for them before process() resets the digests for the next item
+            finishedJobs.acquireUninterruptibly(pendingJobs);
         }
+    }
 
-        if (countDown.get() != null) {
-            countDown.get().await();
+    /**
+     * Rethrows on the worker thread the failure of a hashing job, if any. An Error
+     * is wrapped here rather than in the job, so that it is reported as a failure of
+     * the item.
+     */
+    private static void throwIfJobFailed(AtomicReference<Throwable> jobFailure) throws Exception {
+        Throwable failure = jobFailure.get();
+        if (failure != null) {
+            throw failure instanceof Exception ? (Exception) failure : new ExecutionException(failure);
         }
     }
 
@@ -284,6 +339,18 @@ public class HashTask extends AbstractTask {
         ed2kOut.reset();
 
         return ed2k;
+    }
+
+    /**
+     * Discards any data already added to the digests, the eDonkey state included.
+     */
+    private void resetDigests() {
+        for (MessageDigest digest : digestMap.values()) {
+            digest.reset();
+        }
+        ed2kChunk = 0;
+        ed2kTotal = 0;
+        ed2kOut.reset();
     }
 
     public static String getHashString(byte[] hash) {

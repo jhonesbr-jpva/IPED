@@ -257,7 +257,7 @@ Config: argumentos de linha de comando do `Main` — `--sources=<URL|path>` (obr
 ## 11. Hashes e bases
 
 - Algoritmos suportados: **MD5, SHA-1, SHA-256, SHA-512, Edonkey** (definidos em `HashTask.HASH`).
-- Computação multi-thread via `ExecutorService`.
+- Cálculo (`HashTask`): os itens de até 1 MiB (tamanho declarado) são somados em linha, na thread do worker; os maiores, em blocos de 1 MiB, com os digests de cada bloco em jobs de um pool fixo compartilhado (`availableProcessors` threads) enquanto o bloco seguinte é lido. Cada worker reusa os `MessageDigest` e o estado do eDonkey da sua instância: o `process` nunca retorna com um job do item ainda rodando e os zera em toda saída, e um item que não foi lido e somado até o fim fica sem hash — falha de leitura (com `ioError` numa `IOException`), falha de um digest ou de um job (também com `Error`, que num job vira falha do item) ou interrupção (o estado de interrupção fica para o worker); um `Error` na thread do worker, da leitura ou de um digest em linha, se propaga. Antes, o item seguinte do mesmo worker podia receber MD5, SHA e eDonkey errados depois de uma leitura que falhava no meio (T212 da 004, porte do `3cce9520c` do branch `010-neo4j-optional-plugin`; coberto pelo `HashTaskTest`).
 - **HashDBLookupTask** consulta SQLite local com bases importadas (NSRL, ProjectVic, custom CSV). Marca itens como "known" para exclusão de análise.
 - **PhotoDNATask** calcula o hash PhotoDNA localmente (implementação restrita `br.dpf.sepinf.photodna.PhotoDNA`, carregada por reflexão; a API vem de `br.dpf:photodna-api`). **PhotoDNALookup** compara com os hashes PhotoDNA da base local (`hashesDB` no `LocalConfig.txt`, via `HashDBDataSource` + `PhotoDnaTree`; cache em `~/.iped/photodnalookup.cache`). Sem a implementação restrita (lib opcional na pasta `plugins/`), ambas logam erro e ficam inativas.
 - `HashDBTool` (CLI, em `iped/engine/hashdb/`) constrói/manipula a base.
@@ -321,6 +321,7 @@ Veja exemplos: `ExampleScriptTask.js`, `PythonScriptTask.py`, `AgeEstimationTask
 | `br.dpf:photodna-api` | 1.0 | PhotoDNA (restrito) |
 | `iped:iped-ahocorasick` | 1.1 | Aho-Corasick |
 | `iped:iped-parsers-impl`, `iped-carvers-{api,impl}`, `iped-viewers-{api,impl}`, `iped-utils`, `iped-api` | `${project.version}` | Internas |
+| `org.mockito:mockito-core` (escopo `test`) | 3.8.0 | Mocks dos testes (`HashTaskTest`); a mesma versão do `iped-parsers-impl` |
 
 ## 15. Padrões de design
 
