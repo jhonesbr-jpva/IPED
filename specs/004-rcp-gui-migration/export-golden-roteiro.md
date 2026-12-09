@@ -79,7 +79,7 @@ Devolva os arquivos guardados no passo 1 (`bookmarks.iped`, `.tmp`, `bkp/`, `dat
 
 ## 9. Relatório da RCP
 
-Na RCP (`ui/iped-ui` do release, a mesma cópia, o mesmo idioma), com `~/.iped/reportProps.dat` ausente: crie o marcador `T152 relatorio` com os itens de `ext:crt` e gere o relatório ("Gerar Relatório Indexado") com só esse marcador e as opções padrão, na pasta nova `%TEMP%\t152-rcp-report`. Devolva os arquivos de marcadores como no passo 8.
+Na RCP (`ui/iped-ui` do release, a mesma cópia, o mesmo idioma), com `~/.iped/reportProps.dat` ausente: crie o marcador `T152 relatorio` com os itens de `ext:crt` e gere o relatório ("Gerar Relatório Indexado") com só esse marcador e as opções padrão, na pasta nova `%TEMP%\t152-rcp-report`, sem abrir "Propriedades" (desde o T190 o wizard tem o botão, e o OK do diálogo dele grava o `~/.iped/reportProps.dat`). Devolva os arquivos de marcadores como no passo 8.
 
 ## 10. Comparar
 
@@ -99,7 +99,7 @@ O teste roda as exportações da RCP sobre o conjunto fixo numa JVM filha (no id
 | pastas (`highlighted`, `checked`, `tree-node`, `tree-node-checked`, `tree-checked`) | mesmos caminhos (pastas e arquivos), mesmos bytes (MD5); arquivo datado pelo item com a mesma data; arquivo sem data nos dois; datas de pasta não (gravar um arquivo numa pasta muda a data dela) |
 | ZIP (`checked.zip`, `tree-node-checked.zip`, `tree-checked.zip`) | mesmas entradas na mesma ordem: nome, pasta ou arquivo, tamanho, CRC e as datas dos campos extras (timestamp estendido e NTFS); a hora DOS (hora local da máquina) e o MD5 do arquivo inteiro, que depende dela, não |
 | CSV e termos (`props-*.csv`, `indexed-words.txt`) | byte a byte; a diferença mostra a primeira linha diferente |
-| relatório (`report` × `-Diped.rcp.test.export.report`) | estrutura: mesmos arquivos; em cada página, os mesmos links e fontes (`href`, `src`) na mesma ordem e o mesmo número de linhas de tabela; os demais arquivos byte a byte; os textos das páginas (data do relatório, informações do caso) não |
+| relatório (`report` × `-Diped.rcp.test.export.report`) | estrutura: mesmos arquivos, fora a pasta `iped/` do relatório (o caso portátil: índice, cópia da aplicação, logs); em cada página, os mesmos links e fontes (`href`, `src`) na mesma ordem, o mesmo número de linhas de tabela e, desde o T190, os mesmos nomes das propriedades dos itens, na mesma ordem; a lista de arquivos em CSV (`Lista de Arquivos.csv`, que os workers do processamento escrevem na ordem em que processam os itens) com o mesmo cabeçalho e as mesmas linhas, em qualquer ordem, as datas sem o nome do fuso (o processamento escreve o mesmo fuso como abreviação numas linhas e como deslocamento noutras: `BRT` e `GMT-03:00`); os demais arquivos byte a byte; os textos das páginas (data do relatório, informações do caso, valores das propriedades) não; páginas lidas como UTF-8 sem recusar bytes (a ajuda `relatorio/ajuda.htm` do modelo pt-BR é ISO-8859-1) |
 
 Saídas que o golden não tem são puladas e listadas na evidência do teste (`T152 export parity: ...` no relatório do surefire).
 
