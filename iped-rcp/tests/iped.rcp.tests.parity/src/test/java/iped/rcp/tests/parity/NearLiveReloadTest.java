@@ -32,6 +32,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
@@ -1170,61 +1172,77 @@ class NearLiveReloadTest {
             assertSame(lent, csvLoan.source());
             Held treeHold = new Held();
             Held csvHold = new Held();
-            CompletableFuture<FileTreeExporter.Result> tree = CompletableFuture.supplyAsync(() -> {
-                try {
-                    return FileTreeExporter.export(lent, lent.getLuceneId(base), false, false, treeHeld.toFile(),
-                            treeHold);
-                } finally {
-                    treeLoan.close();
+            // threads of their own, created by this thread: the engine configuration
+            // installs a SecurityManager, under which the threads of the common pool
+            // of the ForkJoinPool have no permission and cannot write the exports
+            ExecutorService exporters = Executors.newFixedThreadPool(2);
+            try {
+                CompletableFuture<FileTreeExporter.Result> tree = CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return FileTreeExporter.export(lent, lent.getLuceneId(base), false, false,
+                                treeHeld.toFile(), treeHold);
+                    } finally {
+                        treeLoan.close();
+                    }
+                }, exporters);
+                CompletableFuture<Integer> csv = CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return PropertiesCsvExporter.export(lent, ExportItemSets.luceneIds(lent, items), fields,
+                                csvHeld.toFile(), format, csvHold);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    } finally {
+                        csvLoan.close();
+                    }
+                }, exporters);
+                treeHold.awaitStart(tree);
+                csvHold.awaitStart(csv);
+
+                assertTrue(sessions.reloadSources(), "reload 1 must succeed");
+                IPEDMultiSource second = sessions.getSession().getSource();
+                assertTrue(sessions.reloadSources(), "reload 2 must succeed");
+                IPEDMultiSource third = sessions.getSession().getSource();
+                assertNotSame(lent, second, "the reloads were not held back");
+                assertNotSame(second, third, "the reloads were not held back");
+                assertTrue(isOpen(lent), "the source on loan stays open after the second reload");
+                assertTrue(isOpen(second), "the source the second reload replaced stays open until the next one");
+
+                treeHold.release();
+                FileTreeExporter.Result held = tree.get(HOLD_TIMEOUT_MINUTES, TimeUnit.MINUTES);
+                assertNull(held.failure(), "the held tree export");
+                assertEquals(expected.exported(), held.exported(), "the held tree export wrote the same items");
+                Map<String, String> treeListing = listing(treeHeld);
+                assertEquals(listing(treeWithout), treeListing,
+                        "the held tree export ends as the one without reloads");
+                assertTrue(treeLoan.isReturned());
+                assertTrue(isOpen(lent), "still on loan to the properties export");
+
+                csvHold.release();
+                int rows = csv.get(HOLD_TIMEOUT_MINUTES, TimeUnit.MINUTES);
+                assertEquals(items.size(), rows, "the held properties export wrote every row");
+                assertArrayEquals(Files.readAllBytes(csvWithout), Files.readAllBytes(csvHeld),
+                        "the held properties export ends as the one without reloads");
+                assertTrue(csvLoan.isReturned());
+                assertFalse(isOpen(lent), "the source closes when its last loan is returned");
+
+                // a source no loan holds closes one reload after it was replaced, as before
+                assertTrue(sessions.reloadSources(), "reload 3 must succeed");
+                assertFalse(isOpen(second), "closed by the reload after the one that replaced it");
+                assertTrue(isOpen(third), "the source the third reload replaced stays open until the next one");
+                return List.of(
+                        "tree export of " + held.exported() + " items held across two reloads: the same "
+                                + treeListing.size() + " files and folders as without reloads",
+                        "properties export of " + rows + " rows held across two reloads: the same bytes as "
+                                + "without reloads; the source on loan closed when its last loan was returned");
+            } finally {
+                // the held exports were released or failed: nothing waits on them any longer
+                treeHold.release();
+                csvHold.release();
+                exporters.shutdown();
+                if (!exporters.awaitTermination(HOLD_TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
+                    exporters.shutdownNow();
                 }
-            });
-            CompletableFuture<Integer> csv = CompletableFuture.supplyAsync(() -> {
-                try {
-                    return PropertiesCsvExporter.export(lent, ExportItemSets.luceneIds(lent, items), fields,
-                            csvHeld.toFile(), format, csvHold);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                } finally {
-                    csvLoan.close();
-                }
-            });
-            treeHold.awaitStart(tree);
-            csvHold.awaitStart(csv);
-
-            assertTrue(sessions.reloadSources(), "reload 1 must succeed");
-            IPEDMultiSource second = sessions.getSession().getSource();
-            assertTrue(sessions.reloadSources(), "reload 2 must succeed");
-            IPEDMultiSource third = sessions.getSession().getSource();
-            assertNotSame(lent, second, "the reloads were not held back");
-            assertNotSame(second, third, "the reloads were not held back");
-            assertTrue(isOpen(lent), "the source on loan stays open after the second reload");
-            assertTrue(isOpen(second), "the source the second reload replaced stays open until the next one");
-
-            treeHold.release();
-            FileTreeExporter.Result held = tree.get(HOLD_TIMEOUT_MINUTES, TimeUnit.MINUTES);
-            assertNull(held.failure(), "the held tree export");
-            assertEquals(expected.exported(), held.exported(), "the held tree export wrote the same items");
-            Map<String, String> treeListing = listing(treeHeld);
-            assertEquals(listing(treeWithout), treeListing, "the held tree export ends as the one without reloads");
-            assertTrue(treeLoan.isReturned());
-            assertTrue(isOpen(lent), "still on loan to the properties export");
-
-            csvHold.release();
-            int rows = csv.get(HOLD_TIMEOUT_MINUTES, TimeUnit.MINUTES);
-            assertEquals(items.size(), rows, "the held properties export wrote every row");
-            assertArrayEquals(Files.readAllBytes(csvWithout), Files.readAllBytes(csvHeld),
-                    "the held properties export ends as the one without reloads");
-            assertFalse(isOpen(lent), "the source closes when its last loan is returned");
-
-            // a source no loan holds closes one reload after it was replaced, as before
-            assertTrue(sessions.reloadSources(), "reload 3 must succeed");
-            assertFalse(isOpen(second), "closed by the reload after the one that replaced it");
-            assertTrue(isOpen(third), "the source the third reload replaced stays open until the next one");
-            return List.of(
-                    "tree export of " + held.exported() + " items held across two reloads: the same "
-                            + treeListing.size() + " files and folders as without reloads",
-                    "properties export of " + rows + " rows held across two reloads: the same bytes as without "
-                            + "reloads; the source on loan closed when its last loan was returned");
+            }
         }
 
         /**
