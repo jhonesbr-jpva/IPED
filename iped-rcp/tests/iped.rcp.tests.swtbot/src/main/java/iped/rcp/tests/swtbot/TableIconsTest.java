@@ -1163,11 +1163,9 @@ public class TableIconsTest {
                 .syncExec((Result<String>) () -> gallery.getItem(0).getItem(row).getText()));
         waitUntil(what + ": the notice must be painted in the warning color", () -> countNear(
                 capture(gallery, () -> absolute(gallery, row, face.textBounds())), warning) >= MIN_PIXELS);
-        RGB background = UIThreadRunnable.syncExec((Result<RGB>) () -> gallery.getBackground().getRGB());
-        waitUntil(what + ": the icon must be painted", () -> {
-            ImageData shot = capture(gallery, () -> absolute(gallery, row, face.iconBounds()));
-            return shot != null && countAway(shot, background) * 5 >= shot.width * shot.height;
-        });
+        waitUntil(what + ": the icon must be painted where the cell says", () -> paintedShare(
+                capture(gallery, () -> absolute(gallery, row, face.iconBounds())), face.iconImage(),
+                face.iconBounds().width) >= MIN_SAME_PIXELS);
         LOGGER.info("{} ({}): {} at {} points, '{}' in {}", what, itemId, face.icon(), size, face.text(),
                 face.textColor());
     }
@@ -1264,19 +1262,34 @@ public class TableIconsTest {
         return count;
     }
 
-    /** Pixels with a channel more than 32 away from {@code background}. */
-    private static int countAway(ImageData data, RGB background) {
-        int count = 0;
-        for (int y = 0; y < data.height; y++) {
-            for (int x = 0; x < data.width; x++) {
-                RGB pixel = data.palette.getRGB(data.getPixel(x, y));
-                if (Math.abs(pixel.red - background.red) > 32 || Math.abs(pixel.green - background.green) > 32
-                        || Math.abs(pixel.blue - background.blue) > 32) {
-                    count++;
+    /**
+     * The share of the opaque pixels of an icon that the screen shows in the
+     * same place, nearly in the same color: {@code shot} is the area where the
+     * icon was drawn, {@code width} points wide, at the zoom of the screen.
+     */
+    private static double paintedShare(ImageData shot, Image icon, int width) {
+        if (shot == null || icon == null || width <= 0) {
+            return 0;
+        }
+        int zoom = Math.round(100f * shot.width / width);
+        ImageData expected = UIThreadRunnable
+                .syncExec((Result<ImageData>) () -> icon.isDisposed() ? null : icon.getImageData(zoom));
+        if (expected == null || expected.width != shot.width || expected.height != shot.height) {
+            return 0;
+        }
+        int opaque = 0;
+        int same = 0;
+        for (int y = 0; y < expected.height; y++) {
+            for (int x = 0; x < expected.width; x++) {
+                if (alpha(expected, x, y) == 255) {
+                    opaque++;
+                    if (near(rgb(expected, x, y), rgb(shot, x, y))) {
+                        same++;
+                    }
                 }
             }
         }
-        return count;
+        return opaque == 0 ? 0 : same / (double) opaque;
     }
 
     /**
