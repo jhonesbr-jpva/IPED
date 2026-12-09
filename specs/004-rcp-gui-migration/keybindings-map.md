@@ -15,6 +15,14 @@
 | `Ctrl+Q` | Alterna o blur global: galeria **e** viewer de imagem (`App.java:932-938`) | **conflito**: `M1+Q` foi ligado a File ▸ Exit (`Application.e4xmi:99`, commit `a4c7386b5`) — hoje Ctrl+Q fecha a aplicação | pendente (lacuna T105 — galeria; o viewer de imagem SWT do T132 recebe o mesmo estado; decisão do usuário sobre o Ctrl+Q) |
 | `Ctrl+W` | Alterna o cinza global: galeria **e** viewer de imagem (`App.java:940-946`) | — | pendente (lacuna T105, com o viewer de imagem do T132; reservar `M1+W`) |
 
+## Barra de busca (foco no campo de busca)
+
+| Atalho | UI atual (`App.queryComboBox`, `AppListener`) | UI RCP (`SearchBarPart`) | Status |
+|---|---|---|---|
+| `Enter` no campo | Busca a consulta do campo (`comboBoxChanged`, `AppListener.java:122-153`); com o texto do separador do histórico, esvazia o campo e lista o caso com a consulta vazia | Busca a consulta do campo (`SWT.DefaultSelection`, T151); com o texto do separador, esvazia o campo e não busca (T200); uma palavra-chave do caso não entra no histórico, como no legado | preservado (SWTBot `SearchBarTest.enterInTheFieldRunsTheQuery` e, com a palavra-chave, `choosingAKeywordSearchesForItAndKeepsItOutOfTheHistory`; o separador: divergência DV-116 no §18 do inventário, `theSeparatorSearchesForNothingAndTheKeysOnlyShowTheEntries`) |
+| Setas, `Page Up`/`Page Down` e roda do mouse no combo | A primeira seta abre a lista; com ela aberta, cada entrada que as setas escolhem é buscada (`BasicComboBoxUI.selectNextPossibleValue` → `comboBoxChanged`) | Só mostram a entrada no campo (no Windows, com a lista fechada, o combo nativo troca a entrada sem abrir a lista); a busca fica para o Enter (T200) | remapeado (divergência DV-116 no §18 do inventário; SWTBot `SearchBarTest.theSeparatorSearchesForNothingAndTheKeysOnlyShowTheEntries`) |
+| `Enter` na lista aberta | Escolhe a entrada destacada e a busca | Fecha a lista (no Windows sem `SWT.DefaultSelection`) e busca a entrada mostrada (T200) | preservado (SWTBot `SearchBarTest.theSeparatorSearchesForNothingAndTheKeysOnlyShowTheEntries`, quando a plataforma abre a lista no teste) |
+
 ## Tabela de resultados (foco na tabela)
 
 | Atalho | UI atual (`ResultTableListener`) | UI RCP (`ResultsTablePart.onKeyDown`) | Status |
