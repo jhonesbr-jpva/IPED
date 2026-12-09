@@ -8,6 +8,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -21,6 +23,7 @@ import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.jface.dialogs.IDialogConstants;
+import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
@@ -49,6 +52,7 @@ import org.osgi.framework.ServiceReference;
 import iped.engine.task.index.IndexItem;
 import iped.engine.util.Util;
 import iped.properties.BasicProps;
+import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.export.ReportPropertySelection;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FieldGroups;
@@ -73,7 +77,9 @@ import iped.rcp.views.report.ReportWizard;
  * file;</li>
  * <li>a choice the legacy dialog saved ({@code Util.writeObject} of a
  * {@link TreeSet}) is the one the dialog opens with, with the required
- * properties checked even when the file lacks them.</li>
+ * properties checked even when the file lacks them;</li>
+ * <li>without a case the button is disabled, and the saved choice stays as
+ * it was (review of wave 4 lane C).</li>
  * </ul>
  * The harness replaces the file ({@code -Diped.rcp.reportprops.file}, the
  * {@code target/} of this module): the test fails rather than touch the
@@ -195,6 +201,60 @@ public class ReportPropertiesTest {
 
         wizard.bot().button(IDialogConstants.CANCEL_LABEL).click();
         waitUntil("the wizard must close", () -> !wizard.isOpen());
+    }
+
+    /**
+     * Without a case the "Properties" button is disabled (review of wave 4
+     * lane C): the legacy dialog exists only with a case, and the dialog of
+     * the RCP lists the fields of the case, so without one its OK would replace
+     * the saved choice by the few fields known without a case. The wizard is
+     * opened over a session manager with no case, as the menu of an empty
+     * table opens it; the saved choice stays as it was.
+     */
+    @Test
+    public void withoutACaseThePropertiesButtonIsDisabled() throws Exception {
+        TreeSet<String> choice = new TreeSet<>(List.of(BasicProps.NAME, BasicProps.PATH, IndexItem.ID_IN_SOURCE,
+                "image:Make")); //$NON-NLS-1$
+        Util.writeObject(choice, file.toString());
+        byte[] saved = Files.readAllBytes(file);
+        ICaseSessionManager noCase = (ICaseSessionManager) Proxy.newProxyInstance(
+                ICaseSessionManager.class.getClassLoader(), new Class<?>[] { ICaseSessionManager.class },
+                (proxy, method, args) -> noCaseAnswer(proxy, method, args));
+        BookmarkService bookmarks = service(BookmarkService.class);
+        Shell parent = sync(() -> (Shell) window.getWidget());
+        UIThreadRunnable
+                .asyncExec((VoidResult) () -> new WizardDialog(parent, new ReportWizard(noCase, bookmarks)).open());
+        SWTBotShell wizard = waitForShell(legacy("ReportDialog.Title"));
+        SWTBotButton properties = wizard.bot().buttonWithId(ReportWizard.PROPERTIES_BUTTON_WIDGET_ID);
+        assertFalse("without a case the button is disabled", properties.isEnabled());
+        wizard.bot().button(IDialogConstants.CANCEL_LABEL).click();
+        waitUntil("the wizard must close", () -> !wizard.isOpen());
+        assertArrayEquals("the saved choice stays as it was", saved, Files.readAllBytes(file));
+    }
+
+    /** What the session manager without a case answers: no session, and the defaults of the other calls. */
+    private static Object noCaseAnswer(Object proxy, Method method, Object[] args) {
+        switch (method.getName()) {
+            case "equals":
+                return proxy == args[0];
+            case "hashCode":
+                return System.identityHashCode(proxy);
+            case "toString":
+                return "no case"; //$NON-NLS-1$
+            default:
+                break;
+        }
+        Class<?> type = method.getReturnType();
+        if (type == boolean.class) {
+            return Boolean.FALSE;
+        }
+        if (type == int.class) {
+            return 0;
+        }
+        if (type == long.class) {
+            return 0L;
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------

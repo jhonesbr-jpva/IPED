@@ -295,6 +295,10 @@ public class ReportWizard extends Wizard {
             properties.setData(SearchBarPart.SWTBOT_KEY, PROPERTIES_BUTTON_WIDGET_ID);
             properties.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false, 3, 1));
             properties.addListener(SWT.Selection, event -> chooseProperties());
+            // the legacy dialog exists only with a case: without one the dialog would
+            // list only the fields known without a case, and its OK would replace the
+            // saved choice by them (review of wave 4 lane C, T190)
+            properties.setEnabled(sessionManager.getSession() != null);
 
             setControl(content);
         }
@@ -305,14 +309,20 @@ public class ReportWizard extends Wizard {
          * report generation reads, opened with the saved choice or the basic
          * properties of the report, and saved on OK, as the legacy dialog saves
          * it; closing the dialog keeps the file. The file is read again at each
-         * opening, as the legacy dialog is created again.
+         * opening, as the legacy dialog is created again. Without a case it does
+         * nothing (the button is disabled then): the dialog lists the fields of
+         * the case, and the legacy one exists only with a case.
          */
         private void chooseProperties() {
             CaseSession session = sessionManager.getSession();
-            IPEDMultiSource source = session == null ? null : session.getSource();
+            if (session == null) {
+                LOGGER.debug("No case open: the report properties are not chosen"); //$NON-NLS-1$
+                return;
+            }
             File file = ReportPropertySelection.file();
-            ExportPropertiesDialog dialog = ExportPropertiesDialog.forReport(getShell(), FieldGroups.of(source),
-                    ReportPropertySelection.initial(file), ReportPropertySelection.REQUIRED);
+            ExportPropertiesDialog dialog = ExportPropertiesDialog.forReport(getShell(),
+                    FieldGroups.of(session.getSource()), ReportPropertySelection.initial(file),
+                    ReportPropertySelection.REQUIRED);
             if (dialog.open() != Dialog.OK) {
                 return;
             }
