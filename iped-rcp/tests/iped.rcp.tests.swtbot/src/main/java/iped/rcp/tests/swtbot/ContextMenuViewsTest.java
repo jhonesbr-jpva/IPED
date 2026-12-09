@@ -485,7 +485,8 @@ public class ContextMenuViewsTest {
         List<String> history = ui(SearchHistory::load);
         assertEquals("the imported keywords go first in the history, the last first",
                 reversed(imported), history.subList(0, imported.size()));
-        waitUntil("the search bar must list the history", () -> List.of(comboItems()).equals(ui(SearchHistory::load)));
+        waitUntil("the search bar must list the history",
+                () -> List.of(comboItems()).equals(searchBarEntries(ui(SearchHistory::load))));
     }
 
     /** BU-07: "Clear search history" empties the history and the list of the search bar. */
@@ -493,10 +494,27 @@ public class ContextMenuViewsTest {
     public void clearSearchHistoryEmptiesTheListOfTheSearchBar() {
         SWTBotTable table = SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
         ui(() -> SearchHistory.addAll(List.of("t153 older", "t153 newer")));
-        waitUntil("the search bar must list the history", () -> comboItems().length >= 2
-                && "t153 newer".equals(comboItems()[0]));
+        waitUntil("the search bar must list the history",
+                () -> List.of(comboItems()).equals(searchBarEntries(ui(SearchHistory::load)))
+                        && ui(SearchHistory::load).get(0).equals("t153 newer"));
         table.contextMenu(legacy("MenuClass.ClearSearches")).click();
-        waitUntil("the history must be empty", () -> ui(SearchHistory::load).isEmpty() && comboItems().length == 0);
+        waitUntil("the history must be empty", () -> ui(SearchHistory::load).isEmpty()
+                && List.of(comboItems()).equals(searchBarEntries(List.of())));
+    }
+
+    /**
+     * The entries of the search bar for {@code history} (task T200, legacy
+     * {@code BookmarksController.updateUIHistory}): the keywords of the case
+     * as the engine reads them, then the separator and the history when it has
+     * a query.
+     */
+    private List<String> searchBarEntries(List<String> history) {
+        List<String> entries = new ArrayList<>(sessions.getSession().getSource().getKeywords());
+        if (!history.isEmpty()) {
+            entries.add(legacy("BookmarksController.HistoryDelimiter"));
+            entries.addAll(history);
+        }
+        return entries;
     }
 
     /**
@@ -868,7 +886,7 @@ public class ContextMenuViewsTest {
         table.contextMenu().menu(legacy("MenuClass.ManageColumns")).menu(legacy("MenuClass.LoadLastColLayout")).click();
     }
 
-    /** The search history in the list of the search bar. */
+    /** The entries of the list of the search bar: the keywords of the case, the separator and the history (T200). */
     private String[] comboItems() {
         return UIThreadRunnable.syncExec((Result<String[]>) () -> {
             Combo combo = (Combo) bot.comboBoxWithId(TriageFlowTest.SEARCH_COMBO_ID).widget;

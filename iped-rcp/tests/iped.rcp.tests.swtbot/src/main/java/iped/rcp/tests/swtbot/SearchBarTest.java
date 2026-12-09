@@ -6,7 +6,12 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashSet;
@@ -117,6 +122,30 @@ import iped.viewers.api.IResultSetFilter;
  * Those tests put back the checked items and, byte for byte, the bookmark
  * files of the case ({@link CaseBookmarkFiles}), and look the widgets up
  * under the main window shell.
+ *
+ * <p>
+ * The entries of the combo (task T200, inventory BU-02; legacy
+ * {@code BookmarksController.updateUIHistory}, {@code AppListener.java:122-142}):
+ * <ul>
+ * <li>the keywords of the case come first, as the engine reads them (the
+ * {@code getKeywords()} of the source, the {@code appCase.getKeywords()} of the
+ * legacy combo), then the legacy separator and the history; no separator
+ * without a history; the keywords leave the combo when the case closes and do
+ * not come back with a case that has none;</li>
+ * <li>an entry chosen in the list is searched at once: a keyword never enters
+ * the history, also typed with blanks at its ends, and a query of the history
+ * goes first in it;</li>
+ * <li>the separator searches for nothing (DV-116), chosen in the list or in the
+ * field with Enter or the run button: the field is emptied; an entry the keys
+ * or the mouse wheel show is searched only on Enter, also the Enter that closes
+ * the open list.</li>
+ * </ul>
+ * The copy of the case has no keyword list, so those tests put one in it
+ * ({@code <case>/iped/palavras-chave.txt}, the file the processing leaves with
+ * the keywords with hits of its {@code -l} list) and open the case again; after
+ * the test the case is opened again without it (or with the file it had, byte
+ * for byte). A file with the bytes of the test is the leftover of a run killed
+ * before it put the case back: the next run of this class deletes it first.
  */
 public class SearchBarTest {
 
@@ -144,6 +173,20 @@ public class SearchBarTest {
     /** The data of an event of the e4 broker ({@code IEventBroker.DATA}). */
     private static final String EVENT_DATA = "org.eclipse.e4.data";
 
+    /** The keyword file of the processing in the case folder, which the engine reads when it opens the case (T200). */
+    private static final String KEYWORD_FILE = "palavras-chave.txt";
+    /**
+     * The keyword list the T200 tests put in the case: a keyword with hits,
+     * blanks at the ends of a line, blank lines, a repeated keyword and
+     * accents.
+     */
+    private static final List<String> KEYWORD_LINES = List.of("  " + FOLDERS + "  ", "", "t200 palavra-chave ação",
+            "   ", FOLDERS, "\tt200 última\t");
+    /** The keywords the engine reads from {@link #KEYWORD_LINES}: trimmed, each once, in the order of the file. */
+    private static final List<String> KEYWORDS = List.of(FOLDERS, "t200 palavra-chave ação", "t200 última");
+    /** The history of the T200 tests, the most recent query first. */
+    private static final List<String> T200_HISTORY = List.of("t200 newer", "t200 older");
+
     private final SWTBot bot = new SWTBot();
 
     private ICaseSessionManager sessions;
@@ -157,9 +200,11 @@ public class SearchBarTest {
     private CaseBookmarkFiles bookmarkFiles;
     /** The items checked before a test of the box (task T185), checked again after it. */
     private List<IItemId> checkedBefore;
+    /** The keyword list a T200 test put in the case, put back after it (the case opened again); null without one. */
+    private CaseKeywordFile keywordFile;
 
     @Before
-    public void caseOpen() {
+    public void caseOpen() throws Exception {
         String caseDir = System.getProperty(OpenRecentCasesTest.CASE_DIR_PROP);
         assumeTrue("set -Dcase.dir=<reference case> to run the search bar test", caseDir != null && !caseDir.isBlank());
         sessions = service(ICaseSessionManager.class);
@@ -168,6 +213,13 @@ public class SearchBarTest {
         filters = service(FilterStateService.class);
         bookmarks = service(BookmarkService.class);
         historyBefore = ui(SearchHistory::load);
+        // the keyword list of a T200 test killed before it put the case back
+        Path leftover = CaseKeywordFile.fileOf(sessions.getCasePaths().get(0));
+        if (CaseKeywordFile.isLeftover(leftover)) {
+            LOGGER.warn("Deleting {}, left in the case by a T200 test that did not end, and opening the case again",
+                    leftover);
+            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, () -> Files.delete(leftover));
+        }
     }
 
     @After
@@ -188,6 +240,7 @@ public class SearchBarTest {
             waitUntil("the search of the test must end", () -> run.isEnabled() && !searchJobRunning(), WAIT_MS);
             closeTheProgressWindow();
         });
+        attempt(failures, this::putBackTheKeywordFile);
         if (historyBefore != null) {
             attempt(failures, () -> ui(() -> {
                 SearchHistory.clear();
@@ -443,6 +496,181 @@ public class SearchBarTest {
         String shown = waitForTheBox(2, caseTotal());
         LOGGER.info("T185 TB-15: off with '{}' while the case was closed; the case opened again shows '{}'",
                 SearchBarPart.NO_CASE_TEXT, shown);
+    }
+
+    // ------------------------------------------------------------------
+    // T200: the keywords of the case, the separator and the history
+
+    /**
+     * BU-02 (task T200): the combo lists the keywords of the case, as the
+     * engine reads them for the legacy combo, then the separator and the
+     * history; no separator without a history; the keywords leave the combo
+     * with the case that has them and do not come back with a case without
+     * them.
+     */
+    @Test
+    public void theComboListsTheKeywordsOfTheCaseThenTheSeparatorAndTheHistory() throws Exception {
+        List<String> keywordsBefore = engineKeywords();
+        setHistory(T200_HISTORY);
+        waitForTheEntries(keywordsBefore, T200_HISTORY);
+        openTheCaseWithKeywords();
+        List<String> shown = waitForTheEntries(KEYWORDS, T200_HISTORY);
+        LOGGER.info("T200 BU-02: the combo lists {}", shown);
+
+        // no separator without a query in the history
+        ui(SearchHistory::clear);
+        waitForTheEntries(KEYWORDS, List.of());
+        setHistory(T200_HISTORY);
+        waitForTheEntries(KEYWORDS, T200_HISTORY);
+
+        // the case closes: the keywords leave the combo; a case without them lists none
+        CaseKeywordFile file = keywordFile;
+        keywordFile = null;
+        boolean[] droppedWhileClosed = new boolean[1];
+        String[] entriesWhileClosed = new String[1];
+        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, () -> {
+            // never fails while the case is closed: the case must open again for the next tests
+            try {
+                droppedWhileClosed[0] = pollUntil(() -> comboEntries().equals(entries(List.of(), T200_HISTORY)),
+                        WAIT_MS);
+                entriesWhileClosed[0] = comboEntries().toString();
+            } finally {
+                file.restore();
+            }
+        });
+        assertTrue("the keywords must leave the combo when the case closes: " + entriesWhileClosed[0],
+                droppedWhileClosed[0]);
+        assertEquals("the case opened again has its own keywords again", keywordsBefore, engineKeywords());
+        waitForTheEntries(keywordsBefore, T200_HISTORY);
+        LOGGER.info("T200 BU-02: without a case the combo lists {}; the case opened again without the list lists {}",
+                entriesWhileClosed[0], entries(keywordsBefore, T200_HISTORY));
+    }
+
+    /**
+     * BU-02 (task T200): a keyword chosen in the list is searched at once and
+     * stays out of the history, also typed with blanks at its ends and run
+     * with Enter; a query of the history chosen in the list is searched at
+     * once and goes first in the history.
+     */
+    @Test
+    public void choosingAKeywordSearchesForItAndKeepsItOutOfTheHistory() throws Exception {
+        setHistory(T200_HISTORY);
+        openTheCaseWithKeywords();
+        waitForTheEntries(KEYWORDS, T200_HISTORY);
+        SWTBot main = mainBot();
+
+        long before = searchService.getCurrent().generation();
+        assertTrue("choosing a keyword must search for it", startsASearch(() -> chooseEntry(FOLDERS)));
+        SWTBotTable table = waitForTheListing(main, FOLDERS, before);
+        assertEquals("a keyword never enters the history", T200_HISTORY, ui(SearchHistory::load));
+        LOGGER.info("T200 BU-02: the keyword '{}' chosen in the list listed {} rows; the history stays {}", FOLDERS,
+                table.rowCount(), T200_HISTORY);
+
+        String typed = "  " + FOLDERS + "\t";
+        before = searchService.getCurrent().generation();
+        assertTrue("Enter must search for the keyword typed", startsASearch(() -> {
+            Combo field = queryCombo();
+            field.setText(typed);
+            field.notifyListeners(SWT.DefaultSelection, new Event());
+        }));
+        waitForTheListing(main, typed, before);
+        assertEquals("a keyword typed with blanks at its ends stays out of the history", T200_HISTORY,
+                ui(SearchHistory::load));
+
+        String older = T200_HISTORY.get(1);
+        before = searchService.getCurrent().generation();
+        assertTrue("choosing a query of the history must search for it", startsASearch(() -> chooseEntry(older)));
+        waitForTheListing(main, older, before);
+        List<String> history = ui(SearchHistory::load);
+        assertEquals("the query chosen goes first in the history", List.of(older, T200_HISTORY.get(0)),
+                history.subList(0, 2));
+        waitForTheEntries(KEYWORDS, history);
+    }
+
+    /**
+     * BU-02 (task T200, DV-116): the separator searches for nothing, chosen in
+     * the list or in the field with Enter or the run button, and the field is
+     * emptied; an entry the keys or the wheel show is searched only on Enter,
+     * also the Enter that closes the open list.
+     */
+    @Test
+    public void theSeparatorSearchesForNothingAndTheKeysOnlyShowTheEntries() throws Exception {
+        setHistory(T200_HISTORY);
+        SWTBot main = mainBot();
+        SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+        List<String> keywords = engineKeywords();
+        waitForTheEntries(keywords, T200_HISTORY);
+        String separator = separator();
+        long listed = searchService.getCurrent().generation();
+
+        assertFalse("choosing the separator must not search", startsASearch(() -> chooseEntry(separator)));
+        assertEquals("choosing the separator empties the field", "", ui(() -> queryCombo().getText()));
+        assertFalse("Enter on the separator must not search", startsASearch(() -> {
+            Combo field = queryCombo();
+            field.setText(separator);
+            field.notifyListeners(SWT.DefaultSelection, new Event());
+        }));
+        assertEquals("Enter on the separator empties the field", "", ui(() -> queryCombo().getText()));
+        assertFalse("the run button on the separator must not search", startsASearch(() -> {
+            queryCombo().setText(separator);
+            Button run = runButton();
+            run.notifyListeners(SWT.Selection, new Event());
+        }));
+        assertEquals("the run button on the separator empties the field", "", ui(() -> queryCombo().getText()));
+        Thread.sleep(QUIET_MS);
+        assertEquals("the separator lists nothing", listed, searchService.getCurrent().generation());
+        assertEquals("the separator never enters the history", T200_HISTORY, ui(SearchHistory::load));
+
+        // the keys and the wheel only show an entry, as the platform sends them:
+        // the selection arrives while the key or the wheel event is handled
+        String older = T200_HISTORY.get(1);
+        String newer = T200_HISTORY.get(0);
+        assertFalse("an arrow key must not search the entry it shows", startsASearch(() -> {
+            Combo field = queryCombo();
+            Event key = new Event();
+            key.keyCode = SWT.ARROW_DOWN;
+            field.notifyListeners(SWT.KeyDown, key);
+            field.select(field.indexOf(older));
+            field.notifyListeners(SWT.Selection, new Event());
+        }));
+        assertFalse("the mouse wheel must not search the entry it shows", startsASearch(() -> {
+            Combo field = queryCombo();
+            Event wheel = new Event();
+            wheel.count = -1;
+            field.notifyListeners(SWT.MouseWheel, wheel);
+            field.select(field.indexOf(newer));
+            field.notifyListeners(SWT.Selection, new Event());
+        }));
+        assertEquals("the field shows the entry", newer, ui(() -> queryCombo().getText()));
+        long before = searchService.getCurrent().generation();
+        assertEquals("the keys searched for nothing", listed, before);
+        assertTrue("Enter must search the entry shown", startsASearch(
+                () -> queryCombo().notifyListeners(SWT.DefaultSelection, new Event())));
+        waitForTheListing(main, newer, before);
+
+        // Enter in the open list closes it without a default selection: the entry it shows is searched
+        boolean opened = ui(() -> {
+            Combo field = queryCombo();
+            field.setListVisible(true);
+            return field.getListVisible();
+        });
+        if (!opened) {
+            LOGGER.info("T200 BU-02: the platform did not open the list; the Enter of the open list was not run");
+            return;
+        }
+        before = searchService.getCurrent().generation();
+        ui(() -> {
+            Combo field = queryCombo();
+            field.select(field.indexOf(older));
+            Event enter = new Event();
+            enter.keyCode = SWT.CR;
+            enter.character = SWT.CR;
+            field.notifyListeners(SWT.KeyDown, enter);
+            field.setListVisible(false);
+        });
+        waitForTheListing(main, older, before);
+        LOGGER.info("T200 BU-02: the separator searched for nothing; the keys showed '{}' and Enter searched it;"
+                + " Enter in the open list searched '{}'", newer, older);
     }
 
     // ------------------------------------------------------------------
@@ -804,6 +1032,183 @@ public class SearchBarTest {
             item.getText(0); // fills a row the table cleared
             return item.getChecked();
         });
+    }
+
+    // ------------------------------------------------------------------
+    // the entries of the combo (task T200)
+
+    /**
+     * Puts the keyword list of the tests in the case and opens the case again,
+     * so the engine reads it; {@link #putBackTheKeywordFile()} puts the case
+     * back after the test.
+     */
+    private void openTheCaseWithKeywords() throws Exception {
+        Path caseDir = sessions.getCasePaths().get(0);
+        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, () -> {
+            keywordFile = CaseKeywordFile.write(caseDir);
+        });
+        assertEquals("the engine reads the keyword list of the case", KEYWORDS, engineKeywords());
+    }
+
+    /** Puts back the keyword list the case had and opens the case again; nothing without a T200 list. */
+    private void putBackTheKeywordFile() throws Exception {
+        if (keywordFile == null) {
+            return;
+        }
+        CaseKeywordFile file = keywordFile;
+        keywordFile = null;
+        if (sessions.getSession() == null) {
+            file.restore();
+            return;
+        }
+        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, file::restore);
+    }
+
+    /**
+     * The keywords of the open case as the engine read them: the
+     * {@code getKeywords()} of the source, the {@code appCase.getKeywords()}
+     * of the legacy combo.
+     */
+    private List<String> engineKeywords() {
+        return new ArrayList<>(sessions.getSession().getSource().getKeywords());
+    }
+
+    /** The separator of the legacy combo, from the catalog of the UI. */
+    private static String separator() {
+        return Messages.getString("BookmarksController.HistoryDelimiter");
+    }
+
+    /**
+     * The entries the legacy combo lists ({@code updateUIHistory}): the
+     * keywords, then the separator and the history when it has a query.
+     */
+    private static List<String> entries(List<String> keywords, List<String> history) {
+        List<String> entries = new ArrayList<>(keywords);
+        if (!history.isEmpty()) {
+            entries.add(separator());
+            entries.addAll(history);
+        }
+        return entries;
+    }
+
+    /** Waits until the combo lists the entries of {@code keywords} and {@code history}; returns them. */
+    private List<String> waitForTheEntries(List<String> keywords, List<String> history) {
+        List<String> expected = entries(keywords, history);
+        waitUntil(() -> "the combo must list " + expected + ": " + comboEntries(),
+                () -> comboEntries().equals(expected), WAIT_MS);
+        return expected;
+    }
+
+    /** The entries of the combo of the search bar. */
+    private static List<String> comboEntries() {
+        return ui(() -> {
+            Combo field = queryCombo();
+            return field == null ? List.<String>of() : Arrays.asList(field.getItems());
+        });
+    }
+
+    /** Puts {@code newestFirst} in the history, the most recent query first. */
+    private static void setHistory(List<String> newestFirst) {
+        ui(() -> {
+            SearchHistory.clear();
+            List<String> oldestFirst = new ArrayList<>(newestFirst);
+            Collections.reverse(oldestFirst);
+            SearchHistory.addAll(oldestFirst);
+        });
+    }
+
+    /**
+     * Runs {@code action} on the UI thread once no search of the bar runs, and
+     * tells whether it started one: the run button waits from the start of a
+     * search, before the action returns.
+     */
+    private boolean startsASearch(Runnable action) {
+        SWTBotButton run = mainBot().buttonWithId(SearchBarPart.RUN_WIDGET_ID);
+        waitUntil("no search of the bar may run before the action", () -> run.isEnabled() && !searchJobRunning(),
+                WAIT_MS);
+        return ui(() -> {
+            action.run();
+            return !run.widget.isEnabled();
+        });
+    }
+
+    /**
+     * UI thread: chooses {@code entry} in the list of the combo as a click in
+     * the list does: the entry selected, then the selection event.
+     */
+    private static void chooseEntry(String entry) {
+        Combo field = queryCombo();
+        int index = field.indexOf(entry);
+        if (index < 0) {
+            throw new AssertionError("the combo has no entry '" + entry + "': " + Arrays.asList(field.getItems()));
+        }
+        field.select(index);
+        field.notifyListeners(SWT.Selection, new Event());
+    }
+
+    /** UI thread: the combo of the search bar under the main window shell, or {@code null}. */
+    private static Combo queryCombo() {
+        Shell shell = mainShell();
+        return shell == null ? null : find(shell, SearchBarPart.QUERY_WIDGET_ID) instanceof Combo combo ? combo : null;
+    }
+
+    /** UI thread: the run button of the search bar under the main window shell, or {@code null}. */
+    private static Button runButton() {
+        Shell shell = mainShell();
+        return shell == null ? null : find(shell, SearchBarPart.RUN_WIDGET_ID) instanceof Button run ? run : null;
+    }
+
+    /**
+     * The keyword list a T200 test puts in the case folder: the file the
+     * engine reads when it opens the case, with the bytes the case had (none
+     * when it had no list), put back after the test.
+     */
+    private static final class CaseKeywordFile {
+
+        private final Path file;
+        /** The bytes of the list the case had, or {@code null} when it had none. */
+        private final byte[] before;
+
+        private CaseKeywordFile(Path file, byte[] before) {
+            this.file = file;
+            this.before = before;
+        }
+
+        /** The keyword file of the processing in {@code caseDir}. */
+        static Path fileOf(Path caseDir) {
+            return caseDir.resolve("iped").resolve(KEYWORD_FILE);
+        }
+
+        /** The bytes of the list of the tests: UTF-8, CRLF after each line, as the processing writes the file. */
+        private static byte[] ours() {
+            StringBuilder text = new StringBuilder();
+            for (String line : KEYWORD_LINES) {
+                text.append(line).append("\r\n");
+            }
+            return text.toString().getBytes(StandardCharsets.UTF_8);
+        }
+
+        /** Whether {@code file} holds the list of the tests: the leftover of a test that did not end. */
+        static boolean isLeftover(Path file) throws IOException {
+            return Files.isRegularFile(file) && Arrays.equals(Files.readAllBytes(file), ours());
+        }
+
+        /** Writes the list of the tests in {@code caseDir}, keeping the bytes of the list the case had. */
+        static CaseKeywordFile write(Path caseDir) throws IOException {
+            Path file = fileOf(caseDir);
+            byte[] before = Files.isRegularFile(file) && !isLeftover(file) ? Files.readAllBytes(file) : null;
+            Files.write(file, ours());
+            return new CaseKeywordFile(file, before);
+        }
+
+        /** Puts back the list the case had, or deletes the list of the tests. */
+        void restore() throws IOException {
+            if (before == null) {
+                Files.deleteIfExists(file);
+            } else {
+                Files.write(file, before);
+            }
+        }
     }
 
     // ------------------------------------------------------------------

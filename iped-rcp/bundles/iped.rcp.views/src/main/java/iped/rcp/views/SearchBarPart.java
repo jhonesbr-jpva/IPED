@@ -1,6 +1,7 @@
 package iped.rcp.views;
 
 import java.lang.ref.WeakReference;
+import java.util.List;
 import java.util.concurrent.CancellationException;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -16,6 +17,7 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Event;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,6 +26,7 @@ import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.bookmarks.CheckedCount;
 import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.QueryChoices;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -52,6 +55,22 @@ import jakarta.inject.Inject;
  * The history of the combo is the {@link SearchHistory}, which the context
  * menu of the results views also writes (task T153: "Import keywords" and
  * "Clear search history"); the combo shows it anew after each change.
+ *
+ * <p>
+ * Before the history the combo lists the keywords of the open case, then the
+ * legacy separator (task T200, inventory BU-02; legacy
+ * {@code BookmarksController.updateUIHistory}, {@link QueryChoices}): a job
+ * reads them when a case opens, is switched or reloaded near-live, and the
+ * combo drops them when the case closes. An entry chosen in the list (a
+ * keyword or a query of the history) is searched at once, as the legacy
+ * {@code comboBoxChanged} does ({@code AppListener.java:122-142}); the keys
+ * and the mouse wheel only show the entries in the field, and Enter searches
+ * for the one shown, also the Enter that closes the open list. The separator
+ * is no query: choosing it, or Enter or the run button with its text, empties
+ * the field and searches for nothing (divergence DV-116: the legacy then lists
+ * the case with the empty query). A keyword of the case, a blank query and
+ * the separator never enter the history ({@code addToRecentSearches},
+ * {@code BookmarksController.java:60-62}).
  *
  * <p>
  * A search of the bar (Enter in the field or the run button) shows the
@@ -136,6 +155,22 @@ public class SearchBarPart {
     /** UI thread only: searches of this bar still running; the run button is enabled at zero. */
     private int runningSearches;
 
+    /** The separator between the keywords of the case and the history (task T200). */
+    private String separator;
+
+    /** UI thread only: the keywords of the open case, listed before the history; none without a case (task T200). */
+    private List<String> caseKeywords = List.of();
+
+    /** UI thread only: the newest read of the keywords of the case; an older read that ends later shows nothing. */
+    private long keywordsRead;
+
+    /**
+     * UI thread only: a key or the mouse wheel is changing the entry the field
+     * shows, until the event loop runs again; the selection it makes in the
+     * list chooses nothing (task T200).
+     */
+    private boolean browsingEntries;
+
     @PostConstruct
     public void createComposite(Composite parent) {
         Composite bar = new Composite(parent, SWT.NONE);
@@ -143,13 +178,21 @@ public class SearchBarPart {
         layout.marginHeight = 4;
         bar.setLayout(layout);
 
+        separator = QueryChoices.separator();
         queryCombo = new Combo(bar, SWT.DROP_DOWN);
         queryCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         queryCombo.setData(SWTBOT_KEY, QUERY_WIDGET_ID);
         queryCombo.setToolTipText(Messages.getString("SearchBar.Hint"));
-        showHistory();
-        Runnable stopListening = SearchHistory.addListener(this::showHistory);
+        showEntries();
+        Runnable stopListening = SearchHistory.addListener(this::showEntries);
         queryCombo.addListener(SWT.Dispose, event -> stopListening.run());
+        // T200: an entry chosen in the list is searched at once (legacy
+        // comboBoxChanged); a key or the wheel only shows another entry: the
+        // selection they make arrives while the key or the wheel event is
+        // being handled, before the event loop runs again
+        queryCombo.addListener(SWT.KeyDown, this::onComboKey);
+        queryCombo.addListener(SWT.MouseWheel, event -> browseEntries());
+        queryCombo.addListener(SWT.Selection, event -> onEntryChosen());
         queryCombo.addListener(SWT.DefaultSelection, event -> runSearch());
 
         runButton = new Button(bar, SWT.PUSH);
@@ -169,10 +212,11 @@ public class SearchBarPart {
         subscriptions = new UiEventSubscriptions(eventBroker)
                 .on(UiEventTopics.CASE_OPENED, Object.class, this::onCaseOpened)
                 .on(UiEventTopics.BOOKMARKS_CHANGED, Object.class, payload -> showCheckedCount())
-                .on(UiEventTopics.CASE_RELOADED, Object.class, payload -> showCheckedCount())
-                .on(UiEventTopics.CASE_CLOSED, Object.class, payload -> showCheckedCount());
+                .on(UiEventTopics.CASE_RELOADED, Object.class, payload -> onCaseReloadedOrClosed())
+                .on(UiEventTopics.CASE_CLOSED, Object.class, payload -> onCaseReloadedOrClosed());
         listOpenCase();
         showCheckedCount();
+        readCaseKeywords();
     }
 
     /** The part goes: no event reaches it any more (task T195). */
@@ -191,6 +235,17 @@ public class SearchBarPart {
     private void onCaseOpened(Object payload) {
         listOpenCase();
         showCheckedCount();
+        readCaseKeywords();
+    }
+
+    /**
+     * A near-live reload replaced the source of the session, which read the
+     * keyword file again (the processing keeps only the keywords with hits
+     * when it ends), or the case closed: the counter and the keywords follow.
+     */
+    private void onCaseReloadedOrClosed() {
+        showCheckedCount();
+        readCaseKeywords();
     }
 
     /**
@@ -229,6 +284,18 @@ public class SearchBarPart {
 
     private void runSearch() {
         String queryText = queryCombo.getText();
+        if (QueryChoices.isSeparator(queryText, separator)) {
+            // the separator is no query (legacy AppListener.java:126-128): the
+            // field is emptied, as the legacy empties it, and nothing is
+            // searched (task T200; the legacy lists the case with the empty
+            // query: divergence DV-116)
+            queryCombo.deselectAll();
+            queryCombo.setText(""); //$NON-NLS-1$
+            return;
+        }
+        // the keywords of the case the search is asked in: a keyword never
+        // enters the history (legacy addToRecentSearches, decided at Enter too)
+        CaseSession askedIn = sessionManager.getSession();
         searchStarted();
         // the progress window of the legacy searches, with its cancel (T151)
         SearchService.SearchCancel cancel = new SearchService.SearchCancel();
@@ -255,8 +322,12 @@ public class SearchBarPart {
                     // (task T194); the query ran, so the history keeps it
                     LOGGER.debug("Search '{}' superseded by a newer listing", queryText);
                 }
+                // a keyword of the case, a blank query or the separator stays
+                // out of the history (task T200)
+                boolean remembered = QueryChoices.entersHistory(queryText, QueryChoices.keywordsOf(askedIn),
+                        separator);
                 uiSync.asyncExec(() -> {
-                    if (!queryCombo.isDisposed()) {
+                    if (remembered && !queryCombo.isDisposed()) {
                         SearchHistory.add(queryText);
                     }
                     end.run();
@@ -404,19 +475,120 @@ public class SearchBarPart {
         job.schedule();
     }
 
+    // ------------------------------------------------------------------
+    // the entries of the combo (task T200)
+
     /**
-     * Lists the {@link SearchHistory} in the combo, keeping the text of the
-     * field (QueryComboBox parity: most recent first, no duplicates, capped).
+     * Lists in the combo the keywords of the open case, then the separator and
+     * the {@link SearchHistory} when it has a query (legacy
+     * {@code BookmarksController.updateUIHistory}; the history most recent
+     * first, without duplicates, capped), keeping the text of the field.
      */
-    private void showHistory() {
+    private void showEntries() {
         if (queryCombo == null || queryCombo.isDisposed()) {
             return;
         }
         String text = queryCombo.getText();
         queryCombo.removeAll();
-        for (String entry : SearchHistory.load()) {
+        for (String entry : QueryChoices.entries(caseKeywords, SearchHistory.load(), separator)) {
             queryCombo.add(entry);
         }
         queryCombo.setText(text);
+    }
+
+    /**
+     * Reads the keywords of the open case in a job and lists them before the
+     * history: when a case opens, is switched or reloaded near-live; when the
+     * case closes the combo drops them. Only the newest read is shown, and
+     * only while its session is still the open one. UI thread.
+     */
+    private void readCaseKeywords() {
+        if (queryCombo == null || queryCombo.isDisposed()) {
+            return;
+        }
+        long read = ++keywordsRead;
+        CaseSession session = sessionManager.getSession();
+        if (session == null) {
+            showCaseKeywords(read, null, List.of());
+            return;
+        }
+        Job job = Job.create("Read the keywords of the case", (IProgressMonitor monitor) -> { //$NON-NLS-1$
+            List<String> keywords;
+            try {
+                keywords = QueryChoices.keywordsOf(session);
+            } catch (RuntimeException e) {
+                LOGGER.warn("The keywords of the case could not be read", e);
+                keywords = List.of();
+            }
+            List<String> found = keywords;
+            LOGGER.debug("The case lists {} keywords in the search bar", found.size());
+            uiSync.asyncExec(() -> showCaseKeywords(read, session, found));
+            return Status.OK_STATUS;
+        });
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    /**
+     * Lists {@code keywords}, read for {@code session}, before the history,
+     * unless a newer read was asked or another session opened meanwhile. UI
+     * thread.
+     */
+    private void showCaseKeywords(long read, CaseSession session, List<String> keywords) {
+        if (read != keywordsRead || queryCombo == null || queryCombo.isDisposed()
+                || sessionManager.getSession() != session) {
+            return;
+        }
+        if (!keywords.equals(caseKeywords)) {
+            caseKeywords = keywords;
+            showEntries();
+        }
+    }
+
+    /**
+     * A key in the field (UI thread). A key other than a modifier alone may
+     * show another entry (the arrows and the page keys in the closed list on
+     * Windows, the keys in the open list): the selection it makes chooses
+     * nothing. Enter in the open list closes it without a default selection
+     * (win32 {@code Combo.wmKeyDown}): the entry it shows is searched once the
+     * list closed, as the legacy searches the entry chosen in its list.
+     */
+    private void onComboKey(Event event) {
+        if (event.keyCode == SWT.SHIFT || event.keyCode == SWT.CTRL || event.keyCode == SWT.ALT
+                || event.keyCode == SWT.COMMAND) {
+            return;
+        }
+        browseEntries();
+        if ((event.keyCode == SWT.CR || event.keyCode == SWT.KEYPAD_CR) && queryCombo.getListVisible()) {
+            queryCombo.getDisplay().asyncExec(() -> {
+                if (!queryCombo.isDisposed()) {
+                    runSearch();
+                }
+            });
+        }
+    }
+
+    /** The entry the field shows changes by a key or the wheel until the event loop runs again (UI thread). */
+    private void browseEntries() {
+        if (!browsingEntries) {
+            browsingEntries = true;
+            queryCombo.getDisplay().asyncExec(() -> browsingEntries = false);
+        }
+    }
+
+    /**
+     * An entry was selected in the list (UI thread): unless a key or the wheel
+     * selected it, the user chose it, and it is searched at once (the
+     * separator empties the field, {@link #runSearch()}).
+     */
+    private void onEntryChosen() {
+        if (browsingEntries) {
+            return;
+        }
+        int index = queryCombo.getSelectionIndex();
+        if (index >= 0 && !queryCombo.getItem(index).equals(queryCombo.getText())) {
+            queryCombo.setText(queryCombo.getItem(index));
+        }
+        runSearch();
     }
 }
