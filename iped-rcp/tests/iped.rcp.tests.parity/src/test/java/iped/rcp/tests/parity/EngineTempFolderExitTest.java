@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -213,6 +214,12 @@ class EngineTempFolderExitTest {
         return text.isBlank() ? List.of() : List.of(text.trim().split(" "));
     }
 
+    /** Whether {@code process} runs a {@code java} executable ({@code java}, {@code java.exe}, {@code javaw.exe}). */
+    static boolean isJava(ProcessHandle process) {
+        return process.info().command().map(command -> Path.of(command).getFileName().toString())
+                .map(name -> name.toLowerCase(Locale.ROOT).startsWith("java")).orElse(false);
+    }
+
     /** {@code pid@start} of a process, the start in epoch milliseconds (-1 when the system does not tell it). */
     static String describe(ProcessHandle process) {
         return process.pid() + "@" + process.info().startInstant().map(Instant::toEpochMilli).orElse(-1L);
@@ -283,9 +290,10 @@ class EngineTempFolderExitTest {
                     // the process ends without the exit of the UI: no close, no hand-over
                     System.exit(0);
                 }
-                // T221: the processes the read started, the SleuthkitServer ones
+                // T221: the Java processes the read started, the SleuthkitServer ones
+                // (on Windows each has a conhost.exe child, which is not a server)
                 List<ProcessHandle> servers = ProcessHandle.current().descendants()
-                        .filter(process -> !before.contains(process.pid())).toList();
+                        .filter(process -> !before.contains(process.pid()) && isJava(process)).toList();
                 out.println(SERVERS_LINE + servers.stream().map(EngineTempFolderExitTest::describe)
                         .collect(Collectors.joining(" ")));
                 out.println(SERVER_FILES_LINE + String.join(" ", serverFiles(folder)));
