@@ -145,10 +145,10 @@ public class MovedDataSourceDialog implements IMovedDataSourceResolver {
 
     /** The two steps, on the UI thread; @return the location chosen, or {@code null}. */
     private String ask(Display display, Path missing, Selection selection, String startFolder) {
-        Shell active = display.getActiveShell();
+        Shell visible = visibleShell(display);
         // a case given at startup opens before the workbench window exists
-        Shell owner = active == null ? new Shell(display) : null;
-        Shell parent = active != null ? active : owner;
+        Shell owner = visible == null ? new Shell(display) : null;
+        Shell parent = visible != null ? visible : owner;
         try {
             boolean folderAllowed = selection == Selection.FILE_OR_FOLDER;
             while (true) {
@@ -175,6 +175,26 @@ public class MovedDataSourceDialog implements IMovedDataSourceResolver {
                 owner.dispose();
             }
         }
+    }
+
+    /**
+     * The parent of the dialogs: the active shell (the progress dialog of the
+     * open), else the shell of the application shown last, when another
+     * application has the focus (the open offered after a long New Case);
+     * {@code null} before the workbench window exists.
+     */
+    private static Shell visibleShell(Display display) {
+        Shell active = display.getActiveShell();
+        if (active != null && !active.isDisposed()) {
+            return active;
+        }
+        Shell[] shells = display.getShells();
+        for (int i = shells.length - 1; i >= 0; i--) {
+            if (!shells[i].isDisposed() && shells[i].isVisible()) {
+                return shells[i];
+            }
+        }
+        return null;
     }
 
     /**
