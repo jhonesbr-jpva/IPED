@@ -1248,7 +1248,9 @@ public class ResultsTablePart {
      */
     private void follow(int[] rows, int lead, SelectionContext selection) {
         int count = table.getItemCount();
-        if (lead >= 0 && lead < count && Arrays.binarySearch(rows, lead) >= 0) {
+        if (followByDifference(rows, lead, count)) {
+            // a few rows of a large highlight changed: only them (review of T183)
+        } else if (lead >= 0 && lead < count && Arrays.binarySearch(rows, lead) >= 0) {
             // focus (the anchor of Shift+click and Shift+arrows) and scroll on the lead
             highlight(rows, lead);
         } else if (rows.length > count / 2) {
@@ -1268,6 +1270,57 @@ public class ResultsTablePart {
             }
         }
         setPartSelection(selection);
+    }
+
+    /**
+     * Rows {@link #follow} highlights one by one from which it changes only
+     * the rows that differ instead, and the most rows it changes so (review of
+     * task T183).
+     */
+    private static final int FOLLOW_BY_DIFFERENCE_FROM = 10_000;
+    private static final int FOLLOW_BY_DIFFERENCE_MAX = 1_000;
+
+    /**
+     * Highlights {@code rows} by changing only the rows that differ from the
+     * rows highlighted now, when {@link #follow} would otherwise highlight or
+     * unhighlight more than {@value #FOLLOW_BY_DIFFERENCE_FROM} rows one by
+     * one and at most {@value #FOLLOW_BY_DIFFERENCE_MAX} rows differ (review
+     * of task T183): a Ctrl+click in the gallery over a selection larger than
+     * the cells it holds takes one row out of the highlight of the table, or
+     * puts one in, and the widget highlights a given row with a window message
+     * of its own on Windows — seconds on the UI thread for a range of a
+     * hundred thousand rows —, while reading the highlighted rows costs far
+     * less (0.2 to 0.6 s over the 502,283 rows of the reference listing). The
+     * focus row stays where it is (SWT moves it only with a new selection);
+     * the table scrolls to the lead row. UI thread.
+     *
+     * @return whether the rows were highlighted so
+     */
+    private boolean followByDifference(int[] rows, int lead, int count) {
+        int oneByOne = rows.length > count / 2 ? count - rows.length : rows.length;
+        if (oneByOne < FOLLOW_BY_DIFFERENCE_FROM) {
+            return false;
+        }
+        int highlightedCount = table.getSelectionCount();
+        if (Math.abs(highlightedCount - rows.length) > FOLLOW_BY_DIFFERENCE_MAX) {
+            return false;
+        }
+        int[] highlighted = table.getSelectionIndices();
+        Arrays.sort(highlighted);
+        SelectionCarry.Difference difference = SelectionCarry.difference(highlighted, rows, FOLLOW_BY_DIFFERENCE_MAX);
+        if (difference == null) {
+            return false;
+        }
+        if (difference.out().length > 0) {
+            table.deselect(difference.out());
+        }
+        if (difference.in().length > 0) {
+            table.select(difference.in());
+        }
+        if (lead >= 0 && lead < count) {
+            table.showItem(table.getItem(lead));
+        }
+        return true;
     }
 
     /**

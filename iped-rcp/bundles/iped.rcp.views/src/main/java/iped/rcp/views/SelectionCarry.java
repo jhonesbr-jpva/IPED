@@ -231,6 +231,53 @@ public final class SelectionCarry {
     }
 
     /**
+     * The rows to take out of a highlight of {@code from} and the rows to put
+     * in to highlight {@code to} instead (each ascending).
+     *
+     * @param out the rows of {@code from} that are not in {@code to}
+     * @param in  the rows of {@code to} that are not in {@code from}
+     */
+    public record Difference(int[] out, int[] in) {
+    }
+
+    /**
+     * The {@link Difference} from the highlighted rows {@code from} to the
+     * rows {@code to} (both ascending, without repeats), or {@code null} when
+     * more than {@code max} rows differ (review of task T183: a view whose
+     * widget highlights rows one at a time changes only the rows that differ
+     * when a few rows of a large highlight change, as a Ctrl+click in the
+     * gallery does over a selection larger than its cells).
+     */
+    public static Difference difference(int[] from, int[] to, int max) {
+        if (Math.abs(from.length - to.length) > max) {
+            return null;
+        }
+        int[] out = new int[Math.min(max, from.length)];
+        int[] in = new int[Math.min(max, to.length)];
+        int outCount = 0;
+        int inCount = 0;
+        int i = 0;
+        int j = 0;
+        while (i < from.length || j < to.length) {
+            if (j >= to.length || (i < from.length && from[i] < to[j])) {
+                if (outCount + inCount == max) {
+                    return null;
+                }
+                out[outCount++] = from[i++];
+            } else if (i >= from.length || to[j] < from[i]) {
+                if (outCount + inCount == max) {
+                    return null;
+                }
+                in[inCount++] = to[j++];
+            } else {
+                i++;
+                j++;
+            }
+        }
+        return new Difference(Arrays.copyOf(out, outCount), Arrays.copyOf(in, inCount));
+    }
+
+    /**
      * The rows of a result set of {@code size} rows that are not among
      * {@code rows}, ascending. {@code rows} must be ascending; repeated rows
      * and rows out of range are ignored. A view whose widget highlights rows

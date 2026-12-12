@@ -223,6 +223,38 @@ class SelectionCarryTest {
         assertEquals(size - 2, kept.length);
     }
 
+    /**
+     * Review of task T183: the rows a view changes to go from one highlight
+     * to another (a Ctrl+click in the gallery over a range of the table takes
+     * one row out of it or puts one in), or none when too many rows differ.
+     */
+    @Test
+    void theDifferenceHasTheRowsToTakeOutAndToPutIn() {
+        SelectionCarry.Difference one = SelectionCarry.difference(new int[] { 1, 2, 3, 4 }, new int[] { 1, 2, 4 }, 5);
+        assertArrayEquals(new int[] { 3 }, one.out(), "a row taken out");
+        assertArrayEquals(new int[0], one.in());
+        SelectionCarry.Difference added = SelectionCarry.difference(new int[] { 1, 4 }, new int[] { 0, 1, 4, 9 }, 5);
+        assertArrayEquals(new int[0], added.out());
+        assertArrayEquals(new int[] { 0, 9 }, added.in(), "rows put in, at both ends");
+        SelectionCarry.Difference both = SelectionCarry.difference(new int[] { 1, 3, 5 }, new int[] { 2, 3, 6 }, 4);
+        assertArrayEquals(new int[] { 1, 5 }, both.out());
+        assertArrayEquals(new int[] { 2, 6 }, both.in());
+        SelectionCarry.Difference same = SelectionCarry.difference(new int[] { 1, 2 }, new int[] { 1, 2 }, 0);
+        assertArrayEquals(new int[0], same.out(), "no row differs");
+        assertArrayEquals(new int[0], same.in());
+        assertNull(SelectionCarry.difference(new int[] { 1, 3, 5 }, new int[] { 2, 3, 6 }, 3), "four rows differ");
+        assertNull(SelectionCarry.difference(new int[0], new int[] { 1, 2, 3 }, 2), "more rows than the most");
+        assertArrayEquals(new int[] { 1, 2, 3 }, SelectionCarry.difference(new int[0], new int[] { 1, 2, 3 }, 3).in());
+
+        int range = 100_000;
+        int[] rows = SelectionCarry.allRows(range);
+        int[] left = SelectionCarry.complement(new int[] { 3 }, range);
+        SelectionCarry.Difference ctrlClick = SelectionCarry.difference(rows, left, 1_000);
+        assertArrayEquals(new int[] { 3 }, ctrlClick.out(), "a Ctrl+click on row 3 of a range of 100,000 rows");
+        assertArrayEquals(new int[0], ctrlClick.in());
+        assertArrayEquals(new int[] { 3 }, SelectionCarry.difference(left, rows, 1_000).in(), "and back");
+    }
+
     /** The rows read by position resolve every highlighted row, also the ones a virtual table never painted. */
     @Test
     void itemsOfResolvesEveryRowByPosition() {

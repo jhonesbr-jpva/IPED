@@ -987,6 +987,65 @@ public class FiltersGalleryTest {
         }
     }
 
+    /** Rows of the range of the table the review leg of T183 highlights: more than the cells of the gallery. */
+    private static final int LARGE_RANGE = 100_000;
+
+    /**
+     * Review of task T183 (wave 4 lane D, 2026-12-12): a Ctrl+click in the
+     * gallery over a selection of the table larger than the cells of the
+     * gallery and smaller than half the listing — a range of
+     * {@value #LARGE_RANGE} rows, as a Shift+click highlights it — takes its
+     * row out of the table without holding the UI thread more than a second:
+     * the table changes only that row. It highlighted every row left one by
+     * one again, a window message per row on Windows (seconds), when the lead
+     * row was out of the rows and they were fewer than half the listing.
+     */
+    @Test
+    public void aCtrlClickInTheGalleryOverALargeRangeOfTheTableChangesOnlyItsRow() throws Exception {
+        assumeCase();
+        SWTBot main = mainBot();
+        SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+        int total = service(SearchService.class).getCurrent().size();
+        int range = Math.min(LARGE_RANGE, total / 2 - 1);
+        assumeTrue("the case must list more than " + 2 * (MAX_SELECTED_CELLS + 1) + " items, it lists " + total,
+                range > MAX_SELECTED_CELLS);
+        try {
+            Gallery gallery = showGallery(main, total);
+            // the table highlights its first rows, as a Shift+click over them does; the gallery follows
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                table.widget.setSelection(0, range - 1);
+                Event event = new Event();
+                event.item = table.widget.getItem(range - 1);
+                table.widget.notifyListeners(SWT.Selection, event);
+            });
+            waitUntil("the table must highlight the range",
+                    () -> highlightedCount(table) == range && sharedSelectionSize() == range);
+            int out = 3;
+            long longest;
+            try (UiThreadHold hold = new UiThreadHold(Display.getDefault())) {
+                // the probe pings before the click
+                Thread.sleep(2 * UiThreadHold.PING_MS);
+                click(gallery, out, SWT.MOD1);
+                waitUntil("a Ctrl+click in the gallery must take only its row out of the table",
+                        () -> highlightedCount(table) == range - 1 && !rowHighlighted(table, out)
+                                && sharedSelectionSize() == range - 1);
+                // the tasks the selection posted run too
+                Thread.sleep(500);
+                hold.close();
+                longest = hold.longestMs();
+            }
+            LOGGER.info("T183 review: a Ctrl+click in the gallery over {} rows of the table held the UI thread for {} ms"
+                    + " at most", range, longest);
+            assertTrue("the Ctrl+click held the UI thread for " + longest + " ms (at most " + MAX_CTRL_A_HOLD_MS
+                    + " ms)", longest <= MAX_CTRL_A_HOLD_MS);
+            assertArrayEquals("the gallery keeps no cell for the row taken out", new int[0], selectedRows(gallery));
+            assertTrue("the rows around it stay highlighted", rowHighlighted(table, out - 1)
+                    && rowHighlighted(table, out + 1) && rowHighlighted(table, range - 1));
+        } finally {
+            unselectEveryRow(table);
+        }
+    }
+
     /**
      * Task T183: in a result of at most {@value #MAX_SELECTED_CELLS} rows,
      * Ctrl+A of the gallery selects every cell, and the table follows; Ctrl+A
