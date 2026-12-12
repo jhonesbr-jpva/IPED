@@ -44,7 +44,7 @@ import iped.rcp.views.bookmarks.BookmarkIconRaster;
  *
  * <p>
  * Task T189 (inventory GA-08; legacy {@code GalleryThumbLabel},
- * {@code GalleryCellRenderer.java:128-178}): a cell without its thumbnail
+ * {@code GalleryCellRenderer.java:128-211}): a cell without its thumbnail
  * shows in the thumbnail area what the part answers for it ({@link Face}): the
  * folder or type icon, or the legacy error icon ({@code ErrorIcon}, drawn
  * here), beside a text — "..." while the thumbnail loads, the legacy notice in

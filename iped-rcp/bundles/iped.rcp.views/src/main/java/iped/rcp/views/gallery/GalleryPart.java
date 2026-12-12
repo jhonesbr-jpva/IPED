@@ -127,7 +127,7 @@ import jakarta.inject.Inject;
  *
  * <p>
  * Task T189 (GA-08, legacy {@code GalleryModel.java:250-259,287-289,305-306}
- * and {@code GalleryCellRenderer.java:135-136,158-178}): a cell without a
+ * and {@code GalleryCellRenderer.java:135-136,158-211}): a cell without a
  * thumbnail shows, in place of it, "..." while the thumbnail loads (also as
  * the name, as the legacy value of a cell being loaded); the folder icon or
  * the icon of the type of an item that has no thumbnail by its kind
@@ -135,7 +135,9 @@ import jakarta.inject.Inject;
  * ({@link IconSizes#GALLERY}, the images made again when it changes), with the
  * legacy notice {@code UnsupportedIcon.Unavailable} in the warning color of the
  * theme; and the legacy error icon when nothing came out of the decode or it
- * failed. What a cell drew is kept on it ({@link #FACE_KEY}).
+ * failed. A cell with a thumbnail shows it, a folder with an image too, as
+ * the legacy label paints the image alone when it has one. What a cell drew
+ * is kept on it ({@link #FACE_KEY}).
  */
 public class GalleryPart {
 
