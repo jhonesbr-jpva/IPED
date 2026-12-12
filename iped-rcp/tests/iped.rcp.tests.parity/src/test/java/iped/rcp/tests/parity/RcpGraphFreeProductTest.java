@@ -679,7 +679,7 @@ class RcpGraphFreeProductTest {
             }
             Map<String, byte[]> entries = new TreeMap<>();
             try (ZipFile in = new ZipFile(jar.toFile())) {
-                for (ZipEntry entry : (Iterable<ZipEntry>) in.stream()::iterator) {
+                for (ZipEntry entry : java.util.Collections.list(in.entries())) {
                     try (InputStream data = in.getInputStream(entry)) {
                         entries.put(entry.getName(), data.readAllBytes());
                     }
