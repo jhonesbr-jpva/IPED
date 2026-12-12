@@ -42,6 +42,8 @@ import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.junit.Test;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.FrameworkUtil;
 
 import iped.rcp.app.WorkspaceLocationResolver;
 import iped.rcp.app.WorkspaceLocationResolver.AreaOrigin;
@@ -57,7 +59,9 @@ import iped.rcp.app.WorkspaceLocationResolver.StateCheck;
  * with {@code case-id} stable, order-insensitive for multicase and distinct
  * per case path (research R5, data-model {@code WorkspaceState});</li>
  * <li>corrupted {@code workbench.xmi} or incompatible layout version reset
- * automatically to the default layout, never failing the boot;</li>
+ * automatically to the default layout, never failing the boot — also the
+ * state saved with the graph part, which left the model in generation 10
+ * (T206);</li>
  * <li>the area each boot validates (T202): the one it really uses — the area
  * of an explicit {@code -data}, or else the default area —, never another,
  * and none for {@code -data @none}/{@code @noDefault}; and the harness boot
@@ -104,6 +108,15 @@ public class WorkspacePersistenceTest {
      * of the wave 3 integration (T089, T202).
      */
     private static final String OTHER_GENERATION = "7";
+
+    /**
+     * The last layout generation whose static model had the graph part: task
+     * T206 removed it (decision DS-08) and bumped the generation.
+     */
+    private static final String LAST_GENERATION_WITH_THE_GRAPH = "9";
+
+    /** The element id of the graph part. */
+    private static final String GRAPH_PART_ID = "iped.rcp.specialized.part.graph";
 
     // ------------------------------------------------------------------
     // Resolver: per-case workspace area (T043, research R5)
@@ -205,6 +218,65 @@ public class WorkspacePersistenceTest {
             assertFalse(Files.exists(xmi));
             assertEquals(WorkspaceLocationResolver.LAYOUT_VERSION,
                     Files.readString(stamp, StandardCharsets.UTF_8).trim());
+        } finally {
+            deleteTree(ws);
+        }
+    }
+
+    /**
+     * T206 (decision DS-08): the graph part left the static model, which bumped
+     * the layout generation. A workspace area saved by the generation before —
+     * its {@code workbench.xmi} lists the graph part in the window and in the
+     * snippet of the default arrangement (T153), whose class is gone — is
+     * reset at boot: the state moves aside as it was ({@code .bak}), the area
+     * gets the current stamp, and the workbench boots the
+     * {@code Application.e4xmi} of the product, which has no graph part. The
+     * next boot on the area is a plain compatible one.
+     */
+    @Test
+    public void aStateSavedWithTheGraphPartIsResetByTheBump() throws Exception {
+        assertNotEquals("T206 bumped the generation of the model with the graph part",
+                LAST_GENERATION_WITH_THE_GRAPH, WorkspaceLocationResolver.LAYOUT_VERSION);
+        Path ws = Files.createTempDirectory("t206-graph");
+        try {
+            Path xmi = WorkspaceLocationResolver.workbenchXmi(ws);
+            Files.createDirectories(xmi.getParent());
+            String graphPart = "<children xsi:type=\"basic:Part\" xmi:id=\"_partGraph\" elementId=\"" + GRAPH_PART_ID
+                    + "\" contributionURI=\"bundleclass://iped.rcp.specialized/iped.rcp.specialized.parts.GraphPart\"/>";
+            String saved = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    + "<application:Application xmlns:application=\"http://www.eclipse.org/ui/2010/UIModel/application\""
+                    + " xmlns:advanced=\"http://www.eclipse.org/ui/2010/UIModel/application/ui/advanced\""
+                    + " xmlns:basic=\"http://www.eclipse.org/ui/2010/UIModel/application/ui/basic\""
+                    + " xmlns:xmi=\"http://www.omg.org/XMI\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
+                    + " elementId=\"iped.rcp.app.application\">\n"
+                    + "  <children xsi:type=\"basic:TrimmedWindow\" elementId=\"iped.rcp.app.window.main\">\n    "
+                    + graphPart + "\n  </children>\n"
+                    + "  <snippets xsi:type=\"advanced:Perspective\" elementId=\"iped.rcp.app.perspective.main\">\n    "
+                    + graphPart + "\n  </snippets>\n</application:Application>\n";
+            Files.writeString(xmi, saved, StandardCharsets.UTF_8);
+            Path stamp = WorkspaceLocationResolver.layoutVersionStamp(ws);
+            Files.createDirectories(stamp.getParent());
+            Files.writeString(stamp, LAST_GENERATION_WITH_THE_GRAPH, StandardCharsets.UTF_8);
+
+            assertEquals(StateCheck.RESET_INCOMPATIBLE, WorkspaceLocationResolver.validateOrResetState(ws));
+            assertFalse("the state with the graph part must leave the boot path", Files.exists(xmi));
+            assertEquals("the state with the graph part is kept aside as it was", saved,
+                    Files.readString(xmi.resolveSibling(xmi.getFileName() + ".bak"), StandardCharsets.UTF_8));
+            assertEquals(WorkspaceLocationResolver.LAYOUT_VERSION,
+                    Files.readString(stamp, StandardCharsets.UTF_8).trim());
+            assertEquals(StateCheck.COMPATIBLE, WorkspaceLocationResolver.validateOrResetState(ws));
+
+            // the model the reset boots
+            Bundle app = FrameworkUtil.getBundle(WorkspaceLocationResolver.class);
+            URL model = app.getEntry("Application.e4xmi");
+            assertNotNull("the application bundle carries its Application.e4xmi", model);
+            String staticModel;
+            try (var in = model.openStream()) {
+                staticModel = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            assertTrue("the static model has the main perspective", staticModel.contains("iped.rcp.app.perspective.main"));
+            assertFalse("the static model has no graph part", staticModel.contains(GRAPH_PART_ID));
+            assertFalse("the static model names no graph part class", staticModel.contains("parts.GraphPart"));
         } finally {
             deleteTree(ws);
         }

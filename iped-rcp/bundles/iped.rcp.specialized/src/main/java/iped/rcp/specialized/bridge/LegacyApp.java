@@ -19,18 +19,18 @@ import iped.viewers.bookmarks.IBookmarksController;
  * <p>
  * {@code App.get()} only lazily instantiates an EMPTY {@code App} object (its
  * constructor is trivial; the heavy legacy UI is built by {@code App.init},
- * which is never called here). The bridged graph and timeline read exactly
- * two public fields from it:
+ * which is never called here). The bridged timeline reads exactly two public
+ * fields from it:
  * <ul>
- * <li>{@code App.appCase} - the open {@code IPEDMultiSource} (graph database
- * location, timeline cache identity, query building);</li>
- * <li>{@code App.casesPathFile} - base folder used for the multicase graph
- * and the timeline cache tree.</li>
+ * <li>{@code App.appCase} - the open {@code IPEDMultiSource} (timeline cache
+ * identity, query building);</li>
+ * <li>{@code App.casesPathFile} - base folder of the timeline cache tree.</li>
  * </ul>
  * Anything else of the legacy {@code App} stays untouched; legacy code paths
- * that would need the full Swing UI (e.g. opening an evidence from a graph
- * node) degrade with a logged error and are tracked as divergences in the
- * parity inventory.
+ * that would need the full Swing UI degrade with a logged error and are
+ * tracked as divergences in the parity inventory. The bridged graph, which
+ * read the graph database location from the same fields, left the RCP GUI of
+ * this release in task T206 (decision DS-08).
  */
 public final class LegacyApp {
 

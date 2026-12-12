@@ -69,8 +69,7 @@ iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host and the EDT and JavaFX thre
 iped/rcp/viewers/part/AbstractBridgedViewerPart -> * ; base of the bridged viewer parts with Swing content on the EDT ; migration:T143
 iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer with the HTML, e-mail and PDF viewers in an SWT_AWT bridge, loaded off the UI threads by the SWT pipeline (T126) ; migration:T143
 iped/rcp/viewers/part/MetadataViewerPart -> * ; bridged legacy MetadataViewer ; migration:T131
-iped/rcp/specialized/bridge/* -> * ; legacy App binding, ResultSetViewer providers and hidden JTable mirror of the bridged map, graph and timeline ; migration:T143
+iped/rcp/specialized/bridge/* -> * ; legacy App binding, ResultSetViewer providers and hidden JTable mirror of the bridged map and timeline ; migration:T143
 iped/rcp/specialized/parts/AbstractBridgedPart -> * ; base of the bridged specialized parts with Swing content on the EDT ; migration:T143
 iped/rcp/specialized/parts/MapPart -> * ; bridged iped-geo MapViewer in a DockingFrames dockable ; migration:T137
-iped/rcp/specialized/parts/GraphPart -> * ; bridged AppGraphAnalytics of the legacy graph UI ; migration:T139
 iped/rcp/specialized/parts/TimelinePart -> * ; bridged IpedChartsPanel of the legacy JFreeChart timeline ; migration:T141

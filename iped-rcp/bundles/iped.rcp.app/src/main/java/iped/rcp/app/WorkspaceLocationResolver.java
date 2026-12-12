@@ -118,8 +118,11 @@ public final class WorkspaceLocationResolver {
      * Version 9: the default arrangement of the main perspective kept as a
      * model snippet, which "Restore layout" of the results context menu puts
      * the parts back in (T153); the persisted models without it are reset.
+     * Version 10: the graph part removed — decision DS-08, no graph in this
+     * release (T206); the persisted models and their snippet of the default
+     * arrangement still list it, and its class is gone.
      */
-    public static final String LAYOUT_VERSION = "9";
+    public static final String LAYOUT_VERSION = "10";
 
     /** Outcome of {@link #validateOrResetState(Path)}. */
     public enum StateCheck {

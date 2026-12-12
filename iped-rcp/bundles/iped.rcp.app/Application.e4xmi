@@ -83,7 +83,6 @@
               <children xsi:type="basic:Part" xmi:id="_partItemMetadata" elementId="iped.rcp.viewers.part.metadata" label="Metadata" closeable="false" contributionURI="bundleclass://iped.rcp.viewers/iped.rcp.viewers.part.MetadataViewerPart"/>
               <children xsi:type="basic:Part" xmi:id="_partHex" elementId="iped.rcp.viewers.part.hex" label="Hex" closeable="false" contributionURI="bundleclass://iped.rcp.viewers/iped.rcp.viewers.part.HexViewerPart"/>
               <children xsi:type="basic:Part" xmi:id="_partMap" elementId="iped.rcp.specialized.part.map" label="Map" closeable="false" contributionURI="bundleclass://iped.rcp.specialized/iped.rcp.specialized.parts.MapPart"/>
-              <children xsi:type="basic:Part" xmi:id="_partGraph" elementId="iped.rcp.specialized.part.graph" label="Graph" closeable="false" contributionURI="bundleclass://iped.rcp.specialized/iped.rcp.specialized.parts.GraphPart"/>
               <children xsi:type="basic:Part" xmi:id="_partTimeline" elementId="iped.rcp.specialized.part.timeline" label="Timeline" closeable="false" contributionURI="bundleclass://iped.rcp.specialized/iped.rcp.specialized.parts.TimelinePart"/>
             </children>
             <children xsi:type="basic:PartStack" xmi:id="_stackBottom" elementId="iped.rcp.app.partstack.bottom" containerData="3400" selectedElement="_partAuxTables">

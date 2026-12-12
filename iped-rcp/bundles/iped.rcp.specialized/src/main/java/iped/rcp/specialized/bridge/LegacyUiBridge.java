@@ -33,9 +33,9 @@ import iped.search.IMultiSearchResult;
 /**
  * Shared plumbing of the bridged specialized views (tasks T033-T036,
  * FR-012): ONE hidden mirror {@link JTable} reproduces the
- * shared-results-table discipline of the legacy Swing App - the legacy map,
- * graph and timeline all observe (and write) the same table model and
- * selection model, exactly like they did against {@code App.resultsTable}.
+ * shared-results-table discipline of the legacy Swing App - the legacy map
+ * and timeline both observe (and write) the same table model and selection
+ * model, exactly like they did against {@code App.resultsTable}.
  *
  * <p>
  * Selection synchronization is bidirectional:

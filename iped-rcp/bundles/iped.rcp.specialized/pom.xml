@@ -10,12 +10,14 @@
     </parent>
 
     <!-- US3 specialized views (tasks T034-T036, FR-012, research R4): the
-         legacy map (iped-geo), communications graph (AppGraphAnalytics /
-         Kharon) and timeline (IpedChartsPanel / JFreeChart) hosted inside e4
-         parts through SWT_AWT - the legacy views are NOT rewritten (FR-028).
-         Selection stays bidirectionally in sync with the workbench through a
-         hidden mirror JTable that reproduces the shared-results-table
-         discipline of the legacy Swing App. -->
+         legacy map (iped-geo) and timeline (IpedChartsPanel / JFreeChart)
+         hosted inside e4 parts through SWT_AWT - the legacy views are NOT
+         rewritten (FR-028). Selection stays bidirectionally in sync with the
+         workbench through a hidden mirror JTable that reproduces the
+         shared-results-table discipline of the legacy Swing App. The
+         communications graph (AppGraphAnalytics / Kharon) left the RCP GUI
+         of this release with its part in task T206 (decision DS-08 of the
+         user, 2026-12-08); it comes back later as an optional plugin. -->
     <artifactId>iped.rcp.specialized</artifactId>
     <packaging>eclipse-plugin</packaging>
 

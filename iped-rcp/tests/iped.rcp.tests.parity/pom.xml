@@ -359,8 +359,11 @@
                              module, which comes before this one in the
                              reactor (MaterializedProduct): the folder shape of
                              iped.rcp.libs and iped.rcp.sleuthkit
-                             (WrapperBundleShapeTest), and the wrapper folder
-                             EnginePluginsFrameworkTest installs. The wrapper
+                             (WrapperBundleShapeTest), the wrapper folder
+                             EnginePluginsFrameworkTest installs and, since
+                             T206, the graph guard RcpGraphFreeProductTest (no
+                             graph part, no graph jar outside its baseline
+                             graph-free-baseline.txt). The wrapper
                              jar above is the shape of the opt-in control leg
                              of WrapperBundleShapeTest
                              (-Diped.rcp.test.t204.controls=true). -->
