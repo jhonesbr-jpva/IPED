@@ -9,16 +9,19 @@ import iped.rcp.views.gallery.GalleryCellState.Look;
 
 /**
  * Task T189 (inventory GA-08): what the thumbnail area of a gallery cell shows,
- * by the rules of the legacy {@code GalleryThumbLabel.setValue}
- * ({@code GalleryCellRenderer.java:158-178}) over the {@code GalleryValue} that
+ * by the rules of the legacy {@code GalleryThumbLabel}
+ * ({@code GalleryCellRenderer.java:158-211}: {@code setValue} and
+ * {@code paintComponent}) over the {@code GalleryValue} that
  * {@code GalleryModel.getValueAt} fills ({@code GalleryModel.java:250-259,287-289,304-306}):
  * <ul>
  * <li>no icon and no image (the value of a cell being loaded): "...";</li>
- * <li>an icon and {@code unsupportedType}: the icon with the notice, also when
- * an image came out (a folder with a view image), the error icon taking the
- * place of the folder or type icon when the decode failed;</li>
- * <li>otherwise the image, and without one the icon, which can then only be
- * the error icon.</li>
+ * <li>an image: the image alone, also beside an icon and
+ * {@code unsupportedType} (a folder with a view image), because
+ * {@code paintComponent} paints only the image when there is one;</li>
+ * <li>an icon and {@code unsupportedType} without an image: the icon with the
+ * notice, the error icon taking the place of the folder or type icon when the
+ * decode failed;</li>
+ * <li>otherwise the icon, which can then only be the error icon.</li>
  * </ul>
  * The decode that fills the state, on the items of the case copy, and the
  * drawing are covered by {@code TableIconsTest} (SWTBot).
@@ -51,8 +54,15 @@ class GalleryCellStateTest {
     void anItemWithoutThumbnailByItsKindShowsItsIconAndTheNotice() {
         assertEquals(Look.ICON_NOTICE, GalleryCellState.lookOf(new GalleryCellState(true, FOLDER, false), false));
         assertEquals(Look.ICON_NOTICE, GalleryCellState.lookOf(new GalleryCellState(true, PDF, false), false));
-        // the notice wins over an image (legacy: the icon branch comes first)
-        assertEquals(Look.ICON_NOTICE, GalleryCellState.lookOf(new GalleryCellState(true, FOLDER, false), true));
+    }
+
+    @Test
+    void aFolderWithAnImageShowsTheImage() {
+        // legacy: setValue sets the icon and the notice, but paintComponent
+        // paints the image alone whenever the value has one
+        assertEquals(Look.THUMBNAIL, GalleryCellState.lookOf(new GalleryCellState(true, FOLDER, false), true));
+        // the same for an unsupported item whose error icon took the place of its icon
+        assertEquals(Look.THUMBNAIL, GalleryCellState.lookOf(new GalleryCellState(true, PDF, true), true));
     }
 
     @Test
@@ -71,8 +81,9 @@ class GalleryCellStateTest {
 
     @Test
     void anUnsupportedItemWithoutIconOrErrorFallsBackToTheImageRules() {
-        // not filled by the decode (an unsupported item has its icon or the error), but
-        // the legacy rule asks for an icon: without one the image, else "..."
+        // the decode leaves no such state without an image (an unsupported item
+        // without one has its icon or the error), but the legacy rule asks for an
+        // icon: without one the image, else "..."
         assertEquals(Look.THUMBNAIL, GalleryCellState.lookOf(new GalleryCellState(true, null, false), true));
         assertEquals(Look.LOADING, GalleryCellState.lookOf(new GalleryCellState(true, null, false), false));
     }

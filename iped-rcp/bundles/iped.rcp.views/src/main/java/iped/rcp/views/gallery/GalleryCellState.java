@@ -16,7 +16,10 @@ import iped.rcp.core.items.ItemIcons;
  * {@code getFileIconGallery(contentType, type)}, {@code GalleryModel.java:250-259});
  * an item from which nothing came out of the decode, or whose decode failed,
  * shows the error icon ({@code ErrorIcon}, which takes the place of the folder
- * or type icon, {@code GalleryModel.java:287-289,305-306}).
+ * or type icon, {@code GalleryModel.java:287-289,305-306}). A folder for which
+ * an image came out (a view image or a preview of the case found by its hash)
+ * keeps its icon in the value, but the legacy cell paints the image
+ * ({@link #lookOf}).
  *
  * @param unsupported
  *            the legacy {@code unsupportedType}
@@ -46,11 +49,13 @@ record GalleryCellState(boolean unsupported, ItemIcons.Icon icon, boolean error)
     }
 
     /**
-     * The look of a cell, by the rules of the legacy
-     * {@code GalleryThumbLabel.setValue} ({@code GalleryCellRenderer.java:158-178}):
-     * "..." until the decode ends (no icon and no image); the icon of an
-     * unsupported item with the notice, also when an image came out for it;
-     * the thumbnail; the error icon alone.
+     * The look of a cell, by the rules of the legacy {@code GalleryThumbLabel}
+     * ({@code GalleryCellRenderer.java:158-211}): "..." until the decode ends
+     * (no icon and no image); the image whenever the cell has one, because
+     * {@code paintComponent} paints only the image then, over the icon and
+     * the text that {@code setValue} set (a folder with an image shows the
+     * image); the icon of an unsupported item with the notice; the error icon
+     * alone.
      *
      * @param state
      *            the state the decode left on the cell, {@code null} before it
@@ -62,13 +67,15 @@ record GalleryCellState(boolean unsupported, ItemIcons.Icon icon, boolean error)
         if (state == null) {
             return Look.LOADING;
         }
-        // legacy: "value.icon != null && value.unsupportedType", the icon being
-        // the folder or type icon, or the error icon that takes its place
-        if (state.unsupported() && (state.icon() != null || state.error())) {
-            return state.error() ? Look.ERROR_NOTICE : Look.ICON_NOTICE;
-        }
+        // legacy paintComponent: "value.image != null" paints the image alone
         if (hasImage) {
             return Look.THUMBNAIL;
+        }
+        // legacy setValue: "value.icon != null && value.unsupportedType", the
+        // icon being the folder or type icon, or the error icon that takes its
+        // place
+        if (state.unsupported() && (state.icon() != null || state.error())) {
+            return state.error() ? Look.ERROR_NOTICE : Look.ICON_NOTICE;
         }
         if (state.error()) {
             return Look.ERROR;

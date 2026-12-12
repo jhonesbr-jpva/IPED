@@ -181,16 +181,15 @@ class GalleryThumbProvider {
             }
 
             if (image != null && image != FAILED) {
-                if (unsupported) {
-                    // a folder with an image: the legacy shows its icon and the
-                    // notice, not the image (GalleryCellRenderer.java:164-167)
-                    return new Thumb(name, null, new GalleryCellState(true, icon, icon == null));
-                }
                 // resize only if too large (> 2x the desired thumb size)
                 if (image.width() > getThumbSize() * 2 || image.height() > getThumbSize() * 2) {
                     image = AwtImages.resizeIfLarger(image, getThumbSize());
                 }
-                return new Thumb(name, SwtImageData.toImageData(image), GalleryCellState.THUMBNAIL);
+                // a folder with an image keeps its icon in the state, as the
+                // legacy value does, and shows the image: the legacy cell paints
+                // the image alone when it has one (GalleryCellRenderer.java:179-211)
+                return new Thumb(name, SwtImageData.toImageData(image),
+                        unsupported ? new GalleryCellState(true, icon, false) : GalleryCellState.THUMBNAIL);
             }
             // nothing came out: the error icon, unless the folder or type icon
             // stands for the item (legacy GalleryModel.java:287-289)

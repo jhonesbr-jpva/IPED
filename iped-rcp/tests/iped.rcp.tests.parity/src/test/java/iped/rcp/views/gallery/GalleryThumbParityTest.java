@@ -411,13 +411,13 @@ class GalleryThumbParityTest {
                     }
                 }
                 if (image != null && image != ERROR_IMG) {
-                    if (unsupported) {
-                        return new GalleryThumbProvider.Thumb(name, null, new GalleryCellState(true, null, false));
-                    }
                     if (image.getWidth() > thumbSize * 2 || image.getHeight() > thumbSize * 2) {
                         image = ImageUtil.resizeImage(image, thumbSize, thumbSize);
                     }
-                    return new GalleryThumbProvider.Thumb(name, toImageData(image), GalleryCellState.THUMBNAIL);
+                    // a folder with an image shows it, as the legacy GalleryThumbLabel
+                    // paints the image alone when the value has one
+                    return new GalleryThumbProvider.Thumb(name, toImageData(image),
+                            unsupported ? new GalleryCellState(true, null, false) : GalleryCellState.THUMBNAIL);
                 }
             } catch (Throwable e) {
                 LOGGER.warn("Old pipeline failed on item {}", id, e);
