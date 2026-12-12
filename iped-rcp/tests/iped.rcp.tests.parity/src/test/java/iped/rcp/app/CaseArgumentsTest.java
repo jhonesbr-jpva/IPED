@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -191,6 +192,89 @@ class CaseArgumentsTest {
             assertEquals(Reason.INVALID_CASE_FOLDER, failure.getReason(), Arrays.toString(args));
             assertEquals(notACase, failure.getPath(), Arrays.toString(args));
             assertShownInPortugueseAndEnglish("OpenCase.error.invalidCaseFolder", notACase, failure, false);
+        }
+    }
+
+    /**
+     * T230 (inventory CI-06): the two texts T197 left behind. (1)
+     * {@code -multicases <list>}, or the list alone, with a line that is not
+     * even a valid path on this system (a NUL character; on Windows also a
+     * reserved character): "this case is not available" naming the line as
+     * written, as for a case argument that is not a valid path (T177), where
+     * the generic failure text named nothing. (2) An existing file where only
+     * case folders go — a case list next to another case, bare or after
+     * {@code -multicases}, any file after {@code -multicases} next to a case,
+     * or a file named by a line of a case list: the text of a listed file that
+     * is not a case, which does not call it a folder ("pasta" in pt-BR); an
+     * existing folder that is not a case keeps the folder text
+     * ({@link #aMissingCaseAmongSeveralOrInACaseListIsNotAvailable}). In pt-BR
+     * and English; the boot shows the text of the session failure in its error
+     * dialog and exits with 1 ({@code LifeCycle.failStartup}).
+     */
+    @Test
+    void aListLineThatIsNotAPathAndAFileListedAsACaseAreNamedAsSuch(@TempDir Path tmp) throws Throwable {
+        assumeCatalogs();
+        Path caseDir = caseLayout(tmp.resolve("cases dir").resolve("case one"));
+        CaseSessionService sessions = new CaseSessionService();
+        List<Locale> locales = List.of(Locale.forLanguageTag("pt-BR"), Locale.ENGLISH);
+
+        // (1) a list line that is not a valid path here, the list alone or after -multicases
+        List<String> invalidLines = new ArrayList<>(List.of("case\u0000name"));
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
+            invalidLines.add(tmp.resolve("unplugged drive") + File.separator + "case?");
+        }
+        for (String line : invalidLines) {
+            Path list = Files.writeString(tmp.resolve("bad list.txt"), caseDir + "\n" + line + "\n",
+                    StandardCharsets.UTF_8);
+            for (String[] args : new String[][] { { list.toString() },
+                    { CaseArguments.MULTICASES_ARG, list.toString() } }) {
+                CaseArguments parsed = CaseArguments.parse(args);
+                assertEquals(List.of(list), parsed.casePaths());
+                assertEquals(Optional.empty(), parsed.missingCasePath(), "the list exists");
+                assertTrue(parsed.invalidCasePath().isEmpty(), "the list is a valid path");
+                CaseOpenException failure = assertThrows(CaseOpenException.class,
+                        () -> sessions.resolveCaseFolders(parsed.casePaths()));
+                assertEquals(Reason.PATH_NOT_FOUND, failure.getReason());
+                assertEquals(line, failure.getShownPath());
+                for (Locale locale : locales) {
+                    UiLocale.run(locale, () -> {
+                        Properties catalog = UiLocale.catalog(Messages.DESKTOP_BUNDLE, locale);
+                        String expected = UiLocale.format(catalog, "OpenCase.recent.unavailable", line);
+                        assertEquals(expected, CaseOpenMessages.describe(failure), locale.toString());
+                        // the text of a case argument of the boot that is not a valid path (T177)
+                        assertEquals(expected, CaseOpenMessages.unavailable(line), locale.toString());
+                    });
+                }
+            }
+        }
+
+        // (2) an existing file where only case folders go
+        Path otherList = Files.writeString(tmp.resolve("case list.txt"), caseDir + "\n", StandardCharsets.UTF_8);
+        Path notes = Files.writeString(tmp.resolve("notes.dat"), "not a case\n", StandardCharsets.UTF_8);
+        Path listWithAFile = Files.writeString(tmp.resolve("list with a file.txt"), caseDir + "\n" + notes + "\n",
+                StandardCharsets.UTF_8);
+        Object[][] legs = { { new String[] { caseDir.toString(), otherList.toString() }, otherList },
+                { new String[] { otherList.toString(), CaseArguments.MULTICASES_ARG, caseDir.toString() }, otherList },
+                { new String[] { caseDir.toString(), CaseArguments.MULTICASES_ARG, notes.toString() }, notes },
+                { new String[] { CaseArguments.MULTICASES_ARG, listWithAFile.toString() }, notes } };
+        for (Object[] leg : legs) {
+            String[] args = (String[]) leg[0];
+            Path file = (Path) leg[1];
+            CaseArguments parsed = CaseArguments.parse(args);
+            assertEquals(Optional.empty(), parsed.missingCasePath(), Arrays.toString(args));
+            CaseOpenException failure = assertThrows(CaseOpenException.class,
+                    () -> sessions.resolveCaseFolders(parsed.casePaths()), Arrays.toString(args));
+            assertEquals(Reason.INVALID_CASE_FILE, failure.getReason(), Arrays.toString(args));
+            assertEquals(file, failure.getPath(), Arrays.toString(args));
+            assertShownInPortugueseAndEnglish("OpenCase.error.invalidCaseFile", file, failure, false);
+            for (Locale locale : locales) {
+                UiLocale.run(locale, () -> {
+                    String text = CaseOpenMessages.describe(failure).replace(file.toString(), "")
+                            .toLowerCase(Locale.ROOT);
+                    String folder = "pt".equals(locale.getLanguage()) ? "pasta" : "folder";
+                    assertFalse(text.contains(folder), locale + " " + Arrays.toString(args) + ": " + text);
+                });
+            }
         }
     }
 

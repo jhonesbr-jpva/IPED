@@ -2,17 +2,20 @@ package iped.rcp.core.session;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
@@ -73,9 +76,11 @@ class CaseOpenMessagesTest {
      * the session tells a path that does not exist from one that exists and
      * is not a case folder, in the order given. The first is "this case is not
      * available" naming it, as a single case path that is not there; only the
-     * second keeps the text of a listed folder that is not a case (an existing
-     * file too). Before, both got that text. {@code CaseArgumentsTest} checks
-     * the command-line formats in pt-BR and English.
+     * second keeps the text of a listed folder that is not a case. Before,
+     * both got that text. Since T230 an existing file there gets the text of a
+     * listed file that is not a case, which does not call it a folder (before,
+     * the folder text). {@code CaseArgumentsTest} checks the command-line
+     * formats in pt-BR and English.
      */
     @Test
     void aMissingPathAmongSeveralOrInACaseListIsNotAvailable(@TempDir Path tmp) throws Exception {
@@ -91,10 +96,15 @@ class CaseOpenMessagesTest {
                 List.of(caseDir, missing, emptyFolder))) {
             assertFailure(Reason.PATH_NOT_FOUND, missing, unavailable, sessions, paths);
         }
-        for (Path notACase : List.of(emptyFolder, file)) {
-            String invalid = Messages.getString("OpenCase.error.invalidCaseFolder", (Object) notACase.toString());
-            assertFailure(Reason.INVALID_CASE_FOLDER, notACase, invalid, sessions, List.of(caseDir, notACase));
-            assertFailure(Reason.INVALID_CASE_FOLDER, notACase, invalid, sessions, List.of(notACase, missing));
+        String invalidFolder = Messages.getString("OpenCase.error.invalidCaseFolder", (Object) emptyFolder.toString());
+        assertFailure(Reason.INVALID_CASE_FOLDER, emptyFolder, invalidFolder, sessions, List.of(caseDir, emptyFolder));
+        assertFailure(Reason.INVALID_CASE_FOLDER, emptyFolder, invalidFolder, sessions, List.of(emptyFolder, missing));
+        // T230: a file, a case list next to another case among them, is not called a folder
+        Path otherList = caseList(tmp.resolve("other-cases.txt"), caseDir);
+        for (Path existingFile : List.of(file, otherList)) {
+            String invalidFile = Messages.getString("OpenCase.error.invalidCaseFile", (Object) existingFile.toString());
+            assertFailure(Reason.INVALID_CASE_FILE, existingFile, invalidFile, sessions, List.of(caseDir, existingFile));
+            assertFailure(Reason.INVALID_CASE_FILE, existingFile, invalidFile, sessions, List.of(existingFile, missing));
         }
 
         // case lists (comments and blank lines skipped): the first listed path that fails is named
@@ -103,14 +113,48 @@ class CaseOpenMessagesTest {
         Path onlyMissing = caseList(tmp.resolve("only-missing.txt"), missing);
         assertFailure(Reason.PATH_NOT_FOUND, missing, unavailable, sessions, List.of(onlyMissing));
         Path invalidFirst = caseList(tmp.resolve("invalid-first.txt"), emptyFolder, missing);
-        assertFailure(Reason.INVALID_CASE_FOLDER, emptyFolder,
-                Messages.getString("OpenCase.error.invalidCaseFolder", (Object) emptyFolder.toString()), sessions,
-                List.of(invalidFirst));
+        assertFailure(Reason.INVALID_CASE_FOLDER, emptyFolder, invalidFolder, sessions, List.of(invalidFirst));
+        Path fileListed = caseList(tmp.resolve("file-listed.txt"), caseDir, file, missing);
+        assertFailure(Reason.INVALID_CASE_FILE, file,
+                Messages.getString("OpenCase.error.invalidCaseFile", (Object) file.toString()), sessions,
+                List.of(fileListed));
 
         // without a path that fails, the cases resolve in the order given
         assertEquals(List.of(otherCase, caseDir), sessions.resolveCaseFolders(List.of(otherCase, caseDir)));
         assertEquals(List.of(caseDir, otherCase),
                 sessions.resolveCaseFolders(List.of(caseList(tmp.resolve("good.txt"), caseDir, otherCase))));
+    }
+
+    /**
+     * T230 (inventory CI-06): a line of a case list that is not even a valid
+     * path on this system (a NUL character on every system; a reserved
+     * character such as {@code ?} or {@code |} on Windows) names a case that
+     * cannot exist. It fails as "this case is not available" naming the line
+     * as written (trimmed), like a case path given at startup that is not a
+     * valid path (T177). Before, it failed without a path, and the text was
+     * the generic failure one, which named nothing.
+     */
+    @Test
+    void aCaseListLineThatIsNotAValidPathIsNamedAsWritten(@TempDir Path tmp) throws Exception {
+        ICaseSessionManager sessions = new CaseSessionService();
+        Path caseDir = caseLayout(tmp.resolve("case"));
+        List<String> lines = new ArrayList<>(List.of("case\u0000name"));
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
+            lines.add(tmp.resolve("unplugged-drive") + File.separator + "case?");
+            lines.add("relative|case");
+        }
+        String generic = Messages.getString("OpenCase.error.failed");
+        for (String line : lines) {
+            Path list = Files.writeString(tmp.resolve("invalid-line.txt"), "# cases\n" + caseDir + "\n  " + line + "  \n",
+                    StandardCharsets.UTF_8);
+            CaseOpenException failure = assertThrows(CaseOpenException.class,
+                    () -> sessions.resolveCaseFolders(List.of(list)), line);
+            assertEquals(Reason.PATH_NOT_FOUND, failure.getReason(), line);
+            assertNull(failure.getPath(), line);
+            assertEquals(line, failure.getShownPath(), line);
+            assertDescribed(Messages.getString("OpenCase.recent.unavailable", (Object) line), failure);
+            assertNotEquals(generic, CaseOpenMessages.describe(failure), line);
+        }
     }
 
     private static void assertFailure(Reason reason, Path path, String text, ICaseSessionManager sessions,

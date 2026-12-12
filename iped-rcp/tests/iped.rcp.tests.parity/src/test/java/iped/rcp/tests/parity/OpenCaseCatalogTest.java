@@ -33,8 +33,9 @@ class OpenCaseCatalogTest {
     private static final String BUNDLE = "iped-desktop-messages";
     private static final List<String> LOCALES = List.of("pt_BR", "de_DE", "es_AR", "fr_FR", "it_IT");
 
+    // OpenCase.error.invalidCaseFile: a file listed as a case (task T230)
     private static final List<String> KEYS = List.of("OpenCase.error.notACase", "OpenCase.error.invalidCaseFolder",
-            "OpenCase.error.unreadableList", "OpenCase.error.evidenceNotFound", "OpenCase.error.failed",
+            "OpenCase.error.invalidCaseFile", "OpenCase.error.unreadableList", "OpenCase.error.evidenceNotFound", "OpenCase.error.failed",
             "OpenCase.error.cause", "OpenCase.recent.unavailable", "OpenCase.recent.notACase",
             "OpenCase.recent.remove", "OpenCase.recent.keep", "RcpMenu.RecentCases.NoneAvailable");
 

@@ -36,7 +36,8 @@ public final class CaseOpenMessages {
     /**
      * The text of a case that is not there ({@link CaseOpenException.Reason#PATH_NOT_FOUND}),
      * naming it as given. Also for a case path given at startup that is not
-     * even a valid path on this system, which no session can try (T177).
+     * even a valid path on this system, which no session can try (T177), and
+     * for a line of a case list that is not one, named as written (T230).
      *
      * @param shownPath the case path, as the user gave or chose it
      * @return the localized text
@@ -54,16 +55,24 @@ public final class CaseOpenMessages {
         return error instanceof CaseOpenException ? error.getCause() : error;
     }
 
-    /** The dedicated text of a known failure, or null when it has none. */
+    /**
+     * The dedicated text of a known failure, or null when it has none. The
+     * path is the one the failure names as the user gave it
+     * ({@link CaseOpenException#getShownPath()}): also a case list line that
+     * is not a valid path on this system (T230).
+     */
     private static String specificText(CaseOpenException failure) {
         Path path = failure.getPath();
-        String shown = path != null ? path.toString() : null;
+        String shown = failure.getShownPath();
         Throwable cause = failure.getCause();
         return switch (failure.getReason()) {
             case PATH_NOT_FOUND -> shown == null ? null : unavailable(shown);
             case NOT_A_CASE -> shown == null ? null : Messages.getString("OpenCase.error.notACase", (Object) shown);
             case INVALID_CASE_FOLDER -> shown == null ? null
                     : Messages.getString("OpenCase.error.invalidCaseFolder", (Object) shown);
+            // a file, not called a folder (T230)
+            case INVALID_CASE_FILE -> shown == null ? null
+                    : Messages.getString("OpenCase.error.invalidCaseFile", (Object) shown);
             case UNREADABLE_CASE_LIST -> shown == null ? null
                     : withCause(Messages.getString("OpenCase.error.unreadableList", (Object) shown), cause);
             case EVIDENCE_NOT_FOUND -> evidenceNotFound(path, cause);

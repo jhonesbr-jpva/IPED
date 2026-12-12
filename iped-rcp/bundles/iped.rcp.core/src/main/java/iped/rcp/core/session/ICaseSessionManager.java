@@ -30,8 +30,11 @@ public interface ICaseSessionManager extends ICaseSessionService {
      * </ul>
      * A path that does not exist, alone, among several or listed in a case
      * list, fails as {@link CaseOpenException.Reason#PATH_NOT_FOUND}, naming
-     * it; an existing one among several or listed that is not a case folder,
-     * as {@link CaseOpenException.Reason#INVALID_CASE_FOLDER} (task T197).
+     * it, and so does a case list line that is not even a valid path here,
+     * named as written; an existing folder among several or listed that is
+     * not a case folder, as {@link CaseOpenException.Reason#INVALID_CASE_FOLDER}
+     * (task T197), and an existing file there, as
+     * {@link CaseOpenException.Reason#INVALID_CASE_FILE} (task T230).
      *
      * @return the session, already in {@link SessionState#READY}
      * @throws CaseOpenException if validation or loading fails; the service
@@ -57,9 +60,9 @@ public interface ICaseSessionManager extends ICaseSessionService {
      * @throws CaseOpenException as {@link #open} throws it while validating
      *             these paths: {@link CaseOpenException.Reason#PATH_NOT_FOUND}
      *             (also for one of several paths or a case list line), a
-     *             {@link NotACaseException}, an invalid case folder among
-     *             several paths or named in a case list, or an unreadable
-     *             case list
+     *             {@link NotACaseException}, an invalid case folder or a file
+     *             among several paths or named in a case list, or an
+     *             unreadable case list
      */
     List<Path> resolveCaseFolders(List<Path> casePaths) throws CaseOpenException;
 
