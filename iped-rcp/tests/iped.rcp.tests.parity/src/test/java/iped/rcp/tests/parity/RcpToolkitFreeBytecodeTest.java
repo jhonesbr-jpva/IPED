@@ -320,12 +320,15 @@ class RcpToolkitFreeBytecodeTest {
          * Members that open Swing dialogs: {@code Owner#name} denies every
          * descriptor, {@code Owner#name(descriptor)} only that one. The RCP opens
          * cases with {@code IPEDSource(File, IndexWriter, boolean)}, which is not
-         * denied.
+         * denied. {@code IndexItem#checkIfExistsAndAsk} asks for a moved data
+         * source container with {@code SelectImagePathWithDialog}: the case
+         * session checks the containers and asks in SWT itself (task T125).
          */
         static final List<String> DENIED_MEMBERS = List.of("iped/utils/IOUtil#isToOpenExternally",
                 "iped/utils/IOUtil#confirmOpenDialog", "iped/engine/data/IPEDSource#<init>(Ljava/io/File;)V",
                 "iped/engine/data/IPEDSource#<init>(Ljava/io/File;Lorg/apache/lucene/index/IndexWriter;)V",
-                "iped/engine/data/IPEDMultiSource#<init>(Ljava/io/File;)V");
+                "iped/engine/data/IPEDMultiSource#<init>(Ljava/io/File;)V",
+                "iped/engine/task/index/IndexItem#checkIfExistsAndAsk");
 
         private Rules() {
         }
@@ -826,6 +829,26 @@ class RcpToolkitFreeBytecodeTest {
             assertFalse(all.contains("IndexWriter;Z)V"), all);
         }
 
+        /**
+         * Task T125: the engine method that asks for a moved data source
+         * container by the Swing {@code SelectImagePathWithDialog} is denied,
+         * whatever the descriptor; the RCP checks the containers and asks in SWT
+         * itself ({@code MovedDataSources}), and the legacy dialog class stays
+         * denied as legacy UI.
+         */
+        @Test
+        void theEngineQuestionAboutAMovedContainerIsDenied() throws IOException {
+            List<String> problems = Guard.check(List.of(scannedFixture(MovedContainerFixture.class)), none, false);
+            String all = String.join("\n", problems);
+            assertTrue(all.contains("iped/engine/task/index/IndexItem#checkIfExistsAndAsk"
+                    + "(Liped/utils/SeekableInputStreamFactory;Ljava/io/File;)V (denied member)"), all);
+            assertTrue(Rules.isDeniedMember("iped/engine/task/index/IndexItem#checkIfExistsAndAsk(LX;)V"));
+            assertTrue(Rules.isLegacyUiType("iped/utils/SelectImagePathWithDialog"));
+            // the item constants the check reads are not members of the denial
+            assertFalse(Rules.isDeniedMember("iped/engine/task/index/IndexItem#getItem"
+                    + "(Lorg/apache/lucene/document/Document;Liped/engine/data/IPEDSource;Z)Liped/engine/data/Item;"));
+        }
+
         @Test
         void descriptorOnlyReferencesAreDenied() throws IOException {
             List<String> problems = Guard.check(List.of(scannedFixture(DescriptorFixture.class)), none, false);
@@ -1041,6 +1064,13 @@ class RcpToolkitFreeBytecodeTest {
 
         Object openWithoutDialog(File caseDir) {
             return new iped.engine.data.IPEDSource(caseDir, null, false);
+        }
+    }
+
+    /** The engine method that asks for a moved data source container by a Swing dialog (task T125). */
+    static final class MovedContainerFixture {
+        void ask(iped.utils.SeekableInputStreamFactory factory, File moduleDir) throws java.io.IOException {
+            iped.engine.task.index.IndexItem.checkIfExistsAndAsk(factory, moduleDir);
         }
     }
 

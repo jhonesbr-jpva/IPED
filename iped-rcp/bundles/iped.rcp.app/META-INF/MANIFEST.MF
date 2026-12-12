@@ -8,6 +8,7 @@ Bundle-RequiredExecutionEnvironment: JavaSE-21
 Automatic-Module-Name: iped.rcp.app
 Bundle-ActivationPolicy: lazy
 Bundle-Activator: iped.rcp.app.startup.EarlyStartup
+Service-Component: OSGI-INF/*.xml
 Require-Bundle: org.eclipse.core.runtime,
  org.eclipse.swt,
  org.eclipse.jface,

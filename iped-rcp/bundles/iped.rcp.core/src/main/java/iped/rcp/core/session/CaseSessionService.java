@@ -18,12 +18,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
 import org.osgi.service.component.annotations.ReferencePolicy;
+import org.osgi.service.component.annotations.ReferencePolicyOption;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,6 +58,14 @@ import iped.utils.IOUtil;
  * <li>cases are always opened with {@code askImagePathIfNotFound=false} — a
  * service must never pop the engine's Swing dialog; missing images surface
  * as a {@link CaseOpenException} for the UI layer to handle;</li>
+ * <li>the containers of the sources that are not Sleuthkit images (UFDR, AD1,
+ * folders...) are checked before the session is READY, where the legacy UI
+ * asks on the first load of an item of the source: a missing one is asked for
+ * through the {@link IMovedDataSourceResolver} (the SWT question of the
+ * application) and its new location recorded in the case as the legacy UI
+ * does, so the engine never reaches its Swing dialog; without a new location
+ * the case is refused ({@link MovedDataSources}, task T125, divergence
+ * DV-109);</li>
  * <li>there is no in-process {@code Manager} handshake: the analysis UI is
  * always a separate process from processing (research R14), so the
  * processing-time branches of the legacy loader do not exist here;</li>
@@ -142,6 +152,38 @@ public class CaseSessionService implements ICaseSessionManager {
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.STATIC)
     private IUiEventPublisher eventPublisher;
 
+    /**
+     * The question about a moved data source container (task T125): the SWT
+     * dialog of the application, bound by OSGi DS, dynamic and greedy (a
+     * resolver registered later, or with a higher ranking, replaces it
+     * without restarting this service). Empty outside OSGi, where the parity
+     * harness sets its own, and while no resolver is registered: a moved
+     * container then refuses the case.
+     */
+    private final AtomicReference<IMovedDataSourceResolver> movedDataSourceResolver = new AtomicReference<>();
+
+    /**
+     * Binds the question about a moved data source container (OSGi DS; also
+     * the seam of the headless parity harness).
+     *
+     * @param resolver the question asked from now on
+     */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC,
+            policyOption = ReferencePolicyOption.GREEDY, unbind = "unsetMovedDataSourceResolver")
+    public void setMovedDataSourceResolver(IMovedDataSourceResolver resolver) {
+        movedDataSourceResolver.set(resolver);
+    }
+
+    /**
+     * Unbinds {@code resolver} when it is the one bound (OSGi DS binds the
+     * replacement of a greedy reference before it unbinds the replaced one).
+     *
+     * @param resolver the question that goes away
+     */
+    public void unsetMovedDataSourceResolver(IMovedDataSourceResolver resolver) {
+        movedDataSourceResolver.compareAndSet(resolver, null);
+    }
+
     @Override
     public CaseSession open(List<Path> casePaths) throws CaseOpenException {
         requirePaths(casePaths);
@@ -195,6 +237,15 @@ public class CaseSessionService implements ICaseSessionManager {
             // hash flags first: the WhatsApp parser reads them when Tika creates it
             initializeHashTask();
             initializeTika();
+
+            // the containers of the sources that are not Sleuthkit images,
+            // checked with the decoders of the engine and of its plugins
+            // (attached above): a missing one is asked for and its new
+            // location recorded now, before any item of the source loads, so
+            // the engine reads it and never reaches its Swing dialog; without
+            // a new location the case is refused (task T125, DV-109). Each
+            // case of a multicase is checked; the near-live reloads are not.
+            MovedDataSources.relocate(source, movedDataSourceResolver.get());
 
             List<Path> resolvedPaths = new ArrayList<>();
             List<Path> readOnlyPaths = new ArrayList<>();

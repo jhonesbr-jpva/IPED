@@ -14,7 +14,9 @@ import iped.rcp.core.i18n.Messages;
  * other failure gets a localized generic text followed by the summary of the
  * underlying failure ({@link ErrorSummary}: its most specific message, without
  * exception class names), unless the text already says it. Toolkit-free, so
- * the parity harness checks it headlessly.
+ * the parity harness checks it headlessly. A data source container that is
+ * missing and was not relocated (task T125) names the container with the text
+ * of the question the user answered.
  */
 public final class CaseOpenMessages {
 
@@ -75,9 +77,30 @@ public final class CaseOpenMessages {
                     : Messages.getString("OpenCase.error.invalidCaseFile", (Object) shown);
             case UNREADABLE_CASE_LIST -> shown == null ? null
                     : withCause(Messages.getString("OpenCase.error.unreadableList", (Object) shown), cause);
-            case EVIDENCE_NOT_FOUND -> evidenceNotFound(path, cause);
+            // a moved data source container without a new location (T125, DV-109)
+            case EVIDENCE_NOT_FOUND -> cause instanceof MovedDataSources.NotRelocated moved
+                    ? containerNotRelocated(path, moved)
+                    : evidenceNotFound(path, cause);
             case LOAD_FAILED -> null;
         };
+    }
+
+    /**
+     * The text of a case refused because a data source container is missing
+     * and was not relocated (task T125, divergence DV-109): the missing-evidence
+     * text, whose line naming the container is the one of the question the
+     * user just answered ({@code SelectImage.ImageNotFound} and the path); on
+     * read-only media, its own text, which says why the new location cannot
+     * be recorded and what to do.
+     */
+    private static String containerNotRelocated(Path container, MovedDataSources.NotRelocated moved) {
+        if (container == null) {
+            return null;
+        }
+        String key = moved.why() == MovedDataSources.NotRelocated.Why.NOT_RECORDABLE
+                ? "OpenCase.error.movedSourceReadOnly"
+                : "OpenCase.error.evidenceNotFound";
+        return Messages.getString(key, (Object) MovedDataSources.warningText(container));
     }
 
     /**

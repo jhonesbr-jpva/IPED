@@ -14,7 +14,9 @@ import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -33,11 +35,22 @@ class OpenCaseCatalogTest {
     private static final String BUNDLE = "iped-desktop-messages";
     private static final List<String> LOCALES = List.of("pt_BR", "de_DE", "es_AR", "fr_FR", "it_IT");
 
-    // OpenCase.error.invalidCaseFile: a file listed as a case (task T230)
+    // OpenCase.error.invalidCaseFile: a file listed as a case (task T230); the
+    // question about a moved data source container and its read-only refusal
+    // (task T125)
     private static final List<String> KEYS = List.of("OpenCase.error.notACase", "OpenCase.error.invalidCaseFolder",
             "OpenCase.error.invalidCaseFile", "OpenCase.error.unreadableList", "OpenCase.error.evidenceNotFound", "OpenCase.error.failed",
             "OpenCase.error.cause", "OpenCase.recent.unavailable", "OpenCase.recent.notACase",
-            "OpenCase.recent.remove", "OpenCase.recent.keep", "RcpMenu.RecentCases.NoneAvailable");
+            "OpenCase.recent.remove", "OpenCase.recent.keep", "RcpMenu.RecentCases.NoneAvailable",
+            "OpenCase.error.movedSourceReadOnly", "OpenCase.movedSource.title", "OpenCase.movedSource.file",
+            "OpenCase.movedSource.folder");
+
+    /**
+     * Translations that are the English word itself: Italian calls a file a
+     * "file" (the File... button of the moved container question, T125).
+     */
+    private static final Map<String, Set<String>> SAME_AS_ENGLISH = Map.of("it_IT",
+            Set.of("OpenCase.movedSource.file"));
 
     @Test
     void openCaseKeysAreTranslatedAndFormatSafeInAllCatalogs() throws IOException {
@@ -55,7 +68,9 @@ class OpenCaseCatalogTest {
             for (String key : KEYS) {
                 String value = catalog.getProperty(key);
                 assertNotNull(value, "missing in " + locale + ": " + key);
-                assertNotEquals(english.getProperty(key), value, locale + " keeps the English text of " + key);
+                if (!SAME_AS_ENGLISH.getOrDefault(locale, Set.of()).contains(key)) {
+                    assertNotEquals(english.getProperty(key), value, locale + " keeps the English text of " + key);
+                }
                 checkFormat(locale, key, value, english.getProperty(key));
             }
         }
