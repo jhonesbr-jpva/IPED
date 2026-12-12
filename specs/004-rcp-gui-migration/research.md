@@ -1265,6 +1265,19 @@ da execução no fim.
 - *Trocar por reflexão o valor guardado no JDK* — rejeitada: estado interno encapsulado do
   JDK, frágil entre versões.
 
+**Nota (2026-12-12, integração da onda 4)**: as JVMs da UI de análise têm o mesmo efeito e
+ficaram fora do T213: a da RCP (`ui/iped-ui`, pelo launcher do Equinox, sem o `Bootstrap`)
+e a do `AppMain` da UI Swing (pelo `BootstrapUI`, que o T213 deixou como estava) gravam no
+temp do sistema os temporários delas — o `TemporaryResources` do Tika dos viewers, o
+`iped-text-*.tmp` do Texto da RCP, as cópias para abrir no programa externo. Vale para
+elas a mesma decisão: a pasta só vale na linha de comando da JVM. Na RCP, o T229 (sem
+decisão do usuário) faz os lançadores do fork — o shim `IPED-SearchApp` e o "Abrir
+análise" da janela de progresso — passarem a pasta da execução e põe os temporários da
+própria RCP na pasta da sessão; o `ui/iped-ui` aberto direto, sem lançador do fork, fica
+com os do Tika e do engine no temp do sistema (divergência a registrar no T229). Na UI
+Swing, a mesma correção no `BootstrapUI` é a proposta T219 (FR-028), pendente de aprovação
+do usuário.
+
 ---
 
 ## Resumo dos NEEDS CLARIFICATION resolvidos
