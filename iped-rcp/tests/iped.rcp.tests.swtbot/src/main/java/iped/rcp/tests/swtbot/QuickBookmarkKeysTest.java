@@ -330,7 +330,8 @@ public class QuickBookmarkKeysTest {
     }
 
     private Gallery findGallery() {
-        return UIThreadRunnable.syncExec((Result<Gallery>) () -> findGallery(bot.activeShell().widget));
+        Shell main = MainWindow.shell();
+        return UIThreadRunnable.syncExec((Result<Gallery>) () -> findGallery(main));
     }
 
     private static Gallery findGallery(Composite parent) {

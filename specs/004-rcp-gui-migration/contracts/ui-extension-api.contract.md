@@ -31,7 +31,8 @@ garantia alguma.
 - Seleção corrente via `ESelectionService` do e4 — chave publicada:
   `iped.rcp.selection` (payload: `SelectionContext`, ver
   [data-model.md](../data-model.md)).
-- Tópicos `IEventBroker` públicos (prefixo `iped/rcp/`):
+- Tópicos `IEventBroker` públicos (prefixo `iped/rcp/`), assinados pelo
+  `IEventBroker`, nunca por `@UIEventTopic` (ver "Contribuição de parts"):
   - `iped/rcp/case/OPENED`, `iped/rcp/case/CLOSED` (payload: lista dos caminhos do caso, `String`)
   - `iped/rcp/case/RELOADED` (payload: lista dos caminhos do caso; recarregamento quase-ao-vivo do source — FR-029; quem guarda estado derivado do source o recalcula)
   - `iped/rcp/results/CHANGED` (novo `MultiSearchResult` ativo; payload: token opaco de geração, `Long`)
@@ -42,8 +43,28 @@ garantia alguma.
 
 - Mecanismo: **model fragment** (`fragment.e4xmi`) contribuindo `MPart` /
   `MPartDescriptor` em pontos de extensão do modelo do produto
-  (`iped.rcp.app`), + classes DI (`@Inject`, `@UIEventTopic`).
+  (`iped.rcp.app`), + classes DI (`@Inject`, `@PostConstruct`, `@PreDestroy`).
 - A part contribuída recebe os serviços acima por injeção.
+- **Eventos**: a part assina os tópicos públicos `iped/rcp/*` pelo
+  `IEventBroker` injetado — `subscribe(tópico, handler)` no `@PostConstruct`,
+  depois de criar os widgets e antes de ler o estado do momento (um evento
+  postado antes da assinatura não chega), e `unsubscribe(handler)` no
+  `@PreDestroy`, as duas chamadas na UI thread (o broker guarda os registros
+  sem sincronização). O handler roda na UI thread (o broker entrega cada evento
+  por `UISynchronize.syncExec`), com o payload na propriedade
+  `IEventBroker.DATA` do evento, e pode receber um evento que já ia para a UI
+  thread quando a part saiu: confira que os widgets dela não foram descartados
+  antes de tocá-los.
+- **Nunca `@UIEventTopic` (nem `@EventTopic`) para os tópicos `iped/rcp/*`**:
+  no e4 da plataforma 4.32 o supplier dessas anotações (`EventObjectSupplier`)
+  guarda o evento em entrega num mapa único da aplicação, que a thread da
+  entrega escreve e o injetor que cria um objeto com um método anotado lê sem
+  lock; os tópicos do RCP são postados de modo assíncrono e entregues fora da
+  UI thread, então uma part criada enquanto um tópico dela era entregue a outro
+  assinante pode não nascer (`NullPointerException` em
+  `EventObjectSupplier.java:168`; a linha de status do produto sumiu assim). Os
+  objetos do produto assinam pelo broker desde o T195, e o `UiEventTopicGuardTest`
+  do build recusa as duas anotações nas classes do RCP e na extensão de exemplo.
 - IDs de elementos do modelo do produto que são pontos de encaixe estáveis
   (área central, área inferior, área lateral) são listados em
   `iped.rcp.api/ModelAnchors.java` — somente esses IDs são contrato; demais
@@ -53,6 +74,12 @@ garantia alguma.
   `plugins-ext/` não são varridos, mas a JVM da UI roda com
   `-Djava.awt.headless=true` (T145), e abrir janela ou componente AWT/Swing
   falha em runtime (`HeadlessException`).
+
+> Correção de 2026-12-12 (T231): esta seção indicava `@UIEventTopic` nas
+> classes DI das parts de terceiros. A API é provisória (cabeçalho), e a troca
+> pela assinatura do `IEventBroker` não pede ciclo de depreciação. A extensão
+> de exemplo não assina tópicos (recebe só a seleção por injeção) e segue o
+> contrato sem mudança.
 
 ## Instalação drop-in (US6)
 

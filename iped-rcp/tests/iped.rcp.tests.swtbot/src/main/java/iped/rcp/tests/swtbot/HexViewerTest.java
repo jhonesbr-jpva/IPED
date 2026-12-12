@@ -41,9 +41,13 @@ import org.eclipse.swt.widgets.ScrollBar;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
+import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.junit.After;
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
@@ -181,13 +185,14 @@ public class HexViewerTest {
         String word = letters(content, 5);
         if (word != null) {
             pressOnCanvas(canvas, 'f');
-            bot.radioWithId(HexViewer.ID_PREFIX + "search.type.text").click(); //$NON-NLS-1$
-            bot.comboBoxWithId(HexViewer.ID_PREFIX + "search.term").setText(word); //$NON-NLS-1$
-            bot.radioWithId(HexViewer.ID_PREFIX + "search.relative.start").click(); //$NON-NLS-1$
-            bot.radioWithId(HexViewer.ID_PREFIX + "search.hits.all").click(); //$NON-NLS-1$
-            String charsetName = bot.comboBoxWithId(HexViewer.ID_PREFIX + "search.charset").getText(); //$NON-NLS-1$
-            boolean caseSensitive = bot.checkBoxWithId(HexViewer.ID_PREFIX + "search.case").isChecked(); //$NON-NLS-1$
-            bot.buttonWithId(HexViewer.ID_PREFIX + "search.ok").click(); //$NON-NLS-1$
+            SWTBot search = dialog("HexViewerPlus.search"); //$NON-NLS-1$
+            search.radioWithId(HexViewer.ID_PREFIX + "search.type.text").click(); //$NON-NLS-1$
+            search.comboBoxWithId(HexViewer.ID_PREFIX + "search.term").setText(word); //$NON-NLS-1$
+            search.radioWithId(HexViewer.ID_PREFIX + "search.relative.start").click(); //$NON-NLS-1$
+            search.radioWithId(HexViewer.ID_PREFIX + "search.hits.all").click(); //$NON-NLS-1$
+            String charsetName = search.comboBoxWithId(HexViewer.ID_PREFIX + "search.charset").getText(); //$NON-NLS-1$
+            boolean caseSensitive = search.checkBoxWithId(HexViewer.ID_PREFIX + "search.case").isChecked(); //$NON-NLS-1$
+            search.buttonWithId(HexViewer.ID_PREFIX + "search.ok").click(); //$NON-NLS-1$
             List<Match> expected = HexSearchJob.Algorithm.search(new BytesStream(content), Charset.forName(charsetName),
                     Set.of(word), 0, true, !caseSensitive, HexSearchJob.MAX_TERMS, HexSearchJob.Monitor.NONE);
             assertFalse("the word comes from the item: " + word, expected.isEmpty());
@@ -207,11 +212,12 @@ public class HexViewerTest {
         int at = content.length / 3;
         String hex = HexFormat.of().withUpperCase().formatHex(content, at, at + 3);
         pressOnCanvas(canvas, 'f');
-        bot.radioWithId(HexViewer.ID_PREFIX + "search.type.hex").click(); //$NON-NLS-1$
-        bot.comboBoxWithId(HexViewer.ID_PREFIX + "search.term").setText(hex); //$NON-NLS-1$
-        bot.radioWithId(HexViewer.ID_PREFIX + "search.relative.start").click(); //$NON-NLS-1$
-        bot.radioWithId(HexViewer.ID_PREFIX + "search.hits.all").click(); //$NON-NLS-1$
-        bot.buttonWithId(HexViewer.ID_PREFIX + "search.ok").click(); //$NON-NLS-1$
+        SWTBot search = dialog("HexViewerPlus.search"); //$NON-NLS-1$
+        search.radioWithId(HexViewer.ID_PREFIX + "search.type.hex").click(); //$NON-NLS-1$
+        search.comboBoxWithId(HexViewer.ID_PREFIX + "search.term").setText(hex); //$NON-NLS-1$
+        search.radioWithId(HexViewer.ID_PREFIX + "search.relative.start").click(); //$NON-NLS-1$
+        search.radioWithId(HexViewer.ID_PREFIX + "search.hits.all").click(); //$NON-NLS-1$
+        search.buttonWithId(HexViewer.ID_PREFIX + "search.ok").click(); //$NON-NLS-1$
         List<Match> expected = HexSearchJob.Algorithm.search(new BytesStream(content), StandardCharsets.UTF_8,
                 Set.of(hex), 0, false, true, HexSearchJob.MAX_TERMS, HexSearchJob.Monitor.NONE);
         assertFalse("the bytes come from the item: " + hex, expected.isEmpty());
@@ -242,43 +248,48 @@ public class HexViewerTest {
 
         // decimal, from the start (the legacy defaults)
         pressOnCanvas(canvas, 'g');
-        bot.radioWithId(HexViewer.ID_PREFIX + "goto.type.dec").click(); //$NON-NLS-1$
-        bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("100"); //$NON-NLS-1$ //$NON-NLS-2$
-        bot.radioWithId(HexViewer.ID_PREFIX + "goto.relative.start").click(); //$NON-NLS-1$
-        bot.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
+        SWTBot goTo = dialog("HexViewerPlus.goToPosition"); //$NON-NLS-1$
+        goTo.radioWithId(HexViewer.ID_PREFIX + "goto.type.dec").click(); //$NON-NLS-1$
+        goTo.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("100"); //$NON-NLS-1$ //$NON-NLS-2$
+        goTo.radioWithId(HexViewer.ID_PREFIX + "goto.relative.start").click(); //$NON-NLS-1$
+        goTo.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
         assertEquals(100L, (long) ui(canvas::caretPosition));
 
         // hexadecimal, from the cursor: 100 + 0x10
         pressOnCanvas(canvas, 'g');
-        bot.radioWithId(HexViewer.ID_PREFIX + "goto.type.hex").click(); //$NON-NLS-1$
-        bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("10"); //$NON-NLS-1$ //$NON-NLS-2$
-        bot.radioWithId(HexViewer.ID_PREFIX + "goto.relative.cursor").click(); //$NON-NLS-1$
-        bot.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
+        goTo = dialog("HexViewerPlus.goToPosition"); //$NON-NLS-1$
+        goTo.radioWithId(HexViewer.ID_PREFIX + "goto.type.hex").click(); //$NON-NLS-1$
+        goTo.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("10"); //$NON-NLS-1$ //$NON-NLS-2$
+        goTo.radioWithId(HexViewer.ID_PREFIX + "goto.relative.cursor").click(); //$NON-NLS-1$
+        goTo.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
         assertEquals(116L, (long) ui(canvas::caretPosition));
 
         // beyond the end: the size (legacy clamp)
         pressOnCanvas(canvas, 'g');
-        bot.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("FFFFFFFF"); //$NON-NLS-1$ //$NON-NLS-2$
-        bot.radioWithId(HexViewer.ID_PREFIX + "goto.relative.start").click(); //$NON-NLS-1$
-        bot.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
+        goTo = dialog("HexViewerPlus.goToPosition"); //$NON-NLS-1$
+        goTo.textWithId(HexViewer.ID_PREFIX + "goto.value").setText("FFFFFFFF"); //$NON-NLS-1$ //$NON-NLS-2$
+        goTo.radioWithId(HexViewer.ID_PREFIX + "goto.relative.start").click(); //$NON-NLS-1$
+        goTo.buttonWithId(HexViewer.ID_PREFIX + "goto.ok").click(); //$NON-NLS-1$
         assertEquals(size, (long) ui(canvas::caretPosition));
 
         // select block: an interval includes its end (SelectionRange(16, 31))
         selectMenu(canvas, "HexViewerPlus.selectBlock"); //$NON-NLS-1$
-        bot.radioWithId(HexViewer.ID_PREFIX + "select.format.dec").click(); //$NON-NLS-1$
-        bot.radioWithId(HexViewer.ID_PREFIX + "select.type.interval").click(); //$NON-NLS-1$
-        bot.textWithId(HexViewer.ID_PREFIX + "select.start").setText("16"); //$NON-NLS-1$ //$NON-NLS-2$
-        bot.textWithId(HexViewer.ID_PREFIX + "select.end").setText("31"); //$NON-NLS-1$ //$NON-NLS-2$
-        bot.buttonWithId(HexViewer.ID_PREFIX + "select.ok").click(); //$NON-NLS-1$
+        SWTBot select = dialog("HexViewerPlus.selectBlock"); //$NON-NLS-1$
+        select.radioWithId(HexViewer.ID_PREFIX + "select.format.dec").click(); //$NON-NLS-1$
+        select.radioWithId(HexViewer.ID_PREFIX + "select.type.interval").click(); //$NON-NLS-1$
+        select.textWithId(HexViewer.ID_PREFIX + "select.start").setText("16"); //$NON-NLS-1$ //$NON-NLS-2$
+        select.textWithId(HexViewer.ID_PREFIX + "select.end").setText("31"); //$NON-NLS-1$ //$NON-NLS-2$
+        select.buttonWithId(HexViewer.ID_PREFIX + "select.ok").click(); //$NON-NLS-1$
         assertEquals(16L, (long) ui(canvas::selectionFirst));
         assertEquals(31L, (long) ui(canvas::selectionLast));
         assertEquals(31L, (long) ui(canvas::caretPosition));
 
         // a size is added to the start: SelectionRange(16, 32), as the legacy dialog did
         selectMenu(canvas, "HexViewerPlus.selectBlock"); //$NON-NLS-1$
-        bot.radioWithId(HexViewer.ID_PREFIX + "select.type.size").click(); //$NON-NLS-1$
-        bot.textWithId(HexViewer.ID_PREFIX + "select.end").setText("16"); //$NON-NLS-1$ //$NON-NLS-2$
-        bot.buttonWithId(HexViewer.ID_PREFIX + "select.ok").click(); //$NON-NLS-1$
+        select = dialog("HexViewerPlus.selectBlock"); //$NON-NLS-1$
+        select.radioWithId(HexViewer.ID_PREFIX + "select.type.size").click(); //$NON-NLS-1$
+        select.textWithId(HexViewer.ID_PREFIX + "select.end").setText("16"); //$NON-NLS-1$ //$NON-NLS-2$
+        select.buttonWithId(HexViewer.ID_PREFIX + "select.ok").click(); //$NON-NLS-1$
         assertEquals(16L, (long) ui(canvas::selectionFirst));
         assertEquals(32L, (long) ui(canvas::selectionLast));
 
@@ -358,23 +369,24 @@ public class HexViewerTest {
         HexCanvas canvas = shown.canvas();
         HexViewer viewer = shown.viewer();
         selectMenu(canvas, "HexViewerPlus.settings"); //$NON-NLS-1$
-        if (bot.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").isChecked()) { //$NON-NLS-1$
-            bot.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").click(); //$NON-NLS-1$
+        SWTBot settingsDialog = dialog("HexViewerPlus.settings"); //$NON-NLS-1$
+        if (settingsDialog.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").isChecked()) { //$NON-NLS-1$
+            settingsDialog.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").click(); //$NON-NLS-1$
         }
-        bot.spinnerWithId(HexViewer.ID_PREFIX + "settings.bytes.per.line").setSelection(8); //$NON-NLS-1$
+        settingsDialog.spinnerWithId(HexViewer.ID_PREFIX + "settings.bytes.per.line").setSelection(8); //$NON-NLS-1$
         waitFor("8 bytes per line were not applied", () -> ui(canvas::bytesPerLine) == 8);
         assertFalse(ui(viewer::settings).lineBreak);
-        bot.comboBoxWithId(HexViewer.ID_PREFIX + "settings.code.type").setSelection("DECIMAL"); //$NON-NLS-1$ //$NON-NLS-2$
+        settingsDialog.comboBoxWithId(HexViewer.ID_PREFIX + "settings.code.type").setSelection("DECIMAL"); //$NON-NLS-1$ //$NON-NLS-2$
         waitFor("the decimal code type was not applied",
                 () -> ui(viewer::settings).codeType == HexSettings.CodeType.DECIMAL);
 
-        bot.buttonWithId(HexViewer.ID_PREFIX + "settings.load.default").click(); //$NON-NLS-1$
+        settingsDialog.buttonWithId(HexViewer.ID_PREFIX + "settings.load.default").click(); //$NON-NLS-1$
         HexSettings restored = ui(viewer::settings);
         HexSettings defaults = HexSettings.defaults();
         assertEquals("load default restores the line break", defaults.lineBreak, restored.lineBreak);
         assertEquals(defaults.codeType, restored.codeType);
         assertEquals(defaults.bytesPerLine, restored.bytesPerLine);
-        bot.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+        settingsDialog.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
     }
 
     // ------------------------------------------------------------------
@@ -629,6 +641,19 @@ public class HexViewerTest {
             event.stateMask = stateMask;
             canvas.notifyListeners(SWT.KeyDown, event);
         });
+    }
+
+    /**
+     * The bot of the dialog of the viewer whose title names {@code key}
+     * ({@code "<name> - Hex Viewer Plus"}, as {@code HexViewer.title}), once it
+     * is open: its widgets are looked up under its shell, active or not (task
+     * T232).
+     */
+    private SWTBot dialog(String key) {
+        String title = viewerText(key) + " - " + viewerText("HexViewerPlus.appName"); //$NON-NLS-1$ //$NON-NLS-2$
+        WaitForObjectCondition<Shell> opened = Conditions.waitForShell(WidgetMatcherFactory.withText(title));
+        bot.waitUntil(opened, LOAD_TIMEOUT_MS);
+        return new SWTBotShell(opened.get(0)).bot();
     }
 
     /** Chooses the popup menu item labeled by {@code key}; asynchronously, as the dialogs are modal. */

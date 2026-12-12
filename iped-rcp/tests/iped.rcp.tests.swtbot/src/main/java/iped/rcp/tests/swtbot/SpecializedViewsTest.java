@@ -8,6 +8,7 @@ import java.util.Arrays;
 
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
@@ -263,7 +264,8 @@ public class SpecializedViewsTest {
      * (matcher-based lookup would need org.hamcrest in the test runtime).
      */
     private Composite findHost(String widgetId) {
-        return UIThreadRunnable.syncExec((Result<Composite>) () -> findHost(bot.activeShell().widget, widgetId));
+        Shell main = MainWindow.shell();
+        return UIThreadRunnable.syncExec((Result<Composite>) () -> findHost(main, widgetId));
     }
 
     private static Composite findHost(Composite parent, String widgetId) {

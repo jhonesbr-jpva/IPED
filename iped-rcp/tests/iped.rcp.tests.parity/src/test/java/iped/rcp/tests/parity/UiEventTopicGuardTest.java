@@ -37,15 +37,28 @@ import iped.rcp.tests.parity.RcpToolkitFreeBytecodeTest.ScannedClass;
  *
  * <p>
  * It reads the same classes as the toolkit guard (the modules of
- * {@link RcpToolkitFreeBytecodeTest#SCANNED_MODULES}, the drop-in sample
- * included): a class that names either annotation type in a descriptor
- * (the annotations of its methods, parameters and fields) uses it. The list
- * only shrinks: an allowed class that no longer uses the annotation fails the
- * guard, and the topics of an allowed class are checked by reflection.
+ * {@link RcpToolkitFreeBytecodeTest#SCANNED_MODULES}): a class that names
+ * either annotation type in a descriptor (the annotations of its methods,
+ * parameters and fields) uses it. The list only shrinks: an allowed class that
+ * no longer uses the annotation fails the guard, and the topics of an allowed
+ * class are checked by reflection.
+ *
+ * <p>
+ * The drop-in sample ({@value #SAMPLE_MODULE}) must be among the classes read
+ * (task T231): it is the living example of the extension contract
+ * ({@code contracts/ui-extension-api.contract.md}), which tells the parts of
+ * third parties to subscribe to the public topics {@code iped/rcp/*} through
+ * the injected {@code IEventBroker} ({@code subscribe} in
+ * {@code @PostConstruct}, {@code unsubscribe} in {@code @PreDestroy}), never
+ * through the annotations; the sample cannot use the internal
+ * {@code UiEventSubscriptions}.
  */
 class UiEventTopicGuardTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(UiEventTopicGuardTest.class);
+
+    /** The drop-in sample, the example of the extension contract (artifact id). */
+    static final String SAMPLE_MODULE = "iped.rcp.sample.view";
 
     /** The annotation types of the e4 event supplier, as internal names. */
     static final Set<String> EVENT_ANNOTATIONS = Set.of("org/eclipse/e4/ui/di/UIEventTopic",
@@ -70,6 +83,10 @@ class UiEventTopicGuardTest {
     @Test
     void onlyTheAllowedClassesTakeATopicThroughTheInjector() throws IOException {
         List<ScannedClass> classes = RcpToolkitFreeBytecodeTest.rcpClasses();
+        long sampleClasses = classes.stream().filter(scanned -> SAMPLE_MODULE.equals(scanned.module())).count();
+        assertTrue(sampleClasses > 0, () -> "the classes of the drop-in sample " + SAMPLE_MODULE + " must be read"
+                + " (task T231): it is the example of the extension contract, whose parts subscribe through the"
+                + " IEventBroker");
         Map<String, Set<String>> users = new TreeMap<>();
         for (ScannedClass scanned : classes) {
             Set<String> used = new TreeSet<>(scanned.refs().descriptorTypes());
@@ -78,14 +95,15 @@ class UiEventTopicGuardTest {
                 users.computeIfAbsent(topLevel(scanned.refs().name()), name -> new TreeSet<>()).addAll(used);
             }
         }
-        LOGGER.info("Event topic guard: {} classes read, the injector's event annotations in {}", classes.size(),
-                users);
+        LOGGER.info("Event topic guard: {} classes read ({} of the drop-in sample), the injector's event"
+                + " annotations in {}", classes.size(), sampleClasses, users);
         Set<String> denied = new TreeSet<>(users.keySet());
         denied.removeAll(ALLOWED.keySet());
         assertTrue(denied.isEmpty(), () -> "these classes take an event topic through @UIEventTopic or"
                 + " @EventTopic, which races with the creation of objects while a topic posted off the UI thread"
                 + " is delivered (task T195); subscribe through UiEventSubscriptions in @PostConstruct and close"
-                + " it in @PreDestroy: " + denied);
+                + " it in @PreDestroy (the drop-in sample, as a part of a third party: IEventBroker.subscribe in"
+                + " @PostConstruct and unsubscribe in @PreDestroy, task T231): " + denied);
         Set<String> stale = new TreeSet<>(ALLOWED.keySet());
         stale.removeAll(users.keySet());
         assertTrue(stale.isEmpty(), () -> "these allowed classes no longer use the annotations: drop them from"

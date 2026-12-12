@@ -96,11 +96,11 @@ public class ReportPropertiesTest {
     private static final String TABLE_ID = "iped.rcp.views.results.table";
 
     /**
-     * The widgets of the main window, looked up under its shell: a bot of the
-     * active shell finds nothing while another window of the desktop is in
-     * front (FacetPanelTest).
+     * The widgets of the main window, looked up under its shell
+     * ({@link MainWindow}, task T232): a bot of the active shell finds nothing
+     * while another window of the desktop is in front (FacetPanelTest).
      */
-    private SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private MWindow window;
     private Path file;
     private byte[] before;
@@ -119,7 +119,6 @@ public class ReportPropertiesTest {
         recorded = true;
         window = findMainWindow();
         assertNotNull("main window model not found", window);
-        bot = new SWTBot(sync(() -> (Shell) window.getWidget()));
         UIThreadRunnable.syncExec((VoidResult) () -> window.getContext().get(EPartService.class)
                 .showPart(RESULTS_PART_ID, PartState.ACTIVATE));
     }

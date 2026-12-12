@@ -268,7 +268,7 @@ public class TriageExportTest {
     private String closeTheMd5Window(String path) {
         WaitForObjectCondition<Shell> opened = Conditions
                 .waitForShell(WidgetMatcherFactory.withText(ExportHashDialog.title()));
-        new SWTBot().waitUntil(opened, TIMEOUT_MS);
+        MainWindow.bot().waitUntil(opened, TIMEOUT_MS);
         SWTBotShell window = new SWTBotShell(opened.get(0));
         String hash = window.bot().textWithId(ExportHashDialog.HASH_WIDGET_ID).getText();
         assertNotNull("the path of before the rename, as the legacy window shows it: " + path,
@@ -287,7 +287,7 @@ public class TriageExportTest {
         // no search of the bar running: the new bar lists nothing new (the
         // initial listing of a listed session is dropped)
         SWTBotButton run = MainWindow.bot().buttonWithId(SearchBarPart.RUN_WIDGET_ID);
-        new SWTBot().waitUntil(Conditions.widgetIsEnabled(run), TIMEOUT_MS);
+        MainWindow.bot().waitUntil(Conditions.widgetIsEnabled(run), TIMEOUT_MS);
         boolean found = UIThreadRunnable.syncExec((Result<Boolean>) () -> {
             MWindow window = window();
             MPart part = (MPart) window.getContext().get(EModelService.class).find(SEARCH_BAR_PART_ID, window);
@@ -468,7 +468,7 @@ public class TriageExportTest {
     }
 
     private static void waitUntil(String message, BooleanSupplier condition) {
-        new SWTBot().waitUntil(new DefaultCondition() {
+        MainWindow.bot().waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
                 return condition.getAsBoolean();

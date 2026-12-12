@@ -28,7 +28,6 @@ import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotCombo;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotLabel;
-import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
 import org.junit.Before;
@@ -136,8 +135,7 @@ public class TriageFlowTest {
 
     @Test
     public void triageFlowEndToEnd() throws Exception {
-        SWTBotShell mainWindow = bot.activeShell();
-        assertNotNull("main window must be open", mainWindow);
+        assertNotNull("main window must be open", MainWindow.shell());
 
         // 1. search with the current query syntax (US1 scenario 1). The helper
         // waits for THIS search to finish: another UI test of the same
