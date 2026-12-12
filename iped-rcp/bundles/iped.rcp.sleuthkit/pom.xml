@@ -17,20 +17,33 @@
          - keeps the datamodel API surface (org.sleuthkit.datamodel.*) in a
            small, clearly-scoped bundle instead of buried in the engine mega
            wrapper;
-         - the Sleuthkit JNI native code (libtsk_jni) is NOT loaded inside this
-           OSGi process: IPED runs Sleuthkit out-of-process (SleuthkitServer,
-           a plain `java -cp <case>/iped/lib/*` JVM) and the native lib is
-           self-extracted from this same jar by org.sleuthkit.datamodel
-           .LibraryUtils. So no Bundle-NativeCode / native fragment is needed
-           here — it would never be triggered by the framework.
+         - no Bundle-NativeCode / native fragment is needed for the Sleuthkit
+           JNI library (libtsk_jni): the class initializer of SleuthkitJNI
+           loads it through org.sleuthkit.datamodel.LibraryUtils, which finds
+           NATIVELIBS/<arch>/<os>/ inside the embedded jar through the class
+           of this bundle (SleuthkitJNI.class.getResource), extracts it into
+           the temporary folder (tsk.tmpdir, else java.io.tmpdir, which the
+           engine points to its iped-temp<n> folder when it loads the case
+           configuration) and calls System.load with its absolute path, so the
+           library belongs to the class loader of this bundle. On Windows its
+           dependent DLLs are loaded before by the engine
+           (Configuration.loadNativeLibs, <appRoot>/tools/tsk/x64).
 
          In-process usage (RCP analysis UI): IPEDSource opens the existing TSK
-         case via SleuthkitCase (pure sqlite-jdbc, no JNI) to browse the file
-         tree. That datamodel code references sqlite/guava/gson/c3p0/joda/
-         commons-lang3/sparsebits/postgresql, which all live embedded in
-         iped.rcp.libs. Those packages are re-exported there (x-internal) and
-         resolved here lazily through DynamicImport-Package:* — single copy of
-         sqlite et al. (and a single native sqlite load).
+         case via SleuthkitCase.openCase, a JNI call (SleuthkitJNI.openCaseDb),
+         so libtsk_jni is loaded in this OSGi process whenever a case with a
+         sleuth.db opens. The content of the image items is read out of process
+         by default (SleuthkitServer, a plain `java -cp <case>/iped/lib/*` JVM:
+         the robust image reading of the engine); in a multicase, and after a
+         switch to a case with another sleuth.db, the case session turns that
+         reading off (task T220, RobustImageReading) and the content is read in
+         this process through the JNI library (SleuthkitInputStream over the
+         Content of the SleuthkitCase of the case). The datamodel code
+         references sqlite/guava/gson/c3p0/joda/commons-lang3/sparsebits/
+         postgresql, which all live embedded in iped.rcp.libs. Those packages
+         are re-exported there (x-internal) and resolved here lazily through
+         DynamicImport-Package:* — single copy of sqlite et al. (and a single
+         native sqlite load).
 
          Built with the Felix maven-bundle-plugin (not Tycho) and consumed by
          the Tycho bundles / the wrapper through pomDependencies=consider. -->
@@ -68,8 +81,10 @@
                         <!-- Embed only the sleuthkit jar (its install-file pom
                              declares no transitive deps; they come from the
                              engine wrapper exports, see below). The jar carries
-                             NATIVELIBS/.../libtsk_jni.dll, used only by the
-                             out-of-process SleuthkitServer. -->
+                             NATIVELIBS/.../libtsk_jni.dll, which LibraryUtils
+                             extracts and loads in this process (opening a
+                             sleuth.db, and the in-process reads of task T220)
+                             and in the out-of-process SleuthkitServer. -->
                         <Embed-Dependency>*;scope=compile|runtime</Embed-Dependency>
                         <Embed-Transitive>false</Embed-Transitive>
                         <Embed-Directory>lib</Embed-Directory>
