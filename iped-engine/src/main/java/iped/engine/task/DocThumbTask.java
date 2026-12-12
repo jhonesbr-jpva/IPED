@@ -257,6 +257,26 @@ public class DocThumbTask extends ThumbTask {
                 || m.startsWith("application/vnd.oasis.opendocument.spreadsheet");
     }
 
+    /**
+     * Command of the JVM of the external PDF thumbnail conversion
+     * ({@link PDFToThumb}). It gets the {@code java.io.tmpdir} of this JVM, the
+     * temporary folder of the run in the processing (T213): a JVM started without
+     * it writes its temporary files to the system temporary folder.
+     *
+     * @param classpath   classpath of the child JVM
+     * @param maxMemoryMB maximum heap of the child JVM, in MB
+     * @param pdf         the PDF to convert
+     * @param thumbSize   thumbnail size
+     * @param itemName    item description, for the log of the child JVM
+     * @param debug       whether the child JVM logs debug messages
+     */
+    static String[] externalPdfThumbCommand(String classpath, int maxMemoryMB, File pdf, int thumbSize,
+            String itemName, boolean debug) {
+        return new String[] { "java", "-cp", classpath, "-Xmx" + maxMemoryMB + "M",
+                "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"), PDFToThumb.class.getCanonicalName(),
+                pdf.getAbsolutePath(), String.valueOf(thumbSize), itemName, Boolean.toString(debug) };
+    }
+
     private class PDFThumbCreator implements Runnable, Closeable {
         private IItem item;
         private File thumbFile;
@@ -288,10 +308,8 @@ public class DocThumbTask extends ThumbTask {
                     String jarDir = new File(url.toURI()).getParent();
                     String classpath = jarDir + "/*";
                     File file = item.getTempFile();
-                    String[] cmd = { "java", "-cp", classpath, "-Xmx" + docThumbsConfig.getMaxPdfExternalMemory() + "M",
-                            PDFToThumb.class.getCanonicalName(), file.getAbsolutePath(),
-                            String.valueOf(docThumbsConfig.getThumbSize()), item.toString(),
-                            Boolean.toString(logger.isDebugEnabled()) };
+                    String[] cmd = externalPdfThumbCommand(classpath, docThumbsConfig.getMaxPdfExternalMemory(), file,
+                            docThumbsConfig.getThumbSize(), item.toString(), logger.isDebugEnabled());
 
                     ProcessBuilder pb = new ProcessBuilder(cmd);
                     convertProcess = pb.start();

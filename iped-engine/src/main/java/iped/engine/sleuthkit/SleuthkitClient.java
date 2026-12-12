@@ -187,6 +187,26 @@ public class SleuthkitClient implements Comparable<SleuthkitClient> {
         }
     }
 
+    /**
+     * Creates the temporary folder of a {@code SleuthkitServer},
+     * {@code tsk-server-<n>} under the {@code java.io.tmpdir} of this JVM (the
+     * run folder in the processing), before the server JVM starts with it as its
+     * {@code java.io.tmpdir}: since JDK 20, a JVM started with a
+     * {@code java.io.tmpdir} that does not exist warns
+     * "java.io.tmpdir directory does not exist" (T213). The server's
+     * {@code LocalConfig} adopts the folder ({@code SleuthkitServer.main}).
+     *
+     * @param n random number of the folder name
+     * @return the folder
+     */
+    static File createServerTempDir(long n) {
+        File dir = new File(System.getProperty("java.io.tmpdir"), "tsk-server-" + Math.abs(n)); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!dir.mkdirs() && !dir.isDirectory()) {
+            logger.warn("Could not create the temp folder {} of a SleuthkitServer", dir); //$NON-NLS-1$
+        }
+        return dir;
+    }
+
     private synchronized void start() {
 
         LocalConfig localConfig = ConfigurationManager.get().findObject(LocalConfig.class);
@@ -199,8 +219,9 @@ public class SleuthkitClient implements Comparable<SleuthkitClient> {
             classpath += pluginConfig.getTskJarFile().getAbsolutePath();
         }
 
+        File serverTempDir = createServerTempDir(rand.nextLong());
         String[] cmd = { "java", "-cp", classpath, "-Xmx128M", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir").replace("\"", "\\\"") + File.separator + "tsk-server-" + Math.abs(rand.nextLong()),
+                "-Djava.io.tmpdir=" + serverTempDir.getPath().replace("\"", "\\\""),
                 SleuthkitServer.class.getCanonicalName(), tskDb.getAbsolutePath(), // $NON-NLS-1$
                 Configuration.getInstance().appRoot, pipePath };
 

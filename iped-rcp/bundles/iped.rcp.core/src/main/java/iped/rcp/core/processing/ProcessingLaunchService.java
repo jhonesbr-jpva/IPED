@@ -96,7 +96,8 @@ public class ProcessingLaunchService {
     /**
      * Default log folder and file naming of the processing JVM
      * ({@code iped.app.config.LogConfiguration}: {@code <root>/log/IPED-<date>.log},
-     * or the JVM temporary folder when that folder is not writable).
+     * or the base temporary folder of the JVM when that folder is not writable,
+     * see {@link #processingTempDir()}).
      */
     private static final String LOG_DIR = "log";
     private static final String LOG_PREFIX = "IPED-";
@@ -194,7 +195,7 @@ public class ProcessingLaunchService {
      * {@code -log} file when one was passed; otherwise the newest
      * {@code IPED-*.log} written since the launch in the default log folder of
      * the processing JVM ({@code <root>/log} of the installation the job was
-     * launched from, falling back to the JVM temporary folder like
+     * launched from, falling back to the base temporary folder like
      * {@code LogConfiguration}, see {@link #processingTempDir()}); otherwise
      * the {@code <root>/log} folder itself. Reads the file system.
      *
@@ -218,12 +219,14 @@ public class ProcessingLaunchService {
     }
 
     /**
-     * @return the temporary folder of the processing JVM, where
+     * @return the base temporary folder of the processing JVM, where
      *         {@code LogConfiguration} writes its log when {@code <root>/log}
-     *         cannot be written (a read-only installation). Bootstrap never
-     *         loads {@code LocalConfig} and forwards its own
-     *         {@code java.io.tmpdir}, the JVM default, to the processing JVM:
-     *         the folder this UI started with too. This UI's
+     *         cannot be written (a read-only installation). Bootstrap starts the
+     *         processing JVM with the temporary folder of the run
+     *         ({@code iped-temp<n>}, deleted at the end of the run) as its
+     *         {@code java.io.tmpdir} and its own {@code java.io.tmpdir}, the JVM
+     *         default, as its {@code java.io.basetmpdir}, where that log goes
+     *         (T213): the folder this UI started with too. This UI's
      *         {@code java.io.tmpdir} may no longer be it: opening a case runs
      *         {@code LocalConfig}, which moves it to an {@code iped-temp<n>}
      *         subfolder and keeps the original in {@code java.io.basetmpdir}.

@@ -70,8 +70,15 @@ public class Neo4jChildLauncher {
     }
 
     /**
-     * Base command: {@code <java> -XX:+IgnoreUnrecognizedVMOptions <add-opens...> -cp lib/neo4j/*}.
+     * Base command: {@code <java> -XX:+IgnoreUnrecognizedVMOptions <add-opens...> -Djava.io.tmpdir=<tmp> -cp lib/neo4j/*}.
      * Callers append the main class and its arguments.
+     *
+     * <p>
+     * {@code <tmp>} is the {@code java.io.tmpdir} of this JVM, the temporary folder of the run in the
+     * processing (T213): a child started without it writes its temporary files (the native library
+     * JNA extracts, for one) to the system temporary folder. It is left out when that folder does
+     * not exist, so the child does not start with a missing temporary folder.
+     * </p>
      */
     public static List<String> baseCommand() throws IOException {
         List<String> cmd = new ArrayList<>();
@@ -79,6 +86,10 @@ public class Neo4jChildLauncher {
         cmd.add("-XX:+IgnoreUnrecognizedVMOptions");
         for (String addOpens : ADD_OPENS) {
             cmd.add(addOpens);
+        }
+        String tmpDir = System.getProperty("java.io.tmpdir");
+        if (tmpDir != null && new File(tmpDir).isDirectory()) {
+            cmd.add("-Djava.io.tmpdir=" + tmpDir);
         }
         cmd.add("-cp");
         cmd.add(getNeo4jLibDir().getAbsolutePath() + File.separator + "*");

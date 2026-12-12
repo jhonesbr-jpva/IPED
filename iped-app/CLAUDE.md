@@ -74,7 +74,7 @@ Lança uma **JVM filha** com classpath e flags montados dinamicamente. Responsab
 
 1. **Parsing de `-Xms`/`-Xmx`** — valida contra RAM física, clamp a 32500 MB; default = `(factor) × RAM` (factor = 0.25 para `Bootstrap`, 0.5 para `BootstrapUI`).
 2. **Detecção de JRE** — embarcado em `${root}/jre/` (Windows) ou `java.home` do sistema. Mostra warning de versão via `Util.getJavaVersionWarn()`.
-3. **Carregamento de configs** — `Configuration.getInstance().loadConfigurables(configPath, false)`.
+3. **Carregamento de configs e pasta temporária da execução** — `Configuration.getInstance().loadConfigurables(configPath, false)` (sem o `LocalConfig`). Num processamento (`isProcessingRun()`: a classe principal é o `Main`; o `BootstrapUI` segue como antes), o `Bootstrap` cria a pasta temporária da execução antes de lançar a JVM filha (T213, research R18 da 004): lê só a chave `indexTemp` do primeiro `LocalConfig.txt` do `ConfigurationDirectory` (o da raiz, o mesmo em que o `LocalConfig` da JVM filha decide a pasta; `LocalConfig.readIndexTemp`), sem validar as outras chaves — um valor inválido nelas segue falhando na JVM filha —, e cria `iped-temp<n>` com `LocalConfig.createRunTempFolder`, sob o `indexTemp` ou, com `indexTemp = default` ou sem como criá-lo, sob a pasta temporária de base. A JVM filha recebe `-Djava.io.tmpdir=<pasta da execução>`, `-Djava.io.basetmpdir=<pasta temporária de base>` (o `java.io.tmpdir` do `Bootstrap`) e `-Diped.runTempDir=indexTemp|base` (`LocalConfig.SYS_PROP_RUN_TEMP_DIR`), no lugar dos `java.io.tmpdir`, `java.io.basetmpdir` e `iped.runTempDir` que os argumentos e as propriedades de sistema da JVM pai trariam (`buildCommand`, `tempFolderOptions`); o `LocalConfig` dela, avisado pelo `iped.runTempDir`, adota a pasta sem criar outra. Motivo: desde o JDK 17 o `File.createTempFile` e o `Files.createTempFile` usam o `java.io.tmpdir` da subida da JVM, e a troca em tempo de execução que o `LocalConfig` faz deixava no `%TEMP%` os temporários do processamento (`apache-tika-*.tmp`, Java 2D, ImageIO, POI). Sem como criar a pasta, a JVM filha recebe o `java.io.tmpdir` do `Bootstrap` e cria a dela como antes. O que precisa durar além da execução ou ser visto pelo `Bootstrap` fica na pasta de base (`LocalConfig.getBaseTempDir()`): o log quando `<raiz>/log` não aceita escrita (`LogConfiguration`; é lá que o `ProcessingLaunchService.processingTempDir()` da RCP o procura) e os arquivos de controle do splash (`StartUpControl.getTempFolder()`, `iped-start`). Coberto pelo `BootstrapRunTempFolderTest` (linha de comando, limpeza e uma JVM filha de verdade, a `RunTempFolderProbe`: `File.createTempFile`, `Files.createTempFile` e o `TemporaryResources` do Tika gravam na pasta da execução, adotada pelo `LocalConfig`) e pelo `ProcessingBaseTempFolderTest`.
 4. **Classpath dinâmico**:
    - `iped.jar` (ou `lib/iped-search-app.jar` quando `iped.ui.report` está setado).
    - `pluginConfig.getTskJarFile()` — JAR do Sleuthkit.
@@ -99,7 +99,7 @@ Lança uma **JVM filha** com classpath e flags montados dinamicamente. Responsab
    ```
    No Windows, `-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT` (issue #1719). Em todos os SOs, `-Djava.net.useSystemProxies=true` (#1446) e `-Dsun.net.http.allowRestrictedHeaders=true` (upstream #3041, cabeçalhos CORS do Google Maps no WebView). Esta última **não tem efeito no Java 21 do fork**: desde o Java 12 o WebView do JavaFX manda as requisições http(s) pelo `HTTP2Loader` (`java.net.http`), não pelo `HttpURLConnection`, e o `GoogleTileURLConnection` (protocolo `ipedgoogletile:`) só repassa cabeçalhos não restritos. Ela fica no `Bootstrap` para seguir o upstream (um TODO de lá a remove na migração para o Java 25, #1522); não a copie para os `vmArgs` do `iped-ui.product`.
 6. **Workaround JDWP** (debug) — se a JVM pai está com `agentlib:jdwp ... server=y`, incrementa a porta para evitar conflito (PR #1119).
-7. **Redirect de streams** — `redirectStream()` daemon threads copiam stdin/stdout/stderr entre pai e filho. Linhas iniciadas com `IpedSubProcessTempFolder: ` são capturadas para limpeza de temp em shutdown.
+7. **Redirect de streams e limpeza da pasta temporária** — `redirectStream()` daemon threads copiam stdin/stdout/stderr entre pai e filho. Linhas iniciadas com `IpedSubProcessTempFolder: ` são capturadas para limpeza de temp em shutdown: na saída, `cleanTempFolders` limpa a pasta da execução criada pelo `Bootstrap` (item 3; também quando a JVM filha falha antes de informá-la) e a informada, quando é outra (a do `BootstrapUI`, ou a que a JVM filha criou sem a do `Bootstrap`), apagando tudo menos uma subpasta `index` (o índice em SSD de uma execução interrompida, para o `--continue`) e a própria pasta quando não há `index` (T213).
 8. **Splash** — `configLoaded()` (overridável) chama `new SplashScreenManager().start()`.
 
 **Hooks de subclasse**:
@@ -107,6 +107,7 @@ Lança uma **JVM filha** com classpath e flags montados dinamicamente. Responsab
 - `getDefaultClassPath(Main iped)` — root da cadeia de classpath.
 - `getMainClassName()` — qual classe rodar na JVM filha.
 - `getRAMToHeapFactor()` — proporção de heap default.
+- `isProcessingRun()` — `true` quando a classe principal é o `Main` (processamento): só então o `Bootstrap` cria a pasta temporária da execução (item 3).
 - `configLoaded()` — hook pós-load de configs (splash, etc.).
 
 ### 3.2 `BootstrapUI` ([`iped/app/bootstrap/BootstrapUI.java`](src/main/java/iped/app/bootstrap/BootstrapUI.java))
@@ -473,7 +474,7 @@ Estenda `BookmarksController` ou adicione listeners em `BookmarksTreeListener`. 
 | Local | Cuidado |
 |---|---|
 | `Bootstrap.run()` | Mudança quebra inicialização de toda a aplicação. Teste manualmente em Windows e Linux. |
-| Splash + `StartUpControl` | Comunicação JVM pai ↔ filha via system properties; alterações podem deixar usuário sem feedback. |
+| Splash + `StartUpControl` | Comunicação JVM pai ↔ filha via system properties e arquivos em `<pasta temporária de base>/iped-start` (`LocalConfig.getBaseTempDir()`, a mesma pasta nas duas JVMs desde o T213, em que a JVM de processamento sobe com outro `java.io.tmpdir`); alterações podem deixar usuário sem feedback. |
 | `App.createGUI()` | Construção do `dockingControl` define o layout salvo no perfil do usuário; mudar IDs invalida layouts persistidos. |
 | `PanelsLayout` | Versionamento de layout; trate compatibilidade ao mudar estrutura. |
 | `pom.xml` executions | A ordem (`phase=package`) e diretórios são consumidos por todo o resto. Mude com cuidado. |

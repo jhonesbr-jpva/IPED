@@ -168,9 +168,7 @@ public class PDFToImage implements Closeable {
                 URL url = URLUtil.getURL(this.getClass());
                 String jarDir = new File(url.toURI()).getParent();
                 String classpath = jarDir + "/*"; //$NON-NLS-1$
-                String[] cmd = { "java", "-cp", classpath, "-Xmx" + externalConvMaxMem, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                        this.getClass().getCanonicalName(), input.getAbsolutePath(), output.getAbsolutePath(),
-                        String.valueOf(page), PDFLIB, String.valueOf(RESOLUTION) };
+                String[] cmd = externalConversionCommand(classpath, input, page, output);
 
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.redirectErrorStream(true);
@@ -200,6 +198,20 @@ public class PDFToImage implements Closeable {
         }
         return success;
 
+    }
+
+    /**
+     * Command of the JVM of the external conversion of page {@code page} of
+     * {@code pdf} into {@code output}. It gets the {@code java.io.tmpdir} of this
+     * JVM, the temporary folder of the run in the processing (T213): a JVM
+     * started without it writes its temporary files to the system temporary
+     * folder.
+     */
+    String[] externalConversionCommand(String classpath, File pdf, int page, File output) {
+        return new String[] { "java", "-cp", classpath, "-Xmx" + externalConvMaxMem, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"), //$NON-NLS-1$ //$NON-NLS-2$
+                this.getClass().getCanonicalName(), pdf.getAbsolutePath(), output.getAbsolutePath(),
+                String.valueOf(page), PDFLIB, String.valueOf(RESOLUTION) };
     }
 
     public static void main(String[] args) {
