@@ -296,6 +296,24 @@ base.
   pergunta: "depois vai para o 010"), e, na mescla da 010, o completamento das linhas do plugin dela prevalece sobre o
   porte do T210.
 
+### Session 2026-12-12
+
+- Q: Duas perguntas feitas juntas: "Você autoriza instalar no WSL o JDK 21, o WebKitGTK 4.1 e o LibreOffice para rodar
+  as pernas Linux? E aprova portar o cliente BFAC para a RCP em SWT, reusando o cliente do iped-bfac?" → A (decisão do
+  usuário, literal: `Sim, autorizo.`): (1) as pernas Linux da verificação (T154 e as que as tarefas mandaram para ele)
+  rodam no WSL da máquina de desenvolvimento (WSL 2.7.14, WSLg 1.0.73, distribuição Ubuntu-26.04), com o JDK 21, o
+  WebKitGTK 4.1 e o LibreOffice instalados nele — os pré-requisitos Linux das Assumptions —, depois de um passo de
+  preparação do ambiente; a autorização cobre só esses três pacotes, e outro pacote pede nova autorização do usuário;
+  (2) a linha "T114" de "Decisões pendentes do usuário" do [tasks.md](tasks.md) (cliente BFAC, reformulada em
+  2026-11-30) fica com a opção (a′): o diálogo do cliente BFAC (EX-05 do [inventário](parity-inventory.md)) é portado
+  para SWT/JFace, reaproveitando sem mudança a camada de cliente do `iped-bfac` (`BfacApiClient` e DTOs, `BfacConfig`,
+  `FileUploadTask`, `FileUploadResult`, `Messages`), com o envio num Job no lugar do `SubmissionWorker` e a
+  confirmação de saída com upload em andamento; saem a (b′) (TLS verificado no fork) e a (c) (não oferecer o cliente,
+  com divergência). O `iped-bfac` não muda (FR-028) e fica no wrapper `iped.rcp.libs`, com as classes Swing dele
+  embutidas e dormentes (FR-031, INT-9 (a)); como na UI Swing, o cliente aceita qualquer certificado TLS e, carregado,
+  faz todo `java.net.http.HttpClient` da JVM da UI deixar de conferir o nome do servidor (achado U2 do T114). Sem
+  divergência nova: a EX-05 segue `pendente` até o porte.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Triage essencial em caso processado (Priority: P1)

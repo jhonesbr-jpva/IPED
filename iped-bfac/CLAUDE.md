@@ -6,7 +6,7 @@
 
 - Logar no backend BFAC, escolher uma submissão (nova ou aberta) e uma categoria, selecionar bookmarks do caso e enviar os hashes dos itens (MD5, SHA-1, SHA-256), com upload opcional do conteúdo em segmentos.
 - Sincronizar em segundo plano com o backend: validação da sessão, categorias e submissões abertas (`BfacBackendSync`).
-- Só existe na **UI Swing legada**. A GUI RCP ainda **não** tem cliente BFAC (ver §6).
+- Só existe na **UI Swing legada**. A GUI RCP ainda **não** tem cliente BFAC; o porte para SWT/JFace, reusando a camada de cliente deste módulo, está planejado no T114 da feature 004 (decisão do usuário de 2026-12-12; ver §6).
 
 ## 2. Estrutura
 
@@ -55,10 +55,11 @@ Não há `src/test`.
 
 - O wrapper `iped.rcp.libs` embute a árvore transitiva do `iped-engine` e do `iped-app` (`Embed-Transitive`) e exporta `iped.*;x-internal:=true`, então `iped.bfac.*` está **embutido e exportado** no class space da RCP.
 - **Nenhum bundle da RCP o usa**: não há item de menu nem part BFAC. `BfacDialog` é um `JDialog` que espera um `JFrame` pai e o `App` legado. Portar o cliente para a RCP pede um handler/part próprio, em vez de reaproveitar o singleton `App`.
+- **Porte planejado (T114 da feature 004; decisão do usuário de 2026-12-12, opção (a′))**: o diálogo vira SWT/JFace nos bundles da RCP — `iped.rcp.views.bfac` (diálogo e páginas de login, submissão e progresso) e `iped.rcp.core.bfac.BfacSubmissionJob` (Job sem toolkit no lugar do `SubmissionWorker`) —, com o item "Open BFAC Client" (`MenuClass.OpenBfacClient`) no menu de contexto da tabela de resultados quando o `enableBFACClient` está ligado e a confirmação de saída com upload em andamento (`IWindowCloseHandler` e File ▸ Exit), sem o singleton `App`. Reaproveita **sem mudança** a camada de cliente deste módulo, que não usa toolkit: `BfacApiClient` e DTOs (`api/`), `BfacConfig`, `FileUploadTask`, `FileUploadResult` e `Messages`. As classes Swing (`BfacDialog`, `BfacBackendSync`, `SubmissionWorker`, `ui/**`) ficam embutidas e dormentes no `iped.rcp.libs`, e a guarda de toolkit da RCP (`RcpToolkitFreeBytecodeTest`, T121) nega referências a elas. Este módulo não muda (FR-028): não foram escolhidas a verificação do certificado e do nome do servidor no fork ((b′)), que mudaria a camada HTTP, nem a RCP sem o cliente ((c)).
 
 ## 7. ⚠️ Cuidados
 
-- `BfacApiClient` aceita **qualquer certificado TLS** (trust manager que não valida nada, pensado para backend com certificado autoassinado). Não reaproveite esse `HttpClient` em outras integrações.
+- `BfacApiClient` aceita **qualquer certificado TLS** (trust manager que não valida nada, pensado para backend com certificado autoassinado), e o inicializador estático da classe define `jdk.internal.httpclient.disableHostnameVerification=true` (`BfacApiClient.java:45-48`): carregada a classe, todo `java.net.http.HttpClient` da JVM deixa de conferir o nome do servidor — na UI Swing e, com o porte do T114, também na JVM da GUI RCP (achado U2 do T114). Não reaproveite esse `HttpClient` em outras integrações.
 - O token fica em texto claro em `~/.bfac/credentials.json`, fora da pasta do caso.
 - Não há testes automatizados. Mudanças no fluxo de envio exigem teste manual contra um backend BFAC.
 

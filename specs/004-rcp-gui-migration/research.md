@@ -74,7 +74,8 @@ também pelo Felix `maven-bundle-plugin`; T091) e o bundle de UI `iped.rcp.casec
 (feature 005). Com a decisão SWT/JFace-only (R4), o wrapper deixa de embutir os jars
 só-Swing e — decisão PRJ-2 (a) do usuário, de 2026-12-08 — o jar `classes` do `iped-app`
 (T144): passa a depender explicitamente de `iped-engine`, `iped-geo` (parsers e recursos
-do mapa) e, conforme o T114, `iped-bfac`, com cópias próprias dos ícones legados que a RCP
+do mapa) e `iped-bfac` (o cliente BFAC que o T114 porta, opção (a′), decisão do usuário
+de 2026-12-12), com cópias próprias dos ícones legados que a RCP
 lê (no `iped.rcp.core`, `icons/legacy/`, T207). As classes Swing/JavaFX dos módulos de que
 o engine depende (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`) seguem no
 wrapper, dormentes — no máximo carregadas, nunca inicializadas nem instanciadas pela UI
@@ -147,7 +148,7 @@ Camadas:
 | Mapa: `MapViewer`/`AppMapPanel`/`MapCanvasOpenStreet` (JavaFX WebView, Swing) | `Browser` com o mesmo `main.html` + shim `window.app` + `BrowserFunction`, com o Leaflet 1.9.4 e o GoogleMutant 0.15.0 embutidos (DS-06(a), 2026-12-08) | recursos web do `iped-geo` (`main.html`, `L.KML.js`, plugins, `toolbar.html`, ícones), `iped.geo.localization.Messages`, `MapPanelConfig` | lotes de marcadores, KML, regras de seleção, arquivos das fontes de tiles (~300 linhas); correções dos defeitos D-1..D-5, D-8 e D-9 (DS-06(e)) | T137 |
 | Grafo: `AppGraphAnalytics` + Kharon | **fora deste release** (decisão do usuário DS-08, 2026-12-08); volta como plugin opcional da RCP (Draw2D 3.16, PRJ-1 (b)) | — | — | T206 (T138 e T139 superados) |
 | Timeline: `IpedChartsPanel` (JFreeChart, jcalendar) | `Canvas` SWT próprio + núcleo `iped.rcp.core.timeline` | `TimelineResults`, `QueryBuilder`, `LoadIndexFields`, `MultiBitmapBookmarks` | contagem por período/evento (doc values), eixo de datas, regras de zoom, consultas de intervalo | T140, T141 |
-| BFAC: `BfacDialog` | JFace (T114 (a′)/(b′)) | `BfacApiClient` + DTOs, `BfacConfig`, `FileUploadTask`, `Messages` | `SubmissionWorker` | T114 |
+| BFAC: `BfacDialog` | JFace (T114 (a′), decisão do usuário de 2026-12-12) | `BfacApiClient` + DTOs, `BfacConfig`, `FileUploadTask`, `Messages` | `SubmissionWorker` | T114 |
 | Galeria/ícones: `SwtImages` (`Graphics2D`) | `SwtImageData` (puro Java) + fronteira `iped.rcp.core.awt` | APIs de imagem do engine (headless) | — | T122 |
 | `ProgressWindow` (sonda `GraphicsEnvironment`) | sonda SWT de display | — | — | T123 |
 | `UiScale` (`iped-app`) | leitor/gravador próprio | — | formato de `~/.iped/UiScale.txt` | T124 |
@@ -201,7 +202,8 @@ estilo T090 confere estes arquivos; mudança em qualquer um exige porte manual n
 - `iped-utils/src/main/java/iped/utils/UiUtil.java` (CSS do tema), `IOUtil.java` (política
   de abertura externa e extensões perigosas) e `EmojiUtil.java` (casamento de sequências
   dos emoji, se o T131 o portar — DS-10 (b));
-- `iped-bfac/src/main/java/iped/bfac/SubmissionWorker.java` (se o T114 portar);
+- `iped-bfac/src/main/java/iped/bfac/SubmissionWorker.java` (portado para o
+  `BfacSubmissionJob` do T114, opção (a′), decisão do usuário de 2026-12-12);
 - recursos copiados do `iped-app` para o `iped.rcp.core` (`icons/legacy/`; decisão
   PRJ-2 (a) do usuário, 2026-12-08; T207 e as tarefas que passarem a usar ícone legado
   depois dele): `iped/app/icon/search*.png`, `iped/app/ui/cat/*`,
@@ -1167,7 +1169,8 @@ headless da galeria e dos viewers de imagem os exige (`iped-ui.product:50-51`).
 
 **Classes dormentes (INT-9 (a), decisão do usuário de 2026-12-08)**: as classes
 Swing/JavaFX dos módulos de que o engine depende (`iped-viewers-api`/`-impl`,
-`iped-utils`, `iped-geo` e, conforme o T114, `iped-bfac`) seguem embutidas no
+`iped-utils`, `iped-geo` e `iped-bfac`, que fica pela opção (a′) do T114, decisão do
+usuário de 2026-12-12) seguem embutidas no
 `iped.rcp.libs`; a garantia de que a UI não as usa é a varredura (regras de UI legada, que
 negam referências da RCP a elas) e a JVM headless (qualquer caminho do engine que as
 acorde falha de imediato). Caminhos do engine conhecidos que as tocam na JVM da UI: o
