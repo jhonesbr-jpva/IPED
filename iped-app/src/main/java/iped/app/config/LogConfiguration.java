@@ -13,6 +13,7 @@ import org.apache.logging.log4j.LogManager;
 import org.slf4j.bridge.SLF4JBridgeHandler;
 
 import iped.app.processing.Main;
+import iped.engine.config.LocalConfig;
 import iped.engine.io.FilterOutputStream;
 
 public class LogConfiguration {
@@ -38,7 +39,10 @@ public class LogConfiguration {
                 logFile = new File(rootPath + "/log", name);
                 logFile.getParentFile().mkdirs();
                 if (!canCreateFile(logFile.getParentFile())) {
-                    logFile = new File(System.getProperty("java.io.tmpdir"), name);
+                    // the base temporary folder: the java.io.tmpdir of the processing JVM is
+                    // the run folder, deleted at the end of the run (T213); the RCP looks for
+                    // the log there (ProcessingLaunchService.processingTempDir)
+                    logFile = new File(LocalConfig.getBaseTempDir(), name);
                 }
             }
         }
@@ -66,7 +70,8 @@ public class LogConfiguration {
     private boolean setConsoleLogFile(boolean createLogInTemp) {
         try {
             if (createLogInTemp)
-                logFile = File.createTempFile("IPED", ".log"); //$NON-NLS-1$ //$NON-NLS-2$
+                // in the base temporary folder, not in the run folder of the processing JVM (T213)
+                logFile = File.createTempFile("IPED", ".log", LocalConfig.getBaseTempDir()); //$NON-NLS-1$ //$NON-NLS-2$
 
             logFile.getParentFile().mkdirs();
             out = System.out;

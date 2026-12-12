@@ -270,6 +270,32 @@ base.
   `ui/iped-ui` aberto direto não passa pelo shim; a DV-83 (Wayland nativo) segue a aprovar no T058 (T095). As quatro
   linhas saíram de "Decisões pendentes do usuário" do [tasks.md](tasks.md).
 
+### Session 2026-12-09
+
+- Q: O teste de bancada da UI RCP de 2026-12-08 — um caso da imagem de referência criado pelo File ▸ New Case de uma
+  instalação limpa do release `rel-3` e comparado com a linha de base 4.3.1 (relatório em
+  `F:\agent-generated-iped-case-for-bench\test_iped_rcp_rel3_20261208-2059\bench-comparison\RELATORIO.md`) — foi
+  reprovado: o `neo4j-admin` 5.26 recusou as linhas de CSV do grafo mais curtas que o cabeçalho, que o Neo4j 4.4
+  aceitava, e o caso ficou sem o banco do grafo; faltam no 004 duas correções do processamento da feature 010 (o cache
+  do Chromium e os digests da `HashTask`); e, no Java 21, os temporários do processamento vão para o `%TEMP%`, e não
+  para o `indexTemp`: lá, o Windows Defender bloqueou 113 deles, e 82 anexos perderam tamanho e hashes. A pergunta:
+  "Aprova as quatro ações: trazer para o 004 as três correções do branch 010 (linhas do grafo, T088 e T093), corrigir
+  no 004 a pasta temporária do Java 21, rodar depois um teste de bancada de controle e apagar a pasta parcial
+  F:\agent-generated-iped-case-for-bench\test_iped_rcp_rel3_20261208-1956?" → A (decisão do usuário, literal, uma
+  linha por ação: `1 - sim,` `2 - sim,` `3 - sim,` `4 - sim.`): (1) as três correções do branch
+  `010-neo4j-optional-plugin` vêm para o 004 — o completamento das linhas curtas dos CSV antes da importação do grafo
+  no `GraphImportRunner` (`841f52128` e `0f0afd1d9`; T210), os arquivos vivos do cache do Chromium antes dos homônimos
+  apagados (`a5c724030`, o T088 do 010; T211) e os digests da `HashTask` zerados depois de uma leitura que falha ou é
+  interrompida (`3cce9520c`, o T093 do 010; T212); (2) a JVM de processamento sobe com a pasta temporária da execução
+  no `indexTemp` já definida pelo `Bootstrap` (T213; research R18); (3) um teste de bancada de controle roda depois
+  deles, sobre o release da integração da onda 4, com a máquina ociosa (T214); (4) a pasta parcial, da primeira
+  tentativa, foi apagada. As mudanças no `iped-engine`, no `iped-parsers` e no `iped-app` são exceções ao FR-028
+  (emendado), e o item do Out of Scope das mudanças no pipeline de processamento passa a ressalvá-las; não têm linha
+  no inventário: mudam o processamento, não a UI de análise. As tarefas T210–T214 são pré-requisitos do cut-over T059,
+  não do gate T058. A correção da pasta temporária vai depois também para a feature 010 (explicação que acompanhou a
+  pergunta: "depois vai para o 010"), e, na mescla da 010, o completamento das linhas do plugin dela prevalece sobre o
+  porte do T210.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Triage essencial em caso processado (Priority: P1)
@@ -605,7 +631,16 @@ bancada sem alteração no produto base.
   `iped-rcp/` e não modificam `iped-viewers`, `iped-geo` nem as UIs de `iped-app`:
   reaproveitam por chamada a lógica sem toolkit e portam a lógica presa a classes
   Swing, com o custo registrado de porte manual das melhorias do upstream a cada
-  re-baseline.
+  re-baseline. Exceções aprovadas pelo usuário em 2026-12-09 (Clarifications
+  2026-12-09), cada uma justificada no PR: as correções do processamento achadas no
+  teste de bancada da UI RCP de 2026-12-08 — o porte de três correções da feature
+  010 (o completamento das linhas curtas dos CSV antes da importação do grafo, no
+  `GraphImportRunner` do `iped-engine`, T210; os arquivos vivos do cache do Chromium
+  antes dos homônimos apagados, no `iped-parsers`, T211; a limpeza dos digests da
+  `HashTask` depois de uma leitura que falha, no `iped-engine`, T212) e a pasta
+  temporária do processamento no Java 21 (o `Bootstrap` do `iped-app`, o
+  `LocalConfig` do `iped-engine` e as JVMs que o processamento lança, entre elas a
+  de conversão de PDF do `iped-parsers`, T213).
 
 **Aparência nativa e superfícies adicionais**
 
@@ -788,7 +823,9 @@ bancada sem alteração no produto base.
 - Novas funcionalidades de análise (qualquer recurso que não exista na UI atual).
 - Suporte a macOS (a aparência nativa aplica-se às plataformas já suportadas:
   Windows e Linux). Proposta pendente (I9): alvo de build macOS aarch64 sem meta de paridade.
-- Mudanças no pipeline de processamento, no formato do caso ou no índice.
+- Mudanças no pipeline de processamento, no formato do caso ou no índice, salvo as
+  correções do processamento aprovadas pelo usuário em 2026-12-09 (FR-028; T210–T213),
+  que não mudam o formato do caso nem o índice.
 - Interface Web ou remota (a Web API existente não é afetada).
 - Tradução para novos idiomas.
 - Importação de layouts de workspace salvos pela UI atual (o usuário recomeça do

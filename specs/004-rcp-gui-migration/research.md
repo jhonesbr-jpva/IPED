@@ -1215,6 +1215,56 @@ Divergências DV-105 e DV-106 no §18 do inventário (VW-02).
 TwelveMonkeys). O `ImageLoader` do SWT não basta (sem WebP, PSD, JBIG2, CMYK, ImageMagick nem
 subamostragem na decodificação), mas decodifica as miniaturas JPEG do índice sem AWT.
 
+## R18. Pasta temporária do processamento no Java 21 (teste de bancada de 2026-12-08)
+
+**Causa**: o `LocalConfig` cria a pasta da execução (`<indexTemp>/iped-temp<n>`, ou sob a
+pasta temporária de base) e troca o `java.io.tmpdir` para ela em tempo de execução
+(`LocalConfig.java:63-94`), depois de a JVM subir. Desde o JDK 17, o `File.createTempFile`
+e o `Files.createTempFile` não leem mais a propriedade: usam o valor que o
+`jdk.internal.util.StaticProperty` guarda na subida da JVM (no JDK 21 da instalação, as
+classes `java.io.File.TempDirectory` e `java.nio.file.TempFileHelper`, conferidas no
+`src.zip`); no JDK 11 da 4.3.1, a classe interna do `File` lia a propriedade no primeiro
+uso, já depois da troca (por isso o upstream #3028 evita um `createTempFile` antes dela,
+`LogConfiguration.java:50`). Quem lê a propriedade a cada uso (`System.getProperty`: o
+`SleuthkitClient`, o `ForkParser`, o `ExternalImageConverter`) segue a troca; o
+`TemporaryResources` do Tika, as fontes do Java 2D e o cache do ImageIO, não.
+
+**Evidência** (teste de bancada da UI RCP de 2026-12-08; relatório em
+`F:\agent-generated-iped-case-for-bench\test_iped_rcp_rel3_20261208-2059\bench-comparison\RELATORIO.md`):
+uma sonda que troca a propriedade e cria os dois temporários (`TmpDirProbe`, em
+`F:\iped_compare_tools\bench\runs\test_iped_rcp_rel3_20261208-2059\tmpdir-test\`) grava no
+`%TEMP%` com o JRE 21 da instalação e na pasta definida em tempo de execução com o JRE 11
+da 4.3.1; o processamento deixou 10.095 `apache-tika-*.tmp` (380 MB) no `%TEMP%`, como a
+rodada T091 da feature 010, e o Windows Defender bloqueou 113 deles (anexos com malware):
+82 anexos `.doc` ficaram sem tamanho e hashes, 30 itens falharam no parsing e 1 item de
+carving perdeu a assinatura. A 4.3.1 não deixa nenhum.
+
+**Decision** (aprovação do usuário de 2026-12-09; T213): a pasta só vale para os
+temporários padrão do JDK se estiver na linha de comando da JVM. O `Bootstrap` cria a
+pasta da execução como o `LocalConfig` (lendo só o `indexTemp`) e lança a JVM de
+processamento com `-Djava.io.tmpdir=<pasta>` e
+`-Djava.io.basetmpdir=<pasta temporária do Bootstrap>`; o `LocalConfig` da JVM de
+processamento adota a pasta em vez de criar outra, e a remoção no fim (`Manager`) e a
+limpeza na saída (`Bootstrap`) não mudam; o `java.io.basetmpdir` segue como a pasta de
+base (o log do processamento quando `<raiz>/log` não aceita escrita, os bookmarks
+temporários, a cópia do `sleuth.db`); as JVMs que o processamento lança sem pasta
+(conversão externa de PDF, Neo4j) passam a recebê-la. A mesma correção vai depois para a
+feature 010.
+
+**Rationale**: volta ao comportamento da 4.3.1 (Java 11): todo temporário do
+processamento, de qualquer biblioteca, fica no `indexTemp` configurado e some com a pasta
+da execução no fim.
+
+**Alternatives considered**:
+- *Passar só o `indexTemp` (`-Djava.io.tmpdir=<indexTemp>`)* — rejeitada: os temporários
+  ficariam fora da pasta da execução, sem a remoção do fim, misturados aos de outras
+  execuções.
+- *Apontar cada biblioteca para a pasta* (`TemporaryResources.setTemporaryFileDirectory`,
+  `ImageIO.setCacheDirectory`, ...) — rejeitada: incompleta (fontes do Java 2D,
+  bibliotecas de terceiros) e espalhada pelos parsers.
+- *Trocar por reflexão o valor guardado no JDK* — rejeitada: estado interno encapsulado do
+  JDK, frágil entre versões.
+
 ---
 
 ## Resumo dos NEEDS CLARIFICATION resolvidos
@@ -1238,3 +1288,4 @@ subamostragem na decodificação), mas decodifica as miniaturas JPEG do índice 
 | Conteúdo web na UI (HTML, e-mail, chats, mapa, PDF) | R15 — `Browser` do SWT (Edge/WebKitGTK, pré-requisitos do sistema — DS-03 (a)), servidor de loopback (DS-04 (a)), CSP, veto de navegação apertado, menu padrão e DevTools nos viewers de evidência (DS-05 (b)), pdf.js (DS-01 (a)) e shims |
 | Grafo e timeline nativos | R16 — timeline em `Canvas` SWT próprio sobre núcleo sem toolkit (DS-07 decidida em 2026-12-08); grafo fora deste release (DS-08), com o Draw2D no plugin opcional futuro (PRJ-1 (b)) |
 | Garantia do FR-031 | R17 — varredura de bytecode + JVM headless + sonda de runtime |
+| Pasta temporária do processamento no Java 21 (teste de bancada de 2026-12-08) | R18 — a JVM de processamento sobe com a pasta da execução no `indexTemp` (`-Djava.io.tmpdir` pelo `Bootstrap`), adotada pelo `LocalConfig`; aprovada pelo usuário em 2026-12-09 (T213) |
