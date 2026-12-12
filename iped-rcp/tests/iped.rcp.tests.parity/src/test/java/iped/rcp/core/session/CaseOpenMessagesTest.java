@@ -326,6 +326,42 @@ class CaseOpenMessagesTest {
         }
     }
 
+    /**
+     * Task T125 (divergence DV-109): a case refused because a data source
+     * container is missing and was not relocated — the question cancelled, no
+     * resolver, or read-only media — is explained in the UI language, in pt-BR
+     * and in English: the missing-evidence text naming the container with the
+     * line of the question ({@code SelectImage.ImageNotFound} of the legacy
+     * catalog and the normalized location), and on read-only media its own
+     * text, which says why the new location cannot be recorded.
+     */
+    @Test
+    void aMovedContainerThatWasNotRelocatedIsExplainedInTheUiLanguage(@TempDir Path tmp) throws Throwable {
+        Path recorded = tmp.resolve("case").resolve("..").resolve("phone.ufdr");
+        MovedDataSources.Missing container = new MovedDataSources.Missing(
+                Files.createDirectories(tmp.resolve("case").resolve("iped").resolve("data")).getParent().toFile(),
+                recorded, recorded.toString(), "iped.engine.io.UFDRInputStreamFactory");
+        CaseOpenException noResolver = assertThrows(CaseOpenException.class,
+                () -> MovedDataSources.relocate(List.of(container), null));
+        CaseOpenException cancelled = assertThrows(CaseOpenException.class,
+                () -> MovedDataSources.relocate(List.of(container), (missing, selection) -> null));
+        CaseOpenException readOnly = new CaseOpenException(Reason.EVIDENCE_NOT_FOUND, container.shown(),
+                "Data source container not found and not relocated (NOT_RECORDABLE): " + recorded,
+                new MovedDataSources.NotRelocated(MovedDataSources.NotRelocated.Why.NOT_RECORDABLE, null));
+
+        for (Locale locale : List.of(Locale.forLanguageTag("pt-BR"), Locale.ENGLISH)) {
+            UiLocale.run(locale, () -> {
+                Properties desktop = UiLocale.catalog(Messages.DESKTOP_BUNDLE, locale);
+                String line = UiLocale.catalog("iped-utils-messages", locale).getProperty("SelectImage.ImageNotFound")
+                        + recorded.toAbsolutePath().normalize();
+                assertDescribed(UiLocale.format(desktop, "OpenCase.error.evidenceNotFound", line), noResolver);
+                assertDescribed(UiLocale.format(desktop, "OpenCase.error.evidenceNotFound", line), cancelled);
+                assertDescribed(UiLocale.format(desktop, "OpenCase.error.movedSourceReadOnly", line), readOnly);
+                assertNotEquals(CaseOpenMessages.describe(cancelled), CaseOpenMessages.describe(readOnly));
+            });
+        }
+    }
+
     private static void assertDescribed(String expected, Throwable error) {
         String text = CaseOpenMessages.describe(error);
         assertEquals(expected, text, "text shown for " + error);

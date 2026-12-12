@@ -1,0 +1,689 @@
+package iped.rcp.tests.swtbot;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.Hashtable;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
+
+import org.eclipse.swt.widgets.Button;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Label;
+import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swtbot.swt.finder.SWTBot;
+import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.results.StringResult;
+import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotMenu;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
+import org.junit.After;
+import org.junit.AfterClass;
+import org.junit.Before;
+import org.junit.BeforeClass;
+import org.junit.Test;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.Constants;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.ServiceReference;
+import org.osgi.framework.ServiceRegistration;
+
+import iped.data.IItem;
+import iped.engine.data.IPEDSource;
+import iped.rcp.api.ItemId;
+import iped.rcp.app.MovedDataSourceDialog;
+import iped.rcp.app.MovedDataSourceDialog.ChooserRequest;
+import iped.rcp.casecreation.RecentCasesMenu;
+import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.ItemAccessService;
+import iped.rcp.core.processing.RecentCasesStore;
+import iped.rcp.core.session.CaseSessionService;
+import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.IMovedDataSourceResolver;
+import iped.rcp.core.session.MovedDataSources;
+import iped.rcp.core.session.SessionState;
+
+/**
+ * Task T125 (inventory CI-01; DV-109, DV-110): the SWT question about a moved
+ * data source container, in the workbench, from Recent Cases (the same
+ * {@code CaseOpener} as Open Case and the open offered after New Case; Open
+ * Case itself starts with a native folder dialog SWTBot cannot drive).
+ *
+ * <p>
+ * The release ({@code -Diped.install.dir}) processes a small folder into a
+ * case in a new folder of the temporary folder of the system (profile
+ * fastmode, with a home and a temporary folder of its own), and the folder is
+ * renamed. The question is the product's {@link MovedDataSourceDialog}, the
+ * warning included; only its native step is replaced, because SWTBot cannot
+ * drive native dialogs: the class registers one more
+ * {@link IMovedDataSourceResolver} service with the highest ranking, a
+ * {@code MovedDataSourceDialog} over a scripted chooser, which the greedy
+ * reference of the case session takes in place of the product's (checked
+ * before and after the registration).
+ * <ul>
+ * <li>the product registers its SWT question and the session binds it;</li>
+ * <li>Cancel on the warning refuses the case with the localized
+ * missing-evidence text naming the container, and a case whose {@code data}
+ * folder refuses new files (read-only media) is refused with its own text
+ * without asking; no mapping is written;</li>
+ * <li>the warning shows the legacy text and the File..., Folder... and Cancel
+ * buttons; a file chooser cancelled goes back to the warning; the folder
+ * chosen opens the case, records the mapping, and every file of the source
+ * reads with its bytes within a bound (a Swing dialog of the engine would block
+ * the read), with no thread inside the Swing dialog of the engine and no AWT
+ * dialog showing (the probe; the headless probe of task T145 runs in the child
+ * JVMs of {@code MovedDataSourceCaseTest}, since this JVM still runs the AWT
+ * event thread of the bridged parts); opened again, the case is not asked.</li>
+ * </ul>
+ * Each leg closes the reference case (Recent Cases closes the open case before
+ * it opens another), and {@link #leaveReferenceCaseOpen()} opens it again,
+ * because the other UI tests of the same workbench need it. Recent Cases goes
+ * to a temporary file while the class runs. Test code is outside FR-031
+ * (research R17).
+ */
+public class MovedDataSourceDialogTest {
+
+    private static final long UI_TIMEOUT_MS = 30_000;
+    private static final long OPEN_TIMEOUT_MS = 300_000;
+    private static final Duration PROCESSING_TIMEOUT = Duration.ofMinutes(20);
+    private static final long READ_TIMEOUT_S = 120;
+
+    /** The Swing dialog of the engine that asks for a moved container ({@code IndexItem.checkIfExistsAndAsk}). */
+    private static final String SWING_DIALOG = "iped.utils.SelectImagePathWithDialog";
+
+    private static final Map<String, byte[]> FILES = new LinkedHashMap<>();
+
+    private static Path work;
+    private static Path caseDir;
+    private static Path evidence;
+    private static Path moved;
+    private static String savedStoreFile;
+    private static ServiceRegistration<IMovedDataSourceResolver> registration;
+    private static MovedDataSourceDialog scripted;
+
+    /** What the scripted native chooser answers, in order (empty: cancel). */
+    private static final ConcurrentLinkedQueue<String> ANSWERS = new ConcurrentLinkedQueue<>();
+    /** What the scripted native chooser was asked. */
+    private static final List<ChooserRequest> REQUESTS = Collections.synchronizedList(new ArrayList<>());
+
+    private final SWTBot bot = MainWindow.bot();
+
+    @BeforeClass
+    public static void processAFolderAndMoveIt() throws Exception {
+        String install = System.getProperty("iped.install.dir");
+        assumeTrue("set -Diped.install.dir=<release> to process the case of the moved container",
+                install != null && !install.isBlank());
+        Path installRoot = Path.of(install.trim()).toAbsolutePath().normalize();
+        assumeTrue("no iped.jar in " + installRoot, Files.isRegularFile(installRoot.resolve("iped.jar")));
+
+        work = Files.createTempDirectory("iped-t125-swtbot-").toRealPath();
+        savedStoreFile = System.getProperty(RecentCasesStore.FILE_PROP);
+        System.setProperty(RecentCasesStore.FILE_PROP, work.resolve(RecentCasesStore.FILE_NAME).toString());
+        FILES.put("docs/alpha.txt", lines("ALPHA", 50));
+        FILES.put("docs/beta.txt", lines("BETA", 20));
+        evidence = work.resolve("evidence");
+        for (Map.Entry<String, byte[]> file : FILES.entrySet()) {
+            Path path = evidence.resolve(file.getKey());
+            Files.createDirectories(path.getParent());
+            Files.write(path, file.getValue());
+        }
+        caseDir = work.resolve("case");
+        process(installRoot, evidence, caseDir, work);
+        moved = Files.move(evidence, work.resolve("evidence-moved"));
+
+        // the product registers its question, and the session binds it
+        BundleContext context = FrameworkUtil.getBundle(MovedDataSourceDialogTest.class).getBundleContext();
+        boolean product = context.getServiceReferences(IMovedDataSourceResolver.class, null).stream()
+                .anyMatch(ref -> "iped.rcp.app".equals(ref.getBundle().getSymbolicName()));
+        assertTrue("iped.rcp.app must register its IMovedDataSourceResolver service", product);
+        Object bound = boundResolver();
+        assertTrue("the session must bind the SWT question of the application: " + bound,
+                bound instanceof MovedDataSourceDialog);
+
+        scripted = new MovedDataSourceDialog((parent, request) -> {
+            REQUESTS.add(request);
+            return ANSWERS.poll();
+        });
+        Hashtable<String, Object> properties = new Hashtable<>();
+        properties.put(Constants.SERVICE_RANKING, Integer.MAX_VALUE);
+        registration = context.registerService(IMovedDataSourceResolver.class, scripted, properties);
+        waitUntil("the session must take the scripted question in place of the product's",
+                () -> boundResolver() == scripted, UI_TIMEOUT_MS);
+    }
+
+    @AfterClass
+    public static void restore() throws Exception {
+        if (registration != null) {
+            registration.unregister();
+            registration = null;
+            waitUntil("the session must bind the product's question again",
+                    () -> boundResolver() instanceof MovedDataSourceDialog && boundResolver() != scripted,
+                    UI_TIMEOUT_MS);
+        }
+        if (work != null) {
+            if (savedStoreFile == null) {
+                System.clearProperty(RecentCasesStore.FILE_PROP);
+            } else {
+                System.setProperty(RecentCasesStore.FILE_PROP, savedStoreFile);
+            }
+            deleteTree(work);
+        }
+    }
+
+    @Before
+    public void noMappingAndNoScript() throws IOException {
+        Files.deleteIfExists(mapping());
+        ANSWERS.clear();
+        REQUESTS.clear();
+    }
+
+    /** The other UI tests of this workbench expect the reference case open. */
+    @After
+    public void leaveReferenceCaseOpen() throws Exception {
+        ICaseSessionManager sessions = sessionManager();
+        // a failed leg may leave the question or the refusal open: Cancel and close them
+        waitUntil("the open that the leg started must end", () -> {
+            closeShells(Messages.getString("OpenCase.movedSource.title"), Messages.getString("OpenCase.error.title"));
+            return sessions.getState() == SessionState.READY || sessions.getState() == SessionState.CLOSED;
+        }, OPEN_TIMEOUT_MS);
+        String reference = System.getProperty(OpenRecentCasesTest.CASE_DIR_PROP);
+        if (reference == null || reference.isBlank()) {
+            return;
+        }
+        Path referenceCase = RecentCasesStore.normalize(Path.of(reference.trim()));
+        if (sessions.isOpen() && sessions.getCasePaths().stream().anyMatch(path -> sameCase(path, referenceCase))) {
+            return;
+        }
+        if (sessions.getState() == SessionState.READY) {
+            sessions.close();
+        }
+        // test thread, never the UI thread: open() blocks on the index load
+        sessions.open(List.of(referenceCase));
+    }
+
+    /**
+     * Cancel on the warning, and read-only media: the case is refused with the
+     * localized text naming the container, no case stays open, and no mapping
+     * is written; read-only media are refused without the question.
+     */
+    @Test
+    public void cancelAndReadOnlyMediaRefuseTheCase() throws Exception {
+        ICaseSessionManager sessions = sessionManager();
+        String line = MovedDataSources.warningText(evidence);
+
+        openFromRecentCases();
+        SWTBotShell warning = waitForShell(Messages.getString("OpenCase.movedSource.title"));
+        assertTrue(dialogText(warning).contains(line));
+        QuietButton.click(warning.bot().button(Messages.getString("Cancel")));
+        SWTBotShell refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+        assertTrue(dialogText(refusal),
+                dialogText(refusal).contains(Messages.getString("OpenCase.error.evidenceNotFound", (Object) line)));
+        refusal.close();
+        waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
+                OPEN_TIMEOUT_MS);
+        assertEquals("the native chooser must not be asked", List.of(), REQUESTS);
+        assertFalse("a refused open writes no mapping", Files.exists(mapping()));
+
+        Path data = caseDir.resolve(IPEDSource.MODULE_DIR).resolve("data");
+        try (Denied denied = Denied.newFiles(data)) {
+            assumeTrue("this file system lets the test write into a denied folder", denied.refusesNewFiles());
+            openFromRecentCases();
+            refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+            assertTrue(dialogText(refusal), dialogText(refusal)
+                    .contains(Messages.getString("OpenCase.error.movedSourceReadOnly", (Object) line)));
+            assertTrue("read-only media are refused without the question",
+                    shellsTitled(Messages.getString("OpenCase.movedSource.title")).isEmpty());
+            refusal.close();
+            waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
+                    OPEN_TIMEOUT_MS);
+        }
+        assertFalse("a refused open writes no mapping", Files.exists(mapping()));
+    }
+
+    /**
+     * The two steps of DV-110: the warning with the legacy text and its three
+     * buttons, Enter on Folder... for a name without an extension; a file
+     * chooser cancelled goes back to the warning; the folder chosen opens the
+     * case, the mapping is recorded, every file reads with its bytes, and the
+     * engine never reaches its Swing dialog. Opened again, the case is not
+     * asked.
+     */
+    @Test
+    public void theFolderChosenOpensTheCaseAndTheFilesReadWithTheirBytes() throws Exception {
+        ICaseSessionManager sessions = sessionManager();
+        ANSWERS.add(""); // the file chooser: cancelled
+        ANSWERS.add(moved.toString()); // the folder chooser: the moved folder
+
+        openFromRecentCases();
+        SWTBotShell warning = waitForShell(Messages.getString("OpenCase.movedSource.title"));
+        assertTrue(dialogText(warning), dialogText(warning).contains(MovedDataSources.warningText(evidence)));
+        assertEquals(List.of(Messages.getString("OpenCase.movedSource.file"),
+                Messages.getString("OpenCase.movedSource.folder"), Messages.getString("Cancel")), buttons(warning));
+        assertEquals("Enter picks Folder... for a name without an extension",
+                Messages.getString("OpenCase.movedSource.folder"), defaultButton(warning));
+
+        QuietButton.click(warning.bot().button(Messages.getString("OpenCase.movedSource.file")));
+        waitUntil("the file chooser must be asked", () -> REQUESTS.size() == 1, UI_TIMEOUT_MS);
+        SWTBotShell again = waitForNewShell(Messages.getString("OpenCase.movedSource.title"), warning);
+        QuietButton.click(again.bot().button(Messages.getString("OpenCase.movedSource.folder")));
+        waitUntil("the case of the moved container must open", () -> sessions.isOpen()
+                && sessions.getCasePaths().stream().anyMatch(path -> sameCase(path, caseDir)), OPEN_TIMEOUT_MS);
+
+        String title = MovedDataSources.chooserTitle(evidence);
+        assertEquals(List.of(new ChooserRequest(evidence, false, title, null, work.toString()),
+                new ChooserRequest(evidence, true, title, null, work.toString())), REQUESTS);
+        assertTrue("the mapping must be recorded", Files.isRegularFile(mapping()));
+        String recorded = Files.readString(mapping(), StandardCharsets.UTF_8).trim();
+        String key = recorded.substring(0, recorded.indexOf(" = "));
+        assertEquals(recorded, evidence, Path.of(key).normalize());
+        assertTrue(recorded, recorded.endsWith(" = " + Path.of("..", "evidence-moved")));
+        assertEquals(moved, MovedDataSources.mappedLocation(caseDir.resolve(IPEDSource.MODULE_DIR).toFile(), key)
+                .normalize());
+
+        assertEquals(digests(FILES), readFiles(sessions));
+        assertNoSwingDialog();
+
+        // opened again: the mapping relocates the container, nothing is asked
+        int asked = REQUESTS.size();
+        openFromRecentCases();
+        waitUntil("the reopened case must be READY", () -> sessions.getState() == SessionState.READY
+                && sessions.getCasePaths().stream().anyMatch(path -> sameCase(path, caseDir)), OPEN_TIMEOUT_MS);
+        assertTrue("reopened, the case must not be asked",
+                shellsTitled(Messages.getString("OpenCase.movedSource.title")).isEmpty());
+        assertEquals(asked, REQUESTS.size());
+        assertEquals(digests(FILES), readFiles(sessions));
+        assertNoSwingDialog();
+    }
+
+    // ------------------------------------------------------------------
+
+    private static byte[] lines(String word, int count) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 1; i <= count; i++) {
+            text.append(String.format(Locale.ROOT, "%s line %03d of a moved container (task T125, SWTBot)\r\n", word, i));
+        }
+        return text.toString().getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static Path mapping() {
+        return caseDir.resolve(IPEDSource.MODULE_DIR).resolve(MovedDataSources.MAPPING_FILE);
+    }
+
+    /** File ▸ Recent Cases ▸ the case of the moved container (recorded first). */
+    private void openFromRecentCases() {
+        RecentCasesStore.createDefault().record(caseDir, false);
+        String wanted = RecentCasesMenu.displayText(caseDir, false).replace("&", "");
+        String[] label = new String[1];
+        waitUntil("Recent Cases must list " + caseDir, () -> {
+            label[0] = recentCasesMenu().menuItems().stream().filter(item -> item.endsWith(wanted)).findFirst()
+                    .orElse(null);
+            return label[0] != null;
+        }, UI_TIMEOUT_MS);
+        recentCasesMenu().menu(label[0]).click();
+    }
+
+    private static SWTBotMenu recentCasesMenu() {
+        return new SWTBotShell(MainWindow.shell()).menu().menu(Messages.getString("RcpMenu.File"),
+                Messages.getString("RcpMenu.RecentCases"));
+    }
+
+    /** Reads every text file of the open case through the reading of the viewers, within a bound. */
+    private static Map<String, String> readFiles(ICaseSessionManager sessions) throws Exception {
+        BundleContext context = FrameworkUtil.getBundle(MovedDataSourceDialogTest.class).getBundleContext();
+        ServiceReference<ItemAccessService> ref = context.getServiceReference(ItemAccessService.class);
+        assertNotNull("ItemAccessService must be registered by iped.rcp.core", ref);
+        ItemAccessService access = context.getService(ref);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Map<String, String>> reads = executor.submit(() -> {
+                Map<String, String> digests = new java.util.TreeMap<>();
+                for (IPEDSource atomic : sessions.getSession().getSource().getAtomicSources()) {
+                    for (int id = 0; id <= atomic.getLastId(); id++) {
+                        IItem item;
+                        try {
+                            item = atomic.getItemByID(id);
+                        } catch (RuntimeException e) {
+                            continue;
+                        }
+                        String path = item == null || item.getPath() == null ? "" : item.getPath().replace('\\', '/');
+                        if (!path.toLowerCase(Locale.ROOT).endsWith(".txt") || item.isDir()) {
+                            continue;
+                        }
+                        try (InputStream in = access.openContent(new ItemId(atomic.getSourceId(), id))) {
+                            digests.put(path.substring(path.indexOf('/') + 1), digest(in.readAllBytes()));
+                        }
+                    }
+                }
+                return digests;
+            });
+            // a Swing dialog of the engine would block the read: fail instead of hanging
+            try {
+                return reads.get(READ_TIMEOUT_S, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                assertNoSwingDialog();
+                throw new AssertionError("the files of the case did not read in " + READ_TIMEOUT_S + " s", e);
+            }
+        } finally {
+            executor.shutdownNow();
+            context.ungetService(ref);
+        }
+    }
+
+    private static Map<String, String> digests(Map<String, byte[]> files) throws Exception {
+        Map<String, String> digests = new java.util.TreeMap<>();
+        for (Map.Entry<String, byte[]> file : files.entrySet()) {
+            digests.put(file.getKey(), digest(file.getValue()));
+        }
+        return digests;
+    }
+
+    private static String digest(byte[] bytes) throws Exception {
+        return bytes.length + " " + java.util.HexFormat.of()
+                .formatHex(java.security.MessageDigest.getInstance("MD5").digest(bytes));
+    }
+
+    /**
+     * The probe of the Swing dialog of the engine in this JVM, which still
+     * runs the AWT event thread of the bridged parts until task T143 (the
+     * headless probe of task T145 is in the child JVMs of
+     * {@code MovedDataSourceCaseTest}): no thread inside
+     * {@code SelectImagePathWithDialog} and no AWT dialog showing.
+     */
+    private static void assertNoSwingDialog() {
+        List<String> inDialog = Thread.getAllStackTraces().entrySet().stream()
+                .filter(entry -> Arrays.stream(entry.getValue())
+                        .anyMatch(frame -> frame.getClassName().startsWith(SWING_DIALOG)))
+                .map(entry -> entry.getKey().getName()).toList();
+        assertEquals("no thread may be in the Swing dialog of the engine", List.of(), inDialog);
+        List<String> dialogs = Arrays.stream(java.awt.Window.getWindows())
+                .filter(window -> window instanceof java.awt.Dialog && window.isShowing())
+                .map(window -> ((java.awt.Dialog) window).getTitle()).toList();
+        assertEquals("no AWT dialog may show", List.of(), dialogs);
+    }
+
+    /** The question the case session holds now (its greedy reference), read by reflection. */
+    private static Object boundResolver() {
+        try {
+            Object service = sessionManager();
+            Field field = CaseSessionService.class.getDeclaredField("movedDataSourceResolver");
+            field.setAccessible(true);
+            return ((AtomicReference<?>) field.get(service)).get();
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("cannot read the question of the case session", e);
+        }
+    }
+
+    private static ICaseSessionManager sessionManager() {
+        BundleContext context = FrameworkUtil.getBundle(MovedDataSourceDialogTest.class).getBundleContext();
+        ServiceReference<ICaseSessionManager> ref = context.getServiceReference(ICaseSessionManager.class);
+        assertNotNull("ICaseSessionManager must be registered by iped.rcp.core", ref);
+        return context.getService(ref);
+    }
+
+    private static boolean sameCase(Path a, Path b) {
+        return RecentCasesStore.key(a).equals(RecentCasesStore.key(b));
+    }
+
+    private SWTBotShell waitForShell(String title) {
+        SWTBotShell[] found = new SWTBotShell[1];
+        waitUntil("dialog '" + title + "' must open", () -> {
+            List<SWTBotShell> shells = shellsTitled(title);
+            found[0] = shells.isEmpty() ? null : shells.get(0);
+            return found[0] != null;
+        }, OPEN_TIMEOUT_MS);
+        return found[0];
+    }
+
+    /** A shell titled {@code title} other than {@code previous} (the warning shown again). */
+    private SWTBotShell waitForNewShell(String title, SWTBotShell previous) {
+        SWTBotShell[] found = new SWTBotShell[1];
+        waitUntil("dialog '" + title + "' must open again", () -> {
+            for (SWTBotShell shell : shellsTitled(title)) {
+                if (shell.widget != previous.widget) {
+                    found[0] = shell;
+                    return true;
+                }
+            }
+            return false;
+        }, UI_TIMEOUT_MS);
+        return found[0];
+    }
+
+    private static List<SWTBotShell> shellsTitled(String title) {
+        return UIThreadRunnable.syncExec((Result<List<SWTBotShell>>) () -> {
+            List<SWTBotShell> shells = new ArrayList<>();
+            for (Shell shell : org.eclipse.swt.widgets.Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && shell.isVisible() && title.equals(shell.getText())) {
+                    shells.add(new SWTBotShell(shell));
+                }
+            }
+            return shells;
+        });
+    }
+
+    private static void closeShells(String... titles) {
+        for (String title : titles) {
+            for (SWTBotShell shell : shellsTitled(title)) {
+                try {
+                    shell.close();
+                } catch (RuntimeException e) {
+                    // closed meanwhile
+                }
+            }
+        }
+    }
+
+    /** The labels of the push buttons of a dialog, in order. */
+    private static List<String> buttons(SWTBotShell shell) {
+        return UIThreadRunnable.syncExec((Result<List<String>>) () -> {
+            List<String> labels = new ArrayList<>();
+            collectButtons(shell.widget, labels);
+            return labels;
+        });
+    }
+
+    private static void collectButtons(Control control, List<String> labels) {
+        if (control instanceof Button button) {
+            labels.add(button.getText());
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                collectButtons(child, labels);
+            }
+        }
+    }
+
+    private static String defaultButton(SWTBotShell shell) {
+        return UIThreadRunnable.syncExec((StringResult) () -> {
+            Button button = shell.widget.getDefaultButton();
+            return button == null ? null : button.getText();
+        });
+    }
+
+    /** The title and every label of a dialog (a MessageDialog shows its message in a Label). */
+    private static String dialogText(SWTBotShell shell) {
+        return UIThreadRunnable.syncExec((StringResult) () -> {
+            StringBuilder texts = new StringBuilder(shell.widget.getText());
+            collectLabels(shell.widget, texts);
+            return texts.toString();
+        });
+    }
+
+    private static void collectLabels(Control control, StringBuilder texts) {
+        if (control instanceof Label label) {
+            texts.append('\n').append(label.getText());
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                collectLabels(child, texts);
+            }
+        }
+    }
+
+    private static void waitUntil(String failure, BooleanSupplier condition, long timeoutMs) {
+        new SWTBot().waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return condition.getAsBoolean();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return failure;
+            }
+        }, timeoutMs);
+    }
+
+    /**
+     * Processes {@code evidence} into {@code caseDir} with the release, as a
+     * user of the CLI does, with a home, a temporary folder and a log of its
+     * own, so the {@code ~/.iped} of the user is not written.
+     */
+    private static void process(Path installRoot, Path evidence, Path caseDir, Path work) throws Exception {
+        Path temp = Files.createDirectories(work.resolve("tmp"));
+        Path home = Files.createDirectories(work.resolve("home"));
+        String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java";
+        Path bundled = installRoot.resolve("jre").resolve("bin").resolve(exe);
+        Path java = Files.isRegularFile(bundled) ? bundled : Path.of(System.getProperty("java.home"), "bin", exe);
+        List<String> command = List.of(java.toString(), "-splash:" + work.resolve("no-splash.png"),
+                "-Duser.home=" + home, "-Djava.io.tmpdir=" + temp, "-Djava.security.manager=allow", "-jar",
+                installRoot.resolve("iped.jar").toString(), "-d", evidence.toString(), "-o", caseDir.toString(),
+                "-profile", "fastmode", "-log", work.resolve("processing.log").toString(), "--nogui");
+        ProcessBuilder builder = new ProcessBuilder(command).directory(work.toFile()).redirectErrorStream(true)
+                .redirectOutput(work.resolve("processing-console.log").toFile());
+        for (String variable : List.of("TMP", "TEMP", "TMPDIR")) {
+            builder.environment().put(variable, temp.toString());
+        }
+        builder.environment().put("PYTHONDONTWRITEBYTECODE", "1");
+        Process process = builder.start();
+        List<ProcessHandle> tree = new ArrayList<>();
+        boolean exited;
+        long deadline = System.nanoTime() + PROCESSING_TIMEOUT.toNanos();
+        while (!(exited = process.waitFor(2, TimeUnit.SECONDS)) && System.nanoTime() - deadline < 0) {
+            process.descendants().forEach(tree::add);
+        }
+        if (!exited) {
+            process.descendants().forEach(tree::add);
+            process.destroyForcibly();
+            tree.forEach(ProcessHandle::destroyForcibly);
+            throw new AssertionError("the processing did not end in " + PROCESSING_TIMEOUT);
+        }
+        for (ProcessHandle handle : tree) {
+            handle.onExit().get(30, TimeUnit.SECONDS);
+        }
+        process.getOutputStream().close();
+        assertEquals("the processing must succeed (see " + work.resolve("processing.log") + ")", 0,
+                process.exitValue());
+        assertTrue("the processing must create the case", Files.isDirectory(caseDir.resolve(IPEDSource.MODULE_DIR)));
+    }
+
+    private static void deleteTree(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(root)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    // best effort: a leftover temp folder is harmless
+                }
+            });
+        } catch (IOException e) {
+            // best effort
+        }
+    }
+
+    /**
+     * A folder that refuses new files while held (read-only media): a deny
+     * entry for its owner at the head of its access control list on Windows,
+     * the POSIX permissions without the write bits elsewhere; closing gives the
+     * access back.
+     */
+    private static final class Denied implements AutoCloseable {
+
+        private final Path folder;
+        private final List<AclEntry> previousAcl;
+        private final Set<PosixFilePermission> previousPermissions;
+
+        private Denied(Path folder, List<AclEntry> previousAcl, Set<PosixFilePermission> previousPermissions) {
+            this.folder = folder;
+            this.previousAcl = previousAcl;
+            this.previousPermissions = previousPermissions;
+        }
+
+        static Denied newFiles(Path folder) throws IOException {
+            AclFileAttributeView acl = Files.getFileAttributeView(folder, AclFileAttributeView.class);
+            if (acl != null) {
+                List<AclEntry> previous = acl.getAcl();
+                List<AclEntry> denied = new ArrayList<>();
+                denied.add(AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(Files.getOwner(folder))
+                        .setPermissions(EnumSet.of(AclEntryPermission.ADD_FILE, AclEntryPermission.WRITE_DATA,
+                                AclEntryPermission.ADD_SUBDIRECTORY, AclEntryPermission.APPEND_DATA))
+                        .build());
+                denied.addAll(previous);
+                acl.setAcl(denied);
+                return new Denied(folder, previous, null);
+            }
+            Set<PosixFilePermission> previous = Files.getPosixFilePermissions(folder);
+            Set<PosixFilePermission> readOnly = EnumSet.noneOf(PosixFilePermission.class);
+            readOnly.addAll(previous);
+            readOnly.removeAll(EnumSet.of(PosixFilePermission.OWNER_WRITE, PosixFilePermission.GROUP_WRITE,
+                    PosixFilePermission.OTHERS_WRITE));
+            Files.setPosixFilePermissions(folder, readOnly);
+            return new Denied(folder, null, previous);
+        }
+
+        boolean refusesNewFiles() {
+            try {
+                Files.delete(Files.createTempFile(folder, "probe", ".tmp"));
+                return false;
+            } catch (IOException e) {
+                return true;
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (previousAcl != null) {
+                Files.getFileAttributeView(folder, AclFileAttributeView.class).setAcl(previousAcl);
+            } else {
+                Files.setPosixFilePermissions(folder, previousPermissions);
+            }
+        }
+    }
+}
