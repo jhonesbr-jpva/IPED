@@ -68,6 +68,7 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
+import iped.rcp.views.gallery.GalleryPart;
 
 /**
  * SWTBot flow for US2 (task T024, FR-008/FR-009/FR-016, SC-004): filter
@@ -274,6 +275,101 @@ public class FiltersGalleryTest {
                 return "none of the first " + probe + " gallery tiles of '" + IMAGES_QUERY + "' got a thumbnail";
             }
         }, SEARCH_TIMEOUT_MS);
+    }
+
+    /**
+     * Review of task T189 (wave 4 lane D, 2026-12-12): the cells on the screen
+     * keep their thumbnails when the thumbnail cache would hold fewer images
+     * than the cells the gallery shows. A cell whose image the cache lets go
+     * asks for it again when it is drawn (T189), and the widget draws a cell
+     * again as soon as its image goes: with fewer images than cells on the
+     * screen (the 1,000 images of the legacy bound against the smallest cells
+     * on a large screen), each decode let go the image of another cell on the
+     * screen, which decoded again, without end. The test hook
+     * {@link GalleryPart#IMAGE_CACHE_SIZE_PROP} puts the bound below the cells
+     * on the screen of the tests; the cache keeps twice the cells the gallery
+     * shows, so the cells settle with their thumbnails and stay so.
+     */
+    @Test
+    public void theCellsOnTheScreenKeepTheirThumbnailsWhenTheCacheBoundIsBelowThem() throws Exception {
+        assumeCase();
+        SWTBot main = mainBot();
+        SWTBotTable table = SearchBarDriver.runSearch(main, IMAGES_QUERY, SEARCH_TIMEOUT_MS);
+        int images = table.rowCount();
+        assumeTrue("the case needs more than " + HOOKED_CACHE_BOUND + " " + IMAGES_QUERY + " items",
+                images > HOOKED_CACHE_BOUND);
+        System.setProperty(GalleryPart.IMAGE_CACHE_SIZE_PROP, String.valueOf(HOOKED_CACHE_BOUND));
+        try {
+            Gallery gallery = showGallery(main, images);
+            int[][] settled = new int[1][];
+            waitUntil("the cells on the screen must get their thumbnails", () -> {
+                int[] cells = cellsOnTheScreen(gallery);
+                settled[0] = cells;
+                return cells[0] > 0 && cells[1] == 0;
+            });
+            assumeTrue("the screen of the tests must show more thumbnails than the bound of the hook: "
+                    + Arrays.toString(settled[0]), settled[0][2] > HOOKED_CACHE_BOUND);
+            // the cells stay so: none loads again, none holds a disposed image
+            long end = System.currentTimeMillis() + SETTLED_MS;
+            while (System.currentTimeMillis() < end) {
+                int[] cells = cellsOnTheScreen(gallery);
+                assertEquals("no cell on the screen may load its thumbnail again: " + Arrays.toString(cells), 0,
+                        cells[1]);
+                assertEquals("no cell on the screen may hold a disposed image: " + Arrays.toString(cells), 0,
+                        cells[3]);
+                Thread.sleep(100);
+            }
+            LOGGER.info("T189 review: {} cells on the screen ({} with a thumbnail) stayed settled with a cache bound"
+                    + " of {} for the hook", settled[0][0], settled[0][2], HOOKED_CACHE_BOUND);
+        } finally {
+            System.clearProperty(GalleryPart.IMAGE_CACHE_SIZE_PROP);
+            main.cTabItem(RESULTS_TAB).activate();
+        }
+    }
+
+    /** The bound the test hook gives the thumbnail cache: below the cells on the screen of the tests. */
+    private static final int HOOKED_CACHE_BOUND = 2;
+
+    /** How long the cells on the screen must stay settled. */
+    private static final long SETTLED_MS = 3_000;
+
+    /**
+     * The cells of the gallery on the screen, scrolled to the top: {how many,
+     * how many load ("..." as the name), how many hold a thumbnail, how many
+     * hold a disposed image}. Reads only the leading cells that can be on the
+     * screen, by their bounds.
+     */
+    private static int[] cellsOnTheScreen(Gallery gallery) {
+        return UIThreadRunnable.syncExec((Result<int[]>) () -> {
+            int[] counts = new int[4];
+            if (gallery.isDisposed() || gallery.getItemCount() == 0) {
+                return counts;
+            }
+            GalleryItem group = gallery.getItem(0);
+            if (group.getItemCount() == 0) {
+                return counts;
+            }
+            gallery.showItem(group.getItem(0));
+            Rectangle area = gallery.getClientArea();
+            for (int row = 0; row < Math.min(group.getItemCount(), 400); row++) {
+                GalleryItem cell = group.getItem(row);
+                if (!cell.getBounds().intersects(area)) {
+                    continue;
+                }
+                counts[0]++;
+                if ("...".equals(cell.getText())) {
+                    counts[1]++;
+                }
+                if (cell.getImage() != null) {
+                    if (cell.getImage().isDisposed()) {
+                        counts[3]++;
+                    } else {
+                        counts[2]++;
+                    }
+                }
+            }
+            return counts;
+        });
     }
 
     /**
@@ -799,7 +895,11 @@ public class FiltersGalleryTest {
      * before: the gallery has no lead cell), a right click on any cell of the
      * gallery keeps the selection of every row, so "check highlighted items"
      * of its menu checks every item of the case; Space of the gallery does the
-     * same, and the bookmark manager of its menu adds every row.
+     * same, and the bookmark manager of its menu adds every row. Review of the
+     * lane (2026-12-12): after another Ctrl+A of the table, a Ctrl+click in the
+     * table takes one row out; the gallery keeps no cell for that row (it
+     * selected it, and its keys acted on that row alone) and Space of the
+     * gallery acts on every row left.
      */
     @Test
     public void afterCtrlAInTheTableTheMenuAndTheKeysOfTheGalleryActOnEveryRow() throws Exception {
@@ -855,6 +955,22 @@ public class FiltersGalleryTest {
             click(gallery, 2, 0);
             waitUntil("a click on the cell must select its row alone",
                     () -> Arrays.equals(new int[] { 2 }, tableRows(shown)) && sharedSelectionSize() == 1);
+
+            // review of the lane: Ctrl+A of the table again (lead row 2), then a Ctrl+click in the
+            // table takes row 5 out; the gallery keeps no cell for it, and its keys act on every row left
+            assertTrue("the table must take Ctrl+A", pressSelectAll(table));
+            waitUntil("Ctrl+A of the table must highlight every row again",
+                    () -> highlightedCount(shown) == total && sharedSelectionSize() == total);
+            int out = 5;
+            ctrlClickTableRow(table, out);
+            waitUntil("a Ctrl+click in the table must take only its row out",
+                    () -> highlightedCount(shown) == total - 1 && !rowHighlighted(shown, out)
+                            && sharedSelectionSize() == total - 1);
+            assertArrayEquals("the gallery keeps no cell for the row taken out", new int[0], selectedRows(gallery));
+            pressKey(gallery, ' ', ' ', 0);
+            waitUntil("Space of the gallery must act on every row left, not on the row taken out",
+                    () -> bookmarks.getTotalChecked() == total - 1, BULK_TIMEOUT_MS);
+            assertFalse("the row taken out keeps its state", bookmarks.isChecked(itemOf(all, out)));
         } finally {
             closeManagers();
             try {
@@ -961,6 +1077,22 @@ public class FiltersGalleryTest {
                 table.widget.deselectAll();
                 table.widget.notifyListeners(SWT.Selection, new Event());
             }
+        });
+    }
+
+    /**
+     * A Ctrl+click on {@code row} of the table that takes it out of the
+     * highlighted rows, as the platform reports it: the row deselected, then
+     * one selection event with its item (the table publishes the rows left,
+     * with that row as the lead row).
+     */
+    private static void ctrlClickTableRow(SWTBotTable table, int row) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            table.widget.deselect(row);
+            Event event = new Event();
+            event.item = table.widget.getItem(row);
+            event.stateMask = SWT.MOD1;
+            table.widget.notifyListeners(SWT.Selection, event);
         });
     }
 

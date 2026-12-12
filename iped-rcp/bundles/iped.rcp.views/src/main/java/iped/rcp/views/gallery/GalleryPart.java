@@ -176,6 +176,14 @@ public class GalleryPart {
     public static final String FAIL_READ_PROP = "iped.rcp.gallery.failRead"; //$NON-NLS-1$
 
     /**
+     * Test hook (review of task T189): the system property with a bound of
+     * the thumbnail cache below the legacy {@value #IMAGE_CACHE_SIZE} images,
+     * so a test shows more cells than the bound on the screen of the tests
+     * ({@link #imageCacheBound}). Never set in the product.
+     */
+    public static final String IMAGE_CACHE_SIZE_PROP = "iped.rcp.gallery.imageCacheSize"; //$NON-NLS-1$
+
+    /**
      * What a cell drew in place of a thumbnail (task T189, inventory GA-08),
      * kept on the cell under {@link #FACE_KEY} each time it is drawn. Bounds
      * are in points, relative to the top-left corner of the cell.
@@ -368,21 +376,29 @@ public class GalleryPart {
      */
     private volatile Set<IItemId> pendingDecodes = ConcurrentHashMap.newKeySet();
 
-    /** LRU thumbnail cache; eviction disposes the SWT image (UI thread only). */
+    /**
+     * LRU thumbnail cache, at most {@link #imageCacheBound} images; eviction
+     * disposes the SWT image (UI thread only).
+     */
     private final LinkedHashMap<IItemId, Image> imageCache = new LinkedHashMap<>(128, 0.75f, true) {
         private static final long serialVersionUID = 1L;
 
         @Override
         protected boolean removeEldestEntry(Map.Entry<IItemId, Image> eldest) {
-            if (size() > IMAGE_CACHE_SIZE) {
+            if (size() > imageCacheBound(visibleCells())) {
                 disposeCachedImage(eldest.getKey(), eldest.getValue());
                 return true;
             }
             return false;
         }
     };
-    /** Which item currently displays each cached image (for safe disposal). */
-    private final Map<IItemId, GalleryItem> imageUsers = new HashMap<>();
+
+    /**
+     * The cells that show each cached image, for a safe disposal: one cell, or
+     * several in the timeline view, whose rows repeat an item (each row of the
+     * view is an item of the cache, compared by its item). UI thread.
+     */
+    private final Map<IItemId, List<GalleryItem>> imageUsers = new HashMap<>();
 
     @PostConstruct
     public void createComposite(Composite parent) {
@@ -608,8 +624,7 @@ public class GalleryPart {
 
         Image cached = imageCache.get(itemId);
         if (cached != null && !cached.isDisposed()) {
-            item.setImage(cached);
-            imageUsers.put(itemId, item);
+            showCachedImage(itemId, item, cached);
         }
         // the thumbnail, the name and the state are decoded when the cell is
         // drawn (onCellDrawn): cells created only to be selected (a selection
@@ -669,27 +684,79 @@ public class GalleryPart {
                 image = new Image(gallery.getDisplay(), thumb.image());
                 imageCache.put(itemId, image);
             }
-            imageUsers.put(itemId, item);
-            item.setImage(image);
+            showCachedImage(itemId, item, image);
         }
         gallery.redraw();
     }
 
+    /**
+     * Shows the cached {@code image} of {@code itemId} on {@code cell}, which
+     * is from then on one of the cells that drop it when it is disposed: the
+     * timeline view lists an item once per time stamp, and its cells share the
+     * one image of the item (review of task T189: only the last cell dropped
+     * it, and the others painted a disposed image). UI thread.
+     */
+    private void showCachedImage(IItemId itemId, GalleryItem cell, Image image) {
+        List<GalleryItem> users = imageUsers.computeIfAbsent(itemId, key -> new ArrayList<>(1));
+        if (!users.contains(cell)) {
+            users.add(cell);
+        }
+        cell.setImage(image);
+    }
+
+    /**
+     * Most images the thumbnail cache keeps (review of task T189): the bound
+     * of the legacy cache, {@value #IMAGE_CACHE_SIZE}, or twice the cells the
+     * gallery shows at once when that is more. A cell whose image the cache
+     * lets go asks for it again when it is drawn (task T189), and the widget
+     * draws a cell again as soon as its image goes: with fewer images than
+     * cells on the screen (the smallest cells, a large screen), each decode
+     * would let go the image of another cell on the screen, which would ask
+     * for it again, without end. The test hook {@link #IMAGE_CACHE_SIZE_PROP}
+     * gives a smaller bound in place of the legacy one.
+     *
+     * @param visibleCells the most cells the gallery shows at once
+     */
+    static int imageCacheBound(int visibleCells) {
+        Integer hooked = Integer.getInteger(IMAGE_CACHE_SIZE_PROP);
+        int legacy = hooked != null && hooked > 0 ? hooked : IMAGE_CACHE_SIZE;
+        return Math.max(legacy, 2 * Math.max(0, visibleCells));
+    }
+
+    /**
+     * The most cells the gallery shows at once: the cells of its client area
+     * at the cell size of the moment, the cells cut at its sides included. UI
+     * thread.
+     */
+    private int visibleCells() {
+        if (gallery == null || gallery.isDisposed() || groupRenderer == null) {
+            return 0;
+        }
+        Rectangle area = gallery.getClientArea();
+        int width = Math.max(1, groupRenderer.getItemWidth() + groupRenderer.getMinMargin());
+        int height = Math.max(1, groupRenderer.getItemHeight() + groupRenderer.getMinMargin());
+        return (area.width / width + 1) * (area.height / height + 2);
+    }
+
     private void disposeCachedImage(IItemId itemId, Image image) {
-        try {
-            GalleryItem user = imageUsers.remove(itemId);
-            if (gallery != null && !gallery.isDisposed() && user != null && !user.isDisposed()
-                    && user.getImage() == image) {
-                user.setImage(null);
-                // T189: the cell asks for its thumbnail again when it is drawn
-                // next, showing "..." meanwhile, as the legacy cache asks again
-                // for a value it let go (before, the cell stayed empty)
-                user.setData(DECODE_KEY, null);
-                user.setData(STATE_KEY, null);
-                user.setText(LOADING_TEXT);
+        List<GalleryItem> users = imageUsers.remove(itemId);
+        if (users != null && gallery != null && !gallery.isDisposed()) {
+            for (GalleryItem user : users) {
+                try {
+                    if (!user.isDisposed() && user.getImage() == image) {
+                        user.setImage(null);
+                        // T189: the cell asks for its thumbnail again when it is
+                        // drawn next, showing "..." meanwhile, as the legacy cache
+                        // asks again for a value it let go (before, the cell
+                        // stayed empty)
+                        user.setData(DECODE_KEY, null);
+                        user.setData(STATE_KEY, null);
+                        user.setText(LOADING_TEXT);
+                    }
+                } catch (org.eclipse.swt.SWTException e) {
+                    // item disposed concurrently with the eviction: ignore
+                }
             }
-        } catch (org.eclipse.swt.SWTException e) {
-            // item disposed concurrently with the eviction: ignore
         }
         if (!image.isDisposed()) {
             image.dispose();
@@ -996,7 +1063,7 @@ public class GalleryPart {
         int lead = leadRow >= 0 && leadRow < size ? leadRow : 0;
         int anchor = anchorRow >= 0 && anchorRow < size ? anchorRow : lead;
         shared = GalleryRows.sharedOf(shown.generation(), rows, MAX_SELECTED_CELLS);
-        selectRows(group, shared == null ? rows : new int[] { lead }, anchor, -1);
+        selectRows(group, GalleryRows.cellsOf(rows, lead, shared), anchor, -1);
         leadRow = lead;
         anchorRow = anchor;
         publishSelection(rows, lead);
@@ -1138,7 +1205,8 @@ public class GalleryPart {
         }
         anchorRow = leadRow = row;
         shared = GalleryRows.sharedOf(renderedGeneration(), rows, MAX_SELECTED_CELLS);
-        int[] cells = shared == null ? rows : at >= 0 ? new int[0] : new int[] { row };
+        // the row taken out keeps no cell; the row put in stands for the selection
+        int[] cells = GalleryRows.cellsOf(rows, row, shared);
         selectRows(group, cells, row, -1);
         publishSelection(rows, row);
     }
@@ -1206,7 +1274,9 @@ public class GalleryPart {
     /**
      * Selects the rows the table selected in the result set the gallery lists
      * (at most {@link #MAX_SELECTED_CELLS}, otherwise the lead row alone, which
-     * stands for them all, task T183), scrolled to the lead row, which becomes
+     * stands for them all, task T183, or no cell when the lead row is not one
+     * of them, as after a Ctrl+click in the table that took it out:
+     * {@link GalleryRows#cellsOf}), scrolled to the lead row, which becomes
      * the anchor, and keeps the item selection the table published as the
      * selection of this part (task T106).
      */
@@ -1217,7 +1287,7 @@ public class GalleryPart {
         }
         int count = group.getItemCount();
         shared = GalleryRows.sharedOf(renderedGeneration(), rows, MAX_SELECTED_CELLS);
-        int[] shown = shared == null ? rows : lead >= 0 ? new int[] { lead } : new int[0];
+        int[] shown = GalleryRows.cellsOf(rows, lead, shared);
         int newLead = lead >= 0 && lead < count ? lead : shown.length > 0 ? shown[0] : -1;
         selectRows(group, shown, newLead, newLead);
         anchorRow = leadRow = newLead;
@@ -1343,7 +1413,7 @@ public class GalleryPart {
      */
     private void keepHighlighted(ResultSet next, SelectionCarry.Carried carried) {
         shared = GalleryRows.sharedOf(next.generation(), carried.rows(), MAX_SELECTED_CELLS);
-        int[] rows = shared == null ? carried.rows() : new int[] { carried.lead() };
+        int[] rows = GalleryRows.cellsOf(carried.rows(), carried.lead(), shared);
         GalleryItem group = group();
         if (group != null && rows.length > 0) {
             selectRows(group, rows, carried.lead(), carried.lead());
@@ -1403,13 +1473,14 @@ public class GalleryPart {
         boolean galleryAlive = gallery != null && !gallery.isDisposed();
         for (Map.Entry<IItemId, Image> entry : imageCache.entrySet()) {
             if (galleryAlive) {
-                try {
-                    GalleryItem user = imageUsers.get(entry.getKey());
-                    if (user != null && !user.isDisposed() && user.getImage() == entry.getValue()) {
-                        user.setImage(null);
+                for (GalleryItem user : imageUsers.getOrDefault(entry.getKey(), List.of())) {
+                    try {
+                        if (!user.isDisposed() && user.getImage() == entry.getValue()) {
+                            user.setImage(null);
+                        }
+                    } catch (org.eclipse.swt.SWTException e) {
+                        // item disposed concurrently with the part: ignore
                     }
-                } catch (org.eclipse.swt.SWTException e) {
-                    // item disposed concurrently with the part: ignore
                 }
             }
             if (!entry.getValue().isDisposed()) {

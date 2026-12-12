@@ -46,6 +46,25 @@ final class GalleryRows {
     }
 
     /**
+     * The rows whose cells the gallery selects for a selection of {@code rows}
+     * (ascending) whose lead row is {@code lead} ({@code -1}: none): every row
+     * while the cells hold them all ({@code shared} is {@code null}); above
+     * that the lead row alone when it is one of {@code rows}, its cell standing
+     * for the whole selection, and no row when it is not one of them — a
+     * Ctrl+click in the results table or in the gallery took it out of the
+     * selection, and the legacy gallery shows the cell of that row unselected
+     * while it acts on the rows still selected (review of task T183: the cell
+     * of a row taken out by a Ctrl+click in the table stood for the selection,
+     * and the menu and the keys acted on that row alone).
+     */
+    static int[] cellsOf(int[] rows, int lead, Shared shared) {
+        if (shared == null) {
+            return rows;
+        }
+        return lead >= 0 && shared.contains(lead) ? new int[] { lead } : new int[0];
+    }
+
+    /**
      * The rows the menu and the keys of the gallery act on: every row of
      * {@code shared} while it is a selection of the result set the gallery
      * lists ({@code listedGeneration}) and the gallery holds at most one cell,

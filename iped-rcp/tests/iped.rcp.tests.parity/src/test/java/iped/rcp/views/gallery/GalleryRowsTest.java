@@ -84,6 +84,42 @@ class GalleryRowsTest {
     }
 
     @Test
+    void upToTheLimitEveryRowHasItsCell() {
+        int[] some = { 1, 4, 9 };
+        assertSame(some, GalleryRows.cellsOf(some, 4, null), "the cells hold the whole selection");
+        // the lead row a Ctrl+click took out stays the lead, without a cell, as before
+        assertSame(some, GalleryRows.cellsOf(some, 5, null));
+        assertSame(some, GalleryRows.cellsOf(some, -1, null));
+    }
+
+    /**
+     * Review of task T183: above the limit only the lead row keeps a cell,
+     * standing for the selection, and only while it is one of its rows. A
+     * Ctrl+click in the results table took the lead row out of a selection of
+     * every row: the gallery, which followed the table, selected the cell of
+     * that row, and its menu and keys acted on that row alone, which was no
+     * longer highlighted.
+     */
+    @Test
+    void aboveTheLimitOnlyALeadRowOfTheSelectionKeepsACell() {
+        int[] all = rows(502_283);
+        GalleryRows.Shared shared = GalleryRows.sharedOf(LISTED, all, MAX);
+        assertArrayEquals(new int[] { 17 }, GalleryRows.cellsOf(all, 17, shared), "the lead cell stands for it");
+        assertArrayEquals(new int[0], GalleryRows.cellsOf(all, -1, shared), "no lead row, no cell");
+
+        // a Ctrl+click in the table on row 17: every row but 17, the lead row still 17
+        int[] left = new int[all.length - 1];
+        System.arraycopy(all, 0, left, 0, 17);
+        System.arraycopy(all, 18, left, 17, all.length - 18);
+        GalleryRows.Shared after = GalleryRows.sharedOf(LISTED, left, MAX);
+        int[] cells = GalleryRows.cellsOf(left, 17, after);
+        assertArrayEquals(new int[0], cells, "the row taken out keeps no cell");
+        assertSame(left, GalleryRows.actedOn(cells, after, LISTED), "the actions act on every row left");
+        // the same click again puts the row back, and its cell stands for the selection again
+        assertArrayEquals(new int[] { 17 }, GalleryRows.cellsOf(all, 17, shared));
+    }
+
+    @Test
     void theSelectionKnowsItsRows() {
         GalleryRows.Shared shared = GalleryRows.sharedOf(LISTED, new int[] { 2, 5, 10_000, 10_001, 40_000 }, 4);
         assertTrue(shared.contains(2));
