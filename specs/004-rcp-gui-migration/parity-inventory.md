@@ -1596,7 +1596,7 @@ Nenhuma linha muda de status e não há divergência nova.
 
 Smokes manuais no Windows sobre o release `rel-4` (build `-P rcp` da raiz no branch
 `w4/main`, em `75a6e812e`): as pernas de subida e de lançamento da UI (T204, T202, T197
-e T198); nesta entrada mudam o inventário e o [tasks.md](tasks.md).
+e T198) e uma saída da UI (T221); nesta entrada mudam o inventário e o [tasks.md](tasks.md).
 
 - **CI-08** (T204) e **DV-118**: duas UIs que sobem 3 s uma da outra sobre uma área de
   configuração nunca iniciada abrem as duas — a do release, pelo `iped-ui.exe` (3 pares),
@@ -1620,5 +1620,8 @@ e T198); nesta entrada mudam o inventário e o [tasks.md](tasks.md).
 - Pernas de lançador da lane D: `-DenableTriageGui` depois de `--launcher.appendVmargs
   -vmargs` no `IPED-SearchApp.exe` mostra o botão do modo de triagem (T191), e a caixa de
   marcados do T185 mostra "0" desabilitada sem caso.
+- **T221** (CI-03): no `rel-4`, uma UI que leu conteúdo de imagem TSK (o `SleuthkitServer`
+  com a pasta temporária na pasta da sessão) fechou sem deixar servidor vivo nem a pasta
+  da sessão, numa execução; a tarefa segue aberta.
 
 Nenhuma linha muda de status e não há divergência nova.
