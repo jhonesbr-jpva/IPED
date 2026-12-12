@@ -2,7 +2,7 @@
 
 > **Empacotador final + UI Swing principal do IPED.** É aqui que tudo se junta: orquestração de bootstrap (JVM filha + classpath dinâmico), entry points (CLI de processamento e UI de análise), o `JFrame` principal (`App`), visualizações especializadas (graph Neo4j, timeline JFreeChart) e o pipeline Maven que monta o release com JRE, ferramentas externas, modelos AI e configs.
 >
-> **Neste branch (004)** a UI Swing convive com a nova GUI **Eclipse RCP** ([`iped-rcp/`](../iped-rcp/CLAUDE.md)), que embute as classes deste módulo e hospeda `graph/`/`timelinegraph/` via bridge. Até o cut-over (T059) o build default continua entregando a UI Swing, e a RCP entra com `-P rcp` (ver §5.1).
+> **Neste branch (004)** a UI Swing convive com a nova GUI **Eclipse RCP** ([`iped-rcp/`](../iped-rcp/CLAUDE.md)), que embute as classes deste módulo e hospeda o `timelinegraph/` via bridge. Até o cut-over (T059) o build default continua entregando a UI Swing, e a RCP entra com `-P rcp` (ver §5.1).
 
 > Mudanças aqui afetam o produto **final** que o usuário roda. UI e ergonomia importam tanto quanto a corretude. Trate como camada de apresentação acoplada ao engine.
 
@@ -218,10 +218,10 @@ App.get().init(...)
 
 Renderização interativa via **Kharon** (`com.github.filipesimoes:kharon:0.1.6`).
 
-O Neo4j 5 roda **out-of-process** (servidor Bolt em JVM filha, classpath `lib/neo4j/` do módulo [`iped-graph-server`](../iped-graph-server/)). A UI fala com ele via `GraphService` do engine (`neo4j-java-driver`). `LoadGraphDatabaseWorker.ensureNeo4jLibDir` seta `Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY` para `<caso>/iped/lib/neo4j` quando a propriedade não está definida. No Swing é no-op (o jar do engine já está em `lib/`), mas sob OSGi/RCP é obrigatório. Planejado: o T206 tira o grafo da GUI RCP e desfaz esse hook, com o `LoadGraphDatabaseWorker` de volta ao texto do upstream (decisão do usuário de 2026-12-08).
+O Neo4j 5 roda **out-of-process** (servidor Bolt em JVM filha, classpath `lib/neo4j/` do módulo [`iped-graph-server`](../iped-graph-server/)). A UI fala com ele via `GraphService` do engine (`neo4j-java-driver`). O `lib/neo4j/` vem do `Neo4jChildLauncher` do engine, relativo ao jar do engine (no caso, `<caso>/iped/lib/`; [iped-engine/CLAUDE.md](../iped-engine/CLAUDE.md) §23).
 
 Classes-chave:
-- `AppGraphAnalytics` — componente Swing principal; integra com Neo4j via `GraphService` (engine). Também é hospedado **sem reescrita** pela GUI RCP (`iped.rcp.specialized/parts/GraphPart`).
+- `AppGraphAnalytics` — componente Swing principal; integra com Neo4j via `GraphService` (engine). A GUI RCP deste release não tem grafo (decisão DS-08, 2026-12-08).
 - `GraphModel` — converte nós Neo4j em `Node` da Kharon (sizing, labels, types).
 - `GraphSidePanel`, `GraphStatusBar`, `GraphToolBar` — UI auxiliar.
 - `GraphVizIpedResolver` — usa GraphViz (em `tools/graphviz/`) para layouts.
@@ -253,9 +253,9 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 
 Este módulo é, ao mesmo tempo, **fonte** da GUI RCP e **dependência** dela:
 - O jar **`classes`** (execution `attach-classes-jar`, todas as classes) é embutido no wrapper OSGi `iped.rcp.libs`. Assim a GUI RCP carrega **todo** o `iped-app`, inclusive a UI Swing, no mesmo class space. O jar sem classifier é sobrescrito pelo subset do hashdb, e por isso o wrapper usa o classifier. Pela decisão PRJ-2 (a) do usuário (2026-12-08), o jar `classes` sai do wrapper no T144; depois dele serve só ao harness de paridade (dependência de teste, oráculos legados) até a poda, e a RCP lê cópias próprias dos ícones (T207).
-- Classes legadas **hospedadas sem reescrita** via `SWT_AWT`: `graph/AppGraphAnalytics`, `timelinegraph/IpedChartsPanel` (e o `MapViewer` de `iped-geo`). Para isso o RCP preenche campos do singleton `App.get()` (`appCase`, `casesPathFile`) sem chamar `App.init` (`iped.rcp.specialized.bridge.LegacyApp`). **Não** acrescente dependências novas de `App` nessas classes: cada leitura de `App` é um ponto que o bridge precisa simular.
+- Classes legadas **hospedadas sem reescrita** via `SWT_AWT`: `timelinegraph/IpedChartsPanel` (e o `MapViewer` de `iped-geo`). Para isso o RCP preenche campos do singleton `App.get()` (`appCase`, `casesPathFile`) sem chamar `App.init` (`iped.rcp.specialized.bridge.LegacyApp`). **Não** acrescente dependências novas de `App` nessas classes: cada leitura de `App` é um ponto que o bridge precisa simular.
 - Também usados pela RCP: `processing/ui/{ProgressUiChooser,SwtProgressBridge,ProgressWindowClassLoader}` (janela de progresso SWT na JVM de processamento, §3.3). O `~/.iped/UiScale.txt` é compartilhado, mas desde o T124 (2026-12-01) a RCP o lê e grava com o próprio `UiScaleSettings` (`iped.rcp.app.settings`, mesmo formato), sem a classe `ui/utils/UiScale`.
-- A UI Swing continua sendo o **default** do build até o cut-over (**T059**: remover `ui/**`, `BootstrapUI`/`AppMain`, `create-search-jar` e deps exclusivas, realocando os pacotes bridgeados; pela decisão do usuário de 2026-12-08, sai também o `tools/graphviz`, execution `unpack-graphviz`, que só o grafo da UI Swing usa). Mudanças em `ui/`, `graph/` e `timelinegraph/` devem ser testadas **nas duas UIs** enquanto elas coexistem.
+- A UI Swing continua sendo o **default** do build até o cut-over (**T059**: remover `ui/**`, `BootstrapUI`/`AppMain`, `create-search-jar` e deps exclusivas, realocando os pacotes bridgeados; pela decisão do usuário de 2026-12-08, sai também o `tools/graphviz`, execution `unpack-graphviz`, que só o grafo da UI Swing usa). Mudanças em `ui/` e `timelinegraph/` devem ser testadas **nas duas UIs** enquanto elas coexistem.
 - Mapa completo do acoplamento: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
 
 ## 6. Build e empacotamento
@@ -497,7 +497,7 @@ Em Linux, várias dessas ferramentas vêm de pacotes `apt` (vide [`.github/workf
 ## 13. Checklist de PR
 
 - [ ] Mudanças na UI testadas com `App` rodando contra caso real, em pelo menos um locale (PT-BR e EN).
-- [ ] Se tocou `graph/` ou `timelinegraph/` (hospedadas pela GUI RCP, §5.1) ou `processing/ui/` (carrega a janela SWT de progresso do reactor RCP, de `ui/progress/`, §3.3): testado também com `-P rcp`; se mudou o formato do `~/.iped/UiScale.txt` (`ui/utils/UiScale`), mudou também o `UiScaleSettings` da RCP.
+- [ ] Se tocou `timelinegraph/` (hospedado pela GUI RCP, §5.1) ou `processing/ui/` (carrega a janela SWT de progresso do reactor RCP, de `ui/progress/`, §3.3): testado também com `-P rcp`; se mudou o formato do `~/.iped/UiScale.txt` (`ui/utils/UiScale`), mudou também o `UiScaleSettings` da RCP.
 - [ ] Layout dock IDs estáveis (não renomeei sem migração).
 - [ ] Strings novas adicionadas em **todos** os bundles (`localization/*.properties`).
 - [ ] Não bloqueei a EDT — operações longas em `SwingWorker`/`Platform.runLater`.

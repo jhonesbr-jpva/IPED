@@ -558,12 +558,12 @@ O `GraphFileWriter` grava cada linha de um CSV de nós só com as colunas conhec
 1. Se a system property **`iped.neo4j.lib.dir`** (`Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY`) estiver definida e não vazia, usa esse diretório.
 2. Senão, `<diretório do jar do iped-engine>/neo4j` (code source via `URLUtil.getURL`). Funciona no release (`<release>/lib/`) e no caso autocontido (`<caso>/iped/lib/`, copiado por `Manager.prepareOutputFolder()`).
 
-Sob OSGi (GUI RCP) as classes do engine vêm do bundle `iped.rcp.libs`, extraído no cache do Equinox, sem `neo4j/` ao lado: sem o override o filho sobe com classpath inválido, nunca reporta a porta e `start()` lança `IOException("Could not start neo4j graph server (no Bolt port reported).")`. Quem define a property é `iped.app.graph.LoadGraphDatabaseWorker.ensureNeo4jLibDir(cases)` (código do `iped-app`, executado no Swing e na `GraphPart` da RCP, antes de qualquer filho Neo4j): se a property ainda não existe, aponta para `<caso[0]>/iped/lib/neo4j` (`IPEDSource.getModuleDir()`), só se o diretório existir (senão loga WARN). No Swing é no-op (resolve para o mesmo diretório). Em IDE (`target/classes`) a resolução cai em `iped-engine/target/neo4j`, que não existe — passe `-Diped.neo4j.lib.dir=<release>/lib/neo4j`.
+Sob OSGi (GUI RCP) as classes do engine vêm do bundle `iped.rcp.libs`, sem `neo4j/` ao lado, e sem o override um filho subiria com classpath inválido, nunca reportaria a porta e `start()` lançaria `IOException("Could not start neo4j graph server (no Bolt port reported).")`. Era para isso o hook do T082: o `iped.app.graph.LoadGraphDatabaseWorker.ensureNeo4jLibDir(cases)` apontava a property para `<caso[0]>/iped/lib/neo4j` antes de qualquer filho Neo4j da `GraphPart` da RCP. Desde o T206 (2026-12-12; decisão DS-08) a GUI RCP deste release não tem grafo nem sobe filho Neo4j, e o `LoadGraphDatabaseWorker` voltou ao texto do upstream: nenhum código de produção define a property. Ela fica como gancho de testes e de IDE — o `GraphImportRunnerTest.runPadsTheCsvFilesBeforeLaunchingTheImport` a aponta para um `lib/neo4j` vazio, e o `GraphImportRunnerIntegrationTest` só roda com ela (T210) —; tirá-la, como o item (5) do T206 pedia, mudaria esses testes, que a linha do T206 não autoriza (FR-028), e espera a decisão do usuário (nota de 2026-12-12 do T206). Em IDE (`target/classes`) a resolução cai em `iped-engine/target/neo4j`, que não existe — passe `-Diped.neo4j.lib.dir=<release>/lib/neo4j`.
 
 ### Ciclo de vida
 
 - Processamento: `GraphTask.finish()` → import + post-import (filhos de vida curta). `Manager.removeEvidence()` (`-remove`) faz `start` → `deleteRelationshipsFromDatasource` → `stop`.
-- UI: `AppGraphAnalytics.initGraphService()` → `LoadGraphDatabaseWorker` → `GraphService.start(<caso>/iped/neo4j)` (copia `data/` para o temp se não for gravável). Ninguém chama `stop()` na UI: o `GraphServer` encerra quando o stdin chega a EOF (processo pai encerrado).
+- UI (só a Swing; a GUI RCP deste release não tem grafo, T206): `AppGraphAnalytics.initGraphService()` → `LoadGraphDatabaseWorker` → `GraphService.start(<caso>/iped/neo4j)` (copia `data/` para o temp se não for gravável). Ninguém chama `stop()` na UI: o `GraphServer` encerra quando o stdin chega a EOF (processo pai encerrado).
 
 ## 24. Consumo pela nova GUI RCP (`iped-rcp`)
 
@@ -595,7 +595,7 @@ Regras:
   Não transforme nada disso em estado por instância sem rever `iped.rcp.core.session.CaseSessionService`, que reabre o source a cada ciclo near-live.
 - **Toques do branch 004 no engine**:
   - `Manager.prepareOutputFolder` copia `ui/` para `<caso>/iped/ui` (T053, guardado por `uiDir.exists()`; o build default não tem `ui/`);
-  - `Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY` (`iped.neo4j.lib.dir`) permite apontar `lib/neo4j` quando o engine roda do bundle cache do Equinox (sem `lib/` irmão). Quem seta é `LoadGraphDatabaseWorker.ensureNeo4jLibDir` (iped-app, T082).
+  - `Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY` (`iped.neo4j.lib.dir`, do T082) permite apontar `lib/neo4j` quando o engine não roda de um jar ao lado dele (bundle cache do Equinox, IDE). Desde o T206 ninguém a define na produção (a GUI RCP deste release não tem grafo, e o `LoadGraphDatabaseWorker` voltou ao texto do upstream); fica para os testes do T210 até a decisão do usuário sobre o item (5) do T206 (§23).
 - Mapa completo do acoplamento UI ↔ engine: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
 
 ## 25. Checklist de PR

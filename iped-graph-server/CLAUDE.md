@@ -58,7 +58,7 @@ Todos os filhos usam `Neo4jChildLauncher.baseCommand()` (`iped-engine`): `<java.
    - dependência `iped:iped-graph-server:${project.version}`, `classifier=neo4j`, `type=zip`, com exclusão `*:*` — só para ordenar o reactor e resolver o zip, sem vazar a stack para o `lib/` plano;
    - execution `unpack-graph-server` (`maven-dependency-plugin` 3.8.1, fase `package`) descompacta o zip em `${lib.dir}` → `lib/neo4j/`;
    - `copy-dependencies` com `excludeTypes=zip`.
-4. `Manager.prepareOutputFolder()` copia o `lib/` do release (com `lib/neo4j/`) para `<caso>/iped/lib/`: o caso autocontido abre o próprio grafo, e é esse diretório que a UI aponta via `iped.neo4j.lib.dir` (hook `LoadGraphDatabaseWorker.ensureNeo4jLibDir`, necessário na GUI RCP).
+4. `Manager.prepareOutputFolder()` copia o `lib/` do release (com `lib/neo4j/`) para `<caso>/iped/lib/`: o caso autocontido abre o próprio grafo na UI Swing, que acha esse `lib/neo4j/` ao lado do jar do engine do caso (`<caso>/iped/lib/`). A GUI RCP deste release não abre o grafo nem sobe o servidor (T206, decisão DS-08), e o hook `iped.neo4j.lib.dir` do T082 (`LoadGraphDatabaseWorker.ensureNeo4jLibDir`) saiu com ela; a property segue no `Neo4jChildLauncher` só para os testes do T210 (nota do T206).
 
 O jar não tem `Main-Class`: os filhos sobem com `-cp lib/neo4j/* <classe>`.
 
@@ -75,7 +75,7 @@ Lado do engine: `org.neo4j:neo4j-graphdb-api` 5.26.0 + `org.neo4j.driver:neo4j-j
 
 - `GraphServer`: a thread `main` fica bloqueada lendo o stdin; o resto são threads internas do Neo4j. Um processo por `GraphServiceImpl.start()`; `GraphServiceFactoryImpl` mantém um único `GraphServiceImpl` por JVM (`start`/`stop` são `synchronized`; `start` repetido é no-op).
 - Encerramento pedido pelo engine: `stop()` fecha o driver, escreve `STOP`, espera 30 s e então faz `destroyForcibly()`.
-- Na UI (Swing e GUI RCP) ninguém chama `stop()`: o servidor termina por EOF no stdin quando a JVM da UI sai.
+- Na UI Swing ninguém chama `stop()`: o servidor termina por EOF no stdin quando a JVM da UI sai. A GUI RCP deste release não sobe o servidor (T206, DS-08; a parada na saída que o T221 pôs para a part do grafo saiu com ela).
 - No processamento só rodam filhos de vida curta (import + post-import, no `GraphTask.finish()`); o servidor Bolt só sobe em `-remove` (`Manager.removeEvidence`: `start` → delete → `stop`).
 - `GraphPostImport`: cada statement em transação própria, com catch-and-continue (o Neo4j 5 proíbe misturar schema e dados na mesma transação); o agrupamento de contatos (`TELEFONE`, `EMAIL`, `FACEBOOK` → nós `CONTACT_GROUP`) tem try/catch por label.
 
@@ -97,5 +97,5 @@ Lado do engine: `org.neo4j:neo4j-graphdb-api` 5.26.0 + `org.neo4j.driver:neo4j-j
 - [ ] Mudou args ou protocolo do `GraphServer`/`GraphPostImport`? Atualize as strings em `GraphServiceImpl`/`GraphGenerator` no mesmo PR.
 - [ ] Bump do Neo4j feito nos dois POMs (`iped-graph-server` + `iped-engine`), com CLI de import e Cypher revalidados.
 - [ ] O `lib/` do release continua sem `antlr4-runtime` 4.13.x nem `neo4j-cypher*`; o `lib/neo4j/` contém o jar deste módulo.
-- [ ] Testado ponta a ponta: processar um caso com `enableGraphGeneration = true` e abrir a aba de grafo (Swing e GUI RCP).
+- [ ] Testado ponta a ponta: processar um caso com `enableGraphGeneration = true` e abrir a aba de grafo da UI Swing (a GUI RCP deste release não tem grafo, DS-08).
 - [ ] Docs atualizadas: este arquivo, [iped-engine/CLAUDE.md §23](../iped-engine/CLAUDE.md) e [iped-app/CLAUDE.md](../iped-app/CLAUDE.md) (empacotamento).
