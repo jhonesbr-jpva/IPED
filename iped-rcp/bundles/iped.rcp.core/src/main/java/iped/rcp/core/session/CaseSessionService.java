@@ -58,7 +58,17 @@ import iped.utils.IOUtil;
  * as a {@link CaseOpenException} for the UI layer to handle;</li>
  * <li>there is no in-process {@code Manager} handshake: the analysis UI is
  * always a separate process from processing (research R14), so the
- * processing-time branches of the legacy loader do not exist here.</li>
+ * processing-time branches of the legacy loader do not exist here;</li>
+ * <li>one process opens more than one case (multicase, case switch, near-live
+ * reload), where the legacy UI opens one per process: the robust image
+ * reading of the engine reads the content of every Sleuthkit image item
+ * through servers that keep the {@code sleuth.db} of the first case that
+ * starts them, so a multicase turns it off, as the legacy {@code App.init}
+ * does, and so does a case whose {@code sleuth.db} is not the one of the first
+ * case opened with it on; the content of the image items is then read in this
+ * process, from the database of their own case, and a native failure of the
+ * Sleuthkit there takes the process down, as in a legacy multicase
+ * ({@link RobustImageReading}, task T220).</li>
  * </ul>
  *
  * <p>
@@ -201,6 +211,11 @@ public class CaseSessionService implements ICaseSessionManager {
             if (interactive) {
                 LOGGER.info("Case still being processed on disk: session opened in interactive (near-live) mode");
             }
+
+            // the first single case opened with the robust image reading on
+            // keeps its sleuth.db for the process: a case switch to another
+            // one turns the reading off (task T220)
+            RobustImageReading.process().opened(caseDirs);
 
             CaseSession newSession = new CaseSession(resolvedPaths, readOnlyPaths, source, interactive);
             synchronized (lock) {
@@ -628,13 +643,19 @@ public class CaseSessionService implements ICaseSessionManager {
 
     /**
      * Opens the atomic sources (in parallel for multicase, like the engine
-     * does) and wraps them in a single {@link IPEDMultiSource}.
+     * does) and wraps them in a single {@link IPEDMultiSource}. Before the
+     * cases open, the rule of {@link RobustImageReading} turns the robust image
+     * reading of the engine off for a multicase, and for a case whose
+     * {@code sleuth.db} is not the one kept for the process (task T220).
      */
     private IPEDMultiSource openMultiSource(List<File> caseDirs) throws CaseOpenException {
         if (caseDirs.size() == 1) {
+            RobustImageReading.process().beforeCase(caseDirs.get(0));
             return new IPEDMultiSource(new IPEDSource(caseDirs.get(0), null, false));
         }
         loadConfigurationBeforeParallelOpen(caseDirs.get(0));
+        // after the load, as the legacy App.init does (task T220)
+        RobustImageReading.process().beforeMulticase(caseDirs);
         List<IIPEDSource> sources = new ArrayList<>();
         ExecutorService executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors());
         try {
