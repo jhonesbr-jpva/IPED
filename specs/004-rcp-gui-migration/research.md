@@ -148,7 +148,7 @@ Camadas:
 | Mapa: `MapViewer`/`AppMapPanel`/`MapCanvasOpenStreet` (JavaFX WebView, Swing) | `Browser` com o mesmo `main.html` + shim `window.app` + `BrowserFunction`, com o Leaflet 1.9.4 e o GoogleMutant 0.15.0 embutidos (DS-06(a), 2026-12-08) | recursos web do `iped-geo` (`main.html`, `L.KML.js`, plugins, `toolbar.html`, ícones), `iped.geo.localization.Messages`, `MapPanelConfig` | lotes de marcadores, KML, regras de seleção, arquivos das fontes de tiles (~300 linhas); correções dos defeitos D-1..D-5, D-8 e D-9 (DS-06(e)) | T137 |
 | Grafo: `AppGraphAnalytics` + Kharon | **fora deste release** (decisão do usuário DS-08, 2026-12-08); volta como plugin opcional da RCP (Draw2D 3.16, PRJ-1 (b)) | — | — | T206 (T138 e T139 superados) |
 | Timeline: `IpedChartsPanel` (JFreeChart, jcalendar) | `Canvas` SWT próprio + núcleo `iped.rcp.core.timeline` | `TimelineResults`, `QueryBuilder`, `LoadIndexFields`, `MultiBitmapBookmarks` | contagem por período/evento (doc values), eixo de datas, regras de zoom, consultas de intervalo | T140, T141 |
-| BFAC: `BfacDialog` | JFace (T114 (a′), decisão do usuário de 2026-12-12) | `BfacApiClient` + DTOs, `BfacConfig`, `FileUploadTask`, `Messages` | `SubmissionWorker` | T114 |
+| BFAC: `BfacDialog` | JFace (T114 (a′), decisão do usuário de 2026-12-12) | `BfacApiClient` + DTOs, `BfacConfig`, `FileUploadTask`, `FileUploadResult`, `Messages` | `SubmissionWorker` | T114 |
 | Galeria/ícones: `SwtImages` (`Graphics2D`) | `SwtImageData` (puro Java) + fronteira `iped.rcp.core.awt` | APIs de imagem do engine (headless) | — | T122 |
 | `ProgressWindow` (sonda `GraphicsEnvironment`) | sonda SWT de display | — | — | T123 |
 | `UiScale` (`iped-app`) | leitor/gravador próprio | — | formato de `~/.iped/UiScale.txt` | T124 |
