@@ -987,18 +987,17 @@ public class FiltersGalleryTest {
         }
     }
 
-    /** Rows of the range of the table the review leg of T183 highlights: more than the cells of the gallery. */
-    private static final int LARGE_RANGE = 100_000;
-
     /**
      * Review of task T183 (wave 4 lane D, 2026-12-12): a Ctrl+click in the
      * gallery over a selection of the table larger than the cells of the
-     * gallery and smaller than half the listing — a range of
-     * {@value #LARGE_RANGE} rows, as a Shift+click highlights it — takes its
-     * row out of the table without holding the UI thread more than a second:
-     * the table changes only that row. It highlighted every row left one by
-     * one again, a window message per row on Windows (seconds), when the lead
-     * row was out of the rows and they were fewer than half the listing.
+     * gallery — the largest range below half the listing, 251,140 rows of the
+     * case copy, as a Shift+click highlights it — takes its row out of the
+     * table without holding the UI thread more than a second: the table
+     * changes only that row. It highlighted every row left one by one again,
+     * a window message per row on Windows (0.7 s for 100,000 rows and 1.8 s
+     * for this range on the machine of the review, with the old code), when
+     * the lead row was out of the rows and they were fewer than half the
+     * listing.
      */
     @Test
     public void aCtrlClickInTheGalleryOverALargeRangeOfTheTableChangesOnlyItsRow() throws Exception {
@@ -1006,7 +1005,7 @@ public class FiltersGalleryTest {
         SWTBot main = mainBot();
         SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         int total = service(SearchService.class).getCurrent().size();
-        int range = Math.min(LARGE_RANGE, total / 2 - 1);
+        int range = total / 2 - 1;
         assumeTrue("the case must list more than " + 2 * (MAX_SELECTED_CELLS + 1) + " items, it lists " + total,
                 range > MAX_SELECTED_CELLS);
         try {
