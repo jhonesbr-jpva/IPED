@@ -168,17 +168,6 @@ public class GalleryPart {
     public static final String ERROR_ICON = "ErrorIcon"; //$NON-NLS-1$
 
     /**
-     * Test hook (task T189): the item, {@code <source id>:<item id>}, whose
-     * read fails in the decode of its thumbnail, as a read error of its
-     * content does, so a test shows the error icon on a case whose items all
-     * read; {@code null} for none. Only the tests set it, through
-     * {@link #setFailReadForTests}: no system property or configuration of the
-     * product reaches it (audit of the wave 4 integration, 2026-12-12; until
-     * then it was a system property, which an {@code iped-ui.ini} could set).
-     */
-    private static volatile String failReadForTests;
-
-    /**
      * Test hook (review of task T189): a bound of the thumbnail cache below
      * the legacy {@value #IMAGE_CACHE_SIZE} images, so a test shows more cells
      * than the bound on the screen of the tests ({@link #imageCacheBound}); 0
@@ -732,16 +721,16 @@ public class GalleryPart {
     /**
      * Test hook (task T189): the read of {@code item},
      * {@code <source id>:<item id>}, fails in the decode of its thumbnail, as
-     * a read error of its content does; {@code null} takes the hook out. Never
-     * called by the product.
+     * a read error of its content does, so a test shows the error icon on a
+     * case whose items all read; {@code null} takes the hook out. Never called
+     * by the product: no system property or configuration of the product
+     * reaches it (audit of the wave 4 integration, 2026-12-12; until then it
+     * was a system property, which an {@code iped-ui.ini} could set). The item
+     * is kept by {@link GalleryThumbProvider}, which decodes without this
+     * class.
      */
     public static void setFailReadForTests(String item) {
-        failReadForTests = item;
-    }
-
-    /** The item of {@link #setFailReadForTests}, or {@code null}. */
-    static String failReadForTests() {
-        return failReadForTests;
+        GalleryThumbProvider.setFailReadForTests(item);
     }
 
     /**

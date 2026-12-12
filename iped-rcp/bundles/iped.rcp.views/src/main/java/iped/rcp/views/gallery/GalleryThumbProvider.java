@@ -242,13 +242,27 @@ class GalleryThumbProvider {
     }
 
     /**
+     * Test hook (task T189): the item, {@code <source id>:<item id>}, whose
+     * read fails in the decode of its thumbnail; {@code null} for none. Only
+     * the tests set it, through {@link GalleryPart#setFailReadForTests}; kept
+     * here so that the decode never loads the part class (the parity harness
+     * decodes in a plain JVM, without the workbench).
+     */
+    private static volatile String failReadItem;
+
+    /** Sets the item of the test hook ({@link GalleryPart#setFailReadForTests}). */
+    static void setFailReadForTests(String item) {
+        failReadItem = item;
+    }
+
+    /**
      * Test hook (task T189): reading the item the tests named
      * ({@link GalleryPart#setFailReadForTests}, {@code <source id>:<item id>})
      * fails, as a read error of its content does, so a test shows the error
      * icon on a case whose items all read.
      */
     private static void failReadForTests(IItemId id) throws IOException {
-        String item = GalleryPart.failReadForTests();
+        String item = failReadItem;
         if (item != null && item.equals(id.getSourceId() + ":" + id.getId())) { //$NON-NLS-1$
             throw new IOException("Simulated read failure of gallery item " + item + " (test hook)"); //$NON-NLS-1$ //$NON-NLS-2$
         }
