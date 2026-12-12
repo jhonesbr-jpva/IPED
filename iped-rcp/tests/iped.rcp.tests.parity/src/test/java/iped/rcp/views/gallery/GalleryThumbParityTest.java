@@ -421,7 +421,17 @@ class GalleryThumbParityTest {
                 }
             } catch (Throwable e) {
                 LOGGER.warn("Old pipeline failed on item {}", id, e);
-                return new GalleryThumbProvider.Thumb(name, null, new GalleryCellState(unsupported, null, true));
+                // the legacy keeps an image that came out before the failure
+                // (GalleryModel.java:318-320)
+                ImageData kept = null;
+                if (image != null && image != ERROR_IMG) {
+                    try {
+                        kept = toImageData(image);
+                    } catch (RuntimeException | OutOfMemoryError notKept) {
+                        LOGGER.debug("Old pipeline kept no image of item {}: {}", id, notKept.toString());
+                    }
+                }
+                return new GalleryThumbProvider.Thumb(name, kept, new GalleryCellState(unsupported, null, true));
             } finally {
                 if (stream != null) {
                     try {

@@ -49,7 +49,8 @@ import iped.utils.HashValue;
  * Task T189 (inventory GA-08): besides the thumbnail, the decode says what a
  * cell without one shows ({@link GalleryCellState}), as the legacy
  * {@code GalleryValue}: the folder or type icon of an unsupported item, or the
- * error icon when nothing came out of the decode or it failed. As in the
+ * error icon when nothing came out of the decode or it failed (an image that
+ * came out before the failure stays the thumbnail, {@link #failed}). As in the
  * legacy, an empty THUMB field (the mark the processing leaves when it could
  * not make the thumbnail: "zero size thumb means thumb error",
  * {@code ThumbTask}) and a view image or preview of the case that no reader
@@ -71,7 +72,7 @@ class GalleryThumbProvider {
      * processing could not make and for a view image that does not decode;
      * compared by identity, never shown.
      */
-    private static final ArgbImage FAILED = new ArgbImage(1, 1, new int[1]);
+    static final ArgbImage FAILED = new ArgbImage(1, 1, new int[1]);
 
     /**
      * Decode outcome: the display name, the thumbnail ({@code null} without
@@ -196,9 +197,7 @@ class GalleryThumbProvider {
             return new Thumb(name, null, new GalleryCellState(unsupported, icon, icon == null));
         } catch (Throwable e) {
             LOGGER.warn("Error rendering gallery thumb of item {}", id, e);
-            // the error icon takes the place of the folder or type icon (legacy
-            // GalleryModel.java:304-306)
-            return new Thumb(name, null, new GalleryCellState(unsupported, icon, true));
+            return failed(name, image, unsupported, icon);
         } finally {
             if (stream != null) {
                 try {
@@ -208,6 +207,38 @@ class GalleryThumbProvider {
                 }
             }
         }
+    }
+
+    /**
+     * The outcome of a decode that failed (task T189, legacy
+     * {@code GalleryModel.java:304-306,318-320}): the error icon takes the
+     * place of the folder or type icon, but an image that came out before the
+     * failure is still the thumbnail, because the legacy sets the image of the
+     * value after its {@code catch} and its cell paints the image whenever it
+     * has one — for instance an image decoded from the content whose stream
+     * then cannot be reset, having read past the mark of 10,000,000 bytes. The
+     * image is kept as it came out, not resized, as in the legacy.
+     *
+     * @param name
+     *            the name of the item, empty when the failure came first
+     * @param cameOut
+     *            the image that came out before the failure, {@code null} or
+     *            {@link #FAILED} without one
+     * @param unsupported
+     *            whether the item was found unsupported before the failure
+     * @param icon
+     *            its folder or type icon, {@code null} without one
+     */
+    static Thumb failed(String name, ArgbImage cameOut, boolean unsupported, ItemIcons.Icon icon) {
+        ImageData image = null;
+        if (cameOut != null && cameOut != FAILED) {
+            try {
+                image = SwtImageData.toImageData(cameOut);
+            } catch (RuntimeException | OutOfMemoryError e) {
+                LOGGER.debug("Image of a failed gallery decode not kept: {}", e.toString());
+            }
+        }
+        return new Thumb(name, image, new GalleryCellState(unsupported, icon, true));
     }
 
     /**
