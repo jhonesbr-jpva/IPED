@@ -130,6 +130,30 @@ class RobustImageReadingTest {
         assertEquals(Boolean.FALSE, flag.isOn(), "then a case with another sleuth.db turns it off");
     }
 
+    /**
+     * A case opened near-live before its processing created the sleuth.db gets
+     * it later: the reload that sees it keeps it, as the open would have.
+     */
+    @Test
+    void aDatabaseThatShowsUpOnANearLiveReloadIsKept() throws IOException {
+        FakeFlag flag = new FakeFlag(true);
+        RobustImageReading rule = new RobustImageReading(flag);
+        File processing = caseFolder("case-processing", false);
+        rule.beforeCase(processing);
+        rule.opened(List.of(processing));
+        assertNull(rule.serversDatabase(), "no database yet");
+
+        Files.write(processing.toPath().resolve(IPEDSource.SLEUTH_DB), new byte[] { 1 });
+        // the reload cycle: the same case reopened, then kept
+        rule.beforeCase(processing);
+        rule.opened(List.of(processing));
+        assertEquals(database(processing), rule.serversDatabase(), "the database of the reloaded case is kept");
+        assertEquals(Boolean.TRUE, flag.isOn(), "the same case keeps the reading");
+
+        rule.beforeCase(caseB);
+        assertEquals(Boolean.FALSE, flag.isOn(), "a switch to another case turns it off");
+    }
+
     /** A flag that the configuration turns off is left alone, and nothing is logged. */
     @Test
     void aReadingTheConfigurationTurnsOffIsLeftAlone() {

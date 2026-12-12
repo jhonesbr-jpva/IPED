@@ -44,10 +44,12 @@ import iped.engine.data.IPEDSource;
  * <li>a multicase turns the flag off once the engine configuration is loaded
  * and before its cases open ({@link #beforeMulticase});</li>
  * <li>the {@code sleuth.db} of the first case opened with the flag on that has
- * one is kept ({@link #opened}): the only database the servers of this process
- * can have started with. A case with another {@code sleuth.db} turns the flag
- * off before it opens ({@link #beforeCase}); reopening the same case (a
- * near-live reload, the same case again from the menu) changes nothing;</li>
+ * one is kept ({@link #opened}, after an open and after a near-live reload,
+ * since a case opened while its processing had not created the database yet
+ * gets it later): the only database the servers of this process can have
+ * started with. A case with another {@code sleuth.db} turns the flag off
+ * before it opens ({@link #beforeCase}); reopening the same case (a near-live
+ * reload, the same case again from the menu) changes nothing;</li>
  * <li>once off, the flag stays off until the process ends: the servers of the
  * first case are never asked again. A flag the configuration turns off is left
  * as it is.</li>
@@ -156,10 +158,11 @@ final class RobustImageReading {
     }
 
     /**
-     * Rule 2, called once the cases opened: keeps the {@code sleuth.db} of a
-     * single case when it is the first one opened with the flag on.
+     * Rule 2, called once the cases opened and after each near-live reload:
+     * keeps the {@code sleuth.db} of a single case when it is the first one
+     * opened with the flag on.
      *
-     * @param caseDirs the case folders of the session that opened
+     * @param caseDirs the case folders of the session that opened or reloaded
      */
     synchronized void opened(List<File> caseDirs) {
         if (serversDatabase != null || caseDirs.size() != 1 || !Boolean.TRUE.equals(flag.isOn())) {

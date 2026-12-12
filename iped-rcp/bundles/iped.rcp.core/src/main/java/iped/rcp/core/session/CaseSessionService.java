@@ -481,6 +481,10 @@ public class CaseSessionService implements ICaseSessionManager {
                 oldSource = current.getSource();
                 current.swapSource(newSource);
             }
+            // a case opened while its processing had not created its
+            // sleuth.db yet gets one later: keep it now, as on the open, so a
+            // switch to another case turns the robust image reading off (T220)
+            RobustImageReading.process().opened(caseDirs);
 
             for (SessionReloadListener listener : reloadListeners) {
                 try {
