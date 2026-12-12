@@ -71,7 +71,7 @@ import iped.rcp.tests.parity.CaseCreationEquivalenceTest.PycacheGuard;
  * case of its own (profile {@value #PROFILE}, both at once, about 40 s), in a
  * new folder of the temporary folder of the system, deleted at the end
  * ({@code -Diped.test.keep=true} keeps it). Each leg is a child JVM
- * ({@link ChildJvm}, the four at once) that opens the cases through the case
+ * ({@link ChildJvm}, all of them at once) that opens the cases through the case
  * session of the RCP, as the first cases of its process, and reads every file
  * of the images through {@code ItemAccessService.openContent}, the reading of
  * the viewers:
