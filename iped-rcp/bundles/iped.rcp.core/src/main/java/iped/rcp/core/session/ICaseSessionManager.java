@@ -34,7 +34,12 @@ public interface ICaseSessionManager extends ICaseSessionService {
      * named as written; an existing folder among several or listed that is
      * not a case folder, as {@link CaseOpenException.Reason#INVALID_CASE_FOLDER}
      * (task T197), and an existing file there, as
-     * {@link CaseOpenException.Reason#INVALID_CASE_FILE} (task T230).
+     * {@link CaseOpenException.Reason#INVALID_CASE_FILE} (task T230). The
+     * container of a data source that is not a Sleuthkit image and is not at
+     * its recorded location is asked for before the session is READY, and a
+     * container without a new location fails as
+     * {@link CaseOpenException.Reason#EVIDENCE_NOT_FOUND}, naming it (task
+     * T125, {@link MovedDataSources}).
      *
      * @return the session, already in {@link SessionState#READY}
      * @throws CaseOpenException if validation or loading fails; the service

@@ -194,7 +194,12 @@ estilo T090 confere estes arquivos; mudança em qualquer um exige porte manual n
 - `iped-engine/src/main/java/iped/engine/task/index/IndexItem.java`:
   `checkIfExistsAndAsk`, `saveDataSourcePath`, `loadDataSourcePath` e
   `NEW_DATASOURCE_PATH_FILE` (`:120,852-883,1035-1076`; regra da pergunta, chave e formato
-  do mapeamento de contêiner movido que a pré-checagem do T125 reproduz, DS-11 (b));
+  do mapeamento de contêiner movido que a pré-checagem do T125 reproduz, DS-11 (b); portados
+  no `MovedDataSources` em 2026-12-12);
+- `iped-utils/src/main/java/iped/utils/SelectImagePathWithDialog.java`: os textos
+  `SelectImage.ImageNotFound` + caminho e `SelectImage.NewImgPath` + nome e a extensão do
+  `ImageFilter` (`:40-78`), que o `MovedDataSources` e o `MovedDataSourceDialog` do T125
+  reproduzem (2026-12-12; o T209 os reusa para a imagem do Sleuthkit);
 - `iped-engine/src/main/java/iped/engine/data/IPEDSource.java`:
   `fixImagePathsToLocalEnvironment`, `updateImagePaths` e `askNewImagePath` (`:636-736`;
   procura da imagem antes da falha `"Image not found: "` que o `CaseSessionService`
