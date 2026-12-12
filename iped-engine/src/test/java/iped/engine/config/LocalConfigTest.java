@@ -172,6 +172,29 @@ public class LocalConfigTest {
     }
 
     @Test
+    public void withTheMarkerAFolderThatIsNotARunFolderIsNotAdopted() throws IOException {
+        File indexTemp = tmp.newFolder("index temp");
+        // the temporary folder of the system, say, with a marker inherited by mistake: as the run
+        // folder, it would be deleted at the end of the run
+        File systemTemp = tmp.newFolder("Temp");
+        File otherFile = new File(systemTemp, "other.tmp");
+        assertTrue(otherFile.createNewFile());
+        System.setProperty(TMPDIR, systemTemp.getAbsolutePath());
+        System.setProperty(LocalConfig.SYS_PROP_RUN_TEMP_DIR, LocalConfig.RUN_TEMP_DIR_ON_INDEX_TEMP);
+
+        LocalConfig config = load("indexTemp = " + indexTemp.getAbsolutePath() + "\nindexTempOnSSD = true\n");
+
+        File folder = config.getIndexerTemp();
+        assertTrue(folder.isDirectory());
+        assertEquals(indexTemp.getAbsoluteFile(), folder.getParentFile());
+        assertTrue(folder.getName().startsWith(LocalConfig.RUN_TEMP_DIR_PREFIX));
+        assertEquals(folder.getAbsolutePath(), System.getProperty(TMPDIR));
+        assertEquals(new File(folder, "index"), config.getIndexTemp());
+        assertEquals(0, runFolders(systemTemp).length);
+        assertTrue(otherFile.isFile());
+    }
+
+    @Test
     public void aLaterLocalConfigDoesNotMoveTheFolder() throws IOException {
         File indexTemp = new File(tmp.getRoot(), "index temp");
         File profileTemp = new File(tmp.getRoot(), "profile temp");

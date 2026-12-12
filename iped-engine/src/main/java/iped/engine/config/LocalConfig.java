@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 
@@ -59,6 +60,13 @@ public class LocalConfig extends AbstractPropertiesConfigurable {
 
     /** Name prefix of the temporary folder of a run, {@code iped-temp<n>}. */
     public static final String RUN_TEMP_DIR_PREFIX = "iped-temp"; //$NON-NLS-1$
+
+    /**
+     * Name of a run folder as {@link #createRunTempFolder} creates it: the
+     * prefix and a random long.
+     */
+    private static final Pattern RUN_TEMP_DIR_NAME = Pattern
+            .compile(Pattern.quote(RUN_TEMP_DIR_PREFIX) + "-?\\d+"); //$NON-NLS-1$
 
     public static final String NUM_THREADS = "numThreads";
 
@@ -217,9 +225,15 @@ public class LocalConfig extends AbstractPropertiesConfigurable {
 
     /**
      * @return the run folder the Bootstrap created and gave this JVM as its
-     *         {@code java.io.tmpdir}, when {@link #SYS_PROP_RUN_TEMP_DIR} says so
-     *         and the folder exists (or can be created again); otherwise null, and
-     *         the caller creates a folder as before
+     *         {@code java.io.tmpdir}, when {@link #SYS_PROP_RUN_TEMP_DIR} says so,
+     *         the folder has the name {@link #createRunTempFolder} gives
+     *         ({@code iped-temp<n>}) and it exists (or can be created again);
+     *         otherwise null, and the caller creates a folder as before. The name
+     *         is checked because the run folder is deleted at the end of the run
+     *         ({@code Manager.deleteTempDir}, and the Bootstrap cleans the folder
+     *         the processing JVM reports): a marker inherited by mistake must not
+     *         make another folder, such as the temporary folder of the system,
+     *         the run folder.
      */
     private static RunTempFolder adoptRunTempFolder(String indexTempValue, Logger logger) {
         String where = System.getProperty(SYS_PROP_RUN_TEMP_DIR);
@@ -227,6 +241,12 @@ public class LocalConfig extends AbstractPropertiesConfigurable {
             return null;
         }
         File folder = new File(System.getProperty("java.io.tmpdir")).getAbsoluteFile(); //$NON-NLS-1$
+        if (!RUN_TEMP_DIR_NAME.matcher(folder.getName()).matches()) {
+            if (logger != null)
+                logger.warn("Temp folder {} is not a run folder of the Bootstrap, creating another one", //$NON-NLS-1$
+                        folder);
+            return null;
+        }
         if (!folder.isDirectory() && !folder.mkdirs()) {
             if (logger != null)
                 logger.warn("Temp folder {} given by the Bootstrap not found, creating another one", folder); //$NON-NLS-1$
