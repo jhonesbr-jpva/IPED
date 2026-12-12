@@ -34,6 +34,7 @@ import iped.rcp.core.export.ItemFileExporter;
 import iped.rcp.core.export.ItemZipExporter;
 import iped.rcp.core.export.PropertiesCsvExporter;
 import iped.rcp.core.export.PropertySelection;
+import iped.rcp.core.export.TriageMode;
 import iped.rcp.core.i18n.ErrorSummary;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FieldGroups;
@@ -70,6 +71,15 @@ import iped.rcp.views.common.ProgressPopup;
  * the export where the legacy one stops), and ends with the legacy messages:
  * the error of {@code ExportFileTree.showErrorMessage} and the MD5 of a ZIP
  * ({@link ExportHashDialog}).
+ *
+ * <p>
+ * In the triage mode of the legacy UI ({@link TriageMode}, task T191,
+ * inventory WS-10), read when the export starts, the ZIP of the checked items
+ * and the ZIP of a file tree export get the suffix {@code _MD5_<hash>} in
+ * their name once written, in the Job, before the MD5 window, which shows the
+ * path of before the rename, as the legacy one does (the legacy renames in the
+ * {@code done} of each worker, then shows its {@code HashDialog}). A ZIP
+ * export that ends without MD5 (a failure, a cancel: DV-63) keeps its name.
  *
  * <p>
  * Near-live reload (task T196, inventory EX-11, FR-029): the Job borrows the
@@ -158,9 +168,14 @@ public final class ExportActions {
         if (file == null) {
             return;
         }
+        boolean hashSuffix = TriageMode.isOn();
         run(shell, sessions, snapshot, notes("ExportFilesToZip.Copying", "ExportFilesToZip.from"), (source, progress) -> { //$NON-NLS-1$ //$NON-NLS-2$
             List<ItemId> items = ExportItemSets.checkedByIdOrder(source);
             ItemZipExporter.Result result = ItemZipExporter.export(source, items, file, progress);
+            if (hashSuffix && result.md5() != null) {
+                // legacy ExportFilesToZip.done: the triage suffix, then the MD5 window (T191)
+                TriageMode.appendHashSuffix(result.file(), result.md5());
+            }
             // the legacy ExportFilesToZip shows the MD5 without the path
             return new Outcome(result.failure(), result.md5(), ""); //$NON-NLS-1$
         });
@@ -170,7 +185,8 @@ public final class ExportActions {
      * "Export file tree", "Export checked file tree" and "Export checked file
      * tree to ZIP" (legacy {@code ExportFileTree.saveFile}): the items under
      * {@code base}, or the whole case for {@code null} (the menu of the
-     * results views).
+     * results views, and the button of the search bar in the triage mode,
+     * task T191).
      */
     public static void exportTree(Shell shell, ICaseSessionManager sessions, IItemId base, boolean onlyChecked,
             boolean toZip) {
@@ -183,11 +199,17 @@ public final class ExportActions {
             return;
         }
         File target = toZip ? ItemZipExporter.withZipExtension(chosen) : chosen;
+        boolean hashSuffix = toZip && TriageMode.isOn();
         LOGGER.info("Exporting files to {}", target.getAbsolutePath()); //$NON-NLS-1$
         run(shell, sessions, snapshot, notes("ExportFileTree.Copied", "ExportFileTree.from"), (source, progress) -> { //$NON-NLS-1$ //$NON-NLS-2$
             int baseDocId = base == null ? FileTreeExporter.ROOT : source.getLuceneId(base);
             FileTreeExporter.Result result = FileTreeExporter.export(source, baseDocId, onlyChecked, toZip, target,
                     progress);
+            if (hashSuffix && result.md5() != null) {
+                // legacy ExportFileTree.done: the triage suffix, then the MD5
+                // window with the path of before the rename (T191)
+                TriageMode.appendHashSuffix(target, result.md5());
+            }
             return new Outcome(result.failure(), result.md5(), target.getAbsolutePath());
         });
     }

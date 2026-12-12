@@ -119,7 +119,10 @@ public final class FileTreeExporter {
      * Exports the tree under {@code baseDocId} ({@link #ROOT} for the whole
      * case) of {@code source} into the folder or ZIP file {@code target}; the
      * caller adds the {@code .zip} extension to the file it chose, as the
-     * legacy chooser does ({@link ItemZipExporter#withZipExtension}).
+     * legacy chooser does ({@link ItemZipExporter#withZipExtension}), and, in
+     * the triage mode, the {@code _MD5_<hash>} suffix to the name of the ZIP
+     * written, with the MD5 of the result ({@link TriageMode#appendHashSuffix},
+     * task T191), as the legacy {@code done} does before its MD5 window.
      */
     public static Result export(IPEDMultiSource source, int baseDocId, boolean onlyChecked, boolean toZip,
             File target, ExportProgress progress) {

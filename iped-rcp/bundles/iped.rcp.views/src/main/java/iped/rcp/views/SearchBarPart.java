@@ -25,6 +25,7 @@ import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.bookmarks.CheckedCount;
 import iped.rcp.core.events.UiEventSubscriptions;
+import iped.rcp.core.export.TriageMode;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.QueryChoices;
 import iped.rcp.core.search.SearchService;
@@ -32,6 +33,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.common.ProgressPopup;
+import iped.rcp.views.export.ExportActions;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
@@ -97,6 +99,18 @@ import jakarta.inject.Inject;
  * ({@code AppListener.java:166-181}). Either runs in a job, the box off until
  * it ends, with one save and one {@code bookmarks/CHANGED}, which the results
  * views repaint ({@link BookmarkService#checkAll}, {@link BookmarkService#clearChecked}).
+ *
+ * <p>
+ * In the triage mode of the legacy UI ({@code -DenableTriageGui},
+ * {@link TriageMode}, read when the bar is created), the button "Export
+ * checked items to ZIP" ({@code App.ExportZip}) comes before the box, as in
+ * the legacy {@code topPanel} ({@code App.java:553,596-597,797-800}): it runs
+ * "Export checked file tree to ZIP" of the whole case, the item of the
+ * results menu ({@link ExportActions#exportTree}; legacy
+ * {@code AppListener.java:189-191}), whose ZIP gets the {@code _MD5_<hash>}
+ * suffix of the mode (task T191, inventory WS-10). Like the legacy button it
+ * is always enabled, and without a case it does nothing. Without the mode the
+ * bar has no such button.
  */
 public class SearchBarPart {
 
@@ -106,6 +120,9 @@ public class SearchBarPart {
 
     /** SWTBot widget id of the "check/uncheck all" box (task T185). */
     public static final String CHECK_ALL_WIDGET_ID = "iped.rcp.views.searchbar.checkAll";
+
+    /** SWTBot widget id of the "Export checked items to ZIP" button of the triage mode (task T191). */
+    public static final String EXPORT_ZIP_WIDGET_ID = "iped.rcp.views.searchbar.exportZip";
 
     /** SWT data key SWTBot uses to look widgets up (shared by all parts). */
     public static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
@@ -176,8 +193,10 @@ public class SearchBarPart {
 
     @PostConstruct
     public void createComposite(Composite parent) {
+        // the triage mode adds its export button before the box (T191)
+        boolean triageMode = TriageMode.isOn();
         Composite bar = new Composite(parent, SWT.NONE);
-        GridLayout layout = new GridLayout(3, false);
+        GridLayout layout = new GridLayout(triageMode ? 4 : 3, false);
         layout.marginHeight = 4;
         bar.setLayout(layout);
 
@@ -202,6 +221,16 @@ public class SearchBarPart {
         runButton.setText(Messages.getString("SearchBar.Run"));
         runButton.setData(SWTBOT_KEY, RUN_WIDGET_ID);
         runButton.addListener(SWT.Selection, event -> runSearch());
+
+        if (triageMode) {
+            // legacy exportToZip, visible only in the triage mode, before the
+            // box: the checked file tree of the whole case to a ZIP (T191)
+            Button exportZip = new Button(bar, SWT.PUSH);
+            exportZip.setText(Messages.getString("App.ExportZip", new Object[0])); //$NON-NLS-1$
+            exportZip.setData(SWTBOT_KEY, EXPORT_ZIP_WIDGET_ID);
+            exportZip.addListener(SWT.Selection,
+                    event -> ExportActions.exportTree(exportZip.getShell(), sessionManager, null, true, true));
+        }
 
         // the box at the end of the bar, as at the end of the legacy topPanel (T185)
         checkAllBox = new Button(bar, SWT.CHECK);

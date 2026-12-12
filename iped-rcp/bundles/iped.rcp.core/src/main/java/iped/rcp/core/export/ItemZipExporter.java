@@ -43,7 +43,9 @@ import iped.rcp.api.ItemId;
  * (a read error leaves the entry with what was read, as in the legacy
  * export); a write error ends the export with the legacy error message. The
  * MD5 of the written file is the one the legacy shows at the end
- * ({@code HashDialog}), in upper case.
+ * ({@code HashDialog}), in upper case. In the triage mode the caller then
+ * renames the file with that MD5, as the legacy {@code done} does
+ * ({@link TriageMode#appendHashSuffix}, task T191).
  *
  * <p>
  * Differences (parity inventory DV-63): a canceled export has no MD5 (the
