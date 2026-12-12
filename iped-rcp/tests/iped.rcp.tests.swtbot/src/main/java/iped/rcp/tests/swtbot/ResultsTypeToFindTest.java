@@ -33,7 +33,6 @@ import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.StringResult;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
-import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
 import org.junit.Before;
@@ -108,7 +107,7 @@ public class ResultsTypeToFindTest {
     /** The single key of the test bookmark: Q without modifiers (an SWT accelerator). */
     private static final int SINGLE_KEY = 'q';
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private ICaseSessionManager sessions;
     private SearchService searchService;
@@ -135,7 +134,7 @@ public class ResultsTypeToFindTest {
         ResultSet current = searchService.getCurrent();
         if (current != null && current.sortField() != null) {
             // a sort left by an earlier test: the tests below start from the engine order
-            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+            SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
         }
         bot.cTabItem(RESULTS_TAB).activate();
     }
@@ -157,7 +156,7 @@ public class ResultsTypeToFindTest {
                 } finally {
                     if (sorted) {
                         sorted = false;
-                        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+                        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
                     }
                 }
             }
@@ -260,7 +259,7 @@ public class ResultsTypeToFindTest {
     /** No reaction in the engine order, nor on a column of numbers or of dates. */
     @Test
     public void columnsOfNumbersOrDatesAndTheEngineOrderDoNotReact() throws Exception {
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         unselectEveryRow(table);
         assertNothingHappens(table, "a", "the engine order");
@@ -373,7 +372,7 @@ public class ResultsTypeToFindTest {
 
     /** The whole case sorted by name, ascending. */
     private SWTBotTable sortedByName() {
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs names to search", table.rowCount() >= 10);
         sorted = true;
@@ -580,12 +579,6 @@ public class ResultsTypeToFindTest {
     private static MWindow mainWindowModel() {
         Shell shell = mainShell();
         return shell == null ? null : (MWindow) shell.getData("modelElement");
-    }
-
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) ResultsTypeToFindTest::mainShell);
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBotShell(shell).bot();
     }
 
     private void waitUntil(String failureMessage, BooleanSupplier check, long timeoutMs) {

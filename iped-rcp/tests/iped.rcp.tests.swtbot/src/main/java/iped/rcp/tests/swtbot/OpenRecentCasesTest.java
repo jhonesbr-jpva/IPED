@@ -90,7 +90,7 @@ public class OpenRecentCasesTest {
     private static Path storeDir;
     private static Path staleDir;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     /** State and case folders of the session: a failed pick must leave both as they were. */
     private record SessionView(SessionState state, List<Path> cases) {

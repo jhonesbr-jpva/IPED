@@ -174,7 +174,7 @@ public class ViewerPipelineTest {
     /** Largest item the release test copies to a temporary file. */
     private static final long MAX_COPY_BYTES = 10_000_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private final List<Render> renders = new CopyOnWriteArrayList<>();
     private final ViewerLoadCoordinator.RenderListener recorder = (partId, input, viewer,
             current) -> renders.add(new Render(partId, input, viewer, current));

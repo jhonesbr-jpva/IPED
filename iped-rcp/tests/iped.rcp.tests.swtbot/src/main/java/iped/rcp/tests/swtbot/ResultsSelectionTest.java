@@ -145,7 +145,7 @@ public class ResultsSelectionTest {
     /** Highlighted rows whose content is compared with the result: this many first ones plus as many spread. */
     private static final int CHECKED_ROWS = 50;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private ICaseSessionManager sessions;
     private SearchService searchService;
@@ -171,7 +171,7 @@ public class ResultsSelectionTest {
         ResultSet current = searchService.getCurrent();
         if (current != null && current.sortField() != null) {
             // a sort left by an earlier test: the tests below start from the engine order
-            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+            SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
         }
         bot.cTabItem(RESULTS_TAB).activate();
     }
@@ -199,7 +199,7 @@ public class ResultsSelectionTest {
                 } finally {
                     if (sorted) {
                         sorted = false;
-                        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+                        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
                     }
                 }
             }
@@ -213,7 +213,7 @@ public class ResultsSelectionTest {
      */
     @Test
     public void aNewSearchOrFilterClearsTheSelectionAndEmptiesTheViewers() {
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, FOLDERS, SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs three folders", table.rowCount() >= 3);
         table.select(0, 2);
@@ -239,7 +239,7 @@ public class ResultsSelectionTest {
      */
     @Test
     public void aSortHighlightsTheLeadItemAtItsNewRowAndTheGalleryFollows() {
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, FOLDERS, SEARCH_TIMEOUT_MS);
         int rows = table.rowCount();
         assumeTrue("the case needs three folders", rows >= 3);
@@ -282,7 +282,7 @@ public class ResultsSelectionTest {
     @Test
     public void aNearLiveRefreshKeepsEveryHighlightedItem() throws Exception {
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, FOLDERS, SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs four folders", table.rowCount() >= 4);
         table.select(0, 2, 3);
@@ -314,7 +314,7 @@ public class ResultsSelectionTest {
     public void selectingEveryRowOfABigResultBookmarksEveryRow() throws Exception {
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
         assumeTrue("the case already has the bookmark " + BOOKMARK, !bookmarks.getBookmarkNames().contains(BOOKMARK));
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         ResultSet all = searchService.getCurrent();
         int rows = all.size();
@@ -360,7 +360,7 @@ public class ResultsSelectionTest {
     @Test
     public void aNearLiveRefreshAfterCtrlAKeepsEveryRowWithoutHoldingTheUiThread() throws Exception {
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         ResultSet listed = searchService.getCurrent();
         int rows = listed.size();
@@ -411,7 +411,7 @@ public class ResultsSelectionTest {
      */
     @Test
     public void theNewerSelectionOfTheSpecializedViewsWins() {
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         ResultSet all = searchService.getCurrent();
         int rows = all.size();
@@ -453,7 +453,7 @@ public class ResultsSelectionTest {
     @Test
     public void spaceDuringAResultSwitchTogglesTheItemTheUserSawHighlighted() throws Exception {
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SearchBarDriver.runSearch(main, NAMES_WITH_A, SEARCH_TIMEOUT_MS);
         ResultSet names = searchService.getCurrent();
         SWTBotTable table = SearchBarDriver.runSearch(main, FOLDERS, SEARCH_TIMEOUT_MS);
@@ -859,12 +859,6 @@ public class ResultsSelectionTest {
     private static MWindow mainWindowModel() {
         Shell shell = mainShell();
         return shell == null ? null : (MWindow) shell.getData("modelElement");
-    }
-
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) ResultsSelectionTest::mainShell);
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBotShell(shell).bot();
     }
 
     private void waitUntil(String failureMessage, BooleanSupplier check, long timeoutMs) {

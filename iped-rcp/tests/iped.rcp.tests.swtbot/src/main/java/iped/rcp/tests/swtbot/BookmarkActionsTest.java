@@ -141,7 +141,7 @@ public class BookmarkActionsTest {
     private static final long TIMEOUT_MS = 120_000;
     private static final long OPEN_TIMEOUT_MS = 300_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private ICaseSessionManager sessions;
     private BookmarkService bookmarks;
     private CaseBookmarkFiles files;

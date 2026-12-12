@@ -130,7 +130,7 @@ public class FacetHighlightViewerTest {
     /** Rows of the filtered results table whose names are checked. */
     private static final int NAME_ROWS = 5_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private MWindow window;
 
     @Before
@@ -356,7 +356,7 @@ public class FacetHighlightViewerTest {
         SWTBotCombo combo = bot.comboBoxWithId(FIELD_ID);
         combo.setSelection(field);
         SWTBotButton update = bot.buttonWithId(UPDATE_ID);
-        update.click();
+        QuietButton.click(update);
         bot.waitUntil(Conditions.widgetIsEnabled(update), TIMEOUT_MS);
         SWTBotTable values = bot.tableWithId(VALUES_ID);
         waitUntil("no value of " + field + " was listed", () -> values.rowCount() > 0);
@@ -410,7 +410,7 @@ public class FacetHighlightViewerTest {
         chooseAllGroup();
         bot.comboBoxWithId(FIELD_ID).setSelection(field);
         SWTBotButton update = bot.buttonWithId(UPDATE_ID);
-        update.click();
+        QuietButton.click(update);
         bot.waitUntil(Conditions.widgetIsEnabled(update), TIMEOUT_MS);
         SWTBotTable values = bot.tableWithId(VALUES_ID);
         waitUntil("no value of " + field + " was listed", () -> values.rowCount() > 0);

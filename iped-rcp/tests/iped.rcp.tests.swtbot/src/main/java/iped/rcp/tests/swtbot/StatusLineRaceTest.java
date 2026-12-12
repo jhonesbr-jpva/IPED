@@ -192,7 +192,7 @@ public class StatusLineRaceTest {
     /** Under the events, the subscriptions registered in the framework are counted every so many creations. */
     private static final int REGISTRY_SAMPLE = 200;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     @Test
     public void a_noSubscriptionGoesThroughTheInjectorNorDoublesOnAResetOrACaseSwitch() throws Exception {

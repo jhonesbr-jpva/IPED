@@ -41,7 +41,15 @@ import iped.rcp.core.session.ICaseSessionManager;
  * under the test afterwards.</li>
  * </ul>
  * A failed search re-enables the button without a new result set, so it fails
- * the wait with a descriptive message instead of passing on old rows.
+ * the wait with a descriptive message instead of passing on old rows. The run
+ * button is clicked through {@link QuietButton}: the click disables it, and
+ * SWTBot's own click logged a {@code Widget is not enabled} WARN for each event
+ * it sent after the selection (task T232).
+ *
+ * <p>
+ * The bot of every method is the bot of the main window
+ * ({@link MainWindow#bot()}), which finds the search bar and the results table
+ * whichever shell is active.
  *
  * <p>
  * The sort chosen on a column header is kept by the session and follows every
@@ -70,7 +78,7 @@ final class SearchBarDriver {
      * Types {@code queryText} into the search bar, runs it and waits until the
      * search finished and the results table shows its result.
      *
-     * @param bot       a bot that sees the main window's search bar and table
+     * @param bot       the bot of the main window ({@link MainWindow#bot()})
      * @param queryText the query, empty for match-all
      * @param timeoutMs how long the search may take
      * @return the results table, already showing the new result
@@ -85,7 +93,7 @@ final class SearchBarDriver {
         long previousGeneration = generationOf(searchService.getCurrent());
 
         bot.comboBoxWithId(TriageFlowTest.SEARCH_COMBO_ID).setText(queryText);
-        run.click();
+        QuietButton.click(run);
         SWTBotTable table = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
         bot.waitUntil(new DefaultCondition() {
             @Override

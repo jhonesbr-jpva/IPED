@@ -117,7 +117,7 @@ public class BookmarkManagerTest {
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
     private static final long TIMEOUT_MS = 120_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private ICaseSessionManager sessions;
     private BookmarkService bookmarks;
     private CaseBookmarkFiles files;
@@ -443,7 +443,7 @@ public class BookmarkManagerTest {
     public void aDoubleClickOnTheOnlySelectedBookmarkOpensEditAndWithTwoDoesNothing() throws Exception {
         bookmarks.createBookmark(FIRST);
         bookmarks.createBookmark(OTHER);
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
         SWTBotShell manager = openManager(table);
         SWTBotTable list = manager.bot().tableWithId(BookmarkManagerDialog.TABLE_WIDGET_ID);
         waitForTheRow(list, FIRST, 0, "");
@@ -516,24 +516,6 @@ public class BookmarkManagerTest {
             }
             return shells;
         });
-    }
-
-    /**
-     * The widgets of the main window, looked up under its shell: a bot of the
-     * active shell finds nothing while another window of the desktop is in
-     * front (wave 4, lane C).
-     */
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) () -> {
-            for (Shell candidate : Display.getDefault().getShells()) {
-                if (!candidate.isDisposed() && candidate.getData("modelElement") instanceof MWindow) {
-                    return candidate;
-                }
-            }
-            return null;
-        });
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBot(shell);
     }
 
     /** The context of the workbench window. */

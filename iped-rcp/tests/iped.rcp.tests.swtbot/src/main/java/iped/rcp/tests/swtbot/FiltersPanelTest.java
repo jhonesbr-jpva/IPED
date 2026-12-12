@@ -19,16 +19,16 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 import org.apache.lucene.index.FieldInfos;
-import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.custom.CTabItem;
-import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotCTabItem;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotList;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
@@ -129,13 +129,13 @@ public class FiltersPanelTest {
     private static final String FILES_WITH_CHILD_FACES = "Files with Child Faces";
 
     /**
-     * The widgets of the main window, looked up under its shell once the
-     * case is open: a bot of the active shell ({@code new SWTBot()}) finds
-     * nothing while another window of the desktop is in front (2026-12-08,
-     * wave 4 lane C, as in {@code FacetPanelTest}). The dialogs of "New" are
-     * found among the shells of the display.
+     * The widgets of the main window, looked up under its shell
+     * ({@link MainWindow}, task T232): a bot of the active shell finds nothing
+     * while another window of the desktop is in front (2026-12-08, wave 4 lane
+     * C, as in {@code FacetPanelTest}). The dialogs of "New" are found among the
+     * shells of the display.
      */
-    private SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private ICaseSessionManager sessions;
     private SearchService searchService;
@@ -163,9 +163,6 @@ public class FiltersPanelTest {
         sessions = service(ICaseSessionManager.class);
         waitUntil("the case session must be ready", () -> sessions.getState() == SessionState.READY,
                 OPEN_TIMEOUT_MS);
-        Shell mainShell = UIThreadRunnable.syncExec((Result<Shell>) FiltersPanelTest::mainWindowShell);
-        assertNotNull("the shell of the main window", mainShell);
-        bot = new SWTBot(mainShell);
         searchService = service(SearchService.class);
         filterState = service(FilterStateService.class);
         bookmarks = service(BookmarkService.class);
@@ -494,12 +491,16 @@ public class FiltersPanelTest {
                 userFilters);
     }
 
-    /** Clicks "New" of the saved filters and waits for the dialog that asks the name. */
+    /**
+     * Clicks "New" of the saved filters and waits for the dialog that asks the
+     * name, by its shell, active or not (task T232).
+     */
     private SWTBotShell clickNew() {
         bot.buttonWithId(FiltersPanelPart.NEW_WIDGET_ID).click();
         String title = Messages.getString("FilterManager.Title");
-        bot.waitUntil(Conditions.shellIsActive(title), SEARCH_TIMEOUT_MS);
-        return bot.shell(title);
+        WaitForObjectCondition<Shell> opened = Conditions.waitForShell(WidgetMatcherFactory.withText(title));
+        bot.waitUntil(opened, SEARCH_TIMEOUT_MS);
+        return new SWTBotShell(opened.get(0));
     }
 
     /**
@@ -642,16 +643,6 @@ public class FiltersPanelTest {
                 return failureMessage;
             }
         }, timeoutMs);
-    }
-
-    /** The shell of the main window of the workbench, or {@code null}. UI thread. */
-    private static Shell mainWindowShell() {
-        for (Shell shell : Display.getDefault().getShells()) {
-            if (shell.getData("modelElement") instanceof MWindow) { //$NON-NLS-1$
-                return shell;
-            }
-        }
-        return null;
     }
 
     private static <T> T service(Class<T> type) {

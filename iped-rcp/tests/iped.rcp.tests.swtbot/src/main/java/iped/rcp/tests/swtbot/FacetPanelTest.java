@@ -154,13 +154,13 @@ public class FacetPanelTest {
     private static final int ROWS_COMPARED = 60;
 
     /**
-     * The widgets of the main window, looked up under its shell: a bot of the
-     * active shell ({@code new SWTBot()}) finds nothing while another window
-     * of the desktop is in front, and its lookups then fail after 5 s
-     * (2026-12-08, wave 4 lane C: three such failures in two runs of this
-     * class).
+     * The widgets of the main window, looked up under its shell
+     * ({@link MainWindow}, task T232): a bot of the active shell finds nothing
+     * while another window of the desktop is in front, and its lookups then
+     * fail after 5 s (2026-12-08, wave 4 lane C: three such failures in two runs
+     * of this class).
      */
-    private SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private MWindow window;
 
     @Before
@@ -169,7 +169,6 @@ public class FacetPanelTest {
         assumeTrue("the UI harness has no case open (-Dcase.dir)", sessions.getSession() != null);
         window = findMainWindow();
         assertNotNull("main window model not found", window);
-        bot = new SWTBot(sync(() -> (Shell) window.getWidget()));
         showPart(RESULTS_PART_ID);
         SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
         // the panel as the legacy panel starts
@@ -348,13 +347,13 @@ public class FacetPanelTest {
         FacetValues categories = expected(listing, category, FacetScale.LINEAR);
         waitValues(category, () -> categories);
         assumeTrue("the case has fewer than 3 categories", categories.size() >= 3);
-        bot.buttonWithId(UPDATE_ID).click();
+        QuietButton.click(bot.buttonWithId(UPDATE_ID));
         waitValues(category + ", Update", () -> categories);
         assertSame("Update listed the case again with nothing chosen", listing, search.getCurrent());
 
         // "Update" with two categories filtered: nothing chosen, the table lists the case
         long filtered = filterBy(filters, 0, 2);
-        bot.buttonWithId(UPDATE_ID).click();
+        QuietButton.click(bot.buttonWithId(UPDATE_ID));
         waitRecount(category + ", Update with two categories filtered", categories, listing, filtered);
         assertEquals("rows chosen after Update", Set.of(), selectedRows());
 
@@ -362,7 +361,7 @@ public class FacetPanelTest {
         bot.comboBoxWithId(FIELD_ID).setSelection(size);
         FacetValues linear = expected(listing, size, FacetScale.LINEAR);
         waitValues(size, () -> linear);
-        bot.buttonWithId(UPDATE_ID).click();
+        QuietButton.click(bot.buttonWithId(UPDATE_ID));
         waitValues(size + ", Update", () -> linear);
         filtered = filterBy(filters, linear.size() > 1 ? 1 : 0);
         bot.comboBoxWithId(SCALE_ID).setSelection(FacetScale.LOG.label());
@@ -428,7 +427,7 @@ public class FacetPanelTest {
         HoldingFilter hold = new HoldingFilter();
         filters.setResultSetFilter(HOLD_SLOT, hold, "T194 hold");
         try {
-            bot.buttonWithId(UPDATE_ID).click();
+            QuietButton.click(bot.buttonWithId(UPDATE_ID));
             assertTrue("the listing of the recount must reach the filter that holds it",
                     hold.awaitReached(TIMEOUT_MS));
             assertNull("the recount must suspend the facet filter",
@@ -517,7 +516,7 @@ public class FacetPanelTest {
         assertEquals("the table lists the case", listing.size(), search.getCurrent().size());
 
         // the next count lists the values anew, with the text of the value filter
-        bot.buttonWithId(UPDATE_ID).click();
+        QuietButton.click(bot.buttonWithId(UPDATE_ID));
         FacetValues someCategories = categories.filteredBy(valueText).sortedBy(FacetSort.COUNT);
         waitValues(category + " counted after the clear, with '" + valueText + "' in the value filter",
                 () -> someCategories);
@@ -533,7 +532,7 @@ public class FacetPanelTest {
         assertEmptied("two values chosen and filtered", group, category, propertyText, "");
         assertNull("the facet filter stays applied", filters.getResultSetFilter(FilterStateService.METADATA));
         assertEquals("the table lists the case again", listing.size(), search.getCurrent().size());
-        bot.buttonWithId(UPDATE_ID).click();
+        QuietButton.click(bot.buttonWithId(UPDATE_ID));
         waitValues(category + " counted after the clear of the facet filter", () -> categories);
         assertEquals("rows chosen after the count", Set.of(), selectedRows());
 

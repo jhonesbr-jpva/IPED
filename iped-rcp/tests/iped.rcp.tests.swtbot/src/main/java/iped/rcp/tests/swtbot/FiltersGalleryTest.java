@@ -140,7 +140,7 @@ public class FiltersGalleryTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FiltersGalleryTest.class);
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     /**
      * SWTBot only finds VISIBLE widgets: leave the Results tab selected for
@@ -153,7 +153,7 @@ public class FiltersGalleryTest {
     @org.junit.After
     public void restoreResultsTab() {
         try {
-            SWTBot main = mainBot();
+            SWTBot main = MainWindow.bot();
             main.cTabItem(RESULTS_TAB).activate();
             ResultSet current = service(SearchService.class).getCurrent();
             if (current != null && !current.queryText().isEmpty()) {
@@ -302,7 +302,7 @@ public class FiltersGalleryTest {
     @Test
     public void theCellsOnTheScreenKeepTheirThumbnailsWhenTheCacheBoundIsBelowThem() throws Exception {
         assumeCase();
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, IMAGES_QUERY, SEARCH_TIMEOUT_MS);
         int images = table.rowCount();
         assumeTrue("the case needs more than " + HOOKED_CACHE_BOUND + " " + IMAGES_QUERY + " items",
@@ -809,7 +809,7 @@ public class FiltersGalleryTest {
                 !bookmarks.getBookmarkNames().contains(CTRL_A_BOOKMARK));
         CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
         List<IItemId> checkedBefore = bookmarks.getCheckedItems();
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = null;
         boolean created = false;
         try {
@@ -934,7 +934,7 @@ public class FiltersGalleryTest {
                 !bookmarks.getBookmarkNames().contains(CTRL_A_BOOKMARK));
         CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(service(ICaseSessionManager.class).getCasePaths());
         List<IItemId> checkedBefore = bookmarks.getCheckedItems();
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = null;
         boolean created = false;
         try {
@@ -1028,7 +1028,7 @@ public class FiltersGalleryTest {
     @Test
     public void aCtrlClickInTheGalleryOverALargeRangeOfTheTableChangesOnlyItsRow() throws Exception {
         assumeCase();
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         int total = service(SearchService.class).getCurrent().size();
         int range = total / 2 - 1;
@@ -1079,7 +1079,7 @@ public class FiltersGalleryTest {
     @Test
     public void ctrlAInASmallResultSelectsEveryCell() throws Exception {
         assumeCase();
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotTable table = null;
         int rows = 0;
         for (String query : List.of(IMAGES_QUERY, BasicProps.ISDIR + ":true", "type:png")) {
@@ -1274,16 +1274,6 @@ public class FiltersGalleryTest {
         assertNotNull("gallery part must publish its widget id", gallery);
         waitForGalleryCount(gallery, rows);
         return gallery;
-    }
-
-    /**
-     * A bot of the main window: a bot of the active shell finds nothing while
-     * another window of the desktop is in front (wave 4 lane C).
-     */
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) FiltersGalleryTest::mainShell);
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBot(shell);
     }
 
     /** The shell of the main window of the workbench, or {@code null}. UI thread. */

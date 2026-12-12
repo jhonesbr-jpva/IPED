@@ -180,7 +180,7 @@ public class ResultsTableTest {
     private static final int ZOOM_STEP = 32;
     private static final int MIN_CELL = 64;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private ICaseSessionManager sessions;
     private SearchService searchService;
@@ -211,7 +211,7 @@ public class ResultsTableTest {
         ResultSet current = searchService.getCurrent();
         if (current != null && current.sortField() != null) {
             // a sort left by an earlier test: the tests below find their rows in the engine order
-            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+            SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
         }
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
         layoutPrefBefore = prefs().get(LAYOUT_PREF, null);
@@ -269,7 +269,7 @@ public class ResultsTableTest {
      */
     @Test
     public void aMultipleSelectionReachesTheViewersAndTheGalleryWithTheLeadItemActive() {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs at least 6 items", table.rowCount() >= 6);
         ResultSet listed = searchService.getCurrent();
         ItemId lead = itemOf(listed, 4);
@@ -320,7 +320,7 @@ public class ResultsTableTest {
     /** TB-03: a click on the check box of a row checks its item; a second click puts it back. */
     @Test
     public void theCheckBoxOfARowChecksItsItem() {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs items", table.rowCount() > 1);
         ItemId item = itemOf(searchService.getCurrent(), 1);
         boolean before = remember(item);
@@ -349,7 +349,7 @@ public class ResultsTableTest {
      */
     @Test
     public void spaceSetsTheHighlightedRowsToTheOppositeOfTheFirstOne() {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs at least 6 items", table.rowCount() >= 6);
         ResultSet listed = searchService.getCurrent();
         ItemId first = itemOf(listed, 3);
@@ -382,7 +382,7 @@ public class ResultsTableTest {
      */
     @Test
     public void theCheckKeysActOnTheItemsOfTheLegacyQueries() throws Exception {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs items", table.rowCount() > 0);
         ResultSet listed = searchService.getCurrent();
         IPEDMultiSource source = sessions.getSession().getSource();
@@ -406,7 +406,7 @@ public class ResultsTableTest {
      */
     @Test
     public void ctrlCCopiesTheHighlightedRows() {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs at least 3 items", table.rowCount() >= 3);
         select(table, new int[] { 1, 2 }, 2);
         String expected = UIThreadRunnable.syncExec((Result<String>) () -> {
@@ -449,7 +449,7 @@ public class ResultsTableTest {
      */
     @Test
     public void theColumnsMoveByTheirHeadersAndSaveLayoutKeepsOrderAndWidths() {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         ResultColumns.Layout live = liveColumns(table);
         assumeTrue("the table needs three field columns", live.fields().size() >= 3);
         liveColumnsBefore = live;
@@ -500,7 +500,7 @@ public class ResultsTableTest {
      */
     @Test
     public void theZoomOfTheGalleryChangesTheCellSizeStepByStep() {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         Gallery gallery = showGallery(table.rowCount());
         ToolItem zoomIn = toolItem(gallery, Messages.getString("RcpGallery.ZoomIn"));
         ToolItem zoomOut = toolItem(gallery, Messages.getString("RcpGallery.ZoomOut"));
@@ -547,7 +547,7 @@ public class ResultsTableTest {
      */
     @Test
     public void theCellsOfARowShowTheTextOfTheLegacyModel() throws Exception {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         ResultSet listed = searchService.getCurrent();
         IPEDMultiSource source = sessions.getSession().getSource();
         int row = aRowWithFileDatesSizeAndCategory(listed, source);
@@ -735,7 +735,7 @@ public class ResultsTableTest {
         FilterStateService filters = service(FilterStateService.class);
         // the listing of the whole case: "Clear" lists it again
         filters.clearAll();
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         ResultSet listed = searchService.getCurrent();
         int total = listed.size();
         IPEDMultiSource source = sessions.getSession().getSource();
@@ -822,7 +822,7 @@ public class ResultsTableTest {
     public void theValueMenuOfANumberADateAndAFieldOfSeveralValues() throws Exception {
         FilterStateService filters = service(FilterStateService.class);
         filters.clearAll();
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         ResultSet listed = searchService.getCurrent();
         IPEDMultiSource source = sessions.getSession().getSource();
         List<String> shown = liveColumns(table).fields();
@@ -847,7 +847,7 @@ public class ResultsTableTest {
         assertEquals(BasicProps.LENGTH + ":[" + size + " TO *]",
                 filters.getActiveFilters().get(FilterStateService.COLUMNS));
         filters.clear(FilterStateService.COLUMNS);
-        SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         ResultSet whole = searchService.getCurrent();
         assertEquals("the whole case again", listed.size(), whole.size());
 
@@ -1168,7 +1168,7 @@ public class ResultsTableTest {
     public void theListOfAHeaderFiltersByTheValuesCheckedAndTheIconMarksTheColumn() throws Exception {
         FilterStateService filters = service(FilterStateService.class);
         filters.clearAll();
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         ResultSet listed = searchService.getCurrent();
         int total = listed.size();
         IPEDMultiSource source = sessions.getSession().getSource();
@@ -1266,7 +1266,7 @@ public class ResultsTableTest {
     public void emptyNonEmptyAndClearOfTheListOfAHeader() throws Exception {
         FilterStateService filters = service(FilterStateService.class);
         filters.clearAll();
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         ResultSet listed = searchService.getCurrent();
         int total = listed.size();
         IPEDMultiSource source = sessions.getSession().getSource();
@@ -1329,7 +1329,7 @@ public class ResultsTableTest {
     public void clearOfTheFiltersPanelForgetsTheValuesCheckedAndNotApplied() throws Exception {
         FilterStateService filters = service(FilterStateService.class);
         filters.clearAll();
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         ResultSet listed = searchService.getCurrent();
         int total = listed.size();
         assumeTrue("the table needs the type column", liveColumns(table).fields().contains(BasicProps.TYPE));
@@ -1718,7 +1718,7 @@ public class ResultsTableTest {
 
     /** Puts the columns of the table back through "Load last layout" over the layout they had. */
     private void putTheColumnsBack() {
-        SWTBotTable table = mainBot().tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+        SWTBotTable table = MainWindow.bot().tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
         if (liveColumns(table).equals(liveColumnsBefore)) {
             return;
         }
@@ -1909,12 +1909,6 @@ public class ResultsTableTest {
     private static MWindow mainWindowModel() {
         Shell shell = mainShell();
         return shell == null ? null : (MWindow) shell.getData("modelElement");
-    }
-
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) ResultsTableTest::mainShell);
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBotShell(shell).bot();
     }
 
     private static <T> T ui(java.util.function.Supplier<T> supplier) {

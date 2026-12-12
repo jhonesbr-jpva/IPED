@@ -82,7 +82,7 @@ public class SpecializedViewsTest {
     private static final long SEARCH_TIMEOUT_MS = 120_000;
     private static final long SYNC_TIMEOUT_MS = 30_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     /**
      * The bookmark files of the open cases, recorded before the near-live

@@ -40,7 +40,6 @@ import org.eclipse.swtbot.swt.finder.results.BoolResult;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
-import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTree;
 import org.junit.After;
@@ -128,7 +127,7 @@ public class TreesTest {
     private static final String FIRST_BOOKMARK = "T151 union A";
     private static final String SECOND_BOOKMARK = "T151 union B";
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private ICaseSessionManager sessions;
     private SearchService searchService;
@@ -157,7 +156,7 @@ public class TreesTest {
         filters = service(FilterStateService.class);
         ResultSet current = searchService.getCurrent();
         if (current != null && current.sortField() != null) {
-            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+            SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
         }
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
         UIThreadRunnable.syncExec((VoidResult) () -> {
@@ -207,7 +206,7 @@ public class TreesTest {
                 root.getChildren().remove(addedAiNode);
                 addedAiNode = null;
                 // the tree loads the configured nodes when the case opens
-                SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+                SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
             });
         }
         attempt(failures, () -> UIThreadRunnable.syncExec((VoidResult) () -> {
@@ -233,7 +232,7 @@ public class TreesTest {
      */
     @Test
     public void theEvidenceTreeListsTheSubtreeOrTheChildrenOfTheSelectedFolders() throws Exception {
-        SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         IPEDMultiSource source = sessions.getSession().getSource();
         int total = searchService.getCurrent().size();
         SWTBotTree tree = tree(EVIDENCE_PART_ID, EvidenceTreePart.TREE_WIDGET_ID);
@@ -362,7 +361,7 @@ public class TreesTest {
     }
 
     private org.eclipse.swtbot.swt.finder.widgets.SWTBotCheckBox recursiveToggle() {
-        return mainBot().checkBoxWithId(RECURSIVE_ID);
+        return MainWindow.bot().checkBoxWithId(RECURSIVE_ID);
     }
 
     // ------------------------------------------------------------------
@@ -392,7 +391,7 @@ public class TreesTest {
         node.setParent(config.getRootAIFilter());
         config.getRootAIFilter().getChildren().add(node);
         addedAiNode = node;
-        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS);
+        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
         source = sessions.getSession().getSource();
         int total = searchService.getCurrent().size();
 
@@ -489,7 +488,7 @@ public class TreesTest {
      */
     @Test
     public void severalBookmarksOfTheTreeListTheUnionOfTheirItems() throws Exception {
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         assumeTrue("the case needs at least 5 items", table.rowCount() >= 5);
         ResultSet all = searchService.getCurrent();
         IPEDMultiSource source = sessions.getSession().getSource();
@@ -583,7 +582,7 @@ public class TreesTest {
 
     /** Waits until a listing newer than {@code before} is listed, no other one running, the table showing it. */
     private ResultSet waitForANewListing(String what, long before) {
-        SWTBotTable table = mainBot().tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+        SWTBotTable table = MainWindow.bot().tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
         waitUntil(what + ": the results must list anew", () -> {
             ResultSet current = searchService.getCurrent();
             return !searchJobRunning() && current != null && current.generation() > before
@@ -609,7 +608,7 @@ public class TreesTest {
     /** Shows a tree part and returns its tree. */
     private SWTBotTree tree(String partId, String treeId) {
         UIThreadRunnable.syncExec((VoidResult) () -> partService().showPart(partId, PartState.VISIBLE));
-        return mainBot().treeWithId(treeId);
+        return MainWindow.bot().treeWithId(treeId);
     }
 
     /** Selects tree items as a click with Ctrl does: the items selected, then one selection event. */
@@ -676,12 +675,6 @@ public class TreesTest {
             }
         }
         return null;
-    }
-
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) TreesTest::mainShell);
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBotShell(shell).bot();
     }
 
     /** UI thread: the part service of the main window. */

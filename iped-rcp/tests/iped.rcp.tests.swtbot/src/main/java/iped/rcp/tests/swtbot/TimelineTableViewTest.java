@@ -100,7 +100,7 @@ public class TimelineTableViewTest {
 
     private ICaseSessionManager sessions;
     private SearchService searchService;
-    private SWTBot bot;
+    private final SWTBot bot = MainWindow.bot();
 
     @Before
     public void caseOpenWithoutTheViewNorASort() {
@@ -111,7 +111,6 @@ public class TimelineTableViewTest {
         waitUntil("the case session must be ready", () -> sessions.getState() == SessionState.READY,
                 OPEN_TIMEOUT_MS);
         searchService = service(SearchService.class);
-        bot = mainBot();
         bot.cTabItem(RESULTS_TAB).activate();
         if (searchService.isTimelineView()) {
             searchService.setTimelineView(false);
@@ -410,18 +409,8 @@ public class TimelineTableViewTest {
         return null;
     }
 
-    /**
-     * A bot of the main window: a bot of the active shell finds nothing while
-     * another window of the desktop is in front (wave 4 lane C).
-     */
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) TimelineTableViewTest::mainShell);
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBot(shell);
-    }
-
     private void waitUntil(String failureMessage, BooleanSupplier check, long timeoutMs) {
-        new SWTBot().waitUntil(new DefaultCondition() {
+        bot.waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
                 return check.getAsBoolean();

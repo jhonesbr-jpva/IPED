@@ -153,7 +153,7 @@ public class TextHitsViewerTest {
     private static final String PROGRESS_CANCEL_ID = "iped.rcp.viewers.text.progress.cancel"; //$NON-NLS-1$
     private static final String CLIPBOARD_SENTINEL = "iped-t129-clipboard-sentinel"; //$NON-NLS-1$
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private MWindow window;
 
     @Before

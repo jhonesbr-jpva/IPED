@@ -177,7 +177,7 @@ public class NewCaseWizardTest {
     /** 1x1 PNG, so the evidence has an image item. */
     private static final String PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     // ------------------------------------------------------------------
     // FR-012 — cancel leaves no artifact (V2)
@@ -280,7 +280,7 @@ public class NewCaseWizardTest {
             next(w);
             String summary = awaitSummary(w);
             assertTrue("the summary must show the chosen profile: " + summary, summary.contains("-profile " + PROFILE));
-            w.button(label(IDialogConstants.FINISH_LABEL)).click();
+            QuietButton.click(w.button(label(IDialogConstants.FINISH_LABEL)));
             bot.waitUntil(Conditions.shellCloses(wizard), UI_TIMEOUT_MS);
 
             // FR-011: once processing started, the wizard offers the near-live open
@@ -498,7 +498,7 @@ public class NewCaseWizardTest {
                     page.contains(reviewed.toString()));
             assertFalse("the Summary page names the installation recorded afterwards: " + page,
                     page.contains(other.toString()));
-            w.button(label(IDialogConstants.FINISH_LABEL)).click();
+            QuietButton.click(w.button(label(IDialogConstants.FINISH_LABEL)));
             bot.waitUntil(Conditions.shellCloses(wizardShell), UI_TIMEOUT_MS);
 
             job = wizard.getLaunchedJob();
@@ -572,7 +572,7 @@ public class NewCaseWizardTest {
             next(w);
             next(w);
             awaitSummary(w);
-            w.button(label(IDialogConstants.FINISH_LABEL)).click();
+            QuietButton.click(w.button(label(IDialogConstants.FINISH_LABEL)));
             bot.waitUntil(Conditions.shellCloses(wizardShell), UI_TIMEOUT_MS);
             job = wizard.getLaunchedJob();
             assertNotNull("Finish launched nothing", job);
@@ -636,13 +636,13 @@ public class NewCaseWizardTest {
     private static void fillSources(SWTBot w, Path work, Path evidence) {
         SWTBotText path = w.textWithId(NewCaseWizard.SOURCE_PATH_WIDGET_ID);
         path.setText(work.resolve("no-such-evidence").toString());
-        w.buttonWithId(NewCaseWizard.SOURCE_ADD_WIDGET_ID).click();
+        QuietButton.click(w.buttonWithId(NewCaseWizard.SOURCE_ADD_WIDGET_ID));
         assertEquals("a missing source must not be listed", 0,
                 w.listWithId(NewCaseWizard.SOURCE_LIST_WIDGET_ID).itemCount());
         assertFalse("a missing source must block advancing", w.button(label(IDialogConstants.NEXT_LABEL)).isEnabled());
 
         path.setText(evidence.toString());
-        w.buttonWithId(NewCaseWizard.SOURCE_ADD_WIDGET_ID).click();
+        QuietButton.click(w.buttonWithId(NewCaseWizard.SOURCE_ADD_WIDGET_ID));
         assertEquals(1, w.listWithId(NewCaseWizard.SOURCE_LIST_WIDGET_ID).itemCount());
         assertEquals("the path field is cleared once added", "", path.getText());
         assertTrue(w.button(label(IDialogConstants.NEXT_LABEL)).isEnabled());
@@ -671,7 +671,7 @@ public class NewCaseWizardTest {
     }
 
     private static void next(SWTBot w) {
-        w.button(label(IDialogConstants.NEXT_LABEL)).click();
+        QuietButton.click(w.button(label(IDialogConstants.NEXT_LABEL)));
     }
 
     /**

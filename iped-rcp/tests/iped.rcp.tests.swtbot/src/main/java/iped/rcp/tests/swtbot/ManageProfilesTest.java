@@ -151,7 +151,7 @@ public class ManageProfilesTest {
     private static Path profilesDir;
     private static String runPrefix;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     @BeforeClass
     public static void requireProcessingRelease() {

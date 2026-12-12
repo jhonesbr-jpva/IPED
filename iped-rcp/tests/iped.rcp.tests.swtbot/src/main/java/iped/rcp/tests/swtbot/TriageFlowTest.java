@@ -100,7 +100,7 @@ public class TriageFlowTest {
     /** Sorted rows searched for an item to export. */
     private static final int EXPORT_CANDIDATE_ROWS = 500;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private CaseBookmarkFiles caseBookmarks;
     private boolean createdBookmark;

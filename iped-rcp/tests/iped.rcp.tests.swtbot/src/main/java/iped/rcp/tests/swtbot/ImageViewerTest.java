@@ -163,7 +163,7 @@ public class ImageViewerTest {
     private record Render(long stamp, ContentViewer viewer) {
     }
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private final List<Render> renders = new CopyOnWriteArrayList<>();
     private final ViewerLoadCoordinator.RenderListener recorder = (partId, input, viewer, current) -> {
         if (PREVIEW_PART_ID.equals(partId) && current) {

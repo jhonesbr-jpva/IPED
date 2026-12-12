@@ -185,7 +185,7 @@ public class ContextMenuViewsTest {
     /** The list of the keyword import. */
     private static final String LIST_FILE = "T153 palavras.txt";
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private ICaseSessionManager sessions;
     private BookmarkService bookmarks;
     private CaseBookmarkFiles files;

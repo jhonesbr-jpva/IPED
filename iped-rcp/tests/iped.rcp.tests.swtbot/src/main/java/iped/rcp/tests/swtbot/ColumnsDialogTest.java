@@ -126,7 +126,7 @@ public class ColumnsDialogTest {
      */
     private static Boolean boxAtFirstOpen;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private CaseSession session;
 

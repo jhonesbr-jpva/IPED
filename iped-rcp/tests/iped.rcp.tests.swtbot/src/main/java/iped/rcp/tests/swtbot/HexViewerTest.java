@@ -116,7 +116,7 @@ public class HexViewerTest {
     private static final long HUGE = 5L << 30;
     private static final String SENTINEL = "T130 clipboard sentinel"; //$NON-NLS-1$
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private MWindow window;
     private HexViewerPart part;
     private Shell hugeShell;

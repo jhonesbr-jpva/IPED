@@ -191,7 +191,7 @@ public class TableIconsTest {
     private static final long PAINT_TIMEOUT_MS = 30_000;
     private static final long DIALOG_TIMEOUT_MS = 30_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private CaseBookmarkFiles files;
     private BookmarkService bookmarks;
     private boolean created;
@@ -270,7 +270,7 @@ public class TableIconsTest {
                     });
                     // the results table at the front first: the search below waits for it,
                     // and a test that ends on the gallery (T171, T189) hides it
-                    SWTBot main = mainBot();
+                    SWTBot main = MainWindow.bot();
                     main.cTabItem(RESULTS_TAB).activate();
                     ResultSet current = service(SearchService.class).getCurrent();
                     if (current != null && !current.queryText().isEmpty()) {
@@ -582,7 +582,7 @@ public class TableIconsTest {
                 sizesFile != null && !sizesFile.isBlank());
         assertFalse("never the icon sizes of the user: " + sizesFile, Path.of(sizesFile).toAbsolutePath().normalize()
                 .startsWith(Path.of(System.getProperty("user.home"), ".iped").toAbsolutePath().normalize()));
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         String notice = Messages.getString("UnsupportedIcon.Unavailable");
         int size = UIThreadRunnable.syncExec((Result<Integer>) () -> IconSizes.get(IconSizes.GALLERY));
 
@@ -1308,23 +1308,6 @@ public class TableIconsTest {
             }
         }
         return opaque == 0 ? 0 : same / (double) opaque;
-    }
-
-    /**
-     * A bot of the main window: a bot of the active shell finds nothing while
-     * another window of the desktop is in front (wave 4 lane C).
-     */
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) () -> {
-            for (Shell candidate : Display.getDefault().getShells()) {
-                if (candidate.getData("modelElement") instanceof MWindow) { //$NON-NLS-1$
-                    return candidate;
-                }
-            }
-            return null;
-        });
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBot(shell);
     }
 
     // ------------------------------------------------------------------

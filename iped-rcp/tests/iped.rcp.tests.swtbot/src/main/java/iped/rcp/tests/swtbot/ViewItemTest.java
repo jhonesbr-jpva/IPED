@@ -129,7 +129,7 @@ public class ViewItemTest {
     private static final long QUIET_MS = 2_000;
     private static final String PROBE_SLOT = "t094.probe";
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private final List<Long> renderedStamps = new CopyOnWriteArrayList<>();
     private final ViewerLoadCoordinator.RenderListener recorder = (partId, input, viewer, current) -> {
         if (PREVIEW_PART_ID.equals(partId) && current) {

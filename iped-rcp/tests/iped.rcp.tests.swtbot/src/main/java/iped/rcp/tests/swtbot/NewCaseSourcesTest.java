@@ -89,7 +89,7 @@ public class NewCaseSourcesTest {
 
     private static final long UI_TIMEOUT_MS = 30_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     @Test
     public void anUnreachableShareKeepsTheSourcesPageResponsive() throws IOException {
@@ -109,7 +109,7 @@ public class NewCaseSourcesTest {
             // (1) the check of an unreachable path does not run on the UI thread
             path.setText(FIRST_UNREACHABLE);
             long start = System.nanoTime();
-            add.click();
+            QuietButton.click(add);
             long addMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             assertTrue("Add waited " + addMillis + " ms for the file system on the UI thread",
                     addMillis < ADD_RETURNS_WITHIN_MS);
@@ -127,14 +127,14 @@ public class NewCaseSourcesTest {
             // (2) editing the path abandons the check: a local folder is added at once
             path.setText(evidence.toString());
             assertTrue("editing the path must enable Add again", add.isEnabled());
-            add.click();
+            QuietButton.click(add);
             assertEquals("the local folder must be listed at once", 1, list.itemCount());
             assertEquals("the path field is cleared once added", "", path.getText());
             assertTrue(next.isEnabled());
 
             // (3) an unreachable path left alone: the page reports the answer when it comes
             path.setText(SECOND_UNREACHABLE);
-            add.click();
+            QuietButton.click(add);
             Set<String> answers = Set.of(message("NewCaseWizard.sources.notFound", SECOND_UNREACHABLE),
                     message("NewCaseWizard.sources.noAnswer", SECOND_UNREACHABLE));
             List<String> errorsSeen = new ArrayList<>();

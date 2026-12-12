@@ -94,7 +94,7 @@ public class ResultsSortTest {
     /** Rows of the table compared with the result: this many first rows plus as many spread over the table. */
     private static final int CHECKED_ROWS = 50;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private ICaseSessionManager sessions;
     private SearchService searchService;

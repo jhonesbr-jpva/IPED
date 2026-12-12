@@ -194,7 +194,7 @@ public class TriageExportTest {
                 List.of(SearchBarPart.QUERY_WIDGET_ID, SearchBarPart.RUN_WIDGET_ID, SearchBarPart.EXPORT_ZIP_WIDGET_ID,
                         SearchBarPart.CHECK_ALL_WIDGET_ID),
                 barIds());
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SWTBotButton exportZip = main.buttonWithId(SearchBarPart.EXPORT_ZIP_WIDGET_ID);
         assertEquals("the legacy text", legacy("App.ExportZip"), exportZip.getText());
         assertTrue("the button is enabled, as the legacy one", exportZip.isEnabled());
@@ -286,7 +286,7 @@ public class TriageExportTest {
     private static void createTheSearchBarAnew() {
         // no search of the bar running: the new bar lists nothing new (the
         // initial listing of a listed session is dropped)
-        SWTBotButton run = mainBot().buttonWithId(SearchBarPart.RUN_WIDGET_ID);
+        SWTBotButton run = MainWindow.bot().buttonWithId(SearchBarPart.RUN_WIDGET_ID);
         new SWTBot().waitUntil(Conditions.widgetIsEnabled(run), TIMEOUT_MS);
         boolean found = UIThreadRunnable.syncExec((Result<Boolean>) () -> {
             MWindow window = window();
@@ -448,12 +448,6 @@ public class TriageExportTest {
             throw new IllegalStateException("the main window must be open");
         }
         return (MWindow) shell.getData("modelElement");
-    }
-
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) TriageExportTest::mainShell);
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBotShell(shell).bot();
     }
 
     private static String legacy(String key) {

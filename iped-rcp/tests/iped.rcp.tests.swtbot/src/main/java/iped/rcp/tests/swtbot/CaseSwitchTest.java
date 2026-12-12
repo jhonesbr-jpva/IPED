@@ -121,7 +121,7 @@ public class CaseSwitchTest {
     private static String savedStoreFile;
     private static Path storeDir;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     @BeforeClass
     public static void isolateStore() throws IOException {

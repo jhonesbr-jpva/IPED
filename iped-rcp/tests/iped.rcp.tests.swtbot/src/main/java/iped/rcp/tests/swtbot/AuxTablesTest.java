@@ -162,7 +162,7 @@ public class AuxTablesTest {
     private record Relation(ItemId child, int childRow, ItemId parent, int parentRow) {
     }
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private ICaseSessionManager sessions;
     private SearchService searchService;

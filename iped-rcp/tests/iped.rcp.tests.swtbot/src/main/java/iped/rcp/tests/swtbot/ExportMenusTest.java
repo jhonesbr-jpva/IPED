@@ -122,7 +122,7 @@ public class ExportMenusTest {
     /** Rows searched for an item whose folder is small enough. */
     private static final int CANDIDATE_ROWS = 200;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private ICaseSessionManager sessions;
     private CaseBookmarkFiles files;
     private List<ItemId> checkedBefore;

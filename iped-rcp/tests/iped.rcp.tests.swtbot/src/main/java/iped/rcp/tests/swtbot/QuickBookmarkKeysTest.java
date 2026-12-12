@@ -90,7 +90,7 @@ public class QuickBookmarkKeysTest {
 
     private static final long TIMEOUT_MS = 120_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
     private final List<String> created = new ArrayList<>();
     private CaseBookmarkFiles files;
     private BookmarkService bookmarks;

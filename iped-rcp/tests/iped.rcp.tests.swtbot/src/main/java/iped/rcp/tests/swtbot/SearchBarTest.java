@@ -187,7 +187,7 @@ public class SearchBarTest {
     /** The history of the T200 tests, the most recent query first. */
     private static final List<String> T200_HISTORY = List.of("t200 newer", "t200 older");
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     private ICaseSessionManager sessions;
     private SearchService searchService;
@@ -218,7 +218,7 @@ public class SearchBarTest {
         if (CaseKeywordFile.isLeftover(leftover)) {
             LOGGER.warn("Deleting {}, left in the case by a T200 test that did not end, and opening the case again",
                     leftover);
-            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, () -> Files.delete(leftover));
+            SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS, () -> Files.delete(leftover));
         }
     }
 
@@ -236,7 +236,7 @@ public class SearchBarTest {
             }
         });
         attempt(failures, () -> {
-            SWTBotButton run = mainBot().buttonWithId(SearchBarPart.RUN_WIDGET_ID);
+            SWTBotButton run = MainWindow.bot().buttonWithId(SearchBarPart.RUN_WIDGET_ID);
             waitUntil("the search of the test must end", () -> run.isEnabled() && !searchJobRunning(), WAIT_MS);
             closeTheProgressWindow();
         });
@@ -259,7 +259,7 @@ public class SearchBarTest {
     /** BU-03: Enter in the field runs the query, which the results list and the history keeps. */
     @Test
     public void enterInTheFieldRunsTheQuery() {
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         long before = searchService.getCurrent().generation();
         Combo field = (Combo) main.comboBoxWithId(SearchBarPart.QUERY_WIDGET_ID).widget;
@@ -281,14 +281,14 @@ public class SearchBarTest {
      */
     @Test
     public void theRunButtonWaitsAndTheProgressWindowShowsWhileTheSearchRuns() throws Exception {
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         long before = searchService.getCurrent().generation();
         SWTBotButton run = main.buttonWithId(SearchBarPart.RUN_WIDGET_ID);
         holdTheSearches();
 
         main.comboBoxWithId(SearchBarPart.QUERY_WIDGET_ID).setText(FOLDERS);
-        run.click();
+        QuietButton.click(run);
         assertFalse("the run button must wait while the search runs", run.isEnabled());
         assertTrue("the search must reach the filter that holds it", hold.awaitReached(SEARCH_TIMEOUT_MS));
         waitUntil("the progress window must open while the search runs", () -> cancelButton() != null, WAIT_MS);
@@ -309,14 +309,14 @@ public class SearchBarTest {
      */
     @Test
     public void theCancelOfTheProgressWindowStopsTheSearchAndKeepsTheListing() throws Exception {
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         ResultSet before = searchService.getCurrent();
         SWTBotButton run = main.buttonWithId(SearchBarPart.RUN_WIDGET_ID);
         holdTheSearches();
 
         main.comboBoxWithId(SearchBarPart.QUERY_WIDGET_ID).setText(FOLDERS);
-        run.click();
+        QuietButton.click(run);
         assertTrue("the search must reach the filter that holds it", hold.awaitReached(SEARCH_TIMEOUT_MS));
         waitUntil("the progress window must open while the search runs", () -> cancelButton() != null, WAIT_MS);
         UIThreadRunnable.syncExec((VoidResult) () -> {
@@ -350,7 +350,7 @@ public class SearchBarTest {
     @Test
     public void theBoxCountsTheCheckedItemsAndFollowsSpaceAndTheMenu() throws Exception {
         recordTheCheckedItems();
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         int total = caseTotal();
         assertEquals("the listing of the case has every item of the case", total, searchService.getCurrent().size());
         assumeTrue("the case needs three items", total >= 3);
@@ -386,7 +386,7 @@ public class SearchBarTest {
     @Test
     public void aClickChecksEveryItemOfTheCaseAndAnotherUnchecksThemOnlyAfterYes() throws Exception {
         recordTheCheckedItems();
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         int total = caseTotal();
         int legacyChecked = legacyCheckAllCount();
         assertEquals("the legacy check all marks every item of the case", total, legacyChecked);
@@ -440,7 +440,7 @@ public class SearchBarTest {
     @Test
     public void withSomeItemsCheckedTheClickAsksAndNoKeepsThem() throws Exception {
         recordTheCheckedItems();
-        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         int total = caseTotal();
         assumeTrue("the case needs three items", total >= 3);
         uncheckEveryItem();
@@ -472,7 +472,7 @@ public class SearchBarTest {
     @Test
     public void theBoxIsOffWithoutACaseAndCountsTheCaseOpenedAgain() throws Exception {
         recordTheCheckedItems();
-        SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
         int total = caseTotal();
         assumeTrue("the case needs two items", total >= 2);
         uncheckEveryItem();
@@ -483,7 +483,7 @@ public class SearchBarTest {
         // never fails while the case is closed: the case must open again for the next tests
         boolean[] offWithoutACase = new boolean[1];
         String[] stateWithoutACase = new String[1];
-        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, () -> {
+        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS, () -> {
             offWithoutACase[0] = pollUntil(() -> ui(() -> {
                 Button box = checkAllBox();
                 return box != null && SearchBarPart.NO_CASE_TEXT.equals(box.getText()) && !box.getSelection()
@@ -528,7 +528,7 @@ public class SearchBarTest {
         keywordFile = null;
         boolean[] droppedWhileClosed = new boolean[1];
         String[] entriesWhileClosed = new String[1];
-        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, () -> {
+        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS, () -> {
             // never fails while the case is closed: the case must open again for the next tests
             try {
                 droppedWhileClosed[0] = pollUntil(() -> comboEntries().equals(entries(List.of(), T200_HISTORY)),
@@ -557,7 +557,7 @@ public class SearchBarTest {
         setHistory(T200_HISTORY);
         openTheCaseWithKeywords();
         waitForTheEntries(KEYWORDS, T200_HISTORY);
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
 
         long before = searchService.getCurrent().generation();
         assertTrue("choosing a keyword must search for it", startsASearch(() -> chooseEntry(FOLDERS)));
@@ -596,7 +596,7 @@ public class SearchBarTest {
     @Test
     public void theSeparatorSearchesForNothingAndTheKeysOnlyShowTheEntries() throws Exception {
         setHistory(T200_HISTORY);
-        SWTBot main = mainBot();
+        SWTBot main = MainWindow.bot();
         SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
         List<String> keywords = engineKeywords();
         waitForTheEntries(keywords, T200_HISTORY);
@@ -1044,7 +1044,7 @@ public class SearchBarTest {
      */
     private void openTheCaseWithKeywords() throws Exception {
         Path caseDir = sessions.getCasePaths().get(0);
-        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, () -> {
+        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS, () -> {
             keywordFile = CaseKeywordFile.write(caseDir);
         });
         assertEquals("the engine reads the keyword list of the case", KEYWORDS, engineKeywords());
@@ -1061,7 +1061,7 @@ public class SearchBarTest {
             file.restore();
             return;
         }
-        SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, file::restore);
+        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS, file::restore);
     }
 
     /**
@@ -1123,7 +1123,7 @@ public class SearchBarTest {
      * search, before the action returns.
      */
     private boolean startsASearch(Runnable action) {
-        SWTBotButton run = mainBot().buttonWithId(SearchBarPart.RUN_WIDGET_ID);
+        SWTBotButton run = MainWindow.bot().buttonWithId(SearchBarPart.RUN_WIDGET_ID);
         waitUntil("no search of the bar may run before the action", () -> run.isEnabled() && !searchJobRunning(),
                 WAIT_MS);
         return ui(() -> {
@@ -1221,12 +1221,6 @@ public class SearchBarTest {
             }
         }
         return null;
-    }
-
-    private static SWTBot mainBot() {
-        Shell shell = UIThreadRunnable.syncExec((Result<Shell>) SearchBarTest::mainShell);
-        assertNotNull("main workbench window not found", shell);
-        return new SWTBotShell(shell).bot();
     }
 
     private static <T> T ui(java.util.function.Supplier<T> supplier) {

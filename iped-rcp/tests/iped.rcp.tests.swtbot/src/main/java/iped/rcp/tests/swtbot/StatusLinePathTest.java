@@ -103,7 +103,7 @@ public class StatusLinePathTest {
     /** Items the targets are looked for in. */
     private static final int MAX_ROWS = 2_000;
 
-    private final SWTBot bot = new SWTBot();
+    private final SWTBot bot = MainWindow.bot();
 
     @Test
     public void theStatusLineShowsThePathOfTheSelectedItem() throws Exception {
