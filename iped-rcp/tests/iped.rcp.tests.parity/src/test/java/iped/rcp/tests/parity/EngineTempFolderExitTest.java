@@ -15,8 +15,12 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -62,6 +66,16 @@ import iped.rcp.core.session.EngineTempFolder;
  * trips, of the bookmark keys and of the column groups do), hands its folder
  * over too: it goes once that child ended, and another folder named as the
  * engine names them stays.
+ *
+ * <p>
+ * Task T221: the read of the image item in the child of the exit of the UI
+ * goes through a {@code SleuthkitServer} process the child starts, whose
+ * {@code tsk-server-<n>} folder (task T213) and mapped file ({@code pipe-<n>})
+ * are in the folder. The exit ({@link EngineTempFolder#releaseAtExit()}, as
+ * the {@code LifeCycle} calls it) stops the server before the child ends: no
+ * server is alive when the exit returns, its mapped file is gone, no server is
+ * alive after the child ended, and the folder goes whole, with the
+ * {@code tsk-server-<n>} folders.
  */
 class EngineTempFolderExitTest {
 
@@ -73,6 +87,12 @@ class EngineTempFolderExitTest {
     private static final String READ_LINE = "T156-TEMP-READ ";
     private static final String REAPED_LINE = "T156-TEMP-REAPED ";
     private static final String FAILED_LINE = "T156-TEMP-FAILED ";
+    /** T221: the processes the read started (pid@start), the SleuthkitServer ones. */
+    private static final String SERVERS_LINE = "T221-SERVERS ";
+    /** T221: the tsk-server-<n> folders and the mapped files of the servers in the folder before the exit. */
+    private static final String SERVER_FILES_LINE = "T221-SERVER-FILES ";
+    /** T221: the servers alive and the mapped files left when the exit returned (both empty). */
+    private static final String AFTER_EXIT_LINE = "T221-AFTER-EXIT ";
 
     private static final Duration CHILD_TIMEOUT = Duration.ofMinutes(5);
     private static final long DELETE_TIMEOUT_MILLIS = 120_000;
@@ -80,8 +100,14 @@ class EngineTempFolderExitTest {
     /** Second argument of the child: it ends right after the open, without the exit of the UI. */
     private static final String NO_UI_EXIT = "no-ui-exit";
 
+    /**
+     * The exit of the UI in a child that read an image item through a
+     * {@code SleuthkitServer}: the server is stopped by the exit, before the
+     * child ends (T221), and the folder of the child goes whole, with the
+     * {@code tsk-server-<n>} folders, once it ended (T156), and no other one.
+     */
     @Test
-    void theFolderOfTheJvmGoesOnceItEndedAndNoOtherOne() throws Exception {
+    void theServersStopAtTheExitAndTheFolderGoesWholeOnceTheJvmEndedAndNoOtherOne() throws Exception {
         String caseDir = System.getProperty("case.dir");
         assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping the temporary folder check");
         CaseBookmarkFiles bookmarks = CaseBookmarkFiles.snapshot(List.of(Path.of(caseDir)));
@@ -95,15 +121,27 @@ class EngineTempFolderExitTest {
         Path decoy = Path.of(line(lines, DECOY_LINE));
         try {
             assertEquals(folder.toString(), line(lines, REAPED_LINE), "the UI exit path asked for the folder");
+            List<String> servers = words(line(lines, SERVERS_LINE));
+            List<String> serverFiles = words(line(lines, SERVER_FILES_LINE));
+            assertFalse(servers.isEmpty(), "the read of the image item started no SleuthkitServer (robust image "
+                    + "reading off?): " + line(lines, READ_LINE));
+            assertTrue(serverFiles.stream().anyMatch(name -> name.startsWith("tsk-server-")),
+                    "no tsk-server-<n> folder of a server in the folder: " + serverFiles);
+            assertTrue(serverFiles.stream().anyMatch(name -> name.startsWith("pipe-")),
+                    "no mapped file of a server in the folder: " + serverFiles);
+            assertEquals("", line(lines, AFTER_EXIT_LINE).trim(),
+                    "SleuthkitServer processes alive or mapped files left when the exit of the UI returned");
             long deadline = System.currentTimeMillis() + DELETE_TIMEOUT_MILLIS;
             while (Files.exists(folder) && System.currentTimeMillis() < deadline) {
                 Thread.sleep(250);
             }
+            assertEquals(List.of(), aliveProcesses(servers), "SleuthkitServer processes alive after the JVM ended");
             assertFalse(Files.exists(folder), "the folder of the ended JVM is still there: " + folder);
             assertTrue(Files.isDirectory(decoy), "another engine folder must stay: " + decoy);
             assertTrue(Files.exists(decoy.resolve("other.txt")), "the content of another engine folder must stay");
-            LOGGER.info("T156 engine temporary folder {} of the child JVM ({} entries, {}) deleted after it ended",
-                    folder, line(lines, FILES_LINE), line(lines, READ_LINE));
+            LOGGER.info("T156/T221 engine temporary folder {} of the child JVM ({} entries: {}; {}) deleted whole after "
+                    + "it ended; its SleuthkitServer processes {} stopped at the exit", folder,
+                    line(lines, FILES_LINE), serverFiles, line(lines, READ_LINE), servers);
         } finally {
             deleteTree(decoy);
         }
@@ -171,6 +209,38 @@ class EngineTempFolderExitTest {
                         + String.join("\n", lines)));
     }
 
+    private static List<String> words(String text) {
+        return text.isBlank() ? List.of() : List.of(text.trim().split(" "));
+    }
+
+    /** {@code pid@start} of a process, the start in epoch milliseconds (-1 when the system does not tell it). */
+    static String describe(ProcessHandle process) {
+        return process.pid() + "@" + process.info().startInstant().map(Instant::toEpochMilli).orElse(-1L);
+    }
+
+    /** The processes of {@code described} ({@link #describe}) still alive: the same pid with the same start. */
+    private static List<String> aliveProcesses(List<String> described) {
+        List<String> alive = new ArrayList<>();
+        for (String process : described) {
+            String[] parts = process.split("@");
+            long start = Long.parseLong(parts[1]);
+            Optional<ProcessHandle> handle = ProcessHandle.of(Long.parseLong(parts[0]));
+            if (handle.isPresent() && handle.get().isAlive()
+                    && (start < 0 || handle.get().info().startInstant().map(Instant::toEpochMilli).orElse(start) == start)) {
+                alive.add(process);
+            }
+        }
+        return alive;
+    }
+
+    /** The {@code tsk-server-<n>} folders and the {@code pipe-<n>} mapped files of {@code folder}, by name. */
+    static List<String> serverFiles(Path folder) throws IOException {
+        try (Stream<Path> files = Files.list(folder)) {
+            return files.map(file -> file.getFileName().toString())
+                    .filter(name -> name.startsWith("tsk-server-") || name.matches("pipe-\\d+")).sorted().toList();
+        }
+    }
+
     private static void deleteTree(Path root) throws IOException {
         if (!Files.exists(root)) {
             return;
@@ -205,11 +275,20 @@ class EngineTempFolderExitTest {
                 Path folder = EngineTempFolder.ofThisJvm()
                         .orElseThrow(() -> new AssertionError("no engine temporary folder after the case opened"));
                 out.println(FOLDER_LINE + folder);
+                // the processes started so far: the helper that deletes the folder (T156)
+                Set<Long> before = ProcessHandle.current().descendants().map(ProcessHandle::pid)
+                        .collect(Collectors.toSet());
                 out.println(READ_LINE + readContent(sessions.getSession().getSource()));
                 if (args.length > 1 && NO_UI_EXIT.equals(args[1])) {
                     // the process ends without the exit of the UI: no close, no hand-over
                     System.exit(0);
                 }
+                // T221: the processes the read started, the SleuthkitServer ones
+                List<ProcessHandle> servers = ProcessHandle.current().descendants()
+                        .filter(process -> !before.contains(process.pid())).toList();
+                out.println(SERVERS_LINE + servers.stream().map(EngineTempFolderExitTest::describe)
+                        .collect(Collectors.joining(" ")));
+                out.println(SERVER_FILES_LINE + String.join(" ", serverFiles(folder)));
                 try (Stream<Path> files = Files.walk(folder)) {
                     out.println(FILES_LINE + (files.count() - 1));
                 }
@@ -217,10 +296,16 @@ class EngineTempFolderExitTest {
                 Files.writeString(decoy.resolve("other.txt"), "another JVM", StandardCharsets.UTF_8);
                 out.println(DECOY_LINE + decoy);
 
-                // the exit of the UI (LifeCycle.preSave): the session closes, then the folder is handed over
+                // the exit of the UI (LifeCycle.preSave): the session closes, then the
+                // servers stop (T221) and the folder is handed over
                 sessions.close();
-                Optional<Path> reaped = EngineTempFolder.deleteAfterExit();
+                Optional<Path> reaped = EngineTempFolder.releaseAtExit();
                 out.println(REAPED_LINE + reaped.map(Path::toString).orElse(""));
+                List<String> afterExit = new ArrayList<>();
+                servers.stream().filter(ProcessHandle::isAlive).map(EngineTempFolderExitTest::describe)
+                        .forEach(afterExit::add);
+                serverFiles(folder).stream().filter(name -> name.startsWith("pipe-")).forEach(afterExit::add);
+                out.println(AFTER_EXIT_LINE + String.join(" ", afterExit));
             } catch (Throwable e) {
                 LoggerFactory.getLogger(Child.class).error("T156 temporary folder child failed", e);
                 out.println(FAILED_LINE + e);

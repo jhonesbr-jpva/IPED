@@ -11,12 +11,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.config.ConfigurationManager;
 import iped.engine.config.LocalConfig;
+import iped.engine.sleuthkit.SleuthkitClient;
 
 /**
  * The temporary folder of the engine in this JVM (task T156, inventory
@@ -44,6 +46,12 @@ import iped.engine.config.LocalConfig;
  * locked, Ctrl+C on the console launcher or a kill of the UI process alone.
  * A kill of the process tree, which also kills the helper, leaves the folder
  * behind, as the legacy UI did when its parent was killed.
+ *
+ * <p>
+ * The exit of the UI, and the end of a test JVM that opened a case, call
+ * {@link #releaseAtExit()} (task T221): the {@code SleuthkitServer} processes
+ * this JVM started stop first, while it still runs, so none of them holds files
+ * of the folder when the helper deletes it.
  */
 public final class EngineTempFolder {
 
@@ -51,6 +59,17 @@ public final class EngineTempFolder {
 
     /** The name {@code LocalConfig} gives the folder: {@code iped-temp} and a random long. */
     private static final Pattern NAME = Pattern.compile("iped-temp-?\\d+"); //$NON-NLS-1$
+
+    /**
+     * The name of the file the engine maps to each {@code SleuthkitServer} it
+     * starts, in this folder ({@code SleuthkitClient}: {@code pipe-<n>}): it
+     * exists from the start of the server until {@code shutDownServers}
+     * deletes it.
+     */
+    private static final Pattern SERVER_PIPE = Pattern.compile("pipe-\\d+"); //$NON-NLS-1$
+
+    /** How long {@link #stopSleuthkitServers()} waits for the servers to stop (task T221). */
+    static final long STOP_SERVERS_TIMEOUT_MILLIS = 15_000;
 
     /** Prefix of the folder that holds the class of the helper process while it runs. */
     static final String REAPER_DIR_PREFIX = "iped-rcp-reaper"; //$NON-NLS-1$
@@ -119,6 +138,100 @@ public final class EngineTempFolder {
                 LOGGER.warn("Engine temporary folder {} will not be deleted: {}", path, e.toString());
                 return Optional.empty();
             }
+        }
+    }
+
+    /**
+     * The exit of a JVM that opened a case (task T221, inventory CI-03): the
+     * exit of the UI ({@code LifeCycle}: {@code @PreSave} and the failed boot)
+     * and the end of the test plans of the parity module. Stops the
+     * {@code SleuthkitServer} processes this JVM started
+     * ({@link #stopSleuthkitServers()}), then has the engine temporary folder
+     * deleted once this process ends ({@link #deleteAfterExit()}, a no-op when
+     * the case open already handed it over).
+     *
+     * @return the folder that will be deleted, as {@link #deleteAfterExit()}
+     */
+    public static Optional<Path> releaseAtExit() {
+        stopSleuthkitServers();
+        return deleteAfterExit();
+    }
+
+    /**
+     * Stops the {@code SleuthkitServer} processes this JVM started to read the
+     * content of the items of a Sleuthkit image (the robust image reading of
+     * the engine), through {@code SleuthkitClient.shutDownServers()}, public,
+     * which the processing calls when it ends ({@code Manager}) and no UI did:
+     * it kills each server and deletes the file mapped to it. A server ends
+     * anyway when its standard input ends, with this JVM, but its
+     * {@code tsk-server-<n>} folder (task T213) and its mapped file are in the
+     * engine temporary folder: stopped before this JVM ends, no server holds
+     * files of the folder when the helper process deletes it (task T221).
+     *
+     * <p>
+     * No-op when this JVM started no server: no case loaded the engine
+     * configuration, the content of no image item was read, or the robust
+     * image reading was off (task T220). A server has a mapped file
+     * ({@code pipe-<n>}) in the folder from its start until it is stopped, so
+     * the engine classes of the servers are only touched when there is one.
+     * The stop runs on a daemon thread and this method waits for it at most
+     * {@link #STOP_SERVERS_TIMEOUT_MILLIS}: a reader stuck on a server (task
+     * T165) holds the lock of the server's client, and the exit must not wait
+     * for it; the servers then end with this process, as before.
+     *
+     * @return whether no mapped file of a server is left in the folder
+     */
+    public static boolean stopSleuthkitServers() {
+        Optional<Path> folder = ofThisJvm();
+        List<Path> pipes = folder.map(EngineTempFolder::serverPipes).orElse(List.of());
+        if (pipes.isEmpty()) {
+            return true;
+        }
+        long start = System.nanoTime();
+        Thread stopper = new Thread(EngineTempFolder::shutDownServers, "iped-rcp-sleuthkit-servers-stop"); //$NON-NLS-1$
+        stopper.setDaemon(true);
+        stopper.start();
+        try {
+            stopper.join(STOP_SERVERS_TIMEOUT_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        long millis = (System.nanoTime() - start) / 1_000_000;
+        List<Path> left = serverPipes(folder.get());
+        if (stopper.isAlive()) {
+            LOGGER.warn("The SleuthkitServer processes of this JVM did not stop in {} ms; they end with this process",
+                    millis);
+        } else if (left.isEmpty()) {
+            LOGGER.info("Stopped the SleuthkitServer processes of this JVM in {} ms ({} mapped file(s) deleted)",
+                    millis, pipes.size());
+        } else {
+            LOGGER.warn("Stopped the SleuthkitServer processes of this JVM in {} ms; mapped file(s) left: {}", millis,
+                    left);
+        }
+        return left.isEmpty();
+    }
+
+    /** The engine call of {@link #stopSleuthkitServers()}, on its thread: a failure is only logged. */
+    private static void shutDownServers() {
+        try {
+            SleuthkitClient.shutDownServers();
+        } catch (RuntimeException | LinkageError e) {
+            LOGGER.warn("Could not stop the SleuthkitServer processes of this JVM: {}", e.toString());
+        }
+    }
+
+    /**
+     * The files mapped to the {@code SleuthkitServer} processes this JVM
+     * started that were not stopped yet: the {@code pipe-<n>} files of
+     * {@code folder}, its engine temporary folder.
+     */
+    static List<Path> serverPipes(Path folder) {
+        try (Stream<Path> files = Files.list(folder)) {
+            return files.filter(file -> SERVER_PIPE.matcher(file.getFileName().toString()).matches()
+                    && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)).toList();
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Could not list the engine temporary folder {}", folder, e);
+            return List.of();
         }
     }
 

@@ -1,6 +1,7 @@
 package iped.rcp.app;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -38,6 +39,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.Version;
+import iped.engine.graph.GraphService;
+import iped.engine.graph.GraphServiceFactoryImpl;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.app.startup.EarlyStartup;
 import iped.rcp.app.theme.ThemeManager;
@@ -89,6 +92,13 @@ public class LifeCycle {
      */
     private static final String[] APP_ICON_NAMES = { "search16.png", "search20.png", "search24.png", "search32.png",
             "search48.png", "search64.png" };
+
+    /**
+     * How long the exit waits for the graph server to stop (task T221, until
+     * T206): the engine's stop itself waits up to 30 s for the server before
+     * it kills it.
+     */
+    private static final long GRAPH_STOP_TIMEOUT_MILLIS = 45_000;
 
     /** Case event subscription that keeps the window title on the open case. */
     private IEventBroker titleBroker;
@@ -478,11 +488,56 @@ public class LifeCycle {
         if (sessionManager != null) {
             sessionManager.close();
         }
+        // until T206 takes the graph out of this UI: the Neo4j server the graph
+        // part started stops before this JVM ends (T221)
+        stopGraphServer();
         // the fragment of the engine plugins is not kept for the next start (T119)
         EnginePlugins.detach();
-        // the engine temporary folder of this JVM (iped-temp<n>) goes once the
+        // the SleuthkitServer processes of this JVM stop now (T221), and the
+        // engine temporary folder of this JVM (iped-temp<n>) goes once the
         // process ends, as the legacy Bootstrap deleted the one of its child (T156)
-        EngineTempFolder.deleteAfterExit();
+        EngineTempFolder.releaseAtExit();
+    }
+
+    /**
+     * Stops the out-of-process Neo4j server of the graph before this JVM ends,
+     * when the graph part started it in this process (task T221, note of
+     * 2026-12-12). That server ends only when its standard input ends, with
+     * this JVM, and Neo4j then takes seconds to shut down: the SWTBot suites
+     * saw the server the graph part of their workbench started still alive
+     * after the end of Maven, and since task T213 it writes its temporary
+     * files in the engine temporary folder of the session, which the helper
+     * process deletes once this process ended, with 30 s of retries. The
+     * legacy UI never stops it. The engine's stop sends the server its stop
+     * command and waits up to 30 s before killing it; this waits for the stop
+     * at most {@link #GRAPH_STOP_TIMEOUT_MILLIS} and the exit goes on, with a
+     * WARN, after that. Task T206 takes the graph part out of this UI
+     * (decision DS-08) and this method with it.
+     */
+    private static void stopGraphServer() {
+        Thread stopper = new Thread(() -> {
+            try {
+                GraphService graph = GraphServiceFactoryImpl.getInstance().getGraphService();
+                // the database home is set once the graph part started the service
+                if (graph.getDbHome() != null) {
+                    LOGGER.info("Stopping the graph server the graph part started");
+                    graph.stop();
+                }
+            } catch (IOException | RuntimeException | LinkageError e) {
+                LOGGER.warn("Could not stop the graph server: {}", e.toString());
+            }
+        }, "iped-rcp-graph-server-stop");
+        stopper.setDaemon(true);
+        stopper.start();
+        try {
+            stopper.join(GRAPH_STOP_TIMEOUT_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (stopper.isAlive()) {
+            LOGGER.warn("The graph server did not stop in {} s; it ends with this process",
+                    GRAPH_STOP_TIMEOUT_MILLIS / 1000);
+        }
     }
 
     /**
@@ -505,8 +560,10 @@ public class LifeCycle {
     private static void failStartup(Display display, String message) {
         showError(display, message);
         EnginePlugins.detach();
-        // a case load that failed may have loaded the engine configuration (T156)
-        EngineTempFolder.deleteAfterExit();
+        // a case load that failed may have loaded the engine configuration
+        // (T156); no content was read, but the exit is the same as the
+        // workbench's: no SleuthkitServer of this JVM outlives it (T221)
+        EngineTempFolder.releaseAtExit();
         System.exit(1);
     }
 

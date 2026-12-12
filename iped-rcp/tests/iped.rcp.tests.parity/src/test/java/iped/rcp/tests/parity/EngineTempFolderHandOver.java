@@ -24,6 +24,13 @@ import iped.rcp.core.session.EngineTempFolder;
  * Without a loaded configuration it does nothing.
  *
  * <p>
+ * Task T221: it ends the JVM as the exit of the UI does
+ * ({@link EngineTempFolder#releaseAtExit()}): the {@code SleuthkitServer}
+ * processes this JVM started to read the content of image items stop first,
+ * while the JVM still runs, so none holds files of the folder when the helper
+ * deletes it; a later read in the same JVM would start a server again.
+ *
+ * <p>
  * The JUnit Platform launcher registers it through
  * {@code META-INF/services/org.junit.platform.launcher.TestExecutionListener}
  * of the test resources of this module.
@@ -34,7 +41,7 @@ public final class EngineTempFolderHandOver implements TestExecutionListener {
 
     @Override
     public void testPlanExecutionFinished(TestPlan testPlan) {
-        Optional<Path> folder = EngineTempFolder.deleteAfterExit();
+        Optional<Path> folder = EngineTempFolder.releaseAtExit();
         if (folder.isPresent()) {
             LOGGER.info("T201: the engine temporary folder {} of this JVM is deleted once it ended", folder.get());
         }
