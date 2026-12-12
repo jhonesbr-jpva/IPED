@@ -120,8 +120,12 @@ grava o mapeamento de contêiner movido em `iped/data/newDataSourceLocations.txt
 quando o usuário relocaliza uma fonte, como o legado — DS-11 (b) —, e, desde o T209, os
 caminhos novos da imagem do Sleuthkit no `sleuth.db` quando o usuário a relocaliza,
 também como o legado — CI-09 (a); linha CI-02 do
-inventário, decisão I1), e a primeira abertura de um caso processado antes do merge
-do upstream (`250918a74`) atualiza no lugar o schema do `sleuth.db` (9.3 → 9.6).
+inventário, decisão I1), a primeira abertura de um caso processado antes do merge
+do upstream (`250918a74`) atualiza no lugar o schema do `sleuth.db` (9.3 → 9.6) e, a
+cada abertura em que um caminho de imagem gravado no `sleuth.db` não existe, a
+relocalização automática do engine grava nele os caminhos que achou pelo caminho
+relativo ao caso (`IPEDSource.java:212-213,636-718`, nas duas UIs; CI-02, decisão I1;
+nota de 2026-12-12).
 
 ```bash
 mvn -B -f iped-rcp/pom.xml clean verify -DskipUiTests=false \

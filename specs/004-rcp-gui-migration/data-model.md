@@ -21,9 +21,11 @@ elas referenciam o modelo do engine.
 
 **Regra de validação global**: nenhuma escrita fora de `IMultiBookmarks`, filtros
 salvos e preferências de UI (FR-004). As escritas no caso que hoje fogem a essa
-regra — schema do `sleuth.db` 9.3 → 9.6 em casos do TSK 4.12 e migração de senhas
-de imagem de casos anteriores ao merge — estão na linha CI-02 do inventário
-(decisão do usuário I1 pendente); o store/lock/logs do Neo4j em `iped/neo4j` saem
+regra — schema do `sleuth.db` 9.3 → 9.6 em casos do TSK 4.12, migração de senhas
+de imagem de casos anteriores ao merge e, a cada abertura em que um caminho de imagem
+gravado não existe, a relocalização automática dos caminhos da imagem no `sleuth.db`
+(`IPEDSource.java:212-213,636-718`, nas duas UIs; nota de 2026-12-12) — estão na linha
+CI-02 do inventário (decisão do usuário I1 pendente); o store/lock/logs do Neo4j em `iped/neo4j` saem
 com o grafo da RCP (T206, DS-08) e o `timecache` da timeline com o T140. A
 relocação de contêiner movido (CI-01) grava `iped/data/newDataSourceLocations.txt`
 como a UI atual (DS-11 (b), decisão do usuário de 2026-12-08; T125): escrita
@@ -60,7 +62,9 @@ chaves estáveis (UUID da evidência + id, nome da categoria, caminho do nó de
 filtro) e abrem expandidas as raízes de topo que o usuário não recolheu. Loads
 em Job capturam um `SourceSnapshot` (sessão + source) e só instalam o modelo
 enquanto ele vale. O source substituído só fecha no recarregamento seguinte ou
-ao fechar a sessão.
+ao fechar a sessão; desde o T196 (2026-12-08), um source aposentado que ainda está
+emprestado a uma leitura (`ICaseSessionManager.borrowSource` devolve um `SourceLoan`,
+que o devolve ao ser fechado) só fecha quando o último empréstimo volta.
 
 > Nota de migração: a UI atual recebia o `Manager` vivo no mesmo processo
 > (leitura em tempo real via `IndexWriter` + handshake `setSearchAppOpen`/

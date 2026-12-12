@@ -641,6 +641,17 @@ bancada sem alteração no produto base.
   temporária do processamento no Java 21 (o `Bootstrap` do `iped-app`, o
   `LocalConfig` do `iped-engine` e as JVMs que o processamento lança, entre elas a
   de conversão de PDF do `iped-parsers`, T213).
+  **Nota (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o
+  T213 mudou são compartilhados com as UIs de análise — o
+  `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
+  JVMs filhas do Neo4j, e o `SleuthkitClient.createServerTempDir` cria a
+  `tsk-server-<n>` de todo `SleuthkitServer` —: as filhas que as UIs sobem (o
+  servidor Bolt e a importação multicaso do grafo, na UI Swing e, até o T206, na RCP;
+  os `SleuthkitServer` delas) passam a usar a pasta temporária da JVM da UI, e não a
+  do sistema. A aprovação de 2026-12-09 cita só as JVMs do processamento; esse
+  alcance espera o usuário na linha "T213 (alcance na UI)" de "Decisões pendentes do
+  usuário" do tasks.md (alternativa: o encaminhamento só com a system property
+  `iped.runTempDir`, que só a JVM de processamento recebe).
 
 **Aparência nativa e superfícies adicionais**
 
