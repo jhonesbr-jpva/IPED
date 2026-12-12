@@ -1731,3 +1731,24 @@ Nenhuma linha existente muda de status e não há divergência nova. Pendentes d
 do usuário: as linhas FI-13 e FI-14 (na linha de 2026-12-12 do Log de re-baseline, no
 T058) e as propostas T236 e T237 (decisões de mesmo número em "Decisões pendentes do
 usuário" do [tasks.md](tasks.md), fora do gate).
+
+### 2026-12-12 (6) — Teste de bancada de controle T214 (proposta T238)
+
+O teste de bancada de controle do processamento (T214) passou no release `rel-4`, com o
+veredito APROVADO COM DIFERENÇAS CONHECIDAS contra a 4.3.1 (resultado no T214 do
+[tasks.md](tasks.md)); fecharam o T214 e o T211, e o T213 segue aberto só pela perna
+Linux. Nesta entrada mudam o [tasks.md](tasks.md) e as notas de estado do `CLAUDE.md`
+raiz e do `iped-rcp/CLAUDE.md`; o inventário só ganha esta entrada, porque as correções
+do processamento (T210–T214) e a proposta nova não têm linha nele.
+
+- **RegRipper** (sem linha no inventário; entrada (5)): as 170 pastas `p2xtmp-*` que o
+  `rip` extraiu no `%TEMP%` durante o processamento da imagem de referência, com 7.175
+  entradas, foram todas apagadas, e nenhuma sobrou (nota no T213).
+- **Processamento** (sem linha no inventário): a carga do `regexAutomata.cache` na
+  partida do processamento leva cerca de 40 s no Java 21, contra cerca de 1 s na 4.3.1,
+  e virou a proposta T238 (`iped-engine`), fora do gate e pendente de aprovação do
+  usuário (FR-028).
+
+Nenhuma linha muda de status e não há divergência nova. Pendente de aprovação do
+usuário: a proposta T238 (decisão de mesmo número em "Decisões pendentes do usuário" do
+[tasks.md](tasks.md), fora do gate).
