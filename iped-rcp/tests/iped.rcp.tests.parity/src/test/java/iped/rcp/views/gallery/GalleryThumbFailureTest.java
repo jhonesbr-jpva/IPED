@@ -22,7 +22,7 @@ import iped.rcp.views.gallery.GalleryCellState.Look;
  * reset, for instance — is still painted ({@code GalleryCellRenderer.java:179-211}).
  * The failure with nothing come out, on the items of the case copy, is
  * covered by {@code TableIconsTest} (SWTBot, the test hook
- * {@code iped.rcp.gallery.failRead}).
+ * {@link GalleryPart#setFailReadForTests}).
  */
 class GalleryThumbFailureTest {
 

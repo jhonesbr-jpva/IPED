@@ -142,8 +142,9 @@ import jakarta.inject.Qualifier;
  *
  * <p>
  * All the classes share one workbench and run in file-system order: this one
- * leaves the case listed as it found it (the follow leg runs a search and the
- * listing again; the case switch reopens the same case), its tool controls
+ * lists the whole case before the race, whatever the class before left
+ * listed, and leaves it listed (the follow leg runs a search and the listing
+ * again, also when it fails; the case switch reopens the same case), its tool controls
  * out of the trim (taken out of rendering, which disposes them, before they
  * leave the model: a plain removal only hides an element) and its test
  * objects and services dropped.
@@ -241,6 +242,9 @@ public class StatusLineRaceTest {
     public void b_theStatusLineIsBornAndShowsTheCountWhileResultsEventsArrive() throws Exception {
         openSession();
         waitListed();
+        // the whole case, whatever the class before left listed (audit of the wave 4 integration, 2026-12-12:
+        // the order of the classes is the order of the file system, alphabetical only on NTFS)
+        SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS); //$NON-NLS-1$
         ResultSet listed = listing();
         String expectedCount = StatusLineControl.countText(listed.size());
         Path log = workbenchLog();
@@ -410,6 +414,15 @@ public class StatusLineRaceTest {
         } finally {
             publisher.post(StatusLineTopics.EVIDENCE_OPENING, Boolean.FALSE);
             ui(() -> dropFromTrim(kept));
+            // the whole case listed, as the leg found it, also when it failed after the narrower search
+            ResultSet current = service(SearchService.class).getCurrent();
+            if (current != null && !current.queryText().isEmpty()) {
+                try {
+                    SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS); //$NON-NLS-1$
+                } catch (RuntimeException e) {
+                    LOGGER.warn("Could not list the whole case again after the test", e); //$NON-NLS-1$
+                }
+            }
         }
     }
 

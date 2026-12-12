@@ -69,7 +69,9 @@ import iped.rcp.tests.parity.CaseCreationEquivalenceTest.PycacheGuard;
  * at the end ({@code -Diped.test.keep=true} keeps it).</li>
  * </ul>
  * A processing writes {@code ~/.iped/ipedRoot.txt} and could write bytecode
- * caches of the embedded Python into the release: the test restores the first
+ * caches of the embedded Python into the release: the processing runs with a
+ * home folder in the work folder (audit of the wave 4 integration,
+ * 2026-12-12), the test restores the file of the user if it changed anyway
  * and removes the caches that did not exist ({@link PycacheGuard},
  * {@link IpedRootFileGuard}); the processing log goes to the work folder.
  * Test code is outside FR-031 (research R17).
@@ -180,15 +182,16 @@ class SearchKeywordsParityTest {
     /**
      * The processing of the CLI of a user with the keyword list, plus the
      * harness options of T012 (no splash, the log and the temporary files in
-     * the work folder, console progress), as
-     * {@code ExternalSimilarityParityTest.process} runs it.
+     * the work folder, console progress) and a home folder in the work
+     * folder, as {@code ExternalSimilarityParityTest.process} runs it.
      */
     private static ProcessingRun process(Path installRoot, Path evidence, Path list, Path caseDir, Path work)
             throws IOException, InterruptedException {
         Path tempDir = Files.createDirectories(work.resolve("tmp"));
+        Path home = Files.createDirectories(work.resolve("home"));
         Path processingLog = work.resolve("processing.log");
         List<String> command = List.of(java(installRoot).toString(), "-splash:" + work.resolve("no-splash.png"),
-                "-Djava.io.tmpdir=" + tempDir, "-Djava.security.manager=allow", "-jar",
+                "-Duser.home=" + home, "-Djava.io.tmpdir=" + tempDir, "-Djava.security.manager=allow", "-jar",
                 installRoot.resolve("iped.jar").toString(), "-d", evidence.toString(), "-o", caseDir.toString(),
                 "-l", list.toString(), "-profile", ExternalSimilarityParityTest.PROFILE, "-log",
                 processingLog.toString(), "--nogui");

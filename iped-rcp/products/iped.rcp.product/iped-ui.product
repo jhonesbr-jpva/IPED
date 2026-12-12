@@ -3,10 +3,12 @@
 <!-- IPED analysis UI product (T011, research R9). Feature-based, pure e4.
      - launcher "iped-ui": exec'd by the case-root shim (T054) with
        -vm <case>/iped/jre/bin
-     - workspace: NO -data here (T043) — the lifecycle resolves the per-case
-       area ~/.iped/ui-workspaces/<case-id> before the model loads (research
-       R5); osgi.instance.area.default below is only the safety net if the
-       resolver cannot run. An explicit -data still wins.
+     - workspace: NO -data here (T043). Since T202 (2026-12-08) the
+       lifecycle validates, before the model loads, the area the boot uses,
+       with or without a case: osgi.instance.area.default below. The per-case
+       area ~/.iped/ui-workspaces/<case-id> of research R5 stays off
+       (WorkspaceLocationResolver.PER_CASE_AREA = false) until the user's
+       decision on DV-12 (T203). An explicit -data still wins.
      - vmArgs carry the engine's Java 21 module opens AND the PNG-reader
        exports (same set Bootstrap passes to the processing JVM): the bundled
        patched PNG reader (png-reader-*.jar, package com.sun.imageio.plugins.png2)

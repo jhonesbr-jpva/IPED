@@ -36,6 +36,7 @@ import org.apache.lucene.index.NumericDocValues;
 import org.apache.lucene.index.SortedDocValues;
 import org.apache.lucene.index.SortedSetDocValues;
 import org.apache.lucene.search.DocIdSetIterator;
+import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.util.BytesRef;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
@@ -1310,6 +1311,57 @@ public class ResultsTableTest {
         waitUntil("no header shows the filter icon", () -> iconColumns(table).isEmpty(), WAIT_MS);
         LOGGER.info("T187 TB-18: the list of the hash: 'Empty' {} items, 'Non empty' {} of {}", empty.size(),
                 nonEmpty.size(), total);
+    }
+
+    /**
+     * TB-18 (task T187; audit of the wave 4 integration, 2026-12-12, which
+     * withdrew item (f) of the inventory divergence DV-81): a value checked in
+     * the list of the type and never applied by "Filter" stays for the next
+     * list of the column, and "Clear" of the filters panel forgets it also
+     * without a column filter, as the legacy "clear all filters" button calls
+     * the {@code clearFilter} of the header filters whatever they filter
+     * ({@code TableHeaderFilterManager.clearFilter} →
+     * {@code MetadataValueSearchList.clearSelectedValues}). A filter of
+     * another slot, which keeps every item, stands for the filter that shows
+     * the legacy button.
+     */
+    @Test
+    public void clearOfTheFiltersPanelForgetsTheValuesCheckedAndNotApplied() throws Exception {
+        FilterStateService filters = service(FilterStateService.class);
+        filters.clearAll();
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        ResultSet listed = searchService.getCurrent();
+        int total = listed.size();
+        assumeTrue("the table needs the type column", liveColumns(table).fields().contains(BasicProps.TYPE));
+        try {
+            filters.setQueryFilter(FilterStateService.CATEGORIES, new MatchAllDocsQuery(), "T187"); //$NON-NLS-1$
+
+            SWTBot types = openHeaderList(table, BasicProps.TYPE);
+            List<String> rows = listRows(types);
+            assumeTrue("the list of the type needs a value", !rows.isEmpty());
+            String value = rows.get(0);
+            checkRow(types, value);
+            closeTheHeaderLists();
+            SWTBot kept = openHeaderList(table, BasicProps.TYPE);
+            assertEquals("a value checked and not applied stays for the next list", List.of(value),
+                    checkedRows(kept));
+            closeTheHeaderLists();
+            assertFalse("no column filter", filters.getActiveFilters().containsKey(FilterStateService.COLUMNS));
+
+            ResultSet cleared = clearTheFilters(table, listed.generation());
+            assertEquals("'Clear' lists the whole case again", total, cleared.size());
+            assertTrue("'Clear' takes every filter out: " + filters.getActiveFilters(),
+                    filters.getActiveFilters().isEmpty());
+            SWTBot forgotten = openHeaderList(table, BasicProps.TYPE);
+            assertTrue("'Clear' of the filters panel forgets the values checked and not applied",
+                    checkedRows(forgotten).isEmpty());
+            closeTheHeaderLists();
+            LOGGER.info("T187 TB-18: '{}' checked in the list of the type and not applied, forgotten by 'Clear'"
+                    + " of the filters panel without a column filter", value);
+        } finally {
+            closeTheHeaderLists();
+            filters.clearAll();
+        }
     }
 
     /**

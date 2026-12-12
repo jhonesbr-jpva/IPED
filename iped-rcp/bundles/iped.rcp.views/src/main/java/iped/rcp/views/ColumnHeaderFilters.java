@@ -59,12 +59,16 @@ import iped.rcp.views.common.FilterIcon;
  * on the icon and paints the header of a filtered column red; the native
  * header of the SWT table has neither a click on its icon nor a color per
  * column (inventory divergence DV-81).</li>
- * <li>The values checked in the list of a column are kept for its next list
- * ({@link ColumnChoices}, the legacy {@code lastFilteredValuesPerField}) and
- * forgotten when every column filter is cleared ("Clear" of the filters
- * panel, the close of the case), as the legacy {@code clearFilter}; the texts
- * checked in a list counted on a source that a near-live reload replaced are
- * forgotten when the next list is counted ({@link ColumnChoices#of(String, Object)}).</li>
+ * <li>The values checked in the list of a column, applied by "Filter" or
+ * not, are kept for its next list ({@link ColumnChoices}, the legacy
+ * {@code lastFilteredValuesPerField}) and forgotten when every column filter
+ * is cleared and at every clear of all the filters ("Clear" of the filters
+ * panel, also without a column filter, and the close of the case), as the
+ * legacy "clear all filters" button forgets them through the
+ * {@code clearFilter} of the header filters
+ * ({@code TableHeaderFilterManager.java:275-283}); the texts checked in a list
+ * counted on a source that a near-live reload replaced are forgotten when the
+ * next list is counted ({@link ColumnChoices#of(String, Object)}).</li>
  * </ul>
  * The filters of the list go to the slot of the column filters
  * ({@link ColumnFilters}), and the results are listed again, as the legacy
@@ -87,6 +91,7 @@ final class ColumnHeaderFilters {
     private final ColumnChoices choices = new ColumnChoices();
     private final Runnable stopChanges;
     private final Runnable stopCleared;
+    private final Runnable stopClearAll;
 
     /** The list open, or null. UI thread. */
     private ColumnValueListPopup popup;
@@ -107,6 +112,7 @@ final class ColumnHeaderFilters {
         table.addListener(SWT.MenuDetect, this::onMenuDetect);
         stopChanges = services.filterState().addChangeListener(this::filtersChanged);
         stopCleared = services.filterState().addSlotClearedListener(this::slotCleared);
+        stopClearAll = services.filterState().addClearAllListener(this::clearedAll);
         table.addListener(SWT.Dispose, event -> dispose());
     }
 
@@ -170,6 +176,28 @@ final class ColumnHeaderFilters {
             return;
         }
         if (Display.getCurrent() == display && removing) {
+            return;
+        }
+        display.asyncExec(() -> {
+            if (!table.isDisposed()) {
+                choices.clear();
+            }
+        });
+    }
+
+    /**
+     * Every filter was cleared, on any thread ("Clear" of the filters panel,
+     * also when no column filter was set, or the close of the case): the
+     * values checked in the lists, also the ones "Filter" never applied, are
+     * forgotten, as the legacy "clear all filters" button calls the
+     * {@code clearFilter} of the header filters whatever they filter
+     * ({@code ClearFilterButton.java:55-62},
+     * {@code TableHeaderFilterManager.java:275-283}; audit of the wave 4
+     * integration, 2026-12-12, which withdrew item (f) of the inventory
+     * divergence DV-81).
+     */
+    private void clearedAll() {
+        if (display.isDisposed()) {
             return;
         }
         display.asyncExec(() -> {
@@ -324,6 +352,7 @@ final class ColumnHeaderFilters {
         closePopup();
         stopChanges.run();
         stopCleared.run();
+        stopClearAll.run();
         if (!filterIcon.isDisposed()) {
             filterIcon.dispose();
         }

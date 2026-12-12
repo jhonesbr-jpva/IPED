@@ -13,6 +13,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -79,9 +80,12 @@ import iped.rcp.core.processing.WizardLaunchAccess;
  * <li>{@code --nogui}: console progress instead of the progress window (the
  * wizard itself never passes it, FR-010);</li>
  * <li>{@code -log <work>/<run>-processing.log}: keeps the processing log out of
- * the release ({@code <release>/log/} by default). The wizard run sets it
- * through the wizard's own Advanced option ({@link AdvancedOptions#logFile()},
- * mapped by {@code BootstrapCommandBuilder}); the CLI run types it;</li>
+ * the release ({@code <release>/log/} by default). The wizard run sets it in
+ * the {@link AdvancedOptions#logFile()} of its request, which
+ * {@code BootstrapCommandBuilder} maps to {@code -log}; the New Case wizard of
+ * the UI has no such field and builds its request with
+ * {@link AdvancedOptions#none()}, so its runs log to {@code <release>/log/}.
+ * The CLI run types it;</li>
  * <li>{@code -splash:<missing file>}, a java launcher option before
  * {@code -jar}: overrides the jar's {@code SplashScreen-Image}, so no splash
  * window opens. The launcher consumes it, so Bootstrap does not forward it to
@@ -388,8 +392,10 @@ class CaseCreationEquivalenceTest {
 
     /**
      * Restores {@code ~/.iped/ipedRoot.txt}, which every processing overwrites
-     * with its install root ({@code Configuration.saveIpedRoot}). Left alone when
-     * someone else changed it meanwhile (it then names another root).
+     * with its install root ({@code Configuration.saveIpedRoot}): its content
+     * and its modification time, also when the processing wrote the same
+     * content again (audit of the wave 4 integration, 2026-12-12). Left alone
+     * when someone else changed it meanwhile (it then names another root).
      */
     static final class IpedRootFileGuard implements AutoCloseable {
 
@@ -397,14 +403,20 @@ class CaseCreationEquivalenceTest {
 
         private final Path installRoot;
         private final byte[] previous; // null when the file did not exist
+        private final FileTime previousTime; // null when the file did not exist
 
-        private IpedRootFileGuard(Path installRoot, byte[] previous) {
+        private IpedRootFileGuard(Path installRoot, byte[] previous, FileTime previousTime) {
             this.installRoot = installRoot;
             this.previous = previous;
+            this.previousTime = previousTime;
         }
 
         static IpedRootFileGuard snapshot(Path installRoot) throws IOException {
-            return new IpedRootFileGuard(installRoot, Files.isRegularFile(FILE) ? Files.readAllBytes(FILE) : null);
+            if (!Files.isRegularFile(FILE)) {
+                return new IpedRootFileGuard(installRoot, null, null);
+            }
+            FileTime time = Files.getLastModifiedTime(FILE);
+            return new IpedRootFileGuard(installRoot, Files.readAllBytes(FILE), time);
         }
 
         @Override
@@ -412,6 +424,8 @@ class CaseCreationEquivalenceTest {
             try {
                 byte[] current = Files.isRegularFile(FILE) ? Files.readAllBytes(FILE) : null;
                 if (Arrays.equals(previous, current)) {
+                    // written again with the same content: the date goes back too
+                    restoreTime();
                     return;
                 }
                 if (current != null && !namesInstallRoot(current)) {
@@ -422,11 +436,18 @@ class CaseCreationEquivalenceTest {
                     Files.deleteIfExists(FILE);
                 } else {
                     Files.write(FILE, previous);
+                    restoreTime();
                 }
             } catch (NoSuchFileException e) {
                 LOGGER.debug("{} vanished meanwhile", FILE, e);
             } catch (IOException e) {
                 LOGGER.warn("Could not restore {}: {}", FILE, e.toString());
+            }
+        }
+
+        private void restoreTime() throws IOException {
+            if (previousTime != null && !previousTime.equals(Files.getLastModifiedTime(FILE))) {
+                Files.setLastModifiedTime(FILE, previousTime);
             }
         }
 

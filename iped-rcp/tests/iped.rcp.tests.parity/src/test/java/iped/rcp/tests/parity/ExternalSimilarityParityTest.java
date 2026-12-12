@@ -133,9 +133,10 @@ import iped.utils.FileInputStreamFactory;
  *
  * <p>
  * A processing writes {@code ~/.iped/ipedRoot.txt} and the bytecode caches of
- * the embedded Python into the release: the test restores the first and
- * removes the caches that did not exist ({@link PycacheGuard},
- * {@link IpedRootFileGuard}), and asks Python to write none
+ * the embedded Python into the release: the processing runs with a home
+ * folder in the work folder ({@link #process}), the test restores the file of
+ * the user if it changed anyway and removes the caches that did not exist
+ * ({@link PycacheGuard}, {@link IpedRootFileGuard}), and asks Python to write none
  * ({@value #NO_BYTECODE_ENV}). {@code -Diped.test.keep=true} keeps the work
  * folder.
  */
@@ -247,14 +248,21 @@ class ExternalSimilarityParityTest {
     /**
      * The processing of the processed leg: the CLI of a user, plus the harness
      * options of T012. Also the processed case of the near-live leg of the
-     * similar images filter ({@code NearLiveReloadTest}, task T196).
+     * similar images filter ({@code NearLiveReloadTest}, task T196). It runs
+     * with a home folder in the work folder, which the Bootstrap passes on to
+     * the processing JVM with its other system properties, so the processing
+     * writes its {@code .iped/ipedRoot.txt} and its regex cache there and not
+     * in the home of the user, as the report runs of {@code ExportParityTest}
+     * (T190) do (audit of the wave 4 integration, 2026-12-12); the
+     * {@link IpedRootFileGuard} of the callers stays as a backstop.
      */
     static ProcessingRun process(Path installRoot, Path evidence, Path caseDir, Path work)
             throws IOException, InterruptedException {
         Path tempDir = Files.createDirectories(work.resolve("tmp"));
+        Path home = Files.createDirectories(work.resolve("home"));
         Path processingLog = work.resolve("processing.log");
         List<String> command = List.of(java(installRoot).toString(), "-splash:" + work.resolve("no-splash.png"),
-                "-Djava.io.tmpdir=" + tempDir, "-Djava.security.manager=allow", "-jar",
+                "-Duser.home=" + home, "-Djava.io.tmpdir=" + tempDir, "-Djava.security.manager=allow", "-jar",
                 installRoot.resolve("iped.jar").toString(), "-d", evidence.toString(), "-o", caseDir.toString(),
                 "-profile", PROFILE, "-log", processingLog.toString(), "--nogui");
         ProcessBuilder builder = new ProcessBuilder(command).directory(work.toFile());

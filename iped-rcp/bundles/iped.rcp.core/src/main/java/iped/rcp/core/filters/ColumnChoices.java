@@ -20,8 +20,10 @@ import iped.rcp.core.metadata.ValueCount;
  * checked last time ({@link ValueCount#equals}: the same ord of a text, the
  * same bounds of a range), applied by "Filter" or not, since the legacy list
  * checks its values in that very set; "Clear" of the list empties it, and the
- * clearing of every column filter forgets them all (legacy
- * {@code TableHeaderFilterManager.clearFilter}, {@code :275-283}).
+ * clearing of every column filter and every clear of all the filters forget
+ * them all (legacy {@code TableHeaderFilterManager.clearFilter},
+ * {@code :275-283}, which the "clear all filters" button calls whatever the
+ * header filters hold).
  *
  * <p>
  * The ord of a text is its ord in the doc values of the source it was counted

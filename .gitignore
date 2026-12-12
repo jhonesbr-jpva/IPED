@@ -9,3 +9,5 @@ nbactions.xml
 .sdkmanrc
 tools/yara-x/win64/yara_x_capi.dll
 /build-java21.log
+# Tycho consumer POMs (build output of the RCP reactor)
+.tycho-consumer-pom.xml

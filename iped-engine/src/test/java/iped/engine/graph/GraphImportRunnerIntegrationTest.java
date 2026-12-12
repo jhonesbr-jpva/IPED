@@ -31,8 +31,16 @@ import org.junit.rules.TemporaryFolder;
  * -Dsurefire.failIfNoSpecifiedTests=false -Diped.neo4j.lib.dir=<release>/lib/neo4j}. Otherwise it is
  * skipped.
  * </p>
+ *
+ * <p>
+ * The test points {@code java.io.tmpdir} to a folder of its own while it runs: the importer writes its
+ * empty {@code neo4j.conf} there and the Neo4j child JVMs get it as their temporary folder
+ * ({@link Neo4jChildLauncher#baseCommand()}), so nothing is left in the temporary folder of the system.
+ * </p>
  */
 public class GraphImportRunnerIntegrationTest {
+
+    private static final String TMPDIR = "java.io.tmpdir";
 
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
@@ -85,6 +93,16 @@ public class GraphImportRunnerIntegrationTest {
                 "--nodes=nodes_PERSON_headers_iped.csv,nodes_PERSON_iped.csv\r\n");
         List<String> output = new CopyOnWriteArrayList<>();
 
+        String previousTmpDir = System.getProperty(TMPDIR);
+        System.setProperty(TMPDIR, tmp.newFolder("jvm-tmp").getAbsolutePath());
+        try {
+            importAndQuery(output, dbHome, csvDir, data);
+        } finally {
+            System.setProperty(TMPDIR, previousTmpDir);
+        }
+    }
+
+    private void importAndQuery(List<String> output, File dbHome, File csvDir, File data) throws Exception {
         new GraphImportRunner(output::add, csvDir).run(dbHome, GraphTask.DB_NAME, false);
 
         assertEquals("\"p1\",\"PERSON\",\"Alice\",\"alice-account\"\r\n\"p2\",\"PERSON\",\"Bob\",\"\"\r\n",

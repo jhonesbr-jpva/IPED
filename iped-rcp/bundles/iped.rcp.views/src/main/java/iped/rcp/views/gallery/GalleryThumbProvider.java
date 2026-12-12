@@ -242,16 +242,15 @@ class GalleryThumbProvider {
     }
 
     /**
-     * Test hook (task T189): reading the item that the system property
-     * {@link GalleryPart#FAIL_READ_PROP} names ({@code <source id>:<item id>})
+     * Test hook (task T189): reading the item the tests named
+     * ({@link GalleryPart#setFailReadForTests}, {@code <source id>:<item id>})
      * fails, as a read error of its content does, so a test shows the error
      * icon on a case whose items all read.
      */
     private static void failReadForTests(IItemId id) throws IOException {
-        String item = System.getProperty(GalleryPart.FAIL_READ_PROP);
+        String item = GalleryPart.failReadForTests();
         if (item != null && item.equals(id.getSourceId() + ":" + id.getId())) { //$NON-NLS-1$
-            throw new IOException("Simulated read failure of gallery item " + item + " (" //$NON-NLS-1$ //$NON-NLS-2$
-                    + GalleryPart.FAIL_READ_PROP + ")"); //$NON-NLS-1$
+            throw new IOException("Simulated read failure of gallery item " + item + " (test hook)"); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

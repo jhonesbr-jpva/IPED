@@ -204,7 +204,7 @@ public class TableIconsTest {
     /** The gallery icon size before the T189 leg changed it, put back after the test; null when it did not. */
     private Integer gallerySizeBefore;
 
-    /** The item whose read the T189 leg made fail ({@link GalleryPart#FAIL_READ_PROP}); null when none. */
+    /** The item whose read the T189 leg made fail ({@link GalleryPart#setFailReadForTests}); null when none. */
     private String hookedItem;
 
     @Before
@@ -237,7 +237,7 @@ public class TableIconsTest {
     public void leaveTheCaseAsFound() throws Exception {
         // T189: no read of an item fails any more, and the gallery icon size is the one of before
         if (hookedItem != null) {
-            System.clearProperty(GalleryPart.FAIL_READ_PROP);
+            GalleryPart.setFailReadForTests(null);
             hookedItem = null;
         }
         if (gallerySizeBefore != null) {
@@ -564,7 +564,7 @@ public class TableIconsTest {
      * <li>an image whose thumbnail the processing could not make (an empty
      * THUMB among the first rows of {@code hasThumb:false}, when the copy has
      * one) and an image whose read fails (the test hook
-     * {@link GalleryPart#FAIL_READ_PROP}, after it showed its thumbnail) show
+     * {@link GalleryPart#setFailReadForTests}, after it showed its thumbnail) show
      * the legacy error icon alone;</li>
      * <li>a cell drawn before its decode ends shows "..." as its name and in
      * place of the thumbnail;</li>
@@ -654,13 +654,13 @@ public class TableIconsTest {
         IItemId image = images.resultSet().result().getItem(imageRow);
         assertNull("an image with a thumbnail draws nothing in its place", decodedFace(images.gallery(), imageRow));
         hookedItem = image.getSourceId() + ":" + image.getId();
-        System.setProperty(GalleryPart.FAIL_READ_PROP, hookedItem);
+        GalleryPart.setFailReadForTests(hookedItem);
         Listed hooked = listInGallery(main, "type:png");
         int hookedRow = rowOf(hooked.resultSet(), image);
         assertTrue("the image must be listed again", hookedRow >= 0);
         assertErrorIcon(hooked, hookedRow, "an image whose read fails");
         saveScreenshot(hooked.gallery(), "t189-read-failure.png");
-        System.clearProperty(GalleryPart.FAIL_READ_PROP);
+        GalleryPart.setFailReadForTests(null);
         hookedItem = null;
 
         // a new gallery icon size makes the icons again at once

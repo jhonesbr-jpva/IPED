@@ -655,6 +655,10 @@ public class GraphImportRunnerTest {
 
         String previous = System.getProperty(Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY);
         System.setProperty(Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY, emptyNeo4jLib.getAbsolutePath());
+        // the empty neo4j.conf of the importer and the temporary files of the child JVM stay in the
+        // temporary folder of the test, not in the one of the system
+        String previousTmpDir = System.getProperty("java.io.tmpdir");
+        System.setProperty("java.io.tmpdir", tmp.newFolder("jvm-tmp").getAbsolutePath());
         List<String> messages;
         try {
             messages = captureLog(() -> {
@@ -664,6 +668,7 @@ public class GraphImportRunnerTest {
                 assertEquals("Could not import graph database.", e.getMessage());
             });
         } finally {
+            System.setProperty("java.io.tmpdir", previousTmpDir);
             if (previous == null) {
                 System.clearProperty(Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY);
             } else {

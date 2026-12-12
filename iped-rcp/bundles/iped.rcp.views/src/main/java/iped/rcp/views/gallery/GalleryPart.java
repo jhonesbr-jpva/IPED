@@ -168,20 +168,25 @@ public class GalleryPart {
     public static final String ERROR_ICON = "ErrorIcon"; //$NON-NLS-1$
 
     /**
-     * Test hook (task T189): the system property naming an item,
-     * {@code <source id>:<item id>}, whose read fails in the decode of its
-     * thumbnail, as a read error of its content does, so a test shows the
-     * error icon on a case whose items all read. Never set in the product.
+     * Test hook (task T189): the item, {@code <source id>:<item id>}, whose
+     * read fails in the decode of its thumbnail, as a read error of its
+     * content does, so a test shows the error icon on a case whose items all
+     * read; {@code null} for none. Only the tests set it, through
+     * {@link #setFailReadForTests}: no system property or configuration of the
+     * product reaches it (audit of the wave 4 integration, 2026-12-12; until
+     * then it was a system property, which an {@code iped-ui.ini} could set).
      */
-    public static final String FAIL_READ_PROP = "iped.rcp.gallery.failRead"; //$NON-NLS-1$
+    private static volatile String failReadForTests;
 
     /**
-     * Test hook (review of task T189): the system property with a bound of
-     * the thumbnail cache below the legacy {@value #IMAGE_CACHE_SIZE} images,
-     * so a test shows more cells than the bound on the screen of the tests
-     * ({@link #imageCacheBound}). Never set in the product.
+     * Test hook (review of task T189): a bound of the thumbnail cache below
+     * the legacy {@value #IMAGE_CACHE_SIZE} images, so a test shows more cells
+     * than the bound on the screen of the tests ({@link #imageCacheBound}); 0
+     * for none. Only the tests set it, through
+     * {@link #setImageCacheSizeForTests} (audit of the wave 4 integration,
+     * 2026-12-12).
      */
-    public static final String IMAGE_CACHE_SIZE_PROP = "iped.rcp.gallery.imageCacheSize"; //$NON-NLS-1$
+    private static volatile int imageCacheSizeForTests;
 
     /**
      * What a cell drew in place of a thumbnail (task T189, inventory GA-08),
@@ -712,15 +717,41 @@ public class GalleryPart {
      * draws a cell again as soon as its image goes: with fewer images than
      * cells on the screen (the smallest cells, a large screen), each decode
      * would let go the image of another cell on the screen, which would ask
-     * for it again, without end. The test hook {@link #IMAGE_CACHE_SIZE_PROP}
-     * gives a smaller bound in place of the legacy one.
+     * for it again, without end. The test hook
+     * {@link #setImageCacheSizeForTests} gives a smaller bound in place of the
+     * legacy one.
      *
      * @param visibleCells the most cells the gallery shows at once
      */
     static int imageCacheBound(int visibleCells) {
-        Integer hooked = Integer.getInteger(IMAGE_CACHE_SIZE_PROP);
-        int legacy = hooked != null && hooked > 0 ? hooked : IMAGE_CACHE_SIZE;
+        int hooked = imageCacheSizeForTests;
+        int legacy = hooked > 0 ? hooked : IMAGE_CACHE_SIZE;
         return Math.max(legacy, 2 * Math.max(0, visibleCells));
+    }
+
+    /**
+     * Test hook (task T189): the read of {@code item},
+     * {@code <source id>:<item id>}, fails in the decode of its thumbnail, as
+     * a read error of its content does; {@code null} takes the hook out. Never
+     * called by the product.
+     */
+    public static void setFailReadForTests(String item) {
+        failReadForTests = item;
+    }
+
+    /** The item of {@link #setFailReadForTests}, or {@code null}. */
+    static String failReadForTests() {
+        return failReadForTests;
+    }
+
+    /**
+     * Test hook (review of task T189): {@code size} images bound the
+     * thumbnail cache in place of the legacy {@value #IMAGE_CACHE_SIZE}, still
+     * at least twice the cells the gallery shows ({@link #imageCacheBound});
+     * 0 takes the hook out. Never called by the product.
+     */
+    public static void setImageCacheSizeForTests(int size) {
+        imageCacheSizeForTests = Math.max(0, size);
     }
 
     /**
