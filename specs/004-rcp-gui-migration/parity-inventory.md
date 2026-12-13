@@ -1815,3 +1815,19 @@ Nenhum código mudou nesta entrada.
 Nenhuma linha muda de status; linhas novas CI-13 e CI-14, a aprovar na linha LOG; sem
 divergência nova. Pendente de aprovação do usuário: a proposta T242 (decisão de mesmo
 número em "Decisões pendentes do usuário" do [tasks.md](tasks.md), fora do gate).
+
+### 2026-12-13 — Decisões do usuário de 2026-12-13 (T242 e item (5) do T206)
+
+Decisões do usuário de 2026-12-13 (Clarifications 2026-12-13 do [spec](spec.md); bloco de
+mesma data de "Decisões pendentes do usuário" do [tasks.md](tasks.md)). Nenhum código
+mudou nesta entrada.
+
+- **Processamento e UIs** (sem linha no inventário): a proposta T242 da entrada anterior (o
+  `locale` da JVM sem país) foi aprovada pela opção (a), exceção ao FR-028 no
+  `iped-engine`; a linha "T242" saiu de "Decisões pendentes do usuário", e o T242 foi para
+  a subseção dos defeitos da etapa L1 do [tasks.md](tasks.md), como pré-requisito do T058.
+- **Grafo** (GR-01..GR-18, DV-104): o item (5) do T206 ficou com a opção (a) — o override
+  `iped.neo4j.lib.dir` fica no `Neo4jChildLauncher`, sem código de produção que o defina,
+  como gancho dos testes do T210 e de execuções no IDE —, e essas linhas não mudam.
+
+Nenhuma linha muda de status e não há divergência nova.
