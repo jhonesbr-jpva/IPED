@@ -139,6 +139,16 @@ public class AuxTablesPart {
     private final List<AuxTab> tabs = new ArrayList<>();
     private final AtomicLong refreshStamp = new AtomicLong();
 
+    /**
+     * The last selection the part took (task T234), also the one e4 gives it
+     * before {@link #createComposite}: e4 injects the selection of the moment
+     * before the tabs exist and then only each change of it, so a part made
+     * after an item was highlighted (its tab brought to the front for the
+     * first time, "Restore layout") lists that item once its tabs are made.
+     * UI thread.
+     */
+    private SelectionContext lastSelection;
+
     /** Icons beside the names (task T110). */
     private ItemIconImages itemIcons;
 
@@ -174,6 +184,13 @@ public class AuxTablesPart {
         // delivered); the cells read the bookmarks when they are drawn
         subscriptions = new UiEventSubscriptions(eventBroker).on(UiEventTopics.BOOKMARKS_CHANGED, Object.class,
                 this::onBookmarksChanged);
+
+        // T234: the item highlighted before the part was made, as the legacy
+        // tables list each item selected from the start of the UI
+        // (FileProcessor.java:187-198); without a selection the tabs stay empty
+        if (lastSelection != null) {
+            list(lastSelection);
+        }
     }
 
     /** The part goes: no event reaches it any more (task T195). */
@@ -205,14 +222,15 @@ public class AuxTablesPart {
         previous.dispose();
     }
 
-    /** Selection sync: refresh all aux tables for the new active item. */
+    /**
+     * Selection sync: refresh all aux tables for the new active item. The
+     * selection e4 gives before the tabs exist is kept and listed by
+     * {@link #createComposite} (task T234).
+     */
     @Inject
     @Optional
     public void onSelectionChanged(
             @Named(UiEventTopics.SELECTION_KEY) @Optional SelectionContext selection) {
-        if (folder == null || folder.isDisposed()) {
-            return;
-        }
         if (selection != null && part.getElementId().equals(selection.originPartId())) {
             return; // no echo
         }
@@ -222,6 +240,16 @@ public class AuxTablesPart {
             // the related items stay those of the message (task T153)
             return;
         }
+        lastSelection = selection;
+        if (folder == null || folder.isDisposed()) {
+            // before the tabs exist (createComposite lists it) or once the part went
+            return;
+        }
+        list(selection);
+    }
+
+    /** Lists the related items of the active item of {@code selection} in every tab (none: the tabs empty). */
+    private void list(SelectionContext selection) {
         ItemId active = selection == null ? null : selection.activeItem();
         long stamp = refreshStamp.incrementAndGet();
         if (active == null) {
