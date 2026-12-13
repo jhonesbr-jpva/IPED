@@ -29,12 +29,16 @@ public class Neo4jChildLauncher {
     public static final String NEO4J_LIB_DIR = "neo4j";
 
     /**
-     * System property that overrides the {@code lib/neo4j/} location. Set by hosts where the
-     * engine classes are NOT loaded from a jar sitting next to {@code lib/neo4j/} — e.g. the
-     * RCP UI, whose engine classes load from the Equinox bundle cache (so the jar-relative
-     * resolution below points at a directory with no {@code neo4j/} sibling, the child JVM
-     * starts with a bogus classpath and never reports a Bolt port). When unset, the dir is
-     * resolved relative to the engine jar (CLI/legacy release layout).
+     * System property that overrides the {@code lib/neo4j/} location. No production code sets
+     * it: the RCP UI set it while it hosted the graph (T082), and since T206 the RCP GUI of this
+     * release has no graph. It is kept as the hook of the T210 tests
+     * ({@code GraphImportRunnerTest.runPadsTheCsvFilesBeforeLaunchingTheImport} points it at an
+     * empty {@code lib/neo4j}, and {@code GraphImportRunnerIntegrationTest} only runs with it)
+     * and of IDE runs, where the engine classes are not loaded from a jar sitting next to
+     * {@code lib/neo4j/}: there the jar-relative resolution points at a directory with no
+     * {@code neo4j/} sibling, and a child JVM would start with a bogus classpath and never report
+     * a Bolt port. When unset, the directory is resolved relative to the engine jar (release and
+     * case layouts).
      */
     public static final String NEO4J_LIB_DIR_PROPERTY = "iped.neo4j.lib.dir";
 
@@ -52,8 +56,8 @@ public class Neo4jChildLauncher {
 
     /**
      * Locates {@code lib/neo4j/}. Honors the {@link #NEO4J_LIB_DIR_PROPERTY} override first
-     * (set by the RCP UI, see that constant); otherwise resolves it relative to the jar this
-     * class is loaded from (the iped-engine jar lives in the runtime {@code lib/} folder).
+     * (set only by tests and IDE runs, see that constant); otherwise resolves it relative to the
+     * jar this class is loaded from (the iped-engine jar lives in the runtime {@code lib/} folder).
      */
     public static File getNeo4jLibDir() throws IOException {
         String override = System.getProperty(NEO4J_LIB_DIR_PROPERTY);
