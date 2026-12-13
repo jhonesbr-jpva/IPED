@@ -80,7 +80,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
-import iped.engine.Version;
 import iped.engine.data.IPEDMultiSource;
 import iped.parsers.util.MetadataUtil;
 import iped.properties.BasicProps;
@@ -90,6 +89,7 @@ import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemIcons;
+import iped.rcp.core.items.LegacyIcons;
 import iped.rcp.core.search.QueryHighlights.Span;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
@@ -1322,11 +1322,15 @@ public class TableIconsTest {
         assertLegacyPicture(resource, image, ItemIconImages.ICON_SIZE);
     }
 
-    /** The same at {@code size} points (task T189: the gallery icon size). */
+    /**
+     * The same at {@code size} points (task T189: the gallery icon size). The
+     * legacy PNG is its copy in iped.rcp.core (task T207; the copies are the
+     * bytes of the iped-app jar, {@code LegacyIconCopiesTest}).
+     */
     private static void assertLegacyPicture(String resource, Image image, int size) throws IOException {
         ImageData expected;
-        try (InputStream in = Version.class.getResourceAsStream(resource)) {
-            assertNotNull("missing resource " + resource, in);
+        try (InputStream in = LegacyIcons.open(resource)) {
+            assertNotNull("missing copy " + resource, in);
             expected = SwtImageData.scaledTo(new ImageData(in), size, size);
         }
         ImageData shown = UIThreadRunnable.syncExec((Result<ImageData>) () -> image.getImageData(100));
