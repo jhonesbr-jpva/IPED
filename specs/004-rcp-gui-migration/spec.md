@@ -248,7 +248,9 @@ base.
   Graphviz no `ThirdParty.txt` saem no PR do T059. As linhas "DS-06 (detalhes)" e "T159 (ícone)" saíram de
   "Decisões pendentes do usuário" do [tasks.md](tasks.md), e as linhas A6 e T059 ficaram só com o que segue pendente.
   A resposta não tratou da linha "DS-08 (jar da API)", das linhas "DS-05 (rede)", "DS-02 (Wayland)" e "CI-09" nem da
-  recusa do DS-11 (DV-109 e DV-110), que o usuário respondeu no item seguinte.
+  recusa do DS-11 (DV-109 e DV-110), que o usuário respondeu no item seguinte. A proposta (d) foi **reduzida pelo
+  usuário em 2026-12-13**: a propriedade `iped.neo4j.lib.dir` fica no `Neo4jChildLauncher`, como gancho dos testes do
+  T210, e o T206 desfaz só o `ensureNeo4jLibDir` (Session 2026-12-13).
 - Q: As cinco pendências que restavam — as linhas "DS-08 (jar da API)", "DS-05 (rede)", "CI-09" e "DS-02 (Wayland)"
   de "Decisões pendentes do usuário" do [tasks.md](tasks.md) e a recusa do DS-11 (DV-109 e DV-110) —, explicadas com
   uma recomendação cada: (1) o padrão da "DS-08 (jar da API)", (2) a opção (i) da "DS-05 (rede)", (3) aprovar a DV-109
@@ -321,6 +323,33 @@ base.
   do WSL, com duas cópias Linux dos casos de teste e a imagem E01 deles ligada ao `E:` por atalho, sem cópia; outro
   pacote ou mudança no sistema do WSL segue pedindo autorização do usuário (nota **Andamento (2026-12-12/13)** no T154
   do [tasks.md](tasks.md)).
+
+### Session 2026-12-13
+
+- Q: Duas perguntas feitas juntas, no fim de uma mensagem de andamento: "1. F1 (proposta T242): quando o idioma da JVM
+  não tem país, como no padrão do WSL (`C.UTF-8`), nenhum processamento roda e o primeiro caso aberto em cada processo
+  da UI dá erro. Aprova a correção no `iped-engine`, como exceção ao FR-028? Pela correção, o `phone-region "auto"`
+  passa a usar o país do idioma do IPED e, sem ele, `ZZ` com um aviso no log." e "2. Item (5) do T206: prefere (a)
+  manter a propriedade `NEO4J_LIB_DIR_PROPERTY` como gancho dos testes do T210 e ajustar o aceite do T206, que é a
+  minha recomendação; ou (b) autorizar mudar os testes `GraphImportRunnerTest` e `GraphImportRunnerIntegrationTest` no
+  `iped-engine` e depois remover a propriedade?" → A (decisão do usuário, literal, uma linha por decisão, nesta ordem:
+  `Sobre o o item (5) do T206, fico com sua recomendação:` e
+  `Sobre o F1 (proposta T242), também aprovo sua recomendação.`): (1) a linha "T242" de "Decisões pendentes do
+  usuário" do [tasks.md](tasks.md) fica com a opção (a), a proposta: com um `locale` da JVM sem país de duas letras, o
+  `phone-region "auto"` do `conf/GraphConfig.json` usa o país do `locale` do IPED (o do `LocalConfig.txt`; o `pt-BR`
+  dá `BR`) e, quando esse `locale` também não tem país (o `en` do release), registra um aviso no log e segue com a
+  região desconhecida `ZZ` da libphonenumber, sem lançar; um país de duas letras na JVM segue como hoje. É uma exceção
+  ao FR-028 (emendado) no `iped-engine`: mudam só o `GraphConfiguration.decodePhoneRegion`, o `LocaleConfig`, se o
+  país do `locale` configurado sair de lá, e um teste unitário novo do módulo. O processamento pelo `iped.jar` e a
+  abertura de caso nas duas UIs deixam de falhar num `locale` sem país, como o `C.UTF-8` do WSL; o formato do caso e o
+  índice não mudam, e a correção não tem linha no [inventário](parity-inventory.md). O T242 passa a pré-requisito do
+  gate T058, como os demais defeitos da etapa L1 das pernas Linux (T154). A opção previa também o PR ao upstream:
+  mandá-lo fica a critério do usuário. (2) o item (5) do T206 fica com a opção (a), a recomendada: o
+  `Neo4jChildLauncher` mantém a propriedade `NEO4J_LIB_DIR_PROPERTY` (`iped.neo4j.lib.dir`, do T082), que nenhum
+  código de produção define, como gancho dos testes do T210 (`GraphImportRunnerTest` e
+  `GraphImportRunnerIntegrationTest`, que não mudam) e de execuções no IDE; a opção (b), mudar esses dois testes e
+  depois tirar a propriedade, ficou de fora. A proposta (d) da Session 2026-12-08 fica reduzida à volta do
+  `LoadGraphDatabaseWorker` ao texto do `master`, já feita, e o aceite do T206 muda junto.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -667,6 +696,11 @@ bancada sem alteração no produto base.
   temporária do processamento no Java 21 (o `Bootstrap` do `iped-app`, o
   `LocalConfig` do `iped-engine` e as JVMs que o processamento lança, entre elas a
   de conversão de PDF do `iped-parsers`, T213).
+  Exceção aprovada pelo usuário em 2026-12-13 (Clarifications 2026-12-13),
+  justificada no PR: o `phone-region "auto"` do `GraphConfig.json` num `locale` da
+  JVM sem país — o país do `locale` do IPED e, sem ele, a região desconhecida `ZZ`
+  com um aviso no log —, no `GraphConfiguration.decodePhoneRegion` do `iped-engine`
+  (e no `LocaleConfig`, se o país do `locale` configurado sair de lá), T242.
   **Nota (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o
   T213 mudou são compartilhados com as UIs de análise — o
   `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
@@ -861,8 +895,9 @@ bancada sem alteração no produto base.
 - Suporte a macOS (a aparência nativa aplica-se às plataformas já suportadas:
   Windows e Linux). Proposta pendente (I9): alvo de build macOS aarch64 sem meta de paridade.
 - Mudanças no pipeline de processamento, no formato do caso ou no índice, salvo as
-  correções do processamento aprovadas pelo usuário em 2026-12-09 (FR-028; T210–T213),
-  que não mudam o formato do caso nem o índice.
+  correções do processamento aprovadas pelo usuário em 2026-12-09 (FR-028; T210–T213)
+  e a da carga da configuração do engine num `locale` da JVM sem país, aprovada em
+  2026-12-13 (FR-028; T242), que não mudam o formato do caso nem o índice.
 - Interface Web ou remota (a Web API existente não é afetada).
 - Tradução para novos idiomas.
 - Importação de layouts de workspace salvos pela UI atual (o usuário recomeça do

@@ -58,7 +58,7 @@ Todos os filhos usam `Neo4jChildLauncher.baseCommand()` (`iped-engine`): `<java.
    - dependência `iped:iped-graph-server:${project.version}`, `classifier=neo4j`, `type=zip`, com exclusão `*:*` — só para ordenar o reactor e resolver o zip, sem vazar a stack para o `lib/` plano;
    - execution `unpack-graph-server` (`maven-dependency-plugin` 3.8.1, fase `package`) descompacta o zip em `${lib.dir}` → `lib/neo4j/`;
    - `copy-dependencies` com `excludeTypes=zip`.
-4. `Manager.prepareOutputFolder()` copia o `lib/` do release (com `lib/neo4j/`) para `<caso>/iped/lib/`: o caso autocontido abre o próprio grafo na UI Swing, que acha esse `lib/neo4j/` ao lado do jar do engine do caso (`<caso>/iped/lib/`). A GUI RCP deste release não abre o grafo nem sobe o servidor (T206, decisão DS-08), e o hook `iped.neo4j.lib.dir` do T082 (`LoadGraphDatabaseWorker.ensureNeo4jLibDir`) saiu com ela; a property segue no `Neo4jChildLauncher` só para os testes do T210 (nota do T206).
+4. `Manager.prepareOutputFolder()` copia o `lib/` do release (com `lib/neo4j/`) para `<caso>/iped/lib/`: o caso autocontido abre o próprio grafo na UI Swing, que acha esse `lib/neo4j/` ao lado do jar do engine do caso (`<caso>/iped/lib/`). A GUI RCP deste release não abre o grafo nem sobe o servidor (T206, decisão DS-08), e o hook `iped.neo4j.lib.dir` do T082 (`LoadGraphDatabaseWorker.ensureNeo4jLibDir`) saiu com ela; a property segue no `Neo4jChildLauncher`, sem quem a defina na produção, como gancho dos testes do T210 e de IDE (decisão do usuário de 2026-12-13, opção (a) do item (5) do T206).
 
 O jar não tem `Main-Class`: os filhos sobem com `-cp lib/neo4j/* <classe>`.
 

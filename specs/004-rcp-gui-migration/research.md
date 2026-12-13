@@ -1027,7 +1027,10 @@ decidido pelo usuário na mesma data, tira o grafo só da GUI RCP e deixa o proc
 como está, com a feature 010 (R3). O T138 e o T139 foram superados pelo T206, que tira a
 `GraphPart` bridgeada e, por aprovação do usuário da mesma data, desfaz a costura do T082
 (o `ensureNeo4jLibDir` do `LoadGraphDatabaseWorker` e o override `iped.neo4j.lib.dir` do
-`Neo4jChildLauncher`, achado F12); o parágrafo acima (comportamentos do Kharon, F1..F13,
+`Neo4jChildLauncher`, achado F12; pela decisão do usuário de 2026-12-13, opção (a) do item
+(5) do T206, o override fica no engine, sem quem o defina na produção, como gancho dos
+testes do T210 e de IDE, e o T206 desfez só o `ensureNeo4jLibDir`); o parágrafo acima
+(comportamentos do Kharon, F1..F13,
 DS-08(a)–(h)) fica como registro para o plugin. **Encaixe proposto para o plugin (fora da
 004)**: (1) a parte do engine é a da feature 010: SPI
 `iped.engine.graph.GraphServiceProvider` (`CURRENT_SPI_VERSION = 1`; o plugin declara

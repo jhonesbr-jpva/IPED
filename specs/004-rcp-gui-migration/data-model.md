@@ -172,8 +172,11 @@ recursos do Google. Limpeza opcional ao sair (T208), com a preferência em
 
 > Retirado em 2026-12-08 (decisão do usuário DS-08: grafo fora deste release; T138
 > superado). O texto abaixo fica como registro para o plugin opcional do grafo,
-> fora da 004; o override `iped.neo4j.lib.dir` que ele cita sai do engine no T206,
-> que desfaz a costura do T082 (aprovado pelo usuário na mesma data).
+> fora da 004; o override `iped.neo4j.lib.dir` que ele cita fica no engine, sem quem
+> o defina na produção, como gancho dos testes do T210 e de IDE (decisão do usuário
+> de 2026-12-13, opção (a) do item (5) do T206), e o T206 desfez só o
+> `ensureNeo4jLibDir` do `LoadGraphDatabaseWorker`, a outra metade da costura do T082
+> (aprovado pelo usuário em 2026-12-08).
 
 - `GraphDocument`: nós, arestas, pares agregados (contagem e direção) e seleção da
   vista; histórico (`GraphHistory`) de 50 ações. Mutado só na UI thread.
