@@ -69,7 +69,7 @@ Orquestrador único do caso. [`iped/engine/core/Manager.java`](src/main/java/ipe
 - Lança o `counter` (`ItemProducer` em modo `listOnly`: só conta) e o `producer` (efetivamente enfileira).
 - Loop `monitorProcessing()`: reporta progresso, checa exceções, troca de fila de prioridade e dispara commits periódicos (em thread separada).
 - Pós-processamento (após `finishProcessing()`): `filterKeywords()`, `removeEmptyTreeNodes()`, `ExportFileTask.deleteIgnoredItemData`, `P2PBookmarker`, `updateImagePaths()`, `shutDownSleuthkitServers()`, estatísticas.
-- `prepareOutputFolder()` monta o caso **autocontido** em `<caso>/iped/`: copia `lib/` (inclusive `lib/neo4j/`, §23), `scripts/`, `jre/`, `localization/`, `tools/` (menos `mplayer`), `help/`, `htmlreport/`, `conf/` + profile; e, se o release tiver `ui/` (build `-P rcp`), copia a GUI RCP para `<caso>/iped/ui` (feature 004, T053 — commit 88b35c422).
+- `prepareOutputFolder()` monta o caso **autocontido** em `<caso>/iped/`: copia `lib/` (inclusive `lib/neo4j/`, §23), `scripts/`, `jre/`, `localization/`, `tools/` (menos `mplayer`), `help/`, `htmlreport/`, `conf/` + profile; e, se o release tiver `ui/` (build `-P rcp`), copia a GUI RCP para `<caso>/iped/ui` (feature 004, T053 — commit 88b35c422). Fora do Windows, dá o bit de execução, para todos, ao `<caso>/iped/ui/iped-ui` logo depois da cópia do `ui/` e, num bloco do fork depois da cópia do `bin/` (do upstream, inalterada), ao `<caso>/IPED-SearchApp.sh`, se existir: o `IOUtil.copyDirectory` grava cada arquivo por fluxo, e as cópias saíam `644` (T240, `Manager.setExecutableOutsideWindows`; uma falha, como numa mídia que não aceita o bit, vira só WARN e o processamento segue; no Windows nada muda).
 
 ### Worker
 Thread. [`iped/engine/core/Worker.java`](src/main/java/iped/engine/core/Worker.java). Estados `RUNNING`, `PAUSING`, `PAUSED`.
@@ -594,7 +594,7 @@ Regras:
 
   Não transforme nada disso em estado por instância sem rever `iped.rcp.core.session.CaseSessionService`, que reabre o source a cada ciclo near-live.
 - **Toques do branch 004 no engine**:
-  - `Manager.prepareOutputFolder` copia `ui/` para `<caso>/iped/ui` (T053, guardado por `uiDir.exists()`; o build default não tem `ui/`);
+  - `Manager.prepareOutputFolder` copia `ui/` para `<caso>/iped/ui` (T053, guardado por `uiDir.exists()`; o build default não tem `ui/`) e, fora do Windows, dá o bit de execução ao `iped/ui/iped-ui` e ao `IPED-SearchApp.sh` da raiz do caso (T240; o bloco novo vem depois da cópia do `bin/`, que não muda);
   - `Neo4jChildLauncher.NEO4J_LIB_DIR_PROPERTY` (`iped.neo4j.lib.dir`, do T082) permite apontar `lib/neo4j` quando o engine não roda de um jar ao lado dele (bundle cache do Equinox, IDE). Desde o T206 ninguém a define na produção (a GUI RCP deste release não tem grafo, e o `LoadGraphDatabaseWorker` voltou ao texto do upstream); fica para os testes do T210 até a decisão do usuário sobre o item (5) do T206 (§23).
 - Mapa completo do acoplamento UI ↔ engine: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
 

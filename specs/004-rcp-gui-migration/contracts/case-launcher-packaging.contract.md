@@ -54,6 +54,7 @@ iped-<ver>/
 ```text
 <caso>/
 ├── IPED-SearchApp.exe       # shim na RAIZ do caso (hábito do usuário mantido)
+├── IPED-SearchApp.sh        # shim Linux (release -P rcp), com bit de execução (T240)
 ├── iped/
 │   ├── ui/                  # cópia do produto RCP do release que processou (com
 │   │                        #   ui/progress/, T098)
@@ -66,6 +67,11 @@ iped-<ver>/
 
 - `Manager.prepareOutputFolder` copia `ui/` junto com `jre/` e `lib/`
   (toque em núcleo justificado — ver plan.md Complexity Tracking).
+- Fora do Windows, o `Manager.prepareOutputFolder` dá o bit de execução ao
+  `<caso>/iped/ui/iped-ui` e ao `<caso>/IPED-SearchApp.sh` (a cópia por fluxo o
+  perdia), e o "Abrir análise" da janela de progresso pula, com aviso no log,
+  um lançador sem o bit — caso processado antes da correção — e usa o `ui/` da
+  instalação (T240, inventário CI-14).
 - Casos de releases anteriores não são afetados (abrem com a UI embarcada
   neles — modelo autocontido; sem requisito retroativo).
 
