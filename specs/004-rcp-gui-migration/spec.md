@@ -313,6 +313,14 @@ base.
   embutidas e dormentes (FR-031, INT-9 (a)); como na UI Swing, o cliente aceita qualquer certificado TLS e, carregado,
   faz todo `java.net.http.HttpClient` da JVM da UI deixar de conferir o nome do servidor (achado U2 do T114). Sem
   divergência nova: a EX-05 segue `pendente` até o porte.
+- Q: segunda pergunta das pernas Linux, mais tarde na mesma data (o resto da preparação do WSL) → A (decisão do
+  usuário, literal: `Sim, autorizo.`): além dos três pacotes da pergunta anterior, as pernas Linux do T154 usam no WSL
+  o Liberica Full JDK 21 (tarball, sem apt), o Sleuthkit 4.15.0 do IPED compilado do fonte com as ferramentas de build
+  e o jar dele no Maven do WSL só para os testes, os pacotes xvfb, metacity, x11-apps, xdotool, wmctrl, imagemagick,
+  fonts-liberation2, fonts-crosextra-carlito, fonts-crosextra-caladea, sqlite3, unzip e zip, e cerca de 40 GB do disco
+  do WSL, com duas cópias Linux dos casos de teste e a imagem E01 deles ligada ao `E:` por atalho, sem cópia; outro
+  pacote ou mudança no sistema do WSL segue pedindo autorização do usuário (nota **Andamento (2026-12-12/13)** no T154
+  do [tasks.md](tasks.md)).
 
 ## User Scenarios & Testing *(mandatory)*
 
