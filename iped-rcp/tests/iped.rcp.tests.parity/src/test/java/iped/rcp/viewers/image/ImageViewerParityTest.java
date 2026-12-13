@@ -71,6 +71,7 @@ import iped.io.IStreamSource;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.tests.parity.ChildClassPath;
 import iped.utils.ExternalImageConverter;
 import iped.utils.FileContentSource;
 import iped.utils.ImageUtil;
@@ -247,11 +248,12 @@ class ImageViewerParityTest {
         cmd.addAll(List.of(args));
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
-        // surefire class paths overflow the Windows command line (error=206);
-        // the CLASSPATH environment variable has no such limit
-        pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
         pb.redirectErrorStream(true);
-        Process process = pb.start();
+        // the class path goes in an argument file of the java launcher (T243):
+        // it overflows the Windows command line (error=206), and once this JVM
+        // has opened three cases it is longer than Linux takes for one argument
+        // or environment string (E2BIG), so neither -cp nor CLASSPATH would do
+        Process process = ChildClassPath.start(pb);
         List<String> lines = Collections.synchronizedList(new ArrayList<>());
         Thread reader = new Thread(() -> {
             try (BufferedReader in = new BufferedReader(

@@ -16,8 +16,10 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Runs the {@code main} method of a test class in a child JVM, with the class
- * path of this JVM and the launch flags of the surefire {@code argLine} of
- * this module, within a hard time bound (the export tests of task T115).
+ * path of this JVM (in an argument file of the {@code java} launcher,
+ * {@link ChildClassPath}, task T243) and the launch flags of the surefire
+ * {@code argLine} of this module, within a hard time bound (the export tests
+ * of task T115).
  *
  * <p>
  * The tests of this module share one JVM, and the engine configuration of a
@@ -85,12 +87,13 @@ final class ChildJvm {
         command.addAll(List.of(args));
 
         ProcessBuilder builder = new ProcessBuilder(command);
-        // surefire class paths overflow the Windows command line (error=206);
-        // the CLASSPATH environment variable has no such limit
-        builder.environment().put("CLASSPATH", System.getProperty("java.class.path"));
         builder.environment().putAll(environment);
         builder.redirectErrorStream(true);
-        Process process = builder.start();
+        // the class path goes in an argument file of the java launcher (T243):
+        // it overflows the Windows command line (error=206), and once this JVM
+        // has opened three cases it is longer than Linux takes for one argument
+        // or environment string (E2BIG), so neither -cp nor CLASSPATH would do
+        Process process = ChildClassPath.start(builder);
         List<String> lines = Collections.synchronizedList(new ArrayList<>());
         Thread reader = new Thread(() -> {
             try (BufferedReader in = new BufferedReader(

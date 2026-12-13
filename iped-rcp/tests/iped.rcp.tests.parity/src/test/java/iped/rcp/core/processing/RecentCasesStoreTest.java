@@ -47,6 +47,7 @@ import com.google.gson.JsonParser;
 
 import iped.rcp.core.processing.RecentCasesStore.Snapshot;
 import iped.rcp.core.processing.RecentCasesStore.Status;
+import iped.rcp.tests.parity.ChildClassPath;
 
 /**
  * T023 (feature 005, US2): headless coverage of {@link RecentCasesStore}, the
@@ -619,10 +620,10 @@ class RecentCasesStoreTest {
                     "-Dfile.encoding=UTF-8", RecentCasesWriterProcess.class.getName(), file.toString(),
                     folder.toString(), prefix, Integer.toString(count));
             ProcessBuilder builder = new ProcessBuilder(command).redirectError(errorLog.toFile());
-            // surefire classpaths overflow the Windows command line (error=206); the
-            // CLASSPATH environment variable has no such limit (BookmarkRoundTripTest)
-            builder.environment().put("CLASSPATH", System.getProperty("java.class.path"));
-            return new WriterProcess(builder.start(), errorLog);
+            // the class path of this JVM, in an argument file of the java launcher
+            // (T243): longer than one argument or environment string may be on
+            // Linux once this JVM has opened a few cases
+            return new WriterProcess(ChildClassPath.start(builder), errorLog);
         }
 
         private void pumpOutput() {

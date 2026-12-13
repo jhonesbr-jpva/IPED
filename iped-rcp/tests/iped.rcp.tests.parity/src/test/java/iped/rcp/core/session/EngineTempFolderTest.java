@@ -18,6 +18,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import iped.rcp.tests.parity.ChildClassPath;
+
 /**
  * T156 (inventory CI-03): the helper process that deletes the engine
  * temporary folder of the UI once the UI process ended
@@ -133,10 +135,12 @@ class EngineTempFolderTest {
                 : "java";
         ProcessBuilder builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", exe).toString(),
                 "-Xmx16m", Sleeper.class.getName(), Long.toString(millis));
-        builder.environment().put("CLASSPATH", System.getProperty("java.class.path"));
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         builder.redirectError(ProcessBuilder.Redirect.DISCARD);
-        return builder.start();
+        // the class path of this JVM, in an argument file of the java launcher
+        // (T243): longer than one argument or environment string may be on
+        // Linux once this JVM has opened a few cases
+        return ChildClassPath.start(builder);
     }
 
     /** Main class of {@link #sleeper}. */
