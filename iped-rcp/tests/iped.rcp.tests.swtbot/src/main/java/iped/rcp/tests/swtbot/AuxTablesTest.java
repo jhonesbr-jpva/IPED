@@ -2,6 +2,7 @@ package iped.rcp.tests.swtbot;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -27,8 +28,12 @@ import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.util.BytesRef;
+import org.eclipse.e4.ui.model.application.ui.MElementContainer;
+import org.eclipse.e4.ui.model.application.ui.MUIElement;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
+import org.eclipse.e4.ui.model.application.ui.basic.MPartStack;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EModelService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.nebula.widgets.gallery.Gallery;
@@ -113,6 +118,13 @@ import iped.utils.LocalizedFormat;
  * ({@link LegacyRelatedQueries}); the queries of the references, which the
  * case does not have, are the legacy ones for a document with every kind of
  * reference.
+ * <p>
+ * Task T234 (inventory TA-01..TA-04): the part made after an item was
+ * highlighted — put back in the rendering, made by its tab after it waited to
+ * be shown, or made by "Restore layout" — lists that item in its tabs, as the
+ * legacy tables, which list each item selected from the start of the UI. The
+ * part made anew is made again where the test found it made, and its stack
+ * shows the part it showed before.
  */
 public class AuxTablesTest {
 
@@ -176,6 +188,8 @@ public class AuxTablesTest {
     private MPart shownBefore;
     private CTabFolder auxFolder;
     private int auxTabBefore = -1;
+    /** Whether e4 had made the part of the related items before the test (T234). */
+    private boolean auxMadeBefore;
 
     @Before
     public void caseOpenWithoutASort() throws Exception {
@@ -199,6 +213,7 @@ public class AuxTablesTest {
                     && part.getParent().getSelectedElement() instanceof MPart shown) {
                 shownBefore = shown;
             }
+            auxMadeBefore = part != null && part.getObject() != null;
         });
         bot.cTabItem(RESULTS_TAB).activate();
     }
@@ -219,8 +234,20 @@ public class AuxTablesTest {
             } finally {
                 try {
                     UIThreadRunnable.syncExec((VoidResult) () -> {
-                        if (auxFolder != null && !auxFolder.isDisposed() && auxTabBefore >= 0) {
-                            auxFolder.setSelection(auxTabBefore);
+                        MPart part = partService().findPart(AUX_PART_ID);
+                        if (part != null && !part.isToBeRendered()) {
+                            // a test of T234 that failed with the part out of the rendering
+                            part.setToBeRendered(true);
+                        }
+                        if (part != null && auxMadeBefore && part.getObject() == null) {
+                            // a test of T234 left the part waiting to be shown: made, as before
+                            partService().showPart(part, PartState.CREATE);
+                        }
+                        CTabFolder folder = part != null && part.getWidget() instanceof Control control
+                                ? descendant(control, CTabFolder.class)
+                                : null;
+                        if (folder != null && auxTabBefore >= 0 && auxTabBefore < folder.getItemCount()) {
+                            folder.setSelection(auxTabBefore);
                         }
                         if (shownBefore != null) {
                             partService().showPart(shownBefore, PartState.VISIBLE);
@@ -364,6 +391,108 @@ public class AuxTablesTest {
         assertTheTabsListTheLegacyRows(source, relation.parent());
         highlight(table, relation.childRow());
         assertTheTabsListTheLegacyRows(source, relation.child());
+    }
+
+    /**
+     * Task T234 (inventory TA-01..TA-04): the related items part made after an
+     * item was highlighted lists that item in its five tabs, with the rows and
+     * titles of the legacy tables, without another selection, as the legacy
+     * tables, which exist from the start of the UI and list each item selected,
+     * shown or not ({@code FileProcessor.java:187-198}). e4 gives a part the
+     * selection of the moment before it makes its controls, and then only each
+     * change of it. The part goes out of the rendering
+     * ({@code MPart.setToBeRendered(false)}, which disposes it, as
+     * {@code TriageExportTest.createTheSearchBarAnew} does with the search
+     * bar), with the Hits part shown in its stack; a parent with subitems is
+     * highlighted; the part comes back ({@code setToBeRendered(true)}: e4 makes
+     * it at once) and is shown. Without the fix its tabs stay empty.
+     */
+    @Test
+    public void aPartMadeAfterAnItemWasHighlightedListsItsRelatedItems() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        IPEDMultiSource source = sessions.getSession().getSource();
+        // the subitem highlighted: the parent is a selection that comes while the part is gone
+        highlight(table, relation.childRow());
+        Object partBefore = auxPartObject();
+        assertNotNull("the related items part is made", partBefore);
+
+        showPart(ViewerPipelineTest.HITS_PART_ID);
+        renderAuxPart(false);
+        try {
+            assertNull("the related items part out of the rendering is disposed", auxPartObject());
+            highlight(table, relation.parentRow());
+        } finally {
+            renderAuxPart(true);
+        }
+        Object partAfter = auxPartObject();
+        assertNotNull("e4 makes the related items part put back", partAfter);
+        assertNotSame("the related items part is made anew", partBefore, partAfter);
+
+        int[] counts = assertTheTabsListTheLegacyRows(source, relation.parent());
+        assertTrue("the parent has subitems", counts[SUBITEMS_TAB] > 0);
+        LOGGER.info("T234 TA-01..TA-04: the related items part made after {} was highlighted listed its five tabs"
+                + " ({}) without another selection", relation.parent(), Arrays.toString(counts));
+    }
+
+    /**
+     * Task T234: the same for a part e4 has not made yet, as at a start with
+     * the Hits tab in front of the bottom stack (left so at the previous exit):
+     * e4 makes the parts of a stack when they are first shown
+     * ({@code LazyStackRenderer}). The part is left waiting to be shown
+     * ({@link #leaveTheAuxPartWaitingToBeShown}) and a parent with subitems is
+     * highlighted; bringing its tab to the front makes it, and it lists the
+     * parent. Without the fix its tabs stay empty.
+     */
+    @Test
+    public void aPartMadeByItsTabListsTheItemHighlightedBefore() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        IPEDMultiSource source = sessions.getSession().getSource();
+        highlight(table, relation.childRow());
+
+        leaveTheAuxPartWaitingToBeShown();
+        highlight(table, relation.parentRow());
+        assertNull("a highlight does not make the related items part", auxPartObject());
+        // auxTable brings its tab to the front
+        int[] counts = assertTheTabsListTheLegacyRows(source, relation.parent());
+        assertTrue("the parent has subitems", counts[SUBITEMS_TAB] > 0);
+        LOGGER.info("T234 TA-01..TA-04: the related items part made by its tab after {} was highlighted listed {}"
+                + " without another selection", relation.parent(), Arrays.toString(counts));
+    }
+
+    /**
+     * Task T234: the same in "Restore layout" (the menu of the results table)
+     * done with an item highlighted before the part was made: the part is left
+     * waiting to be shown ({@link #leaveTheAuxPartWaitingToBeShown}) and a
+     * subitem is highlighted; "Restore layout" shows the default part of each
+     * stack, the related items in the bottom one ({@code LayoutReset}), which
+     * makes it, and it lists the subitem. Without the fix its tabs stay empty.
+     */
+    @Test
+    public void aPartMadeByRestoreLayoutListsTheItemHighlightedBefore() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        IPEDMultiSource source = sessions.getSession().getSource();
+
+        leaveTheAuxPartWaitingToBeShown();
+        highlight(table, relation.childRow());
+        assertNull("a highlight does not make the related items part", auxPartObject());
+        bot.cTabItem(RESULTS_TAB).activate();
+        table.contextMenu().menu(legacy("MenuClass.LayoutAppearance")).menu(legacy("MenuClass.ResetLayout")).click();
+        waitUntil("'Restore layout' must make the related items part", () -> auxPartObject() != null, WAIT_MS);
+        int[] counts = assertTheTabsListTheLegacyRows(source, relation.child());
+        LOGGER.info("T234 TA-01..TA-04: the related items part made by 'Restore layout' after {} was highlighted"
+                + " listed {} without another selection", relation.child(), Arrays.toString(counts));
     }
 
     /**
@@ -611,13 +740,72 @@ public class AuxTablesTest {
             if (folder == null || folder.getItemCount() <= tab) {
                 return null;
             }
-            if (auxFolder == null) {
+            if (auxFolder != folder) {
+                // the first folder seen gives the tab to put back; a part made
+                // anew by the test (T234) has a folder of its own
+                if (auxTabBefore < 0) {
+                    auxTabBefore = folder.getSelectionIndex();
+                }
                 auxFolder = folder;
-                auxTabBefore = folder.getSelectionIndex();
             }
             folder.setSelection(tab);
             return folder.getItem(tab).getControl() instanceof Table table ? table : null;
         });
+    }
+
+    /** The object e4 made for the part of the related items, or {@code null} while it has none. */
+    private static Object auxPartObject() {
+        return UIThreadRunnable.syncExec((Result<Object>) () -> {
+            MPart part = partService().findPart(AUX_PART_ID);
+            assertNotNull("the part of the related items", part);
+            return part.getObject();
+        });
+    }
+
+    /** Shows the part {@code id} in its stack, without activating it. */
+    private static void showPart(String id) {
+        UIThreadRunnable.syncExec((VoidResult) () -> partService().showPart(id, PartState.VISIBLE));
+    }
+
+    /** Takes the part of the related items out of the rendering (e4 disposes it), or puts it back (e4 makes it). */
+    private static void renderAuxPart(boolean rendered) {
+        UIThreadRunnable.syncExec((VoidResult) () -> partService().findPart(AUX_PART_ID).setToBeRendered(rendered));
+    }
+
+    /**
+     * Leaves the part of the related items as e4 leaves a part of a stack it
+     * has not shown yet (task T234): in its stack, at its place behind the
+     * Hits part shown there, with its tab and without its object. The part
+     * goes out of the rendering (e4 disposes it), comes back to be rendered in
+     * a stack outside the window, where nothing is rendered, and goes back to
+     * its place, where e4 makes only its tab: a part added to a rendered stack
+     * is made only when it is the part shown or already has its widgets.
+     */
+    private static void leaveTheAuxPartWaitingToBeShown() {
+        showPart(ViewerPipelineTest.HITS_PART_ID);
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            MPart part = partService().findPart(AUX_PART_ID);
+            MElementContainer<MUIElement> stack = part.getParent();
+            int index = stack.getChildren().indexOf(part);
+            MPartStack aside = window().getContext().get(EModelService.class).createModelElement(MPartStack.class);
+            try {
+                part.setToBeRendered(false);
+                aside.getChildren().add(part);
+                part.setToBeRendered(true);
+            } finally {
+                if (part.getParent() != stack) {
+                    stack.getChildren().add(Math.min(index, stack.getChildren().size()), part);
+                }
+                part.setToBeRendered(true);
+            }
+        });
+        assertNull("the part of the related items waits to be shown, without its object", auxPartObject());
+        boolean tab = UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            MPart part = partService().findPart(AUX_PART_ID);
+            return part.getWidget() == null && part.getParent() != null
+                    && part.getParent().getSelectedElement() != part && part.isToBeRendered();
+        });
+        assertTrue("the part of the related items is back in its stack, behind the Hits part", tab);
     }
 
     /** The row of {@code item} in a table of the related items, or -1. */
@@ -901,11 +1089,21 @@ public class AuxTablesTest {
 
     /** UI thread: the part service of the main window. */
     private static EPartService partService() {
+        return window().getContext().get(EPartService.class);
+    }
+
+    /** UI thread: the model of the main window. */
+    private static MWindow window() {
         Shell shell = mainShell();
         if (shell == null) {
             throw new IllegalStateException("the main window must be open");
         }
-        return ((MWindow) shell.getData("modelElement")).getContext().get(EPartService.class);
+        return (MWindow) shell.getData("modelElement");
+    }
+
+    /** A legacy text of the desktop catalog, formatted as the legacy formats it. */
+    private static String legacy(String key) {
+        return Messages.getString(key, new Object[0]);
     }
 
     private static <T extends Control> T descendant(Control control, Class<T> type) {
