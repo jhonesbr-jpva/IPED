@@ -159,7 +159,8 @@ public final class BrowserFactory {
     static void reportDegraded(Throwable cause) {
         String reason = cause == null ? "unknown" : cause.toString(); //$NON-NLS-1$
         if (DEGRADED_REPORTED.compareAndSet(false, true)) {
-            LOGGER.warn("Web content shown in the degraded viewer, without a web engine: {}", reason); //$NON-NLS-1$
+            LOGGER.warn("Web content shown in the degraded viewer (no usable web engine or local delivery): {}", //$NON-NLS-1$
+                    reason);
         } else {
             LOGGER.debug("Web content shown in the degraded viewer: {}", reason); //$NON-NLS-1$
         }
