@@ -11,8 +11,12 @@ import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -22,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
 
 import iped.engine.config.LocaleConfig;
+import iped.localization.LocaleResolver;
 
 public class GraphConfiguration implements Serializable {
 
@@ -29,6 +34,15 @@ public class GraphConfiguration implements Serializable {
      * 
      */
     private static final long serialVersionUID = 1L;
+
+    private static final Logger logger = LoggerFactory.getLogger(GraphConfiguration.class);
+
+    /**
+     * libphonenumber's code for an unknown region: phone numbers written without a
+     * country calling code are not recognized, numbers written with a leading '+'
+     * are still parsed and normalized.
+     */
+    private static final String UNKNOWN_PHONE_REGION = "ZZ";
 
     public static final String PERSON_LABEL = "PERSON";
     public static final String ORGANIZATION_LABEL = "ORGANIZATION";
@@ -173,15 +187,33 @@ public class GraphConfiguration implements Serializable {
         return phoneRegion;
     }
 
+    /**
+     * Resolves phone-region="auto". The country of the JVM default locale (the
+     * hostCountryCode that {@link LocaleConfig} keeps) is used when it is a
+     * 2-letter code. A JVM started under a locale without a country, such as the
+     * C.UTF-8 locale of many Linux systems, uses the country of the IPED locale
+     * instead, which {@link LocaleConfig} sets from the "locale" of
+     * LocalConfig.txt before this configuration is loaded. Without a country there
+     * either, a warning is logged and the unknown region is used, so the
+     * configuration still loads.
+     */
     private void decodePhoneRegion(File file) {
         if (phoneRegion.equals("auto")) {
             String country = LocaleConfig.getHostCountry();
-            if (country.length() == 2) {
+            if (country != null && country.length() == 2) {
                 phoneRegion = country;
-            } else {
-                throw new IllegalArgumentException("phone-region=\"auto\" did not work in " + file
-                        + " config file. Please specify an explicity 2-letter region code.");
+                return;
             }
+            Locale ipedLocale = LocaleResolver.getLocale();
+            if (ipedLocale.getCountry().length() == 2) {
+                phoneRegion = ipedLocale.getCountry();
+                return;
+            }
+            logger.warn("phone-region=\"auto\" in {}: neither the JVM locale nor the IPED locale ({}) has a 2-letter"
+                    + " country code, so the unknown region {} is used and phone numbers written without a country"
+                    + " calling code are not recognized. Please specify an explicit 2-letter region code to recognize"
+                    + " them.", file, ipedLocale.toLanguageTag(), UNKNOWN_PHONE_REGION);
+            phoneRegion = UNKNOWN_PHONE_REGION;
         }
     }
 
