@@ -90,9 +90,10 @@ import iped.utils.UTF8Properties;
  * and both cases read their files.</li>
  * </ol>
  * The headless legs run with {@code -Djava.awt.headless=true} (through
- * {@code JAVA_TOOL_OPTIONS}) and end with the probe of task T145: no thread of
- * the AWT or JavaFX toolkits alive and no {@code HeadlessException} in the
- * output. With {@code -Diped.rcp.test.t125.controls=true} one more headless
+ * {@code JAVA_TOOL_OPTIONS}, after the options this JVM inherited there, see
+ * {@link #withInheritedToolOptions}) and end with the probe of task T145: no
+ * thread of the AWT or JavaFX toolkits alive and no {@code HeadlessException}
+ * in the output. With {@code -Diped.rcp.test.t125.controls=true} one more headless
  * leg opens case A without the mapping on the plain engine, the RCP before the
  * task: the engine reaches {@code SelectImagePathWithDialog}, which fails
  * there ({@code HeadlessException}, swallowed by the engine), and the files of
@@ -141,8 +142,13 @@ class MovedDataSourceCaseTest {
 
     private static final Path USER_IPED_ROOT = Path.of(System.getProperty("user.home"), ".iped", "ipedRoot.txt");
 
-    private static final Map<String, String> HEADLESS = Map.of("JAVA_TOOL_OPTIONS", "-Djava.awt.headless=true",
-            ExternalSimilarityParityTest.NO_BYTECODE_ENV, "1");
+    /**
+     * The environment of the headless legs: {@code -Djava.awt.headless=true}
+     * after the {@code JAVA_TOOL_OPTIONS} this JVM inherited, and no bytecode
+     * cache of Python.
+     */
+    private static final Map<String, String> HEADLESS = Map.of("JAVA_TOOL_OPTIONS",
+            withInheritedToolOptions("-Djava.awt.headless=true"), ExternalSimilarityParityTest.NO_BYTECODE_ENV, "1");
 
     private static final String CASE_A = "case-a";
     private static final String CASE_B = "case-b";
@@ -244,6 +250,19 @@ class MovedDataSourceCaseTest {
         } finally {
             ExternalSimilarityParityTest.cleanUp(work);
         }
+    }
+
+    /**
+     * {@code option} after the {@code JAVA_TOOL_OPTIONS} of the environment of
+     * this JVM, for the same variable of a child: a child given only
+     * {@code option} would lose what the harness passes every JVM there (on
+     * Linux the JVM locale, the workaround of proposal T242 without which the
+     * child cannot open a case). The last occurrence of a system property wins,
+     * so {@code option} also overrides an inherited value of its property.
+     */
+    static String withInheritedToolOptions(String option) {
+        String inherited = System.getenv("JAVA_TOOL_OPTIONS");
+        return inherited == null || inherited.isBlank() ? option : inherited.strip() + " " + option;
     }
 
     private static byte[] text(String word, int lines) {
