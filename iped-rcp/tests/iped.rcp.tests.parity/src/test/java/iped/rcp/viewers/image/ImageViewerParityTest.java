@@ -15,6 +15,7 @@ import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
 import java.awt.image.ComponentColorModel;
 import java.awt.image.DataBuffer;
+import java.awt.image.IndexColorModel;
 import java.awt.image.WritableRaster;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
@@ -76,6 +77,7 @@ import iped.utils.ExternalImageConverter;
 import iped.utils.FileContentSource;
 import iped.utils.ImageUtil;
 import iped.viewers.ImageViewer;
+import iped.viewers.components.ImageViewPanel;
 import iped.viewers.util.ImageMetadataUtil;
 
 /**
@@ -115,6 +117,16 @@ import iped.viewers.util.ImageMetadataUtil;
  * destination with the source type: a custom type throws, an indexed type
  * gets the default palette), the SWT rotation is compared with the legacy
  * rotation of the decoded colors instead, and the tally notes it.
+ *
+ * <p>
+ * Where the legacy viewer cannot brighten an image (the {@code RescaleOp} of
+ * its panel rejects an image of an indexed color model that the panel does not
+ * first redraw into ABGR: {@code TYPE_BYTE_BINARY}, 1 to 4 bits per pixel, with
+ * neither the gray nor the blur filter on), the legacy UI loses the exception
+ * on the EDT and its panel keeps the image without the brightness; the SWT
+ * viewer brightens the decoded colors, so its brightness is compared with the
+ * legacy brightness of the decoded colors instead (a second legacy panel given
+ * the image drawn into ARGB), and the tally notes it (DV-122).
  *
  * <p>
  * The one known difference: the gray filter applied straight to a translucent
@@ -345,16 +357,56 @@ class ImageViewerParityTest {
         /** The image the panel shows now (null: cleared). */
         BufferedImage shown;
 
+        /**
+         * The exception of the last brightness of the panel, or null: its
+         * {@code RescaleOp} rejects an image of an indexed color model that it
+         * does not first redraw (see the class comment). The legacy UI loses it
+         * on the EDT, and the panel keeps showing the image without the
+         * brightness.
+         */
+        IllegalArgumentException brightnessFailure;
+
+        /** The image the panel got last, the one its brightness filters. */
+        private BufferedImage panelImage;
+
         @Override
         protected void updatePanel(BufferedImage img) {
             imagePanel.setImage(img);
+            panelImage = img;
             shown = img;
+            brightnessFailure = null;
         }
 
         @Override
         protected void updateBrightness(float factor) {
-            imagePanel.adjustBrightness(factor);
+            brightnessFailure = null;
+            try {
+                imagePanel.adjustBrightness(factor);
+            } catch (IllegalArgumentException e) {
+                if (panelImage == null || !(panelImage.getColorModel() instanceof IndexColorModel)) {
+                    throw e;
+                }
+                brightnessFailure = e;
+            }
             shown = imagePanel.getImage();
+        }
+
+        /**
+         * The brightness of a second legacy panel, of the same size, given the
+         * colors of the image this panel could not brighten drawn into an ARGB
+         * image: what the SWT viewer shows (DV-122).
+         */
+        BufferedImage brightnessOfDecodedColors(int factor) {
+            ImageViewPanel colors = new ImageViewPanel(0);
+            colors.setSize(imagePanel.getWidth(), imagePanel.getHeight());
+            colors.setImage(argbCopy(panelImage));
+            colors.adjustBrightness(factor);
+            return colors.getImage();
+        }
+
+        /** The type of the image the panel got last. */
+        int panelImageType() {
+            return panelImage.getType();
         }
 
         void setPanelSize(int width, int height) {
@@ -472,6 +524,9 @@ class ImageViewerParityTest {
         files.add(new Fixture(write(dir, "gray.jpg", convert(pattern, BufferedImage.TYPE_BYTE_GRAY), "jpg"), true));
         files.add(new Fixture(write(dir, "gray.png", convert(pattern, BufferedImage.TYPE_BYTE_GRAY), "png"), true));
         files.add(new Fixture(write(dir, "indexed.gif", convert(pattern, BufferedImage.TYPE_BYTE_INDEXED), "gif"),
+                true));
+        // 1 bit per pixel: the brightness of the legacy cannot rescale it (see the class comment)
+        files.add(new Fixture(write(dir, "binary.png", convert(pattern, BufferedImage.TYPE_BYTE_BINARY), "png"),
                 true));
         files.add(new Fixture(write(dir, "translucent.png", translucent(300, 200), "png"), true));
         // translucent custom types: the brightness of the legacy redraws them first
@@ -775,15 +830,15 @@ class ImageViewerParityTest {
         legacy.command("blur-image");
         compare(legacy.shown, decoded, state(0, true, true, 0, panel), label + " gray and blur", tally);
         legacy.brightness(40);
-        compare(legacy.shown, decoded, state(0, true, true, 40, panel), label + " gray, blur, brightness 40", tally);
+        compareShown(legacy, decoded, state(0, true, true, 40, panel), label + " gray, blur, brightness 40", tally);
         legacy.command("gray-scale");
-        compare(legacy.shown, decoded, state(0, true, false, 40, panel), label + " blur, brightness 40", tally);
+        compareShown(legacy, decoded, state(0, true, false, 40, panel), label + " blur, brightness 40", tally);
         legacy.command("blur-image");
-        compare(legacy.shown, decoded, state(0, false, false, 40, panel), label + " brightness 40", tally);
+        compareShown(legacy, decoded, state(0, false, false, 40, panel), label + " brightness 40", tally);
         legacy.brightness(100);
-        compare(legacy.shown, decoded, state(0, false, false, 100, panel), label + " brightness 100", tally);
+        compareShown(legacy, decoded, state(0, false, false, 100, panel), label + " brightness 100", tally);
         legacy.brightness(0);
-        compare(legacy.shown, decoded, state(0, false, false, 0, panel), label + " brightness 0", tally);
+        compareShown(legacy, decoded, state(0, false, false, 0, panel), label + " brightness 0", tally);
         assertTrue(!legacy.gray() && !legacy.blur(), "the filters are off again");
 
         int type = loaded.getType();
@@ -813,7 +868,7 @@ class ImageViewerParityTest {
         legacy.command("blur-image");
         compare(legacy.shown, decoded, state(3, true, true, 0, panel), label + " rotated, gray and blur", tally);
         legacy.brightness(60);
-        compare(legacy.shown, decoded, state(3, true, true, 60, panel), label + " rotated, all tools", tally);
+        compareShown(legacy, decoded, state(3, true, true, 60, panel), label + " rotated, all tools", tally);
         legacy.command("gray-scale");
         legacy.command("blur-image");
         legacy.brightness(0);
@@ -838,6 +893,24 @@ class ImageViewerParityTest {
         legacy.command("gray-scale");
         compare(legacy.shown, decoded, state(1, false, true, 0, panel), label + " rotated, gray", tally);
         legacy.command("gray-scale");
+    }
+
+    /**
+     * Compares the image the legacy panel shows with the render of
+     * {@code state}; where the legacy panel could not brighten its image (see
+     * the class comment), the render is compared with the legacy brightness of
+     * the decoded colors instead, and the tally notes it (DV-122).
+     */
+    private static void compareShown(LegacyImageViewer legacy, ImageDecoder.Decoded decoded,
+            ImageRenderer.State state, String label, Tally tally) {
+        if (legacy.brightnessFailure == null) {
+            compare(legacy.shown, decoded, state, label, tally);
+            return;
+        }
+        compare(legacy.brightnessOfDecodedColors(state.brightness()), decoded, state,
+                label + " of the decoded colors", tally);
+        tally.notes.add(label + " brightened from its decoded colors (legacy image type " + legacy.panelImageType()
+                + ")");
     }
 
     /** Compares the image the legacy panel shows with the render of {@code state}. */
@@ -1195,19 +1268,24 @@ class ImageViewerParityTest {
                     continue;
                 }
                 perType.merge(mediaType, 1, Integer::sum);
-                if (tally.images < CASE_TOOLS_SAMPLE) {
-                    compareWithTools(legacy, item, label, panel, tally, false);
-                } else {
-                    legacy.loadFile(item, Set.of());
-                    ImageDecoder.Decoded decoded = ImageDecoder.decode(item);
-                    if (legacy.shown == null) {
-                        assertNull(decoded.image(), label + ": decoded by the SWT viewer only");
-                        tally.bothEmpty++;
+                try {
+                    if (tally.images < CASE_TOOLS_SAMPLE) {
+                        compareWithTools(legacy, item, label, panel, tally, false);
                     } else {
-                        assertNotNull(decoded.image(), label + ": the SWT viewer decoded nothing");
-                        tally.images++;
-                        compare(legacy.shown, decoded, state(0, false, false, 0, panel), label, tally);
+                        legacy.loadFile(item, Set.of());
+                        ImageDecoder.Decoded decoded = ImageDecoder.decode(item);
+                        if (legacy.shown == null) {
+                            assertNull(decoded.image(), label + ": decoded by the SWT viewer only");
+                            tally.bothEmpty++;
+                        } else {
+                            assertNotNull(decoded.image(), label + ": the SWT viewer decoded nothing");
+                            tally.images++;
+                            compare(legacy.shown, decoded, state(0, false, false, 0, panel), label, tally);
+                        }
                     }
+                } catch (RuntimeException e) {
+                    // an exception of the legacy or of the SWT code does not name the item
+                    throw new IllegalStateException(label + ": " + e, e);
                 }
             }
             tally.types.clear();
