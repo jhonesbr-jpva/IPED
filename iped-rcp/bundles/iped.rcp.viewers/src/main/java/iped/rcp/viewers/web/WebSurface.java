@@ -92,14 +92,19 @@ public final class WebSurface {
      * degraded.
      */
     public void degrade(Throwable cause) {
-        BrowserFactory.reportDegraded(cause);
         if (degraded != null || container.isDisposed()) {
             return;
         }
+        BrowserFactory.reportDegraded(cause);
         if (browser != null && !browser.isDisposed()) {
             browser.dispose();
         }
         browser = null;
+        // a Browser that failed inside its constructor is left by SWT; the
+        // factory drops it, and nothing else may stay beside the degraded view
+        for (Control child : container.getChildren()) {
+            child.dispose();
+        }
         createDegraded();
         container.layout(true, true);
     }

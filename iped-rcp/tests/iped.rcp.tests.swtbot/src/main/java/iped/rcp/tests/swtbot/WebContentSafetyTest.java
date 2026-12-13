@@ -316,7 +316,8 @@ public class WebContentSafetyTest {
             // the product stays up
             Shell main = MainWindow.shell();
             assertFalse(ui(main::isDisposed));
-            LOGGER.info("T128 degraded viewer: notice '{}', {} WARN line(s) in this test", notice, warnings);
+            LOGGER.info("T128 degraded viewer: notice '{}', {} line(s) of the degraded viewer at the warning level in this"
+                    + " test", notice, warnings);
         } finally {
             restore(BrowserFactory.FORCE_FAILURE_PROP, previous);
             dispose(shell);
