@@ -37,11 +37,11 @@ import org.osgi.service.event.EventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.engine.Version;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.app.startup.EarlyStartup;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.LegacyIcons;
 import iped.rcp.core.layout.LayoutReset;
 import iped.rcp.core.processing.RecentCasesStore;
 import iped.rcp.core.session.AnalysisApplication;
@@ -83,9 +83,10 @@ public class LifeCycle {
 
     /**
      * Window/taskbar icon sizes (the analysis UI reuses the legacy
-     * {@code search*} icon set shipped in iped-app under {@code iped/app/icon/};
-     * the processing window uses the {@code process*} variant). SWT picks the
-     * best match per surface from the supplied set.
+     * {@code search*} icon set shipped in iped-app under {@code iped/app/icon/},
+     * since task T207 its copies in {@code icon/} of {@link LegacyIcons}; the
+     * processing window uses the {@code process*} variant). SWT picks the best
+     * match per surface from the supplied set.
      */
     private static final String[] APP_ICON_NAMES = { "search16.png", "search20.png", "search24.png", "search32.png",
             "search48.png", "search64.png" };
@@ -400,13 +401,12 @@ public class LifeCycle {
 
     /**
      * Sets the IPED icon on the workbench window(s) — title bar and taskbar.
-     * Pure e4 has no application icon; the window {@code iconURI} mechanism
-     * cannot reach the {@code iped/app/icon/} art nested in the wrapper bundle's
-     * Bundle-ClassPath (no {@code platform:} URL resolves into a nested jar), so
-     * the icons are loaded through the wrapper class loader ({@link Version}) and
-     * applied directly to the Shell. The window widget is created after this
-     * lifecycle hook, so the application is applied on the UI thread once the
-     * event loop starts.
+     * Pure e4 has no application icon, and the window {@code iconURI} takes a
+     * single image, so the whole legacy set (the copies of {@link LegacyIcons},
+     * task T207) is loaded and applied directly to the Shell, which picks the
+     * best size per surface. The window widget is created after this lifecycle
+     * hook, so the application is applied on the UI thread once the event loop
+     * starts.
      */
     private void applyWindowIcons(MApplication application) {
         Display display = Display.getDefault();
@@ -437,13 +437,11 @@ public class LifeCycle {
         });
     }
 
-    /** Loads the {@link #APP_ICON_NAMES} set from the wrapper bundle. */
+    /** Loads the {@link #APP_ICON_NAMES} set from the copies of the legacy art ({@link LegacyIcons}). */
     private Image[] loadAppIcons(Display display) {
         List<Image> images = new ArrayList<>();
         for (String name : APP_ICON_NAMES) {
-            // Version is loaded by the wrapper class loader, whose
-            // Bundle-ClassPath includes the embedded iped-app icon resources.
-            try (InputStream is = Version.class.getResourceAsStream("/iped/app/icon/" + name)) {
+            try (InputStream is = LegacyIcons.open(LegacyIcons.ICON + '/' + name)) {
                 if (is != null) {
                     images.add(new Image(display, is));
                 }

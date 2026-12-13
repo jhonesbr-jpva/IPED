@@ -612,7 +612,7 @@ public class TableIconsTest {
         assertTrue("the dots must be painted", countText((ImageData) loading[2], dots.textColor(), background) >= 3);
         assertIconAndNotice(folders, last, ItemIcons.folder(), notice, size, warning, "the last folder");
         assertIconAndNotice(folders, 0, ItemIcons.folder(), notice, size, warning, "the first folder");
-        assertEquals("the folder icon of the legacy gallery", "/iped/app/ui/tree/folder-closed.png",
+        assertEquals("the folder icon of the legacy gallery (its copy, task T207)", "ui/tree/folder-closed.png",
                 ItemIcons.folder().resource());
         saveScreenshot(gallery, "t189-folders.png");
 

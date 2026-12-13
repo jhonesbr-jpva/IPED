@@ -28,6 +28,11 @@
 # its migration entries, moves the entries of the references it moved to another class and
 # adds the permitted entries it starts to use (tasks.md, subsection "UI somente SWT/JFace",
 # rule 2).
+#
+# No entry accepts the path of the iped-app art ("iped/app/", with or without the leading
+# slash) in a string constant of a class outside iped.rcp.progress (task T207): the RCP reads
+# the byte-for-byte copies in icons/legacy/ of iped.rcp.core through LegacyIcons, and only the
+# progress window, in the processing JVM, reads that art from iped.jar.
 
 # --- permitted: legacy types without toolkit in their closure ---------------------------
 

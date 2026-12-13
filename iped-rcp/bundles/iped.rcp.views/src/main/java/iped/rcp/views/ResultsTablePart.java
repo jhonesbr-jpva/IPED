@@ -54,7 +54,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
-import iped.engine.Version;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.MultiSearchResult;
 import iped.properties.BasicProps;
@@ -67,6 +66,7 @@ import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.CellText;
 import iped.rcp.core.items.ItemIcons;
+import iped.rcp.core.items.LegacyIcons;
 import iped.rcp.core.metadata.AutoManagedColumns;
 import iped.rcp.core.search.QueryHighlights;
 import iped.rcp.core.search.QueryHighlights.Span;
@@ -490,13 +490,13 @@ public class ResultsTablePart {
     /**
      * Loads a legacy iped-app toolbar icon ({@code iped/app/ui/<name>.png}) as
      * an SWT image scaled per monitor zoom (pure Java area averaging since
-     * T122, {@link SwtImageData#scaledTo}). The art is embedded in the
-     * {@code iped.rcp.libs} wrapper, so it is reached through a wrapper class
-     * loader ({@link Version}) - same technique as {@code CategoryIcons}. The
-     * caller disposes the image; {@code null} when the art cannot be read.
+     * T122, {@link SwtImageData#scaledTo}). Since task T207 the art is the copy
+     * {@code ui/<name>.png} of {@link LegacyIcons} in {@code iped.rcp.core},
+     * as for {@code CategoryIcons}. The caller disposes the image;
+     * {@code null} when the art cannot be read.
      */
     static Image loadIcon(Display display, String name) {
-        try (InputStream is = Version.class.getResourceAsStream("/iped/app/ui/" + name + ".png")) {
+        try (InputStream is = LegacyIcons.open(LegacyIcons.UI + '/' + name + ".png")) {
             if (is == null) {
                 return null;
             }

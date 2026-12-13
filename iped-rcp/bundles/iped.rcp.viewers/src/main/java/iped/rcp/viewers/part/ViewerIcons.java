@@ -3,6 +3,7 @@ package iped.rcp.viewers.part;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.swt.graphics.ImageData;
@@ -11,33 +12,33 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.Version;
+import iped.rcp.core.items.LegacyIcons;
 import iped.rcp.views.common.SwtImageData;
 
 /**
  * Chrome icons of the viewer parts (task T126): the legacy 48 px toolbar art
  * of {@code iped-app} ({@code /iped/app/ui/<name>.png}: {@code pin},
  * {@code prev}, {@code next}, {@code search}, {@code copy}, {@code up},
- * {@code down}; the legacy docks used them through {@code IconUtil}), read
- * from the {@code iped.rcp.libs} wrapper class loader like the other legacy
- * icons of the RCP, and scaled per monitor zoom by
- * {@link SwtImageData#scaledTo} (area averaging in pure Java, alpha channel
- * kept), the scaler of the other legacy icons of the RCP. Task T144 copies
- * these files into the RCP when the {@code iped-app} classes jar leaves the
- * wrapper.
+ * {@code down}; the legacy docks used them through {@code IconUtil}), since
+ * task T207 read from their byte-for-byte copies in {@code iped.rcp.core}
+ * ({@code ui/} of {@link LegacyIcons}) like the other legacy icons of the RCP,
+ * and scaled per monitor zoom by {@link SwtImageData#scaledTo} (area averaging
+ * in pure Java, alpha channel kept), the scaler of the other legacy icons of
+ * the RCP.
  *
  * <p>
  * The SWT image viewers (task T132, inventory WS-07) read the legacy toolbar
- * art of {@code iped-viewers} ({@code /iped/viewers/res/<name>.png}) the same
- * way, through {@link #ViewerIcons(String, int)}, at the 24 px of the legacy
- * viewer toolbar. The anchor of the resource lookup is
- * {@code iped.engine.Version}, a class without toolkit in the same wrapper
+ * art of {@code iped-viewers} ({@code /iped/viewers/res/<name>.png}) through
+ * {@link #ViewerIcons(String, int)}, at the 24 px of the legacy viewer
+ * toolbar, from the {@code iped.rcp.libs} wrapper, where the iped-viewers jar
+ * stays (decision INT-9 (a) of 2026-12-08). The anchor of that resource lookup
+ * is {@code iped.engine.Version}, a class without toolkit in the same wrapper
  * class loader: naming a legacy viewer class would load Swing (FR-031).
  */
 public final class ViewerIcons {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ViewerIcons.class);
 
-    private static final String RES_PATH = "/iped/app/ui/"; //$NON-NLS-1$
     /** Size at 100 % zoom, as the other RCP toolbar icons (e.g. the timeline toggle of the results table). */
     private static final int ICON_SIZE = 16;
 
@@ -45,20 +46,26 @@ public final class ViewerIcons {
     public static final String VIEWER_RES_PATH = "/iped/viewers/res/"; //$NON-NLS-1$
 
     private final Map<String, ImageDescriptor> descriptors = new HashMap<>();
+    /**
+     * The resource folder of the wrapper with the art, or {@code null} for the
+     * copies of the iped-app art ({@code ui/} of {@link LegacyIcons}).
+     */
     private final String resPath;
     private final int iconSize;
 
-    /** The chrome icons of the viewer parts: {@code /iped/app/ui/} at 16 px. */
+    /** The chrome icons of the viewer parts: the copies of {@code ui/} of {@link LegacyIcons} at 16 px. */
     ViewerIcons() {
-        this(RES_PATH, ICON_SIZE);
+        this.resPath = null;
+        this.iconSize = ICON_SIZE;
     }
 
     /**
      * Legacy icons of {@code resPath} (a resource folder of the wrapper, with
-     * the trailing slash) at {@code iconSize} points.
+     * the trailing slash, such as {@link #VIEWER_RES_PATH}) at
+     * {@code iconSize} points.
      */
     public ViewerIcons(String resPath, int iconSize) {
-        this.resPath = resPath;
+        this.resPath = Objects.requireNonNull(resPath, "resPath"); //$NON-NLS-1$
         this.iconSize = iconSize;
     }
 
@@ -92,7 +99,9 @@ public final class ViewerIcons {
     }
 
     private ImageData load(String name) {
-        try (InputStream is = Version.class.getResourceAsStream(resPath + name + ".png")) { //$NON-NLS-1$
+        String file = name + ".png"; //$NON-NLS-1$
+        try (InputStream is = resPath == null ? LegacyIcons.open(LegacyIcons.UI + '/' + file)
+                : Version.class.getResourceAsStream(resPath + file)) {
             if (is == null) {
                 LOGGER.debug("Legacy toolbar icon '{}' not found", name);
                 return null;

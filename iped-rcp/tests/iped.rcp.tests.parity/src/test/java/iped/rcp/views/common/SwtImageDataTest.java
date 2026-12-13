@@ -207,10 +207,12 @@ class SwtImageDataTest {
     void legacyIconsAtTheProposedZooms() throws IOException {
         record Icon(String resource, int sizeAt100) {
         }
-        List<Icon> icons = List.of(new Icon("/iped/app/ui/time.png", 16), new Icon("/iped/app/ui/timeon.png", 16),
-                new Icon("/icons/zoom_in.png", 24), new Icon("/icons/zoom_out.png", 24),
-                new Icon("/iped/app/ui/cat/Images.png", 20), new Icon("/iped/app/ui/cat/Documents.png", 20),
-                new Icon("/iped/app/ui/cat/Categories.png", 20), new Icon("/iped/app/ui/cat/blank.png", 20));
+        // the legacy art of iped-app as the views read it since task T207: its copies in iped.rcp.core
+        List<Icon> icons = List.of(new Icon("/icons/legacy/ui/time.png", 16),
+                new Icon("/icons/legacy/ui/timeon.png", 16), new Icon("/icons/zoom_in.png", 24),
+                new Icon("/icons/zoom_out.png", 24), new Icon("/icons/legacy/ui/cat/Images.png", 20),
+                new Icon("/icons/legacy/ui/cat/Documents.png", 20), new Icon("/icons/legacy/ui/cat/Categories.png", 20),
+                new Icon("/icons/legacy/ui/cat/blank.png", 20));
         List<ImageData[]> rows = new ArrayList<>();
         for (Icon icon : icons) {
             ImageData source;

@@ -1,33 +1,17 @@
 package iped.rcp.core.items;
 
-import java.io.File;
 import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.net.URL;
-import java.nio.file.DirectoryStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
-import java.util.Enumeration;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
 
 import org.apache.lucene.document.Document;
-import org.osgi.framework.BundleReference;
-import org.osgi.framework.wiring.BundleWiring;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.engine.Version;
 import iped.properties.BasicProps;
 
 /**
@@ -47,11 +31,12 @@ import iped.properties.BasicProps;
  * (folder and drive) under {@code /iped/app/ui/}. As in
  * {@code IconManager.loadIconsFromJar}, each folder is listed and its icons are
  * keyed by the file name without {@code .png}, in lower case, so the type
- * {@code wbmp} finds {@code wbmP.png}. The files live in the iped-app jar that
- * the {@code iped.rcp.libs} wrapper embeds, so under OSGi the wrapper's wiring
- * lists them and they are read through a wrapper class ({@link Version}); on a
- * flat class path (the parity harness) the jar or directory that holds them is
- * listed. Toolkit free: the SWT side decodes {@link Icon#resource()}.
+ * {@code wbmp} finds {@code wbmP.png}. Since task T207 the files are the
+ * byte-for-byte copies of that set in this bundle, listed and read through
+ * {@link LegacyIcons} (folders {@code ui/file}, {@code ui/mime} and
+ * {@code ui/tree} there), no longer the iped-app jar that the
+ * {@code iped.rcp.libs} wrapper embeds. Toolkit free: the SWT side decodes the
+ * copy of {@link Icon#resource()}.
  */
 public final class ItemIcons {
 
@@ -70,7 +55,8 @@ public final class ItemIcons {
     public static final Set<String> FIELDS = Set.of(BasicProps.ISDIR, BasicProps.ISROOT, BasicProps.CONTENTTYPE,
             BasicProps.TYPE);
 
-    private static final String ROOT = "/iped/app/ui/";
+    /** Folder of the three icon folders in the copies of {@link LegacyIcons}, with the trailing slash. */
+    private static final String UI = LegacyIcons.UI + "/";
     private static final String PNG = ".png";
 
     private static final String FILE_KEY = "file";
@@ -217,8 +203,9 @@ public final class ItemIcons {
 
     /**
      * One icon: its folder, its key in the folder (the file name without
-     * {@code .png}, in lower case) and the resource path of the PNG, to be read
-     * through a wrapper class such as {@link Version}.
+     * {@code .png}, in lower case) and the path of the PNG in the copies of
+     * {@link LegacyIcons} (as under {@code /iped/app/} of iped-app, such as
+     * {@code ui/file/pdf.png}), opened by {@link LegacyIcons#open(String)}.
      */
     public record Icon(String folder, String key, String resource) {
     }
@@ -320,88 +307,35 @@ public final class ItemIcons {
         return INDEXES.computeIfAbsent(folder, ItemIcons::list);
     }
 
-    /** The legacy {@code IconManager.loadIconsFromJar} listing of a folder: key to resource path. */
+    /**
+     * The legacy {@code IconManager.loadIconsFromJar} listing of a folder, over
+     * the copies of {@link LegacyIcons}: key to the path of the copy.
+     */
     private static Map<String, String> list(String folder) {
         Map<String, String> index = new HashMap<>();
         try {
-            for (String fileName : fileNames(folder)) {
+            for (String fileName : LegacyIcons.list(UI + folder)) {
                 if (fileName.toLowerCase(Locale.ROOT).endsWith(PNG)) {
-                    index.put(fileName.replace(PNG, "").toLowerCase(Locale.ROOT), ROOT + folder + "/" + fileName);
+                    index.put(fileName.replace(PNG, "").toLowerCase(Locale.ROOT), UI + folder + "/" + fileName);
                 }
             }
-        } catch (IOException | URISyntaxException | RuntimeException e) {
-            LOGGER.warn("Could not list the icons of {}{}", ROOT, folder, e);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not list the icons of {}{}{}", LegacyIcons.ROOT, UI, folder, e);
         }
         if (index.isEmpty()) {
-            LOGGER.warn("No icon listed in {}{}: icons are looked up by file name", ROOT, folder);
+            LOGGER.warn("No icon listed in {}{}{}: icons are looked up by file name", LegacyIcons.ROOT, UI, folder);
         }
         return Collections.unmodifiableMap(index);
     }
 
-    /** The file names directly under a folder of the icons. */
-    private static Collection<String> fileNames(String folder) throws IOException, URISyntaxException {
-        String path = ROOT + folder;
-        if (Version.class.getClassLoader() instanceof BundleReference reference) {
-            // OSGi: the wrapper bundle lists its own resources, the jars of
-            // its Bundle-ClassPath included
-            BundleWiring wiring = reference.getBundle().adapt(BundleWiring.class);
-            if (wiring != null) {
-                List<String> names = new ArrayList<>();
-                for (String resource : wiring.listResources(path, "*", BundleWiring.LISTRESOURCES_LOCAL)) {
-                    names.add(resource.substring(resource.lastIndexOf('/') + 1));
-                }
-                return names;
-            }
-        }
-        // flat class path: the jar or the directory of a known icon holds the
-        // three folders
-        URL known = Version.class.getResource(ROOT + TREE_FOLDER + "/" + DRIVE_KEY + PNG);
-        if (known == null) {
-            return List.of();
-        }
-        if ("jar".equals(known.getProtocol())) {
-            String spec = known.toString();
-            int separator = spec.indexOf("!/");
-            File jarFile = new File(new URI(spec.substring("jar:".length(), separator)));
-            String prefix = path.substring(1) + "/";
-            List<String> names = new ArrayList<>();
-            try (JarFile jar = new JarFile(jarFile)) {
-                Enumeration<JarEntry> entries = jar.entries();
-                while (entries.hasMoreElements()) {
-                    String name = entries.nextElement().getName();
-                    if (name.startsWith(prefix) && name.length() > prefix.length()
-                            && name.indexOf('/', prefix.length()) < 0) {
-                        names.add(name.substring(prefix.length()));
-                    }
-                }
-            }
-            return names;
-        }
-        if ("file".equals(known.getProtocol())) {
-            Path directory = Path.of(known.toURI()).getParent().getParent().resolve(folder);
-            List<String> names = new ArrayList<>();
-            if (Files.isDirectory(directory)) {
-                try (DirectoryStream<Path> files = Files.newDirectoryStream(directory)) {
-                    for (Path file : files) {
-                        if (Files.isRegularFile(file)) {
-                            names.add(file.getFileName().toString());
-                        }
-                    }
-                }
-            }
-            return names;
-        }
-        return List.of();
-    }
-
-    /** Last resort when a folder could not be listed: the resource named after the key. */
+    /** Last resort when a folder could not be listed: the copy named after the key. */
     private static String probe(String folder, String key) {
         if (key.isEmpty() || key.indexOf('/') >= 0 || key.indexOf('\\') >= 0 || key.equals(".")
                 || key.equals("..")) {
             return null;
         }
-        String resource = ROOT + folder + "/" + key + PNG;
-        return Version.class.getResource(resource) != null ? resource : null;
+        String resource = UI + folder + "/" + key + PNG;
+        return LegacyIcons.find(resource) != null ? resource : null;
     }
 
     private static Map<String, String> mimeToIcon() {

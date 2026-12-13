@@ -11,6 +11,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.IntPoint;
 import org.apache.lucene.index.Term;
+import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.Query;
@@ -18,15 +19,13 @@ import org.apache.lucene.search.TermInSetQuery;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.util.BytesRef;
 
-import iped.app.ui.DuplicatesTableModel;
-import iped.app.ui.ParentTableModel;
-import iped.app.ui.SubitemTableModel;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
 import iped.engine.task.HashTask;
+import iped.engine.task.index.IndexItem;
 import iped.engine.task.jumplist.JumpListTask;
 import iped.exception.ParseException;
 import iped.exception.QueryNodeException;
@@ -42,35 +41,83 @@ import iped.properties.ExtraProperties;
  * and KB-05): the queries of the legacy table models and the listing of
  * {@code BaseTableModel.listItems}.
  * <ul>
- * <li>the subitems, the parent and the duplicates come from the legacy models
- * themselves ({@code SubitemTableModel}, {@code ParentTableModel},
- * {@code DuplicatesTableModel}: their {@code createQuery} reads only the
- * document);</li>
+ * <li>the subitems, the parent and the duplicates are copies of
+ * {@code SubitemTableModel.createQuery}, {@code ParentTableModel.createQuery}
+ * and {@code DuplicatesTableModel.createQuery}, which read only the document
+ * (task T207: this bundle no longer reaches the legacy models through the
+ * iped-app classes jar of the {@code iped.rcp.libs} wrapper, which leaves it
+ * in task T144); {@code LegacyRelatedQueriesCopiesTest} of the parity harness
+ * compiles this file and compares the three copies with the legacy models,
+ * whose jar is on its test class path;</li>
  * <li>the references and the referenced-by items are copies of
  * {@code ReferencingTableModel.createQuery} and
  * {@code ReferencedByTableModel.createQuery} with the case source in place of
  * {@code App.get().appCase}: the legacy methods would create the Swing
  * application window.</li>
  * </ul>
+ * The copies keep the code of the legacy methods as it is.
  */
 final class LegacyRelatedQueries {
 
     private LegacyRelatedQueries() {
     }
 
-    /** {@code SubitemTableModel.createQuery}. */
+    /** Copy of {@code SubitemTableModel.createQuery}, {@code SubitemTableModel.java:54-64}. */
     static Query subitems(Document doc) {
-        return new SubitemTableModel().createQuery(doc);
+
+        String id = doc.get(BasicProps.ID);
+        String sourceUUID = doc.get(BasicProps.EVIDENCE_UUID);
+
+        BooleanQuery.Builder queryBuilder = new BooleanQuery.Builder();
+        queryBuilder.add(IntPoint.newExactQuery(BasicProps.PARENTID, Integer.parseInt(id)), Occur.MUST);
+        queryBuilder.add(new TermQuery(new Term(BasicProps.EVIDENCE_UUID, sourceUUID)), Occur.MUST);
+
+        return queryBuilder.build();
     }
 
-    /** {@code ParentTableModel.createQuery}: {@code null} for an item without parent. */
+    /**
+     * Copy of {@code ParentTableModel.createQuery},
+     * {@code ParentTableModel.java:64-78}: {@code null} for an item without
+     * parent.
+     */
     static Query parent(Document doc) {
-        return new ParentTableModel().createQuery(doc);
+
+        String parentId = doc.get(BasicProps.PARENTID);
+        if (parentId == null) {
+            return null;
+        }
+
+        String sourceUUID = doc.get(BasicProps.EVIDENCE_UUID);
+
+        BooleanQuery.Builder queryBuilder = new BooleanQuery.Builder();
+        queryBuilder.add(IntPoint.newExactQuery(BasicProps.ID, Integer.parseInt(parentId)), Occur.MUST);
+        queryBuilder.add(new TermQuery(new Term(BasicProps.EVIDENCE_UUID, sourceUUID)), Occur.MUST);
+
+        return queryBuilder.build();
     }
 
-    /** {@code DuplicatesTableModel.createQuery}: {@code null} for an item without hash. */
+    /**
+     * Copy of {@code DuplicatesTableModel.createQuery},
+     * {@code DuplicatesTableModel.java:75-92}: {@code null} for an item without
+     * hash. The hash is lower-cased in the default locale, as in the legacy.
+     */
     static Query duplicates(Document doc) {
-        return new DuplicatesTableModel().createQuery(doc);
+        String hash = doc.get(IndexItem.HASH);
+        if (StringUtils.isBlank(hash)) {
+            return null;
+        }
+
+        String id = doc.get(IndexItem.ID);
+        String sourceUUID = doc.get(IndexItem.EVIDENCE_UUID);
+
+        BooleanQuery.Builder queryBuilder = new BooleanQuery.Builder();
+        queryBuilder.add(new TermQuery(new Term(IndexItem.HASH, hash.toLowerCase())), Occur.MUST);
+        queryBuilder.add(new BooleanClause(new BooleanQuery.Builder()
+                .add(IntPoint.newExactQuery(IndexItem.ID, Integer.parseInt(id)), Occur.MUST)
+                .add(new TermQuery(new Term(IndexItem.EVIDENCE_UUID, sourceUUID)), Occur.MUST)
+                .build(), Occur.MUST_NOT));
+
+        return queryBuilder.build();
     }
 
     /** Copy of {@code ReferencingTableModel.createQuery}, {@code ReferencingTableModel.java:65-117}. */

@@ -11,16 +11,16 @@ import org.eclipse.swt.widgets.Display;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.engine.Version;
 import iped.rcp.core.items.ItemIcons;
+import iped.rcp.core.items.LegacyIcons;
 
 /**
  * SWT images of the legacy item icons (task T110, inventory TB-05) that
  * {@link ItemIcons} chooses for the name column of the results and auxiliary
  * tables, at the table icon size of "Icon size" per monitor zoom (task T153;
  * a new size takes new instances) (technique of the
- * category icons, T066: the PNG of the iped-app jar the {@code iped.rcp.libs}
- * wrapper embeds, read through a wrapper class and scaled by
+ * category icons, T066: the legacy PNG, since task T207 its copy in
+ * {@code iped.rcp.core} opened by {@link LegacyIcons}, scaled by
  * {@link SwtImageData#scaledTo}). One instance per control or part, which
  * disposes it; the cache is bounded by the legacy icon set. UI thread. Since
  * task T189 the gallery has its own instances, at the gallery icon size, for
@@ -74,7 +74,7 @@ public final class ItemIconImages {
             return cache.get(resource);
         }
         Image image = null;
-        try (InputStream in = Version.class.getResourceAsStream(resource)) {
+        try (InputStream in = LegacyIcons.open(resource)) {
             if (in != null) {
                 ImageData source = new ImageData(in);
                 ImageDataProvider provider = zoom -> {

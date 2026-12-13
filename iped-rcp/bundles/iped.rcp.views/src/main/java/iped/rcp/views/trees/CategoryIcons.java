@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.data.Category;
+import iped.rcp.core.items.LegacyIcons;
 import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.common.SwtImageData;
 
@@ -21,12 +22,11 @@ import iped.rcp.views.common.SwtImageData;
  * (legacy {@code CategoryTreeCellRenderer}/{@code IconManager} parity).
  *
  * <p>
- * The PNGs are embedded in the {@code iped.rcp.libs} wrapper bundle (the engine
- * and iped-app share one OSGi class space), so they must be reached through a
- * wrapper class loader ({@link Category}); a first-party bundle class loader
- * does not see resources nested in the wrapper's {@code Bundle-ClassPath}. SWT
- * decodes PNG natively, so this path is independent of the JDK ImageIO
- * png-reader add-exports the bridged AWT viewers need.
+ * Since task T207 the PNGs are the byte-for-byte copies of that folder in
+ * {@code iped.rcp.core} ({@code ui/cat/} of {@link LegacyIcons}), no longer the
+ * iped-app jar embedded in the {@code iped.rcp.libs} wrapper. SWT decodes PNG
+ * natively, so this path is independent of the JDK ImageIO png-reader
+ * add-exports the bridged AWT viewers need.
  *
  * <p>
  * The category objects in the engine tree keep their canonical (non-localized)
@@ -39,7 +39,8 @@ final class CategoryIcons {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CategoryIcons.class);
 
-    private static final String CAT_PATH = "/iped/app/ui/cat/";
+    /** Folder of the copies of the category icons in {@link LegacyIcons}, with the trailing slash. */
+    private static final String CAT_PATH = LegacyIcons.CATEGORIES + "/";
     private static final String ROOT_ICON = "Categories";
     private static final String FALLBACK_ICON = "blank";
 
@@ -76,9 +77,7 @@ final class CategoryIcons {
             return cache.get(baseName);
         }
         Image image = null;
-        // Category is loaded by the wrapper bundle class loader, whose
-        // Bundle-ClassPath includes the embedded iped-app jar with the icons.
-        try (InputStream is = Category.class.getResourceAsStream(CAT_PATH + baseName + ".png")) {
+        try (InputStream is = LegacyIcons.open(CAT_PATH + baseName + ".png")) {
             if (is != null) {
                 // Decode once (32x32 native) and scale per monitor zoom to the
                 // legacy display size: pure Java area averaging (T122), alpha

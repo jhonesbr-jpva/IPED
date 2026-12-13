@@ -51,13 +51,20 @@ import org.slf4j.LoggerFactory;
  * IcePDF viewer, DeltaHex Swing);</li>
  * <li>an engine member that opens a Swing dialog ({@code IOUtil}'s external
  * open confirmation, the {@code IPEDSource}/{@code IPEDMultiSource}
- * constructors that ask for a missing image path).</li>
+ * constructors that ask for a missing image path);</li>
+ * <li>the legacy art of iped-app by its resource path ({@code iped/app/}, with
+ * or without the leading slash) in a string constant of a class outside
+ * {@code iped.rcp.progress} (task T207): the RCP reads the byte-for-byte copies
+ * in {@code icons/legacy/} of {@code iped.rcp.core} through
+ * {@code LegacyIcons}, and only the progress window, which runs in the
+ * processing JVM over {@code iped.jar}, reads that art.</li>
  * </ol>
- * A reference is accepted only through an entry of {@value #ALLOWLIST} (format
- * in its header): {@code permitted} for a legacy type without toolkit in its
- * closure, {@code boundary} for the headless AWT image and value API used from
- * {@code iped/rcp/core/awt/} only (T122), {@code migration:Txxx} for the debt
- * the cited task removes. The list only shrinks: an entry that matches no
+ * A reference of the first three kinds is accepted only through an entry of
+ * {@value #ALLOWLIST} (format in its header): {@code permitted} for a legacy
+ * type without toolkit in its closure, {@code boundary} for the headless AWT
+ * image and value API used from {@code iped/rcp/core/awt/} only (T122),
+ * {@code migration:Txxx} for the debt the cited task removes. No entry accepts
+ * a path of the iped-app art. The list only shrinks: an entry that matches no
  * reference fails the test, and with {@code -Diped.rcp.toolkit.strict=true}
  * (the default from T145) every {@code migration:} entry fails it too.
  *
@@ -244,7 +251,7 @@ class RcpToolkitFreeBytecodeTest {
     /** Kind of a denied reference, as reported. */
     enum ViolationKind {
         TOOLKIT_TYPE("toolkit type"), LEGACY_UI_TYPE("legacy UI type"), DENIED_MEMBER("denied member"),
-        TOOLKIT_STRING("toolkit class name in a string");
+        TOOLKIT_STRING("toolkit class name in a string"), LEGACY_ART_STRING("iped-app art path in a string");
 
         private final String label;
 
@@ -330,6 +337,23 @@ class RcpToolkitFreeBytecodeTest {
                 "iped/engine/data/IPEDMultiSource#<init>(Ljava/io/File;)V",
                 "iped/engine/task/index/IndexItem#checkIfExistsAndAsk");
 
+        /**
+         * The resource folder of the iped-app art (task T207), denied in a
+         * string constant with or without the leading slash, also inside the
+         * recipe of a string concatenation (the recipe of
+         * {@code "/iped/app/ui/" + name + ".png"} holds it). The RCP reads the
+         * copies in {@code icons/legacy/} of {@code iped.rcp.core} through
+         * {@code LegacyIcons}.
+         */
+        static final String LEGACY_ART_PATH = "iped/app/";
+
+        /**
+         * The module that may name the iped-app art: the progress window runs
+         * in the processing JVM and reads the {@code icon/} art of
+         * {@code iped.jar} ({@code ProgressWindow}).
+         */
+        static final String LEGACY_ART_MODULE = "iped.rcp.progress";
+
         private Rules() {
         }
 
@@ -348,6 +372,21 @@ class RcpToolkitFreeBytecodeTest {
 
         static boolean isToolkitString(String value) {
             return TOOLKIT_STRINGS.stream().anyMatch(value::startsWith);
+        }
+
+        /** A string constant naming the iped-app art, in a class of a module other than the progress window. */
+        static boolean isLegacyArtString(String module, String value) {
+            return !LEGACY_ART_MODULE.equals(module) && value.contains(LEGACY_ART_PATH);
+        }
+
+        /**
+         * A string constant as reported: the argument tags of a string
+         * concatenation recipe (U+0001 and U+0002) written as Java escapes, so
+         * that the report keeps no control character.
+         */
+        static String printable(String value) {
+            return '"' + value.replace(String.valueOf((char) 1), "\\u0001").replace(String.valueOf((char) 2), "\\u0002")
+                    + '"';
         }
 
         static List<Violation> violations(ScannedClass scanned) {
@@ -369,6 +408,10 @@ class RcpToolkitFreeBytecodeTest {
                 if (isToolkitString(value)) {
                     violations.add(new Violation(scanned.module(), refs.name(), '"' + value + '"',
                             ViolationKind.TOOLKIT_STRING));
+                }
+                if (isLegacyArtString(scanned.module(), value)) {
+                    violations.add(new Violation(scanned.module(), refs.name(), printable(value),
+                            ViolationKind.LEGACY_ART_STRING));
                 }
             }
             return violations;
@@ -437,6 +480,10 @@ class RcpToolkitFreeBytecodeTest {
         }
 
         private boolean targetMatches(Violation violation) {
+            if (violation.kind() == ViolationKind.LEGACY_ART_STRING) {
+                // no entry accepts the iped-app art, not even * (T207)
+                return false;
+            }
             if (target.equals("*")) {
                 return true;
             }
@@ -445,6 +492,7 @@ class RcpToolkitFreeBytecodeTest {
                 case DENIED_MEMBER -> isMember() && Patterns.memberMatches(target, violation.target());
                 case TOOLKIT_TYPE, LEGACY_UI_TYPE -> TYPE_OR_PACKAGE.matcher(target).matches()
                         && Patterns.typeMatches(target, violation.target());
+                case LEGACY_ART_STRING -> false;
             };
         }
 
@@ -566,17 +614,23 @@ class RcpToolkitFreeBytecodeTest {
 
         /**
          * Returns the problems: allowlist format errors, denied references
-         * without entry (one problem per class), entries that match no
-         * reference and, in strict mode, every {@code migration:} entry.
+         * without entry and paths of the iped-app art (one problem per class
+         * each), entries that match no reference and, in strict mode, every
+         * {@code migration:} entry.
          */
         static List<String> check(List<ScannedClass> classes, Allowlist allowlist, boolean strict) {
             List<String> problems = new ArrayList<>(allowlist.errors());
             Set<Entry> used = new HashSet<>();
             Map<String, List<Violation>> unlisted = new TreeMap<>();
+            Map<String, List<Violation>> legacyArt = new TreeMap<>();
             int violations = 0;
             for (ScannedClass scanned : classes) {
                 for (Violation violation : Rules.violations(scanned)) {
                     violations++;
+                    if (violation.kind() == ViolationKind.LEGACY_ART_STRING) {
+                        legacyArt.computeIfAbsent(violation.className(), k -> new ArrayList<>()).add(violation);
+                        continue;
+                    }
                     List<Entry> matching = allowlist.entries().stream().filter(e -> e.matches(violation)).toList();
                     if (matching.isEmpty()) {
                         unlisted.computeIfAbsent(violation.className(), k -> new ArrayList<>()).add(violation);
@@ -587,6 +641,11 @@ class RcpToolkitFreeBytecodeTest {
             unlisted.forEach((className, list) -> problems.add("denied references without allowlist entry in "
                     + className + " [" + list.get(0).module() + "]: "
                     + list.stream().map(v -> v.target() + " (" + v.kind() + ")").collect(joining(", "))));
+            legacyArt.forEach((className, list) -> problems.add("iped-app art named by path outside "
+                    + Rules.LEGACY_ART_MODULE + " in " + className + " [" + list.get(0).module() + "]: "
+                    + list.stream().map(v -> v.target() + " (" + v.kind() + ")").collect(joining(", "))
+                    + ": read its copy in icons/legacy/ of iped.rcp.core through LegacyIcons (T207);"
+                    + " no allowlist entry accepts it"));
             for (Entry entry : allowlist.entries()) {
                 if (!used.contains(entry)) {
                     problems.add("allowlist entry matches no reference, delete it (the list only shrinks): " + entry);
@@ -895,6 +954,45 @@ class RcpToolkitFreeBytecodeTest {
                     && problem.contains("iped/app/processing/ui/ProgressFrame (legacy UI type)"), problem);
         }
 
+        /**
+         * Task T207: the path of the iped-app art in a string constant, with
+         * or without the leading slash and inside the recipe of a string
+         * concatenation, is denied outside {@code iped.rcp.progress}, whatever
+         * the allowlist says (entries that could only cover it match no
+         * reference); a dotted class name or the module name are no path, and
+         * the progress window of the processing JVM keeps naming the art.
+         */
+        @Test
+        void ipedAppArtPathsAreDeniedOutsideTheProgressWindow() throws IOException {
+            ScannedClass scanned = scannedFixture(LegacyArtFixture.class);
+            List<String> targets = Rules.violations(scanned).stream()
+                    .filter(v -> v.kind() == ViolationKind.LEGACY_ART_STRING).map(Violation::target).sorted()
+                    .toList();
+            assertEquals(3, targets.size(), targets::toString);
+            assertTrue(targets.contains("\"/iped/app/ui/time.png\""), targets::toString);
+            assertTrue(targets.contains("\"iped/app/icon/search16.png\""), targets::toString);
+            // the concatenation: its recipe (or, compiled inline, its first constant)
+            assertTrue(targets.stream().anyMatch(t -> t.startsWith("\"/iped/app/ui/") && !t.contains("time.png")),
+                    targets::toString);
+            assertTrue(targets.stream().noneMatch(t -> t.indexOf(1) >= 0 || t.indexOf(2) >= 0),
+                    "control characters of a recipe are escaped: " + targets);
+            assertEquals(List.of(), Rules.violations(new ScannedClass(Rules.LEGACY_ART_MODULE, scanned.refs())),
+                    "the progress window reads the art of iped.jar");
+
+            Allowlist entries = Allowlist.parse(List.of(FIXTURE_ORIGIN + " -> * ; fixture ; migration:T999",
+                    FIXTURE_ORIGIN + " -> \"/iped/app/ui/time.png\" ; fixture ; migration:T998"));
+            assertEquals(List.of(), entries.errors());
+            List<String> problems = Guard.check(List.of(scanned), entries, false);
+            assertEquals(3, problems.size(), problems::toString);
+            String art = problems.stream().filter(p -> p.startsWith("iped-app art named by path")).findFirst()
+                    .orElseThrow(() -> new AssertionError(problems.toString()));
+            assertTrue(art.contains(FIXTURE_ORIGIN + "$LegacyArtFixture")
+                    && art.contains("\"/iped/app/ui/time.png\" (iped-app art path in a string)")
+                    && art.contains("LegacyIcons"), art);
+            assertEquals(2, problems.stream().filter(p -> p.contains("matches no reference")).count(),
+                    problems::toString);
+        }
+
         @Test
         void entriesCoverTheirReferences() throws IOException {
             Allowlist allowlist = Allowlist.parse(List.of(
@@ -1085,6 +1183,25 @@ class RcpToolkitFreeBytecodeTest {
 
         double value(long input) {
             return input * BIG + RATIO * 31.5d;
+        }
+    }
+
+    /** The iped-app art named by its path, and strings that only look like it (task T207). */
+    static final class LegacyArtFixture {
+        String windowIcon() {
+            return "iped/app/icon/search16.png";
+        }
+
+        String toggle() {
+            return "/iped/app/ui/time.png";
+        }
+
+        String toolbarIcon(String name) {
+            return "/iped/app/ui/" + name + ".png";
+        }
+
+        String notAPath() {
+            return "iped.app.ui.App of iped-app";
         }
     }
 

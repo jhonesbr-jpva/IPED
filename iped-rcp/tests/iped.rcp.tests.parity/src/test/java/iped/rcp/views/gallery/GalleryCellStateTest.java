@@ -29,9 +29,8 @@ import iped.rcp.views.gallery.GalleryCellState.Look;
 class GalleryCellStateTest {
 
     private static final ItemIcons.Icon FOLDER = new ItemIcons.Icon(ItemIcons.TREE_FOLDER, "folder-closed",
-            "/iped/app/ui/tree/folder-closed.png");
-    private static final ItemIcons.Icon PDF = new ItemIcons.Icon(ItemIcons.FILE_FOLDER, "pdf",
-            "/iped/app/ui/file/pdf.png");
+            "ui/tree/folder-closed.png");
+    private static final ItemIcons.Icon PDF = new ItemIcons.Icon(ItemIcons.FILE_FOLDER, "pdf", "ui/file/pdf.png");
 
     @Test
     void untilTheDecodeEndsTheCellShowsDots() {

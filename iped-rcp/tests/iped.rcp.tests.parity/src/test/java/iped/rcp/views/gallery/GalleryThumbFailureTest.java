@@ -26,8 +26,7 @@ import iped.rcp.views.gallery.GalleryCellState.Look;
  */
 class GalleryThumbFailureTest {
 
-    private static final ItemIcons.Icon PDF = new ItemIcons.Icon(ItemIcons.FILE_FOLDER, "pdf",
-            "/iped/app/ui/file/pdf.png");
+    private static final ItemIcons.Icon PDF = new ItemIcons.Icon(ItemIcons.FILE_FOLDER, "pdf", "ui/file/pdf.png");
 
     @Test
     void anImageThatCameOutBeforeTheFailureIsStillTheThumbnail() {

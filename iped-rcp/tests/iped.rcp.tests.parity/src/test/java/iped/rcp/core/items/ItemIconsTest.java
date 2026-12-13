@@ -25,7 +25,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.app.ui.IconManager;
-import iped.engine.Version;
 
 /**
  * Parity of {@link ItemIcons} with the legacy {@code IconManager} (task T110,
@@ -33,8 +32,10 @@ import iped.engine.Version;
  * {@code tree/} listings, {@code wbmP.png} as {@code wbmp}), the same media
  * types with an icon, and for each media type, type, folder, drive and file
  * case the same picture the legacy {@code TableCellRenderer} would show,
- * compared pixel by pixel with the image the legacy decoded. On the flat class
- * path of the harness the icons come from the iped-app jar, as in the release.
+ * compared pixel by pixel with the image the legacy decoded. Since task T207
+ * the icons of {@link ItemIcons} are the copies of the iped.rcp.core jar
+ * ({@link LegacyIcons}), as in the release, and the legacy decodes its own
+ * from the iped-app classes jar of the test class path.
  */
 class ItemIconsTest {
 
@@ -68,8 +69,8 @@ class ItemIconsTest {
     }
 
     private static BufferedImage image(ItemIcons.Icon icon) throws IOException {
-        try (InputStream in = Version.class.getResourceAsStream(icon.resource())) {
-            assertNotNull(in, () -> "missing resource " + icon.resource());
+        try (InputStream in = LegacyIcons.open(icon.resource())) {
+            assertNotNull(in, () -> "missing copy " + icon.resource());
             return ImageIO.read(in);
         }
     }
