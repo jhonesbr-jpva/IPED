@@ -368,6 +368,12 @@
                              of WrapperBundleShapeTest
                              (-Diped.rcp.test.t204.controls=true). -->
                         <iped.rcp.test.product.dir>${project.basedir}/../../products/iped.rcp.product/target/products/iped.rcp.product</iped.rcp.test.product.dir>
+                        <!-- T207: the sources of the SWTBot bundle, whose
+                             oracle of the related items (LegacyRelatedQueries)
+                             LegacyRelatedQueriesCopiesTest compiles and compares
+                             with the legacy table models of the iped-app
+                             classes jar above -->
+                        <iped.rcp.test.swtbot.sources>${project.basedir}/../iped.rcp.tests.swtbot/src/main/java</iped.rcp.test.swtbot.sources>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
