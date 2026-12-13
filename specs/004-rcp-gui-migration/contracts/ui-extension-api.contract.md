@@ -64,7 +64,9 @@ garantia alguma.
   assinante pode não nascer (`NullPointerException` em
   `EventObjectSupplier.java:168`; a linha de status do produto sumiu assim). Os
   objetos do produto assinam pelo broker desde o T195, e o `UiEventTopicGuardTest`
-  do build recusa as duas anotações nas classes do RCP e na extensão de exemplo.
+  do build recusa as duas anotações nas classes do RCP — salvo o tópico de tema
+  da plataforma, que não é `iped/rcp/*` e chega síncrono na UI thread, num só
+  objeto interno — e na extensão de exemplo.
 - IDs de elementos do modelo do produto que são pontos de encaixe estáveis
   (área central, área inferior, área lateral) são listados em
   `iped.rcp.api/ModelAnchors.java` — somente esses IDs são contrato; demais

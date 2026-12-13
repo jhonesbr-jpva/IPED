@@ -44,7 +44,6 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
-import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.StringResult;
@@ -139,8 +138,6 @@ public class MovedDataSourceDialogTest {
     private static final ConcurrentLinkedQueue<String> ANSWERS = new ConcurrentLinkedQueue<>();
     /** What the scripted native chooser was asked. */
     private static final List<ChooserRequest> REQUESTS = Collections.synchronizedList(new ArrayList<>());
-
-    private final SWTBot bot = MainWindow.bot();
 
     @BeforeClass
     public static void processAFolderAndMoveIt() throws Exception {
@@ -554,8 +551,9 @@ public class MovedDataSourceDialogTest {
         }
     }
 
+    /** Waits on the bot of the main window (T232: never {@code new SWTBot()}, a bot of the active shell). */
     private static void waitUntil(String failure, BooleanSupplier condition, long timeoutMs) {
-        new SWTBot().waitUntil(new DefaultCondition() {
+        MainWindow.bot().waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
                 return condition.getAsBoolean();
