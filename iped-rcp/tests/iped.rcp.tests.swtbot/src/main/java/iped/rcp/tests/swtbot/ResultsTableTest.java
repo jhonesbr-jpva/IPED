@@ -10,6 +10,9 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
 import java.text.Collator;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -23,6 +26,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import org.apache.lucene.document.Document;
@@ -43,7 +50,9 @@ import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.e4.core.contexts.IEclipseContext;
 import org.eclipse.e4.ui.model.application.MApplication;
+import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.nebula.widgets.gallery.AbstractGridGroupRenderer;
 import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
@@ -100,8 +109,10 @@ import iped.rcp.core.filters.FieldValueMenu.Kind;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.CellText;
+import iped.rcp.core.layout.LayoutReset;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
@@ -109,6 +120,7 @@ import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.views.CellValueMenu;
 import iped.rcp.views.ColumnValueListPopup;
 import iped.rcp.views.ResultColumns;
+import iped.rcp.views.ResultsTablePart;
 import iped.rcp.views.filters.FiltersPanelPart;
 import iped.utils.DateUtil;
 import iped.utils.LocalizedFormat;
@@ -1513,6 +1525,341 @@ public class ResultsTableTest {
             }
         }
         return count;
+    }
+
+    // ------------------------------------------------------------------
+    // TB-05 (T225)
+
+    /** One row of the results table as a repaint left it: its data and the text of each column. */
+    private record RowShown(int row, Object data, List<String> texts, boolean checked) {
+    }
+
+    /**
+     * What the repaints of {@link #repaintWhileTheSessionCloses} showed: the
+     * state of the close and of the index reader when the rows of the closing
+     * session were painted, those rows, the rows painted once the session was
+     * closed, and the columns of the bookmarks and of the name.
+     */
+    private record CloseRepaints(String closing, List<RowShown> whileClosing, List<RowShown> afterClose,
+            int bookmarkColumn, int nameColumn) {
+    }
+
+    /** The row the repaints scroll the table to, besides its top: the middle of the listing. */
+    private static int scrolledRow(Table table) {
+        return table.getItemCount() / 2;
+    }
+
+    /**
+     * Task T225 (inventory TB-05): a repaint of the results table between the
+     * close of the case session and the clearing of the table
+     * ({@code onCaseClosed}) leaves no error text in a cell and no
+     * {@code Error rendering field} WARN in the log of the UI, with the table
+     * at its top and scrolled to the middle of the listing, and the switch of
+     * the case, the case opened again while the table is scrolled and painted,
+     * lists it without either. The race is made deterministic: the table reads
+     * the session through a manager of the test that keeps answering the
+     * session of before the close (the session a row read before the close
+     * began), and the UI thread is held from before the close until the
+     * forced repaints are done, so the clearing the close posts waits behind
+     * them:
+     * <ol>
+     * <li>while the close is under way, the session closing and its index
+     * reader still open (the close waits for the monitor of the reader, held
+     * by the test: {@code IndexReader.close} is synchronized), each row reads
+     * its fields and the bookmarks fail with no case session open: the
+     * bookmark cell stays empty, the failure goes to the debug log, and the
+     * other cells show the item;</li>
+     * <li>once the session is closed, its reader closed, the row values are
+     * unavailable ({@code loadDoc} gives {@code null}): the row stays empty, as
+     * a row painted after the close, without reading the bookmarks or the
+     * name.</li>
+     * </ol>
+     * The log is read by {@link UiLogCapture}.
+     */
+    @Test
+    public void aRepaintWhileTheCaseClosesLeavesNoErrorInTheCellsOrTheLog() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        if (!liveColumns(table).fields().contains(ResultColumns.BOOKMARK)) {
+            showColumn(table, ResultColumns.BOOKMARK);
+        }
+        List<Path> casePaths = sessions.getCasePaths();
+        CaseSession closedSession = sessions.getSession();
+        IndexReader reader = closedSession.getSource().getReader();
+        String error = CellText.error();
+        AtomicInteger sessionReads = new AtomicInteger();
+        ICaseSessionManager frozen = answeringAlways(sessions, closedSession, sessionReads);
+        AtomicReference<Throwable> closeFailure = new AtomicReference<>();
+        AtomicReference<Thread> closer = new AtomicReference<>();
+
+        try (UiLogCapture log = UiLogCapture.start(ResultsTablePart.class)) {
+            CloseRepaints repaints;
+            ui(() -> readSessionThrough(frozen));
+            try {
+                repaints = UIThreadRunnable.syncExec((Result<CloseRepaints>) () -> repaintWhileTheSessionCloses(
+                        table.widget, reader, closer, closeFailure));
+            } finally {
+                ui(() -> readSessionThrough(null));
+            }
+            Thread closing = closer.get();
+            if (closing != null) {
+                closing.join(OPEN_TIMEOUT_MS);
+                assertFalse("the close of the case must end", closing.isAlive());
+            }
+            assertNull("the close of the case failed: " + closeFailure.get(), closeFailure.get());
+            assertTrue("the close must wait for the monitor of the index reader, the session closing: "
+                    + repaints.closing(), repaints.closing().startsWith(SessionState.CLOSING.name()));
+            List<String> errorCells = new ArrayList<>();
+            for (RowShown row : concat(repaints.whileClosing(), repaints.afterClose())) {
+                if (row.texts().contains(error)) {
+                    errorCells.add(row.row() + ": " + row.texts());
+                }
+            }
+            String loggedWhileClosing = log.text();
+            assertTrue("no error text in a cell and no 'Error rendering field' in the log of the UI while the case"
+                    + " closed: cells " + errorCells + "; log:\n" + loggedWhileClosing,
+                    errorCells.isEmpty() && !loggedWhileClosing.contains("Error rendering field"));
+
+            // 1. the session closing, its reader open: the fields shown, the bookmark cell empty
+            assertFalse("rows painted while the session closed", repaints.whileClosing().isEmpty());
+            for (RowShown row : repaints.whileClosing()) {
+                assertNotNull("the row " + row.row() + " painted while the session closed shows its item",
+                        row.data());
+                assertEquals("the bookmark cell of the row " + row.row() + " stays empty with no case session open",
+                        "", row.texts().get(repaints.bookmarkColumn()));
+            }
+            assertTrue("the rows painted while the session closed read the fields of their items: "
+                    + repaints.whileClosing(), repaints.whileClosing().stream()
+                            .anyMatch(row -> !row.texts().get(repaints.nameColumn()).isEmpty()));
+
+            // 2. the session closed: the rows stay empty
+            assertFalse("rows painted once the session was closed", repaints.afterClose().isEmpty());
+            for (RowShown row : repaints.afterClose()) {
+                assertNull("the row " + row.row() + " painted once the session was closed holds no item",
+                        row.data());
+                assertTrue("the row " + row.row() + " painted once the session was closed stays empty: "
+                        + row.texts(), row.texts().stream().allMatch(String::isEmpty));
+                assertFalse("the row " + row.row() + " painted once the session was closed is not checked",
+                        row.checked());
+            }
+            int painted = repaints.whileClosing().size() + repaints.afterClose().size();
+            assertTrue("the rows read the session of the test (" + sessionReads.get() + " reads for " + painted
+                    + " rows)", sessionReads.get() >= painted);
+
+            // the clearing the close posted empties the table
+            waitUntil("the closed case must leave the table empty",
+                    () -> table.rowCount() == 0 && searchService.getCurrent() == null, WAIT_MS);
+
+            // 3. the switch: the case opens again while the table is scrolled and painted
+            List<String> errorsSeen = new CopyOnWriteArrayList<>();
+            AtomicInteger pumped = new AtomicInteger();
+            AtomicReference<Boolean> pumping = new AtomicReference<>(Boolean.TRUE);
+            Thread pump = new Thread(() -> {
+                while (pumping.get()) {
+                    UIThreadRunnable.syncExec((VoidResult) () -> {
+                        Table widget = table.widget;
+                        if (widget.isDisposed() || widget.getItemCount() == 0) {
+                            return;
+                        }
+                        int top = pumped.getAndIncrement() % 2 == 0 ? 0 : scrolledRow(widget);
+                        for (RowShown row : repaint(widget, top)) {
+                            if (row.texts().contains(error)) {
+                                errorsSeen.add(row.row() + ": " + row.texts());
+                            }
+                        }
+                    });
+                    try {
+                        Thread.sleep(25);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }, "t225-repaint");
+            pump.setDaemon(true);
+            pump.start();
+            SWTBotTable reopened;
+            try {
+                reopened = SearchBarDriver.openCase(MainWindow.bot(), casePaths, OPEN_TIMEOUT_MS);
+            } finally {
+                pumping.set(Boolean.FALSE);
+                pump.join(WAIT_MS);
+            }
+            List<RowShown> listed = UIThreadRunnable.syncExec((Result<List<RowShown>>) () -> {
+                List<RowShown> rows = new ArrayList<>(repaint(reopened.widget, scrolledRow(reopened.widget)));
+                rows.addAll(repaint(reopened.widget, 0));
+                return rows;
+            });
+            assertTrue("no error text in a cell while the case opened again: " + errorsSeen, errorsSeen.isEmpty());
+            for (RowShown row : listed) {
+                assertFalse("no error text in the row " + row.row() + " of the case opened again: " + row.texts(),
+                        row.texts().contains(error));
+                assertNotNull("the row " + row.row() + " of the case opened again shows its item", row.data());
+            }
+
+            String logged = log.text();
+            assertFalse("the log of the UI must have no 'Error rendering field' (T225):\n" + logged,
+                    logged.contains("Error rendering field"));
+            assertFalse("the log of the UI must have no 'No case session is open' of the table:\n" + logged,
+                    logged.contains("No case session is open"));
+            LOGGER.info("T225 TB-05: {} rows painted while the session closed (its reader open) showed their items"
+                    + " with an empty bookmark cell, {} rows painted once it was closed stayed empty, {} repaints"
+                    + " while the case opened again, {} rows of the case opened again; no error text and no"
+                    + " WARN of the table in {} logger contexts", repaints.whileClosing().size(),
+                    repaints.afterClose().size(), pumped.get(), listed.size(), log.contexts());
+        } finally {
+            if (!sessions.isOpen()) {
+                // a failure left the case closed: the tests after this one need it open
+                SearchBarDriver.openCase(MainWindow.bot(), casePaths, OPEN_TIMEOUT_MS);
+            }
+        }
+    }
+
+    /**
+     * UI thread: the repaints of {@link #aRepaintWhileTheCaseClosesLeavesNoErrorInTheCellsOrTheLog}.
+     * Holding the monitor of {@code reader}, starts the close of the case on a
+     * thread of its own ({@code closer}) and waits until the session is no
+     * longer ready; with the session closing and the reader open, repaints
+     * the rows at the top of the table and at its middle. Then lets the close
+     * go on, waits until the session is closed and repaints the same rows.
+     */
+    private CloseRepaints repaintWhileTheSessionCloses(Table table, IndexReader reader, AtomicReference<Thread> closer,
+            AtomicReference<Throwable> closeFailure) {
+        int[] tops = { 0, scrolledRow(table) };
+        int bookmarkColumn = columnIndex(table, ResultColumns.BOOKMARK);
+        int nameColumn = columnIndex(table, BasicProps.NAME);
+        Thread close = new Thread(() -> {
+            try {
+                sessions.close();
+            } catch (Throwable e) {
+                closeFailure.set(e);
+            }
+        }, "t225-close");
+        close.setDaemon(true);
+        closer.set(close);
+        List<RowShown> whileClosing = new ArrayList<>();
+        String closing;
+        synchronized (reader) {
+            close.start();
+            // the close marks the session CLOSING, then closes the source:
+            // first the index reader, whose close waits for this monitor
+            holdUntil(() -> sessions.getState() != SessionState.READY || closeFailure.get() != null, WAIT_MS);
+            closing = sessions.getState() + ", reader references " + reader.getRefCount();
+            if (sessions.getState() == SessionState.CLOSING && reader.getRefCount() > 0) {
+                for (int top : tops) {
+                    whileClosing.addAll(repaint(table, top));
+                }
+            }
+        }
+        holdUntil(() -> sessions.getState() == SessionState.CLOSED || closeFailure.get() != null, OPEN_TIMEOUT_MS);
+        List<RowShown> afterClose = new ArrayList<>();
+        if (sessions.getState() == SessionState.CLOSED) {
+            for (int top : tops) {
+                afterClose.addAll(repaint(table, top));
+            }
+        }
+        return new CloseRepaints(closing, whileClosing, afterClose, bookmarkColumn, nameColumn);
+    }
+
+    /**
+     * UI thread: scrolls the table to {@code top}, clears its rows and paints
+     * it again, and returns the rows on the screen as they were filled
+     * ({@code SWT.SetData}: by the paint, or by the first read of a row the
+     * paint did not reach, as on a locked desktop).
+     */
+    private static List<RowShown> repaint(Table table, int top) {
+        table.setTopIndex(top);
+        table.clearAll();
+        table.redraw();
+        table.update();
+        int first = table.getTopIndex();
+        int visible = Math.max(1, table.getClientArea().height / Math.max(1, table.getItemHeight()));
+        int last = Math.min(table.getItemCount(), first + visible);
+        List<RowShown> rows = new ArrayList<>(Math.max(0, last - first));
+        for (int row = first; row < last; row++) {
+            TableItem item = table.getItem(row);
+            List<String> texts = new ArrayList<>(table.getColumnCount());
+            for (int column = 0; column < table.getColumnCount(); column++) {
+                texts.add(item.getText(column));
+            }
+            rows.add(new RowShown(row, item.getData(), texts, item.getChecked()));
+        }
+        return rows;
+    }
+
+    /** UI thread: the index of the column of {@code field}. */
+    private static int columnIndex(Table table, String field) {
+        for (TableColumn column : table.getColumns()) {
+            if (field.equals(column.getData())) {
+                return table.indexOf(column);
+            }
+        }
+        throw new AssertionError("the table has no column of " + field);
+    }
+
+    private static List<RowShown> concat(List<RowShown> first, List<RowShown> second) {
+        List<RowShown> rows = new ArrayList<>(first);
+        rows.addAll(second);
+        return rows;
+    }
+
+    /** UI thread: waits, holding the UI thread, until {@code condition} holds or {@code timeoutMs} pass. */
+    private static void holdUntil(BooleanSupplier condition, long timeoutMs) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (!condition.getAsBoolean() && System.nanoTime() - deadline < 0) {
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * UI thread: the results table reads the session through {@code manager},
+     * set in the context of its part (e4 injects it again), or, for
+     * {@code null}, through the session service again.
+     */
+    private static void readSessionThrough(ICaseSessionManager manager) {
+        MPart part = mainWindowModel().getContext().get(EPartService.class).findPart(LayoutReset.RESULTS_PART_ID);
+        assertNotNull("the part of the results table", part);
+        IEclipseContext context = part.getContext();
+        assertNotNull("the context of the part of the results table", context);
+        if (manager == null) {
+            context.remove(ICaseSessionManager.class);
+        } else {
+            context.set(ICaseSessionManager.class, manager);
+        }
+    }
+
+    /**
+     * A session manager that answers {@code session} to every
+     * {@code getSession()}, counted in {@code reads}, and asks {@code manager}
+     * everything else: the session as a row that read it just before the close
+     * began holds it.
+     */
+    private static ICaseSessionManager answeringAlways(ICaseSessionManager manager, CaseSession session,
+            AtomicInteger reads) {
+        return (ICaseSessionManager) Proxy.newProxyInstance(ICaseSessionManager.class.getClassLoader(),
+                new Class<?>[] { ICaseSessionManager.class }, (proxy, method, args) -> {
+                    if ("getSession".equals(method.getName()) && method.getParameterCount() == 0) {
+                        reads.incrementAndGet();
+                        return session;
+                    }
+                    if (method.getDeclaringClass() == Object.class) {
+                        return switch (method.getName()) {
+                            case "equals" -> proxy == args[0];
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            default -> "the session manager of T225 answering " + session;
+                        };
+                    }
+                    try {
+                        return method.invoke(manager, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
     }
 
     // ------------------------------------------------------------------

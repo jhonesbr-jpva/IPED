@@ -196,7 +196,6 @@ final class SearchBarDriver {
      */
     static SWTBotTable reopenCase(SWTBot bot, long timeoutMs, WhileClosed whileClosed) throws Exception {
         ICaseSessionManager sessions = service(ICaseSessionManager.class);
-        SearchService searchService = searchService();
         List<Path> casePaths = sessions.getCasePaths();
         if (casePaths.isEmpty()) {
             throw new AssertionError("no case is open to reopen");
@@ -204,6 +203,20 @@ final class SearchBarDriver {
         // test thread, never the UI thread: open() blocks on the index load
         sessions.close();
         whileClosed.run();
+        return openCase(bot, casePaths, timeoutMs);
+    }
+
+    /**
+     * Opens {@code casePaths} through the session service, with no case open,
+     * and waits until the results table lists the opened case (task T150).
+     * Call it from the test thread, never the UI thread: the open blocks on the
+     * load of the index.
+     *
+     * @return the results table, showing the listing of the opened case
+     */
+    static SWTBotTable openCase(SWTBot bot, List<Path> casePaths, long timeoutMs) {
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        SearchService searchService = searchService();
         CaseSession session;
         try {
             session = sessions.open(casePaths);
