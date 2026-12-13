@@ -161,7 +161,8 @@ class EngineTempFolderTest {
      * class, split at that separator: the helper could not load its class and
      * ended at once (exit code 1), and both folders stayed. Now it waits for
      * the process, deletes the folder and the folder of its class, and leaves
-     * another engine folder alone.
+     * another engine folder alone; and no warning is logged, for it ended
+     * after the process.
      */
     @Test
     void theHelperAlsoRunsWhenThePathOfTheBaseFolderHasTheClassPathSeparator() throws Exception {
@@ -181,6 +182,7 @@ class EngineTempFolderTest {
                 assertTrue(watched.waitFor(60, TimeUnit.SECONDS), "the watched process ends");
                 assertTrue(helper.waitFor(90, TimeUnit.SECONDS), "the helper ends once it deleted the folder");
                 exitCode = helper.exitValue();
+                awaitWatcher(helper);
             } finally {
                 watched.destroyForcibly();
             }
@@ -191,6 +193,7 @@ class EngineTempFolderTest {
                 assertEquals(List.of(decoy), left.toList(),
                         "the folder of the helper class is gone too, another engine folder stays");
             }
+            assertEquals(List.of(), warnings.warnings(), "no warning: the helper ended after the process");
             System.out.println("T241 helper under a base folder with the class path separator '"
                     + File.pathSeparatorChar + "' (" + separatorBase + "): exit code 0, the folder and the folder "
                     + "of the helper class deleted once the process ended, another engine folder left alone");
@@ -232,6 +235,7 @@ class EngineTempFolderTest {
             helper.destroyForcibly();
             assertTrue(helper.waitFor(60, TimeUnit.SECONDS), "the helper ends once killed");
             int exitCode = helper.exitValue();
+            awaitWatcher(helper);
             List<String> logged = warnings.awaitWarnings(1, WARN_TIMEOUT_MILLIS);
             assertEquals(1, logged.size(), "one warning for the helper that ended first: " + logged);
             String warning = logged.get(0);
@@ -261,6 +265,21 @@ class EngineTempFolderTest {
      */
     private static String nameWithTheClassPathSeparator() {
         return File.pathSeparatorChar == ':' ? "C:\\iped\\temp" : "iped;temp";
+    }
+
+    /**
+     * Waits for the thread of {@link EngineTempFolder} that waits for the end
+     * of {@code helper} (T241), which logs right after the helper ended, when
+     * it logs at all; a thread that already ended is not there.
+     */
+    private static void awaitWatcher(Process helper) throws InterruptedException {
+        String name = EngineTempFolder.WATCHER_THREAD_PREFIX + helper.pid();
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (name.equals(thread.getName())) {
+                thread.join(WARN_TIMEOUT_MILLIS);
+                assertFalse(thread.isAlive(), "the thread that waits for the end of the helper is still alive");
+            }
+        }
     }
 
     /** A JVM of the runtime of this one that sleeps {@code millis} milliseconds. */

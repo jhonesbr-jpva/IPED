@@ -52,6 +52,17 @@ import iped.engine.sleuthkit.SleuthkitClient;
  * {@link #releaseAtExit()} (task T221): the {@code SleuthkitServer} processes
  * this JVM started stop first, while it still runs, so none of them holds files
  * of the folder when the helper deletes it.
+ *
+ * <p>
+ * Task T241: the class path of the helper is the name of the folder of its
+ * class, relative to its working folder, the folder that holds the engine
+ * folder. It was the absolute path of that folder, which the class path
+ * separator of the system splits: on Linux the {@code indexTemp} of a case
+ * processed on Windows ({@code C:\iped\temp}) is a folder relative to the
+ * working folder of the UI there, with a {@code :} in its path, and the helper
+ * ended at once without its class, so nothing deleted the folders. A helper
+ * that ends while this process still runs is logged as a WARN, with its exit
+ * code and the folder that stays.
  */
 public final class EngineTempFolder {
 
@@ -73,6 +84,12 @@ public final class EngineTempFolder {
 
     /** Prefix of the folder that holds the class of the helper process while it runs. */
     static final String REAPER_DIR_PREFIX = "iped-rcp-reaper"; //$NON-NLS-1$
+
+    /**
+     * Name of the thread that waits for the end of a helper process, followed
+     * by the pid of the helper (task T241).
+     */
+    static final String WATCHER_THREAD_PREFIX = "iped-rcp-temp-folder-helper-"; //$NON-NLS-1$
 
     private static final Object LOCK = new Object();
 
@@ -241,13 +258,20 @@ public final class EngineTempFolder {
      * {@link TempFolderReaper}. Its class is copied to a folder of its own
      * next to {@code folder} (a plain JVM cannot read the class path of an
      * OSGi bundle), which the helper deletes last. The helper writes nothing
-     * and reads nothing.
+     * and reads nothing. Its working folder is the one that holds
+     * {@code folder}, and its class path the name of the folder of its class,
+     * relative to it (task T241): no class path separator in the path of that
+     * folder can split it. A helper that ends while process {@code pid} still
+     * runs is logged as a WARN ({@link #warnIfEndsFirst}).
      */
     static Process startReaper(long pid, Path folder) throws IOException {
         if (!isEngineTempFolder(folder)) {
             throw new IOException("Not an engine temporary folder: " + folder);
         }
-        Path base = folder.getParent();
+        // taken before the helper starts: with its start time, a pid reused once that process ended is not it
+        Optional<ProcessHandle> watched = ProcessHandle.of(pid);
+        Path engineFolder = folder.toAbsolutePath();
+        Path base = engineFolder.getParent();
         Path classes = Files.createTempDirectory(base, REAPER_DIR_PREFIX);
         String resource = TempFolderReaper.class.getSimpleName() + ".class"; //$NON-NLS-1$
         Path classFile = classes.resolve(TempFolderReaper.class.getName().replace('.', File.separatorChar) + ".class"); //$NON-NLS-1$
@@ -269,11 +293,15 @@ public final class EngineTempFolder {
         command.add("-XX:+UseSerialGC"); //$NON-NLS-1$
         command.add("-XX:TieredStopAtLevel=1"); //$NON-NLS-1$
         command.add("-XX:-UsePerfData"); //$NON-NLS-1$
+        // the folder of the class by its name, relative to the working folder below (task T241): its
+        // absolute path was split at a class path separator in the path of the base folder (':' on Linux,
+        // where the indexTemp C:\iped\temp of a case processed on Windows is a relative folder; ';' on
+        // Windows), and the helper ended at once, unable to load its class
         command.add("-cp"); //$NON-NLS-1$
-        command.add(classes.toString());
+        command.add(classes.getFileName().toString());
         command.add(TempFolderReaper.class.getName());
         command.add(Long.toString(pid));
-        command.add(folder.toString());
+        command.add(engineFolder.toString());
         command.add(classes.toString());
         ProcessBuilder builder = new ProcessBuilder(command);
         // never the working folder of this process, nor the folders it deletes
@@ -281,12 +309,53 @@ public final class EngineTempFolder {
         builder.redirectInput(ProcessBuilder.Redirect.from(new File(isWindows() ? "NUL" : "/dev/null"))); //$NON-NLS-1$ //$NON-NLS-2$
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         builder.redirectError(ProcessBuilder.Redirect.DISCARD);
+        Process helper;
         try {
-            return builder.start();
+            helper = builder.start();
         } catch (IOException | RuntimeException e) {
             TempFolderReaper.deleteTree(classes);
             throw e;
         }
+        watched.ifPresent(process -> warnIfEndsFirst(helper, process, engineFolder, classes));
+        return helper;
+    }
+
+    /**
+     * Logs a WARN when {@code helper} ends while {@code watched}, the process
+     * it waits for, still runs (task T241): nothing deletes {@code folder}
+     * once that process ends. In the UI that process is this JVM, so it is
+     * every end of the helper this JVM sees: a helper that could not load its
+     * class, or that was killed. The output of the helper is discarded, so the
+     * exit code is all there is to tell why.
+     *
+     * <p>
+     * A daemon thread started here waits for the end, with the permissions of
+     * the caller, and not a stage of {@code Process.onExit}: those complete in
+     * threads of the common fork-join pool, which have no permission once the
+     * engine installed its security manager (at the first case a JVM opens,
+     * {@code Configuration.loadConfigurables}), as the class path argument
+     * files of the parity harness found (task T243).
+     */
+    private static void warnIfEndsFirst(Process helper, ProcessHandle watched, Path folder, Path classes) {
+        Thread thread = new Thread(() -> {
+            int exitCode;
+            try {
+                exitCode = helper.waitFor();
+            } catch (InterruptedException e) {
+                // nobody interrupts this thread
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (watched.isAlive()) {
+                List<Path> left = Stream.of(folder, classes)
+                        .filter(path -> Files.exists(path, LinkOption.NOFOLLOW_LINKS)).toList();
+                LOGGER.warn("The helper process {} ended with exit code {} while process {} still runs: the engine "
+                        + "temporary folder {} stays after that process ends (left now: {})", helper.pid(), exitCode,
+                        watched.pid(), folder, left);
+            }
+        }, WATCHER_THREAD_PREFIX + helper.pid());
+        thread.setDaemon(true);
+        thread.start();
     }
 
     /** The {@code java} of the runtime of this JVM ({@code javaw} on Windows: no console window). */
