@@ -191,7 +191,12 @@ public class SearchAppLauncherTest {
      * {@code maven-antrun-plugin} declared only in the profile, as its last
      * plugin, so Maven appends it after the plugins of the build, which hold
      * {@code maven-resources-plugin}, and runs the executions of a phase in that
-     * order. On Windows the Ant {@code chmod} task does nothing.
+     * order. The Ant target names the folder of {@code release.dir} with
+     * {@code project.basedir}: Ant does not know
+     * {@code project.parent.build.directory}, the root of {@code release.dir},
+     * which Maven resolves only in plugin parameters (a {@code release.dir} in the
+     * target failed the first Linux build of T240 with "does not exist"). On
+     * Windows the Ant {@code chmod} task does nothing.
      */
     @Test
     public void theRcpProfileGivesTheReleaseScriptTheExecutableBit() throws Exception {
@@ -219,7 +224,11 @@ public class SearchAppLauncherTest {
         Element task = child(child(child(chmod, "configuration"), "target"), "chmod");
         assertEquals("755", task.getAttribute("perm"));
         Element fileset = child(task, "fileset");
-        assertEquals(bin, fileset.getAttribute("dir"));
+        // release.dir/bin, in the words the Ant target can resolve (the parent of this module is the root pom of
+        // the repository, whose build directory is the default target)
+        assertEquals("${project.parent.build.directory}/release/iped-${project.version}",
+                text(child(project, "properties"), "release.dir"));
+        assertEquals("${project.basedir}/../target/release/iped-${project.version}/bin", fileset.getAttribute("dir"));
         assertEquals(SCRIPT.getFileName().toString(), child(fileset, "include").getAttribute("name"));
 
         // after the copy

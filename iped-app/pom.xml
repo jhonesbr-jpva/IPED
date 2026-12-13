@@ -924,10 +924,14 @@
                          phase as the copy, and maven-antrun-plugin is declared only
                          in this profile, as its last plugin: Maven appends it after
                          the plugins of the build and runs the executions of a phase
-                         in plugin order, so the chmod follows the copy
-                         (SearchAppLauncherTest checks it). The Ant chmod task does
-                         nothing on Windows. The processing gives the copy at the
-                         case root its executable bit (Manager.prepareOutputFolder). -->
+                         in plugin order, so the chmod follows the copy. The folder
+                         is release.dir/bin spelled with project.basedir: Ant does not
+                         know ${project.parent.build.directory}, which Maven resolves
+                         only for plugin parameters, so a ${release.dir} in the target
+                         stays unresolved (SearchAppLauncherTest checks both). The Ant
+                         chmod task does nothing on Windows. The processing gives the
+                         copy at the case root its executable bit
+                         (Manager.prepareOutputFolder). -->
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-antrun-plugin</artifactId>
@@ -942,7 +946,7 @@
                                 <configuration>
                                     <target>
                                         <chmod perm="755">
-                                            <fileset dir="${release.dir}/bin">
+                                            <fileset dir="${project.basedir}/../target/release/iped-${project.version}/bin">
                                                 <include name="IPED-SearchApp.sh"/>
                                             </fileset>
                                         </chmod>
