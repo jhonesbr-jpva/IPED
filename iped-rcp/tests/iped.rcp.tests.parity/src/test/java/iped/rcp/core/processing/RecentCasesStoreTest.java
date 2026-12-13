@@ -620,9 +620,9 @@ class RecentCasesStoreTest {
                     "-Dfile.encoding=UTF-8", RecentCasesWriterProcess.class.getName(), file.toString(),
                     folder.toString(), prefix, Integer.toString(count));
             ProcessBuilder builder = new ProcessBuilder(command).redirectError(errorLog.toFile());
-            // the class path of this JVM, in an argument file of the java launcher
-            // (T243): longer than one argument or environment string may be on
-            // Linux once this JVM has opened a few cases
+            // the class path of this JVM goes in an argument file of the java
+            // launcher (T243): once this JVM has opened a few cases, it is longer
+            // than Linux takes for one argument or environment string
             return new WriterProcess(ChildClassPath.start(builder), errorLog);
         }
 

@@ -137,9 +137,9 @@ class EngineTempFolderTest {
                 "-Xmx16m", Sleeper.class.getName(), Long.toString(millis));
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         builder.redirectError(ProcessBuilder.Redirect.DISCARD);
-        // the class path of this JVM, in an argument file of the java launcher
-        // (T243): longer than one argument or environment string may be on
-        // Linux once this JVM has opened a few cases
+        // the class path of this JVM goes in an argument file of the java
+        // launcher (T243): once this JVM has opened a few cases, it is longer
+        // than Linux takes for one argument or environment string
         return ChildClassPath.start(builder);
     }
 
