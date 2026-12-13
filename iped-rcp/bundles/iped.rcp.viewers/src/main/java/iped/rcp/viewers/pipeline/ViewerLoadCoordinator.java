@@ -13,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -42,6 +43,7 @@ import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.viewers.web.ContentServer;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
@@ -99,7 +101,12 @@ import jakarta.inject.Named;
  * (legacy single {@code chkFixed} check box of all viewer docks,
  * {@code App.java:1137-1141});</li>
  * <li>shares resources computed once per stamp between parts
- * ({@link #shared}): the text document of Text and Hits (task T129).</li>
+ * ({@link #shared}): the text document of Text and Hits (task T129);</li>
+ * <li>opens the stamp of every input it publishes in the local delivery of
+ * the web viewers ({@link ContentServer}, task T128) and retires it when it
+ * releases the input: the routes of a superseded stamp answer 404 from then
+ * on. Stamps come from one counter of the process, so the stamps of two
+ * windows never meet in the delivery.</li>
  * </ul>
  *
  * <p>
@@ -186,6 +193,14 @@ public final class ViewerLoadCoordinator {
     private final List<Listener> listeners = new ArrayList<>();
     private final List<RenderListener> renderListeners = new CopyOnWriteArrayList<>();
 
+    /**
+     * Source of the stamps of every coordinator of the process (task T128):
+     * each coordinator still sees its own stamps grow, and the local delivery
+     * of the web viewers, one per process, never gets the same stamp from two
+     * windows.
+     */
+    private static final AtomicLong STAMPS = new AtomicLong();
+
     /** Stamp of the latest selection or content; written on the UI thread only. */
     private volatile long stamp;
     /** Latest published input, {@code null} before the first one. */
@@ -268,7 +283,7 @@ public final class ViewerLoadCoordinator {
         }
         selection = null;
         cancelResolve();
-        publish(ViewerInput.empty(++stamp, null));
+        publish(ViewerInput.empty(nextStamp(), null));
     }
 
     /**
@@ -284,7 +299,7 @@ public final class ViewerLoadCoordinator {
         boolean selectionPending = pending;
         cancelResolve();
         pending = selectionPending;
-        long newStamp = ++stamp;
+        long newStamp = nextStamp();
         resolve(newStamp, selection);
     }
 
@@ -322,7 +337,7 @@ public final class ViewerLoadCoordinator {
         boolean selectionPending = pending;
         cancelResolve();
         pending = selectionPending;
-        long newStamp = ++stamp;
+        long newStamp = nextStamp();
         resolve(newStamp, selection);
     }
 
@@ -348,7 +363,7 @@ public final class ViewerLoadCoordinator {
         }
         selection = newSelection;
         cancelResolve();
-        long newStamp = ++stamp;
+        long newStamp = nextStamp();
         if (newSelection == null || newSelection.activeItem() == null) {
             publish(ViewerInput.empty(newStamp, newSelection == null ? null : newSelection.originPartId()));
             return;
@@ -362,6 +377,12 @@ public final class ViewerLoadCoordinator {
             }
         }
         resolve(newStamp, newSelection);
+    }
+
+    /** A new stamp from the counter of the process, as the current one. UI thread. */
+    private long nextStamp() {
+        stamp = STAMPS.incrementAndGet();
+        return stamp;
     }
 
     private void resolve(long resolveStamp, SelectionContext toResolve) {
@@ -396,6 +417,11 @@ public final class ViewerLoadCoordinator {
         current = input;
         pending = false;
         resolveJob = null;
+        if (!input.isEmpty()) {
+            // before the parts load it: a web viewer publishes its content
+            // under this stamp in the local delivery (task T128)
+            ContentServer.get().openStamp(input.stamp());
+        }
         releaseSharedBefore(input.stamp());
         for (Listener listener : List.copyOf(listeners)) {
             try {
@@ -418,12 +444,15 @@ public final class ViewerLoadCoordinator {
      * {@code FileProcessor.disposeLastItem}, {@code App.java:477}). Every
      * resolution creates item objects of its own, so no other input shares
      * them. Only items the coordinator resolved itself are released; content
-     * shown through {@link #showContent} stays the caller's.
+     * shown through {@link #showContent} stays the caller's. The stamp of the
+     * input is retired in the local delivery at the same moment, before the
+     * items (task T128).
      */
     private static void releaseItems(ViewerInput old, ViewerInput keep, long delayMs) {
         if (old == null) {
             return;
         }
+        long oldStamp = old.stamp();
         Set<IItem> items = Collections.newSetFromMap(new IdentityHashMap<>());
         if (old.item() != null) {
             items.add(old.item());
@@ -435,14 +464,19 @@ public final class ViewerLoadCoordinator {
             items.remove(keep.item());
             items.remove(keep.viewItem());
         }
-        if (items.isEmpty()) {
+        boolean open = ContentServer.get().isOpen(oldStamp);
+        if (items.isEmpty() && !open) {
             return;
         }
         if (delayMs <= 0) {
+            // the stamp goes first: no request of the delivery reads an item
+            // released below
+            ContentServer.get().retireStamp(oldStamp);
             disposeAll(items);
             return;
         }
         Job job = Job.create("Release the items of a superseded viewer input", monitor -> { //$NON-NLS-1$
+            ContentServer.get().retireStamp(oldStamp);
             disposeAll(items);
             return Status.OK_STATUS;
         });
@@ -450,7 +484,9 @@ public final class ViewerLoadCoordinator {
         try {
             job.schedule(delayMs);
         } catch (IllegalStateException e) {
-            // the job manager is already shut down (the application is exiting)
+            // the job manager is already shut down (the application is exiting):
+            // the stamp goes at once, the items with the process
+            ContentServer.get().retireStamp(oldStamp);
             LOGGER.debug("Viewer items not released: {}", e.toString());
         }
     }
@@ -486,7 +522,7 @@ public final class ViewerLoadCoordinator {
         checkUiThread();
         selection = null;
         cancelResolve();
-        long newStamp = ++stamp;
+        long newStamp = nextStamp();
         publish(new ViewerInput(newStamp, null, null, null, content, null, mediaType, Set.of(), null, null, null,
                 name));
         return newStamp;
@@ -504,7 +540,7 @@ public final class ViewerLoadCoordinator {
         if (disposed || pending || resolveJob != null || current == null || current.isEmpty()) {
             return;
         }
-        publish(current.withStamp(++stamp));
+        publish(current.withStamp(nextStamp()));
     }
 
     // ------------------------------------------------------------------

@@ -32,4 +32,5 @@ Export-Package: iped.rcp.core.awt;x-internal:=true,
  iped.rcp.core.profiles;x-internal:=true,
  iped.rcp.core.search;x-internal:=true,
  iped.rcp.core.session;x-internal:=true,
- iped.rcp.core.trees;x-internal:=true
+ iped.rcp.core.trees;x-internal:=true,
+ iped.rcp.core.web;x-internal:=true

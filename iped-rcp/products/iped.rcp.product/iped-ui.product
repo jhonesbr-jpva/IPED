@@ -25,7 +25,15 @@
        nested jars during class loading, re-parsing each ZIP central directory
        and pinning one core for tens of seconds at startup. Keeping them all
        open removes the thrashing (startup CPU settles in ~5s, RSS ~217MB vs
-       ~1.3GB before). -->
+       ~1.3GB before).
+     - Windows only: -Dorg.eclipse.swt.browser.DefaultType=edge (T128,
+       research R15.1). The default Browser of SWT 3.126 on Windows is
+       Internet Explorer; the web viewers ask for Edge themselves (SWT.EDGE in
+       BrowserFactory), and this makes any other Browser created with
+       SWT.NONE use Edge WebView2 too. The engine is a prerequisite of the
+       system, not shipped (user decision DS-03 (a)). Its data folder
+       (org.eclipse.swt.browser.EdgeDataDir = ~/.iped/webview, decision
+       DS-06(d)) is set by the e4 life cycle at startup, not here. -->
 
 <product name="IPED Analysis" uid="iped.rcp.product" id="iped.rcp.app.product" application="org.eclipse.e4.ui.workbench.swt.E4Application" version="4.4.0.qualifier" useFeatures="true" includeLaunchers="true">
 
@@ -61,6 +69,8 @@
       </vmArgs>
       <vmArgsLin>-Dsun.awt.xembedserver=true
       </vmArgsLin>
+      <vmArgsWin>-Dorg.eclipse.swt.browser.DefaultType=edge
+      </vmArgsWin>
    </launcherArgs>
 
    <launcher name="iped-ui">

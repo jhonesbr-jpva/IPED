@@ -31,4 +31,5 @@ Export-Package: iped.rcp.viewers;x-internal:=true,
  iped.rcp.viewers.part;x-internal:=true,
  iped.rcp.viewers.pipeline;x-internal:=true,
  iped.rcp.viewers.spi;x-internal:=true,
- iped.rcp.viewers.text;x-internal:=true
+ iped.rcp.viewers.text;x-internal:=true,
+ iped.rcp.viewers.web;x-internal:=true

@@ -51,6 +51,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.EnginePlugins;
 import iped.rcp.core.session.EngineTempFolder;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.web.BrowserDataFolder;
 import iped.utils.ExternalImageConverter;
 
 /**
@@ -120,6 +121,13 @@ public class LifeCycle {
         // case opens, and the converter freezes its command line on first
         // construction).
         configureExternalImageConverter();
+
+        // T128 (user decision DS-06(d)): the data folder of the web engine of the
+        // SWT Browser (WebView2 on Windows) is ~/.iped/webview, out of the case,
+        // set before the first Browser of the process, which creates the
+        // WebView2 environment once per display (no property moves the
+        // WebKitGTK folders on Linux: the default XDG ones stay)
+        BrowserDataFolder.configure();
 
         // T050 (US6, FR-022): install drop-in third-party extensions BEFORE
         // the application model loads, so their fragment.e4xmi contributions

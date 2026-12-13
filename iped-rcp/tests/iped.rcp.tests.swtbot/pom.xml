@@ -45,7 +45,12 @@
              the HTML report (-Diped.rcp.reportprops.file,
              ReportPropertySelection.FILE_PROP, T190) into target/, so the
              "Properties" button of the report wizard never reads or writes
-             ~/.iped/reportProps.dat. -->
+             ~/.iped/reportProps.dat, and the data folder of the web engine
+             of the SWT Browser (-Diped.rcp.webview.dir,
+             BrowserDataFolder.FOLDER_PROP, T128) into target/webview, so the
+             WebView2 runtime never writes ~/.iped/webview (the harness runs
+             with the real user.home). -Dorg.eclipse.swt.browser.DefaultType=edge
+             is the product setting of T128 (no effect outside Windows). -->
         <iped.install.dir></iped.install.dir>
         <!-- T048/US6 opt-in hooks (default empty = legs assumption-skipped):
              - dropins.dir: a folder whose *.jar are installed at BOOT by
@@ -175,6 +180,8 @@
                         -Diped.rcp.iconsize.file=${project.build.directory}/UiIconSize.txt
                         -Diped.rcp.savedfilters.file=${project.build.directory}/ipedFilters.txt
                         -Diped.rcp.reportprops.file=${project.build.directory}/reportProps.dat
+                        -Diped.rcp.webview.dir=${project.build.directory}/webview
+                        -Dorg.eclipse.swt.browser.DefaultType=edge
                         -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
