@@ -175,6 +175,35 @@ public class CaseSessionService implements ICaseSessionManager {
     }
 
     /**
+     * Opens the engine sources of the case folders of a session: by default
+     * {@link #openMultiSource}. The seam of the unit test of the failures the
+     * engine throws while it opens a case (task T239).
+     */
+    interface SourcesOpener {
+
+        /**
+         * @param caseDirs the case folders, not empty
+         * @return the source over them
+         */
+        IPEDMultiSource open(List<File> caseDirs) throws CaseOpenException;
+    }
+
+    private final SourcesOpener sourcesOpener;
+
+    /** The service of the application (OSGi DS), which opens the cases with the engine. */
+    public CaseSessionService() {
+        this.sourcesOpener = this::openMultiSource;
+    }
+
+    /**
+     * For the tests: a service that opens the sources of the case folders with
+     * {@code opener} instead of the engine.
+     */
+    CaseSessionService(SourcesOpener opener) {
+        this.sourcesOpener = opener;
+    }
+
+    /**
      * Unbinds {@code resolver} when it is the one bound (OSGi DS binds the
      * replacement of a greedy reference before it unbinds the replaced one).
      *
@@ -218,7 +247,7 @@ public class CaseSessionService implements ICaseSessionManager {
                 interactive |= isStillProcessing(caseDir);
             }
 
-            source = openMultiSource(caseDirs);
+            source = sourcesOpener.open(caseDirs);
             try {
                 // Same post-open validation as the current UI: fail fast if
                 // evidence images referenced by the TSK DB are gone.
@@ -284,9 +313,14 @@ public class CaseSessionService implements ICaseSessionManager {
             }
             return newSession;
 
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // Engine constructors throw unchecked ("Index not found",
-            // "Image not found", config/IO errors wrapped by IPEDSource).
+            // "Image not found", config/IO errors wrapped by IPEDSource). A
+            // native library that cannot be loaded or linked throws a
+            // LinkageError, as the UnsatisfiedLinkError of the Sleuthkit when
+            // the jar of tskJarPath has no library of this system (task T239):
+            // a failed open too, as a multicase already reported it (the
+            // ExecutionException of the case that threw it)
             throw openFailure(e);
         } finally {
             if (!ready) {
@@ -513,7 +547,7 @@ public class CaseSessionService implements ICaseSessionManager {
             IPEDMultiSource newSource;
             try {
                 long start = System.currentTimeMillis();
-                newSource = openMultiSource(caseDirs);
+                newSource = sourcesOpener.open(caseDirs);
                 configurePreviewRepositories(newSource);
                 LOGGER.info("Near-live reload: source reopened in {}ms", System.currentTimeMillis() - start);
             } catch (CaseOpenException | RuntimeException e) {
@@ -722,14 +756,27 @@ public class CaseSessionService implements ICaseSessionManager {
      * does) and wraps them in a single {@link IPEDMultiSource}. Before the
      * cases open, the rule of {@link RobustImageReading} turns the robust image
      * reading of the engine off for a multicase, and for a case whose
-     * {@code sleuth.db} is not the one kept for the process (task T220).
+     * {@code sleuth.db} is not the one kept for the process (task T220), and,
+     * outside Windows, the native library of the Sleuthkit of the jar of
+     * {@code tskJarPath} joins the class space of the datamodel
+     * ({@link SleuthkitNativeLibrary}, task T239).
      */
     private IPEDMultiSource openMultiSource(List<File> caseDirs) throws CaseOpenException {
         if (caseDirs.size() == 1) {
+            if (!SleuthkitNativeLibrary.isWindows(System.getProperty("os.name", ""))) { //$NON-NLS-1$ //$NON-NLS-2$
+                // the configuration names the jar of tskJarPath, whose native
+                // library must be in the class space of the datamodel before
+                // the case opens its sleuth.db (task T239); on Windows the case
+                // loads the configuration itself, as before
+                loadConfigurationBeforeOpen(caseDirs.get(0));
+                SleuthkitNativeLibrary.prepareConfigured();
+            }
             RobustImageReading.process().beforeCase(caseDirs.get(0));
             return new IPEDMultiSource(new IPEDSource(caseDirs.get(0), null, false));
         }
-        loadConfigurationBeforeParallelOpen(caseDirs.get(0));
+        loadConfigurationBeforeOpen(caseDirs.get(0));
+        // before the cases open their sleuth.db in parallel (task T239; nothing on Windows)
+        SleuthkitNativeLibrary.prepareConfigured();
         // after the load, as the legacy App.init does (task T220)
         RobustImageReading.process().beforeMulticase(caseDirs);
         List<IIPEDSource> sources = new ArrayList<>();
@@ -760,18 +807,23 @@ public class CaseSessionService implements ICaseSessionManager {
 
     /**
      * Loads the process-wide engine configuration, which also loads the
-     * native libraries sleuthkit needs, from the first case of a multicase
-     * before its cases are opened in parallel (task T158, FR-002). The
-     * constructor of each {@code IPEDSource} loads it from its own case, but
-     * the engine marks it loaded as soon as the first load starts: the other
-     * cases skip the load and reach sleuthkit before its libraries are loaded,
-     * so a multicase opened first in the process (the product started with
-     * {@code -multicases}) failed with an {@code UnsatisfiedLinkError}. The
-     * current UI ({@code AppMain}) and the Web API ({@code Sources}) also load
-     * the configuration before opening the cases. No-op once a case was opened
-     * in the process: the configuration is loaded once per process.
+     * native libraries sleuthkit needs on Windows, from the first case of a
+     * multicase before its cases are opened in parallel (task T158, FR-002),
+     * and, outside Windows, from a single case before it opens (task T239).
+     * The constructor of each {@code IPEDSource} loads it from its own case,
+     * but the engine marks it loaded as soon as the first load starts: the
+     * other cases skip the load and reach sleuthkit before its libraries are
+     * loaded, so a multicase opened first in the process (the product started
+     * with {@code -multicases}) failed with an {@code UnsatisfiedLinkError}.
+     * The current UI ({@code AppMain}) and the Web API ({@code Sources}) also
+     * load the configuration before opening the cases. Outside Windows the
+     * configuration names the jar of {@code tskJarPath}, whose native library
+     * of the Sleuthkit {@link SleuthkitNativeLibrary} then adds to the class
+     * space of the datamodel, before any case opens its {@code sleuth.db}.
+     * No-op once a case was opened in the process: the configuration is
+     * loaded once per process.
      */
-    private static void loadConfigurationBeforeParallelOpen(File firstCaseDir) throws CaseOpenException {
+    private static void loadConfigurationBeforeOpen(File firstCaseDir) throws CaseOpenException {
         try {
             Configuration.getInstance()
                     .loadConfigurables(new File(firstCaseDir, IPEDSource.MODULE_DIR).getAbsolutePath(), true);

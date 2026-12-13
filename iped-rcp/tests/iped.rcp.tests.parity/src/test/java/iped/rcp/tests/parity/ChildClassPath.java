@@ -43,6 +43,14 @@ import org.slf4j.LoggerFactory;
  * {@code java.io.tmpdir}), deleted once the child has ended, else when this
  * JVM exits. The {@code CLASSPATH} variable is taken out of the environment of
  * the child, so the argument file is its only class path.
+ *
+ * <p>
+ * Task T239: outside Windows, the class path of this JVM is followed by the
+ * Sleuthkit jar of {@code tskJarPath} of the case copy ({@link TskJarOfCase}),
+ * as the legacy {@code Bootstrap} appends it to the class path of the JVM of
+ * the Swing UI: the child finds the native library of the Sleuthkit there,
+ * whatever {@code org.sleuthkit:sleuthkit} jar the local Maven repository
+ * holds.
  */
 public final class ChildClassPath {
 
@@ -62,8 +70,9 @@ public final class ChildClassPath {
 
     /**
      * Starts {@code builder} with the class path of this JVM
-     * ({@code java.class.path}) in an argument file of the {@code java}
-     * launcher.
+     * ({@code java.class.path}, followed outside Windows by the Sleuthkit jar
+     * of {@code tskJarPath} of the case copy, task T239) in an argument file
+     * of the {@code java} launcher.
      *
      * @param builder a builder whose command starts with the {@code java}
      *                launcher and sets no class path itself; it is started
@@ -76,7 +85,7 @@ public final class ChildClassPath {
      *                     represent too) or the child cannot be started
      */
     public static Process start(ProcessBuilder builder) throws IOException {
-        return start(builder, System.getProperty("java.class.path", ""),
+        return start(builder, TskJarOfCase.childClassPath(System.getProperty("java.class.path", "")),
                 Path.of(System.getProperty("java.io.tmpdir")));
     }
 
