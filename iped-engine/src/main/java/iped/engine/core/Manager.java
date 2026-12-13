@@ -30,7 +30,9 @@ import java.security.Security;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 
+import org.apache.commons.lang3.SystemUtils;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -886,6 +888,9 @@ public class Manager {
             File uiDir = new File(Configuration.getInstance().appRoot, "ui"); //$NON-NLS-1$
             if (uiDir.exists()) {
                 IOUtil.copyDirectory(uiDir, new File(output, "ui"), true); //$NON-NLS-1$
+                // Feature 004 (T240): the copy writes each file through a stream, so outside
+                // Windows the native launcher of the copy would have no executable bit
+                setExecutableOutsideWindows(new File(output, RCP_UI_LAUNCHER), SystemUtils.IS_OS_WINDOWS);
             }
 
             // Copy tools. For now, skip copying mplayer
@@ -941,6 +946,10 @@ public class Manager {
                     IOUtil.copyFile(exe, new File(output.getParentFile(), exe.getName()));
                 }
             }
+
+            // Feature 004 (T240): the case-root shim of the RCP analysis UI that -P rcp
+            // releases have in bin/, copied above through a stream like ui/
+            setExecutableOutsideWindows(new File(output.getParentFile(), RCP_CASE_ROOT_SHIM), SystemUtils.IS_OS_WINDOWS);
         }
 
         if (palavrasChave != null) {
@@ -954,6 +963,57 @@ public class Manager {
             }
         }
 
+    }
+
+    /**
+     * Native launcher of the Eclipse RCP analysis UI outside Windows, relative to
+     * the {@code iped} folder of the case, where {@link #prepareOutputFolder()}
+     * copies the {@code ui/} folder of -P rcp releases (feature 004, T053).
+     */
+    static final String RCP_UI_LAUNCHER = "ui/iped-ui"; //$NON-NLS-1$
+
+    /**
+     * Case-root shim of the Eclipse RCP analysis UI outside Windows, copied from
+     * the {@code bin/} folder of -P rcp releases to the case root (feature 004,
+     * T054).
+     */
+    static final String RCP_CASE_ROOT_SHIM = "IPED-SearchApp.sh"; //$NON-NLS-1$
+
+    /**
+     * Feature 004 (T240): gives a launcher copied into the case the executable bit
+     * for everyone, outside Windows. {@link IOUtil#copyDirectory} writes each file
+     * through a stream, so the copy has no executable bit, and both
+     * {@code <case>/IPED-SearchApp.sh} and the "open analysis" button of the
+     * progress window would fail with "Permission denied". A file that does not
+     * exist (a release without the RCP UI) is skipped. A failure, for example on a
+     * file system that does not accept the bit, is logged as a warning and the
+     * processing goes on. On Windows nothing is done.
+     *
+     * @param file
+     *            the copied launcher
+     * @param windows
+     *            whether the processing runs on Windows
+     */
+    static void setExecutableOutsideWindows(File file, boolean windows) {
+        setExecutableOutsideWindows(file, windows, f -> f.setExecutable(true, false));
+    }
+
+    /**
+     * {@link #setExecutableOutsideWindows(File, boolean)} with the operation that
+     * sets the bit, which tests replace to simulate a file system that refuses it.
+     */
+    static void setExecutableOutsideWindows(File file, boolean windows, Predicate<File> setExecutable) {
+        if (windows || !file.isFile()) {
+            return;
+        }
+        try {
+            if (setExecutable.test(file)) {
+                return;
+            }
+            LOGGER.warn("Could not set the executable bit of {}: it needs chmod +x to run", file); //$NON-NLS-1$
+        } catch (RuntimeException e) {
+            LOGGER.warn("Could not set the executable bit of {}: it needs chmod +x to run", file, e); //$NON-NLS-1$
+        }
     }
 
     // See https://github.com/sepinf-inc/IPED/issues/1142

@@ -29,6 +29,10 @@ import iped.engine.config.Configuration;
  * <li>{@code <install root>/ui} — the release the processing is running
  * from (T052).</li>
  * </ol>
+ * Outside Windows a launcher without the executable bit is skipped with a
+ * warning and the next one is tried (T240): in a case processed on Linux before
+ * T240 the copy of {@code ui/} had no executable bit, and running it failed with
+ * "error: 13 (Permission denied)".
  */
 public class AnalysisUiLauncher {
 
@@ -40,9 +44,8 @@ public class AnalysisUiLauncher {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AnalysisUiLauncher.class);
 
-    private static final String LAUNCHER_NAME = System.getProperty("os.name").toLowerCase().contains("windows")
-            ? "iped-ui.exe"
-            : "iped-ui";
+    /** Whether this JVM runs on Windows, where any existing file can be run. */
+    private static final boolean WINDOWS = System.getProperty("os.name").toLowerCase().contains("windows");
 
     private AnalysisUiLauncher() {
     }
@@ -52,23 +55,45 @@ public class AnalysisUiLauncher {
      *         when no product installation could be found
      */
     public static File resolveLauncher(File caseRoot) {
+        return resolveLauncher(caseRoot, System.getProperty(UI_HOME_PROP, System.getenv(UI_HOME_ENV)),
+                Configuration.getInstance().appRoot, WINDOWS);
+    }
+
+    /**
+     * {@link #resolveLauncher(File)} with the override, the installation root and
+     * the system given (T240, for the tests).
+     *
+     * @param override
+     *            the product folder of {@link #UI_HOME_PROP} or {@link #UI_HOME_ENV},
+     *            or {@code null}
+     * @param appRoot
+     *            the installation root of the processing, or {@code null}
+     * @param windows
+     *            whether the launcher is {@code iped-ui.exe}, which needs no
+     *            executable bit
+     */
+    static File resolveLauncher(File caseRoot, String override, String appRoot, boolean windows) {
         List<File> candidates = new ArrayList<>();
-        String override = System.getProperty(UI_HOME_PROP, System.getenv(UI_HOME_ENV));
         if (override != null && !override.isBlank()) {
             candidates.add(new File(override));
         }
         if (caseRoot != null) {
             candidates.add(new File(caseRoot, "iped" + File.separator + "ui"));
         }
-        String appRoot = Configuration.getInstance().appRoot;
         if (appRoot != null) {
             candidates.add(new File(appRoot, "ui"));
         }
+        String launcherName = windows ? "iped-ui.exe" : "iped-ui";
         for (File dir : candidates) {
-            File launcher = new File(dir, LAUNCHER_NAME);
-            if (launcher.isFile()) {
-                return launcher;
+            File launcher = new File(dir, launcherName);
+            if (!launcher.isFile()) {
+                continue;
             }
+            if (!windows && !launcher.canExecute()) {
+                LOGGER.warn("Analysis UI launcher {} is not executable; trying the next location", launcher);
+                continue;
+            }
+            return launcher;
         }
         LOGGER.warn("Analysis UI product not found; tried: {}", candidates);
         return null;
