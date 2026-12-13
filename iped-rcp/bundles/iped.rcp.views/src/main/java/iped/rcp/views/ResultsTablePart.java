@@ -777,6 +777,16 @@ public class ResultsTablePart {
             }
             return;
         }
+        if (doc == null) {
+            // the case session closed while the row painted (loadDoc): the row
+            // stays empty until onCaseClosed clears the table, as a row painted
+            // once the session was closed (above), without reading the
+            // bookmarks or the name of the item from the closed session (T225)
+            item.setData(null);
+            item.setText(0, "");
+            item.setChecked(false);
+            return;
+        }
         CellText text = cellText();
         for (int col = 0; col < visibleFields.size(); col++) {
             String field = visibleFields.get(col);
@@ -838,7 +848,10 @@ public class ResultsTablePart {
      * The bookmark cell (task T110, legacy {@code TableCellRenderer.java:60-70}):
      * the names joined by " | " as the text (copy, type-to-find), each "|" of a
      * name doubled as the legacy text has it ({@link CellText#bookmarks}, task
-     * T186), and the chips the cell paints, one per bookmark in its color.
+     * T186), and the chips the cell paints, one per bookmark in its color. When
+     * the bookmarks fail with the case session closed (the close began while
+     * the row painted), the cell stays empty, as the other reads of that race
+     * in {@link #fillRow}: the table is cleared next (task T225).
      */
     private void fillBookmarkCell(TableItem item, int column, IItemId itemId) {
         try {
@@ -852,6 +865,11 @@ public class ResultsTablePart {
                 item.setData(BOOKMARK_CHIPS_KEY, List.copyOf(chips));
             }
         } catch (RuntimeException e) {
+            if (!sessionManager.isOpen()) {
+                // session closing while the row paints: the table is cleared next
+                LOGGER.debug("Bookmarks of a row unavailable, the case session was closed", e);
+                return;
+            }
             LOGGER.warn("Error rendering field {}", ResultColumns.BOOKMARK, e);
             item.setText(column, CellText.error());
         }
