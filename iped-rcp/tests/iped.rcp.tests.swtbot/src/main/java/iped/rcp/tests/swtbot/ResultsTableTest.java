@@ -1544,6 +1544,9 @@ public class ResultsTableTest {
             int bookmarkColumn, int nameColumn) {
     }
 
+    /** Repaints of the case opened again, the table scrolled between its top and its middle. */
+    private static final int SCROLL_REPAINTS = 20;
+
     /** The row the repaints scroll the table to, besides its top: the middle of the listing. */
     private static int scrolledRow(Table table) {
         return table.getItemCount() / 2;
@@ -1681,6 +1684,10 @@ public class ResultsTableTest {
             SWTBotTable reopened;
             try {
                 reopened = SearchBarDriver.openCase(MainWindow.bot(), casePaths, OPEN_TIMEOUT_MS);
+                // the listed case painted while the table scrolls, as after a switch
+                int target = pumped.get() + SCROLL_REPAINTS;
+                waitUntil("the case opened again must be painted while the table scrolls",
+                        () -> pumped.get() >= target, WAIT_MS);
             } finally {
                 pumping.set(Boolean.FALSE);
                 pump.join(WAIT_MS);
@@ -1702,11 +1709,13 @@ public class ResultsTableTest {
                     logged.contains("Error rendering field"));
             assertFalse("the log of the UI must have no 'No case session is open' of the table:\n" + logged,
                     logged.contains("No case session is open"));
+            // the line names no log level: the digests of the UI log count the levels
             LOGGER.info("T225 TB-05: {} rows painted while the session closed (its reader open) showed their items"
                     + " with an empty bookmark cell, {} rows painted once it was closed stayed empty, {} repaints"
-                    + " while the case opened again, {} rows of the case opened again; no error text and no"
-                    + " WARN of the table in {} logger contexts", repaints.whileClosing().size(),
-                    repaints.afterClose().size(), pumped.get(), listed.size(), log.contexts());
+                    + " while the case opened again, {} rows of the case opened again; no error text in a cell, and"
+                    + " the table logged nothing at the warning level or above ({} logger contexts captured)",
+                    repaints.whileClosing().size(), repaints.afterClose().size(), pumped.get(), listed.size(),
+                    log.contexts());
         } finally {
             if (!sessions.isOpen()) {
                 // a failure left the case closed: the tests after this one need it open
