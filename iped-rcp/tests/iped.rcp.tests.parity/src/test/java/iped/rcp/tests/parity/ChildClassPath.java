@@ -106,7 +106,15 @@ public final class ChildClassPath {
             // Windows takes the variable in any case
             builder.environment().keySet().removeIf(CLASSPATH_VARIABLE::equalsIgnoreCase);
             Process process = builder.start();
-            process.onExit().whenComplete((ended, failure) -> delete(folder, file));
+            // not a stage of Process.onExit: those complete in threads of the
+            // common fork-join pool, which have no permission to delete files
+            // once the engine installed its security manager (at the first case
+            // a JVM opens, Configuration.loadConfigurables); a thread started
+            // here has the permissions of the thread that wrote the file
+            Thread cleanup = new Thread(() -> deleteOnceEnded(process, folder, file),
+                    "class path argument file of child " + process.pid());
+            cleanup.setDaemon(true);
+            cleanup.start();
             return process;
         } catch (IOException | RuntimeException e) {
             delete(folder, file);
@@ -168,12 +176,24 @@ public final class ChildClassPath {
         return StandardCharsets.UTF_8;
     }
 
+    /** Waits for {@code process} to end, then deletes its argument file and the folder of the file. */
+    private static void deleteOnceEnded(Process process, Path folder, Path file) {
+        try {
+            process.waitFor();
+        } catch (InterruptedException e) {
+            // nobody interrupts this thread; if it happens, the exit of this JVM deletes them
+            Thread.currentThread().interrupt();
+            return;
+        }
+        delete(folder, file);
+    }
+
     /** Deletes the argument file of a child and its folder, else leaves them for the exit of this JVM. */
     private static void delete(Path folder, Path file) {
         try {
             Files.deleteIfExists(file);
             Files.deleteIfExists(folder);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             LOGGER.debug("The class path argument file {} stays until this JVM exits", file, e);
         }
     }
