@@ -4,14 +4,18 @@
 #   1. every "licenses/..." path cited in ThirdParty.txt exists (a file, or a
 #      non-empty folder when the path ends with "/");
 #   2. ThirdParty.txt has no "to be added" placeholder left;
-#   3. every text added by T159 is cited (by its own path or by its folder)
-#      and still hashes to the sha256 recorded when it was copied from its
-#      source (sha256 of the LF-normalized bytes, as git stores the file).
+#   3. every text added by T159 (and, later, by the tasks that bring new
+#      third-party content with their texts: T136, pdf.js) is cited (by its own
+#      path or by its folder) and still hashes to the sha256 recorded when it
+#      was copied from its source (sha256 of the LF-normalized bytes, as git
+#      stores the file).
 # With --fetch, it also downloads every source again and checks that the source
 # still hashes to the recorded value and that the copy in licenses/ equals it.
 # The W3C text comes from the Eclipse Orbit bundle that the RCP product ships;
 # that source is read from the local Tycho p2 cache (~/.m2) and transcoded from
-# ISO-8859-1 to UTF-8, as it was when copied.
+# ISO-8859-1 to UTF-8, as it was when copied. The pdf.js texts (T136) come from the
+# release zip of pdf.js (a "zip:" source: the zip is downloaded once and the entry
+# read from it).
 #
 # Files under licenses/ that ThirdParty.txt does not cite are listed as notes
 # (most predate T159); they do not fail the check.
@@ -22,6 +26,7 @@
 import argparse
 import base64
 import hashlib
+import io
 import os
 import re
 import sys
@@ -44,10 +49,15 @@ BYTEDECO = "https://raw.githubusercontent.com/bytedeco/javacpp-presets/1.5.14/ff
 RAW_GITHUB = "https://raw.githubusercontent.com/"
 ORBIT_JAR = ("p2/osgi/bundle/org.eclipse.orbit.xml-apis-ext/1.0.0.v20230923-0644/"
              "org.eclipse.orbit.xml-apis-ext-1.0.0.v20230923-0644.jar")
+# T136: the release zip of the pdf.js legacy build that iped.rcp.viewers ships in
+# web/vendor/pdfjs (sha256 55138aa33b5f1f6f68809895338b947f395f344eb6381d424b2420d6daa6a844)
+PDFJS_ZIP = ("zip:https://github.com/mozilla/pdf.js/releases/download/v6.5.438/"
+             "pdfjs-6.5.438-legacy-dist.zip")
 
 # Texts added by T159: (path under licenses/, source, sha256 of the source,
 # sha256 of the LF-normalized copy). A source is a URL, a gitiles URL ending in
-# "?format=TEXT" (base64 body), or "p2jar:<jar under ~/.m2/repository>!<entry>".
+# "?format=TEXT" (base64 body), "p2jar:<jar under ~/.m2/repository>!<entry>" or
+# "zip:<URL of a zip>!<entry>".
 T159_TEXTS = [
     # bytedeco/javacpp-presets tag 1.5.14 (commit d57d8a28635211e174df378611cb1952f751c943)
     ("FFmpeg-JavaCPP/LICENSE.zlib", BYTEDECO + "LICENSE.zlib",
@@ -149,6 +159,31 @@ T159_TEXTS = [
     # lz4 lib/LICENSE at the lz4 submodule commit of lz4-java v1.14.1
     ("LZ4.txt", RAW_GITHUB + "lz4/lz4/aa4647fad575d01a874aaaadcdbe8e6a40e072f5/lib/LICENSE",
      "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c", None),
+    # T136: the license texts of pdf.js 6.5.438 and of the third-party content of its
+    # legacy dist, copied byte for byte from the release zip (the locales and four icons
+    # of the dist are under the MPL 2.0, whose text is licenses/MPL 2.0.txt above)
+    ("pdf.js/LICENSE", PDFJS_ZIP + "!LICENSE",
+     "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594", None),
+    ("pdf.js/LICENSE.cmaps", PDFJS_ZIP + "!web/cmaps/LICENSE",
+     "aa92ab5a472974865a96fd4a4e9c13bb41bf6fe1b309cb6b8da48bc9e19839a2", None),
+    ("pdf.js/LICENSE.iccs", PDFJS_ZIP + "!web/iccs/LICENSE",
+     "286e4fd7b447330b2c88e23890e3cd0a9d38cb398d4a59cb247f578ccbda3213", None),
+    ("pdf.js/LICENSE_FOXIT", PDFJS_ZIP + "!web/standard_fonts/LICENSE_FOXIT",
+     "b578cdd2345840ada550bd12519533812320d5f1d21cf4c1c7e1b1b0a31c98b7", None),
+    ("pdf.js/LICENSE_LIBERATION", PDFJS_ZIP + "!web/standard_fonts/LICENSE_LIBERATION",
+     "d2c4d5b3e115a519cb58eb691aa64538397e2611f9ebe801392cf9667997e7dc", None),
+    ("pdf.js/LICENSE_JBIG2", PDFJS_ZIP + "!web/wasm/LICENSE_JBIG2",
+     "9e66b7f1b934a28b37f3bc4dac97915de1674271e79a0a88182a18ed9731b4d1", None),
+    ("pdf.js/LICENSE_OPENJPEG", PDFJS_ZIP + "!web/wasm/LICENSE_OPENJPEG",
+     "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6", None),
+    ("pdf.js/LICENSE_PDFJS_JBIG2", PDFJS_ZIP + "!web/wasm/LICENSE_PDFJS_JBIG2",
+     "aad3cce09842e00e9e11ad5e8fef8cc02fbc3a3768fe2f007443b9cee37aaee5", None),
+    ("pdf.js/LICENSE_PDFJS_OPENJPEG", PDFJS_ZIP + "!web/wasm/LICENSE_PDFJS_OPENJPEG",
+     "717fc62da03292dbb4dd0c8280bd4ce7bb8550dcf31d772bc93455fb50313425", None),
+    ("pdf.js/LICENSE_PDFJS_QCMS", PDFJS_ZIP + "!web/wasm/LICENSE_PDFJS_QCMS",
+     "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1", None),
+    ("pdf.js/LICENSE_QCMS", PDFJS_ZIP + "!web/wasm/LICENSE_QCMS",
+     "36d847ae882f6574ebc72f56a4f354e4f104fde4a584373496482e97d52d31bc", None),
 ]
 
 
@@ -193,8 +228,19 @@ def cited_paths(text):
     return found
 
 
+ZIP_CACHE = {}
+
+
 def fetch(source):
     """Downloads (or reads, for p2jar:) the bytes of a source."""
+    if source.startswith("zip:"):
+        url, entry = source[len("zip:"):].split("!", 1)
+        if url not in ZIP_CACHE:
+            request = urllib.request.Request(url, headers={"User-Agent": "license-text-check/1.0"})
+            with urllib.request.urlopen(request, timeout=120) as response:
+                ZIP_CACHE[url] = response.read()
+        with zipfile.ZipFile(io.BytesIO(ZIP_CACHE[url])) as z:
+            return z.read(entry), None
     if source.startswith("p2jar:"):
         jar, entry = source[len("p2jar:"):].split("!", 1)
         path = os.path.join(os.path.expanduser("~"), ".m2", "repository", *jar.split("/"))
@@ -264,7 +310,7 @@ def main():
         expected = copy_sha or source_sha
         if sha256(data) != expected:
             errors.append(f"{path}: sha256 {sha256(data)} differs from the recorded {expected}")
-    print(f"T159 texts checked: {len(T159_TEXTS)}")
+    print(f"T159 texts checked: {len(T159_TEXTS)} (with the T136 texts of pdf.js)")
 
     # 4. optional: sources again
     if args.fetch:

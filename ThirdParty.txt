@@ -435,3 +435,23 @@ Graphviz 2.38.0 (Windows binaries)
 - Usage: tools/graphviz (dot, neato, fdp, sfdp, twopi and circo). On Windows the graph
   layouts of the link analysis view run these programs (through the Kharon GraphViz layout
   and iped.app.graph.GraphVizIpedResolver); other systems use the installed Graphviz.
+
+pdf.js 6.5.438 (legacy build)
+- Site: https://mozilla.github.io/pdf.js/ ; https://github.com/mozilla/pdf.js/releases/tag/v6.5.438
+- License: Apache License, Version 2.0 (text in licenses/pdf.js/LICENSE, the LICENSE file of the
+  distribution). The distribution carries third-party content under its own licenses (texts copied
+  from it into licenses/pdf.js/): the Adobe CMaps of web/cmaps (BSD 3 clause, LICENSE.cmaps); the
+  standard fonts of web/standard_fonts, that is the Foxit fonts of PDFium (BSD 3 clause,
+  LICENSE_FOXIT) and the Liberation Sans fonts (GNU GPL v2 with the font exceptions of the Liberation
+  font license, LICENSE_LIBERATION); the WebAssembly decoders of web/wasm, that is OpenJPEG (BSD 2
+  clause, LICENSE_OPENJPEG; its pdf.js build: BSD 2 clause, LICENSE_PDFJS_OPENJPEG), the JBIG2 decoder
+  of PDFium (BSD 3 clause and Apache License 2.0, LICENSE_JBIG2; its pdf.js build: Apache License 2.0,
+  LICENSE_PDFJS_JBIG2) and qcms (MIT, LICENSE_QCMS; its pdf.js build: MIT, LICENSE_PDFJS_QCMS); the
+  ICC profile of web/iccs (CC0 1.0, LICENSE.iccs); and the translations of web/locale and four icons
+  of web/images (Mozilla Public License 2.0, text in licenses/MPL 2.0.txt).
+- Source: https://github.com/mozilla/pdf.js/tree/v6.5.438 ; the distribution is the release asset
+  pdfjs-6.5.438-legacy-dist.zip.
+- Usage: PDF viewer of the preview of the RCP analysis UI, bundled inside
+  ui/plugins/iped.rcp.viewers_*.jar (web/vendor/pdfjs): the legacy distribution without the source
+  maps, the sample PDF, the scripting sandbox (pdf.sandbox.mjs and the QuickJS engine only it loads;
+  scripting is off) and the locales other than the six of the IPED catalogs.

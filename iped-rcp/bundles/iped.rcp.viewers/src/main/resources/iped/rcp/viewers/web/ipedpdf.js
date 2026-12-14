@@ -22,8 +22,9 @@
  *  - highlights the terms of the query with the find of pdf.js (whole words, any case, every
  *    match), and moves to the previous or next match without wrapping (__ipedPdf.next);
  *  - reports to the application: pdf.js did not start in this engine (__ipedPdfFailed), the
- *    document could not be opened (__ipedPdfError), the document loaded (__ipedPdfLoaded), and
- *    the image of the current page for "copy viewer image" (__ipedPdfImage).
+ *    document could not be opened (__ipedPdfError), the document loaded (__ipedPdfLoaded), the
+ *    image of the current page for "copy viewer image" (__ipedPdfImage) and the violations of the
+ *    policy of the page (__ipedViolation, the report every browser of the application has).
  * Every call carries the stamp of the input first (config.stamp, a string), so the application
  * drops what a page of an older input reports. The BrowserFunctions of the application may not
  * exist yet when the page starts (spike S1): calls wait in a queue, flushed when they appear.
@@ -137,6 +138,16 @@
         state.storageShim = String(e);
     }
     state.memoryStorage = storage;
+
+    // ---- violations of the policy of the page (logged by the application at DEBUG) -------------
+    state.violations = [];
+    document.addEventListener('securitypolicyviolation', function (event) {
+        var line = String(event.effectiveDirective || event.violatedDirective) + ' '
+                + String(event.blockedURI || '') + ' ' + String(event.sourceFile || '') + ':'
+                + String(event.lineNumber || 0);
+        state.violations.push(line);
+        call('__ipedViolation', line);
+    });
 
     // ---- failures -------------------------------------------------------------------------------
     function failed(reason) {
