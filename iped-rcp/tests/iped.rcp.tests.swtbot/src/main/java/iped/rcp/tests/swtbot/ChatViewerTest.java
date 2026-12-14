@@ -263,6 +263,9 @@ public class ChatViewerTest {
                     + line("t134b4", "Bob", "the third attachment", c.hash()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + line("t134b5", "Ana", "not in the case", UNKNOWN_HASH); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             Path page = write("t134-boxes.html", chatPage("T134 boxes", messages)); //$NON-NLS-1$ //$NON-NLS-2$
+            // the results part made (the table whose check column follows the change), the preview in front
+            showPart(HtmlViewerTest.RESULTS_PART_ID);
+            showPart(HtmlViewerTest.PREVIEW_PART_ID);
             long stamp = ui(() -> coordinator.showContent("t134-boxes.html", source(page), TELEGRAM_CHAT)); //$NON-NLS-1$
             LinkContentViewer viewer = waitPreviewShows(stamp, LinkContentViewer.class);
             Browser browser = ui(() -> viewer.surface().browser());
@@ -1011,8 +1014,12 @@ public class ChatViewerTest {
      * another item (the table was sorted or filtered meanwhile).
      */
     private Boolean tableChecked(Listed item) {
-        // the finder of SWTBot waits for the widget: never on the UI thread
-        Table table = (Table) bot.tableWithId(ResultsTablePart.TABLE_WIDGET_ID).widget;
+        // the table of the results part, shown or behind another tab (the finders of SWTBot see visible widgets)
+        Table table = ui(() -> {
+            Shell main = MainWindow.find();
+            return main == null ? null : findTable(main, ResultsTablePart.TABLE_WIDGET_ID);
+        });
+        assertNotNull("the results table of the main window", table);
         return ui(() -> {
             if (table.isDisposed() || item.row() >= table.getItemCount()) {
                 return null;
@@ -1020,6 +1027,22 @@ public class ChatViewerTest {
             TableItem row = table.getItem(item.row());
             return item.id().equals(row.getData()) ? row.getChecked() : null;
         });
+    }
+
+    /** The table of the SWTBot id {@code id} under {@code control}, or {@code null}. UI thread. */
+    private static Table findTable(org.eclipse.swt.widgets.Control control, String id) {
+        if (control instanceof Table table && id.equals(table.getData(SWTBOT_KEY))) {
+            return table;
+        }
+        if (control instanceof org.eclipse.swt.widgets.Composite composite) {
+            for (org.eclipse.swt.widgets.Control child : composite.getChildren()) {
+                Table found = findTable(child, id);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     /** Waits until the preview shows the input of {@code stamp} with a viewer of {@code type}. */

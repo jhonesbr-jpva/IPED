@@ -720,7 +720,9 @@ Ajuda): `default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inli
 font-src 'self' data:; script-src 'nonce-<n>'; connect-src swt:; object-src 'none';
 frame-src 'none'; form-action 'none'; base-uri 'none'`; dos viewers com JS (chats, e-mail,
 MSG, áudio): igual, com `script-src 'self' 'unsafe-inline'` (nonce desligaria os handlers
-inline e os `javascript:` dos chats). CSP da página do pdf.js (T136, a confirmar no S2):
+inline e os `javascript:` dos chats; desde o T134, 2026-12-14, com `connect-src swt: data:`: o
+`lottie-player.js` dos chats do Discord busca a animação da figurinha no `data:` do `src`, sem
+rede, e falha sem ele, conferido no `ChatViewerTest`). CSP da página do pdf.js (T136, a confirmar no S2):
 `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src
 'self' swt:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'
 data:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`. O
