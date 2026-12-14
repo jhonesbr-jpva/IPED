@@ -1028,7 +1028,10 @@ public class ChatViewerTest {
                 return null;
             }
             TableItem row = table.getItem(item.row());
-            return item.id().equals(row.getData()) ? row.getChecked() : null;
+            // the rows of the results table hold the engine id of their item
+            boolean same = row.getData() instanceof IItemId engineId && engineId.getSourceId() == item.id().sourceId()
+                    && engineId.getId() == item.id().id();
+            return same ? row.getChecked() : null;
         });
     }
 
