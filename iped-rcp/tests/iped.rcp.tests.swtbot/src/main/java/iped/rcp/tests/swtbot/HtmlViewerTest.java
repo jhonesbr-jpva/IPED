@@ -498,7 +498,8 @@ public class HtmlViewerTest {
         ICaseSessionManager sessions = service(ICaseSessionManager.class);
         CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(sessions.getSession().getCasePaths());
         try {
-            showPart(PREVIEW_PART_ID);
+            // the results table in front: the reopening waits for its listing
+            showPart(RESULTS_PART_ID);
             SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS);
         } finally {
             files.restore();
@@ -506,6 +507,10 @@ public class HtmlViewerTest {
         File help = CaseHelp.of(sessions.getSession());
         assertNotNull("the case copy has a help page", help);
         ViewerInput input = waitHelpInput(help);
+        // the listing of the reopened case published no selection: the help stays
+        showPart(PREVIEW_PART_ID);
+        assertEquals("the help stays in the viewers after the listing", input.stamp(),
+                (long) ui(coordinator::currentStamp));
         Browser browser = waitHtmlShows(input.stamp());
         waitPage(browser, input.stamp());
         assertEquals("the help page of the case", titleOf(help), eval(browser, "return document.title;")); //$NON-NLS-1$
@@ -978,12 +983,28 @@ public class HtmlViewerTest {
 
     /** Waits until the preview shows the input of {@code stamp} with the HTML viewer, and gives its browser. */
     private Browser waitHtmlShows(long stamp) {
-        waitFor("the HTML viewer of the preview shows stamp " + stamp, () -> ui(() -> { //$NON-NLS-1$
-            HtmlContentViewer html = htmlViewer();
-            ViewerInput shown = preview.multiViewer().shownInput();
-            return html != null && shown != null && shown.stamp() == stamp && html.shownInput() != null
-                    && html.shownInput().stamp() == stamp;
-        }), LOAD_TIMEOUT_MS);
+        try {
+            waitFor("the HTML viewer of the preview shows stamp " + stamp, () -> ui(() -> { //$NON-NLS-1$
+                HtmlContentViewer html = htmlViewer();
+                ViewerInput shown = preview.multiViewer().shownInput();
+                return html != null && shown != null && shown.stamp() == stamp && html.shownInput() != null
+                        && html.shownInput().stamp() == stamp;
+            }), LOAD_TIMEOUT_MS);
+        } catch (AssertionError e) {
+            String state = ui(() -> {
+                ContentViewer current = preview.multiViewer().currentViewer();
+                ViewerInput shown = preview.multiViewer().shownInput();
+                ViewerInput input = coordinator.currentInput();
+                HtmlContentViewer html = htmlViewer();
+                return "coordinator input " + (input == null ? null : input.stamp() + " " + input.name()) //$NON-NLS-1$
+                        + ", pending " + coordinator.isPending() + ", preview shows " //$NON-NLS-1$ //$NON-NLS-2$
+                        + (shown == null ? null : shown.stamp() + " " + shown.name()) + " with " //$NON-NLS-1$ //$NON-NLS-2$
+                        + (current == null ? null : current.id()) + ", blank " + preview.multiViewer().isBlank() //$NON-NLS-1$
+                        + ", HTML viewer shows " + (html == null || html.shownInput() == null ? null //$NON-NLS-1$
+                                : html.shownInput().stamp());
+            });
+            throw new AssertionError(e.getMessage() + " (" + state + ")", e);
+        }
         Browser browser = ui(() -> htmlViewer().surface().browser());
         assertNotNull("the web engine of the platform is missing", browser);
         return browser;
