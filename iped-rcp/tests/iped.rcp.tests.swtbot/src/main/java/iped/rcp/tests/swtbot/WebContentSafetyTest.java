@@ -8,10 +8,15 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.Proxy;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,28 +25,49 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.apache.lucene.search.MatchAllDocsQuery;
+import org.eclipse.e4.core.commands.EHandlerService;
+import org.eclipse.e4.core.contexts.IEclipseContext;
+import org.eclipse.e4.core.di.annotations.Execute;
 import org.eclipse.e4.ui.model.application.MApplication;
+import org.eclipse.e4.ui.model.application.ui.MElementContainer;
+import org.eclipse.e4.ui.model.application.ui.basic.MBasicFactory;
+import org.eclipse.e4.ui.model.application.ui.basic.MPart;
+import org.eclipse.e4.ui.model.application.ui.basic.MPartStack;
+import org.eclipse.e4.ui.model.application.ui.basic.MStackElement;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
+import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
+import org.eclipse.swt.browser.OpenWindowListener;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
 import org.eclipse.swtbot.swt.finder.results.Result;
 import org.eclipse.swtbot.swt.finder.results.VoidResult;
+import org.eclipse.swtbot.swt.finder.waits.Conditions;
+import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.junit.Test;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
@@ -63,10 +89,17 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.web.BrowserDataFolder;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
+import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.viewers.web.BrowserFactory;
+import iped.rcp.viewers.web.BrowserKeyForwarder;
+import iped.rcp.viewers.web.BrowserShims;
+import iped.rcp.viewers.web.BrowserShims.Page;
+import iped.rcp.viewers.web.BrowserShims.PageBridge;
 import iped.rcp.viewers.web.ContentServer;
 import iped.rcp.viewers.web.ContentServer.Content;
+import iped.rcp.viewers.web.ViewerTheme;
+import iped.rcp.viewers.web.WebPageAssembler;
 import iped.rcp.viewers.web.WebSurface;
 
 /**
@@ -102,10 +135,37 @@ import iped.rcp.viewers.web.WebSurface;
  * retires the stamp of a superseded input when it releases it: the delivery
  * then answers 404 and refuses content for it.</li>
  * </ul>
- * The veto of navigation, the pop-ups, the injection in the head, the shims,
- * the theme and the zero requests of a page come with the second half of the
- * task. The class creates its own shells, disposed at the end of each test,
- * and changes the shared selection of the workbench in the coordinator leg.
+ * The second half of the task (T128 2/2; research R15.3 to R15.6; user
+ * decision DS-05 (b); inventory VW-14, VW-29 and KB-07):
+ * <ul>
+ * <li>an evidence page with remote images, prefetch, preload, a remote style
+ * sheet and {@code @import}, fonts, media, frames, objects, forms, links,
+ * {@code meta refresh}, {@code fetch}, XHR, beacons, WebSocket,
+ * EventSource, workers, dynamic imports and pop-ups originates no request: a
+ * loopback trap that every one of those URLs points to gets no connection,
+ * the policy violations of the page reach the log through the shim, the veto
+ * logs the navigations it refused and the local delivery served only the
+ * documents of the pages;</li>
+ * <li>the veto keeps the page of the shown item through a link and a script
+ * to another item of the same origin and through Back/Forward
+ * ({@code Browser.back()}/{@code forward()}, the path of the menu, Alt+Left/Right
+ * and the side buttons of the mouse), and lets the {@code href=""} reload and
+ * the fragments of the document pass;</li>
+ * <li>Reload shows the same item with the same {@code ipedHit-*}, and the hit
+ * navigation and the in-viewer search of the injected highlight work;</li>
+ * <li>{@code window.open} and {@code target=_blank} open no window;</li>
+ * <li>with the focus inside a page, the window shortcuts of the application
+ * model run their commands (M1+B opens the bookmark manager; M1+Q runs the
+ * Exit command, here on a recording handler of a child context), and the keys
+ * the engine keeps go on to the page;</li>
+ * <li>the user agent has {@code JavaFX} before the inline scripts of the page,
+ * and {@code app}/{@code msgApp} reach Java from an event of the page;</li>
+ * <li>parts with a browser render after being opened, hidden, closed,
+ * reopened and moved to another stack in any order (VW-14).</li>
+ * </ul>
+ * The class creates its own shells and parts, disposed or removed at the end
+ * of each test, and changes the shared selection of the workbench in the
+ * coordinator leg.
  */
 public class WebContentSafetyTest {
 
@@ -119,6 +179,13 @@ public class WebContentSafetyTest {
     private static final int PW_RENDERFULLCONTENT = 2;
     private static final RGB GREEN = new RGB(0, 180, 0);
     private static final RGB RED = new RGB(200, 0, 0);
+    private static final RGB MAGENTA = new RGB(200, 0, 200);
+    private static final RGB BLUE = new RGB(0, 0, 200);
+    /** Legacy style of the selected hit ({@code HtmlViewer.java:48}). */
+    private static final String SELECTED_STYLE = "color:#2F0201; background-color:#F79131"; //$NON-NLS-1$
+    private static final String EXIT_COMMAND = "iped.rcp.command.exit"; //$NON-NLS-1$
+    private static final String BOOKMARK_MANAGER_TITLE_KEY = "BookmarksManager.Title"; //$NON-NLS-1$
+    private static final Pattern DELIVERY_REQUEST = Pattern.compile("Content request (GET|HEAD) (\\S+) -> (\\d+)"); //$NON-NLS-1$
 
     private static final boolean WINDOWS = "win32".equals(SWT.getPlatform()); //$NON-NLS-1$
 
@@ -382,6 +449,484 @@ public class WebContentSafetyTest {
     }
 
     // ------------------------------------------------------------------
+    // zero requests of an evidence page (VW-29)
+
+    @Test
+    public void anEvidencePageOriginatesNoRequest() throws Exception {
+        long withoutScripts = PAGE_STAMP + 10;
+        long withScripts = PAGE_STAMP + 11;
+        Shell shell = ui(() -> newShell("T128 zero requests"));
+        try (Trap trap = new Trap();
+                UiLogCapture vetoes = UiLogCapture.start(WebSurface.class, "DEBUG"); //$NON-NLS-1$
+                UiLogCapture violations = UiLogCapture.start(BrowserShims.class, "DEBUG"); //$NON-NLS-1$
+                UiLogCapture delivery = UiLogCapture.start(ContentServer.class, "DEBUG"); //$NON-NLS-1$
+                UiLogCapture factory = UiLogCapture.start(BrowserFactory.class, "DEBUG")) { //$NON-NLS-1$
+            WebSurface surface = ui(() -> BrowserFactory.create(shell));
+            assumeTrue("no web engine here: the degraded leg covers it", !ui(surface::isDegraded));
+            Browser browser = surface.browser();
+            ui(() -> {
+                shell.open();
+                return null;
+            });
+            String target = trap.base();
+
+            // a page without scripts of its own, as the plain HTML viewer shows it
+            String nonce = ContentServer.newNonce();
+            URI plain = serve(withoutScripts, pageWithoutScripts(target),
+                    Page.of(nonce).withTheme(ViewerTheme.of(new RGB(43, 43, 43), new RGB(221, 221, 221))),
+                    ContentServer.cspWithoutPageScripts(nonce));
+            ui(() -> surface.setUrl(plain.toString()));
+            waitTitle(browser, "T128 zero"); //$NON-NLS-1$
+            // what a script of the application would ask: still under the policy of the page
+            ui(() -> browser.execute(networkCalls(target, trap.port())));
+            ui(() -> browser.execute("document.getElementById('link').click();")); //$NON-NLS-1$
+            ui(() -> browser.execute("document.getElementById('form').submit();")); //$NON-NLS-1$
+            Thread.sleep(4_000); // the meta refresh of the page waits 1 s; media, fonts and frames load lazily
+            assertEquals("the page of the item stays", plain.toString(), ui(browser::getUrl));
+            assertEquals("T128 zero", eval(browser, "return document.title;")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("the .ipedtheme rule of the viewer theme", "rgb(43, 43, 43)", //$NON-NLS-1$
+                    eval(browser, "return getComputedStyle(document.getElementById('themed')).backgroundColor;")); //$NON-NLS-1$
+            assertEquals("evidence HTML without the class is shown as it is", "rgba(0, 0, 0, 0)", //$NON-NLS-1$
+                    eval(browser, "return getComputedStyle(document.getElementById('plain')).backgroundColor;")); //$NON-NLS-1$
+
+            // a page with scripts of its own, as the chats are shown
+            URI scripted = serve(withScripts, pageWithScripts(target, trap.port()), Page.of(null).withApp(),
+                    ContentServer.CSP_WITH_PAGE_SCRIPTS);
+            ui(() -> surface.setUrl(scripted.toString()));
+            waitTitle(browser, "T128 zero 2"); //$NON-NLS-1$
+            Thread.sleep(4_000);
+            assertEquals("the page of the item stays", scripted.toString(), ui(browser::getUrl));
+            assertEquals("the inline scripts of the page ran", Boolean.TRUE, eval(browser, "return window.__ran === true;")); //$NON-NLS-1$
+
+            List<String> trapped = new ArrayList<>(trap.seen);
+            String blocked = violations.text();
+            String vetoed = vetoes.text();
+            List<String> served = deliveryRequests(delivery.text());
+            LOGGER.info("T128 zero requests: trap {}; policy violations reported by the pages: {}; navigations vetoed: {};"
+                    + " requests of the local delivery: {}; new windows refused: {}", trapped,
+                    lines(blocked, "Blocked by the policy of the page: "), lines(vetoed, "Navigation vetoed: "), served, //$NON-NLS-1$ //$NON-NLS-2$
+                    lines(factory.text(), "New window of a web page refused").size()); //$NON-NLS-1$
+            assertTrue("no request originated by the pages reached the network: " + trapped, trapped.isEmpty());
+            for (String directive : List.of("img-src", "style-src", "script-src", "connect-src", "font-src", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                    "frame-src")) { //$NON-NLS-1$
+                assertTrue("the shim reported a " + directive + " violation: " + blocked, blocked.contains(directive));
+            }
+            assertTrue("the veto refused the meta refresh: " + vetoed, vetoed.contains(target + "/refresh")); //$NON-NLS-1$
+            assertTrue("the veto refused the link: " + vetoed, vetoed.contains(target + "/link")); //$NON-NLS-1$
+            assertTrue("the veto refused the script navigation: " + vetoed, vetoed.contains(target + "/location")); //$NON-NLS-1$
+            for (String request : served) {
+                boolean document = request.startsWith("doc/" + withoutScripts + "/ ") //$NON-NLS-1$ //$NON-NLS-2$
+                        || request.startsWith("doc/" + withScripts + "/ "); //$NON-NLS-1$ //$NON-NLS-2$
+                boolean refused = request.startsWith("<no token> ") && request.endsWith(" 403"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue("the delivery served only the documents (and refused what has no token): " + served,
+                        document || refused);
+            }
+        } finally {
+            ContentServer.get().retireStamp(withoutScripts);
+            ContentServer.get().retireStamp(withScripts);
+            dispose(shell);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // navigation veto (DV-87 part (1))
+
+    @Test
+    public void theVetoKeepsThePageOfTheShownItem() throws Exception {
+        long first = PAGE_STAMP + 20;
+        long second = PAGE_STAMP + 21;
+        Shell shell = ui(() -> newShell("T128 veto"));
+        try (UiLogCapture vetoes = UiLogCapture.start(WebSurface.class, "DEBUG")) { //$NON-NLS-1$
+            WebSurface surface = ui(() -> BrowserFactory.create(shell));
+            assumeTrue("no web engine here: the degraded leg covers it", !ui(surface::isDegraded));
+            Browser browser = surface.browser();
+            ui(() -> {
+                shell.open();
+                return null;
+            });
+            String nonce = ContentServer.newNonce();
+            String policy = ContentServer.cspWithoutPageScripts(nonce);
+            URI a = serve(first, itemPage("A", "#"), Page.of(nonce), policy); //$NON-NLS-1$ //$NON-NLS-2$
+            URI b = serve(second, itemPage("B", a.toString()), Page.of(nonce), policy); //$NON-NLS-1$
+            ui(() -> surface.setUrl(a.toString()));
+            waitTitle(browser, "A"); //$NON-NLS-1$
+            ui(() -> surface.setUrl(b.toString()));
+            waitTitle(browser, "B"); //$NON-NLS-1$
+
+            // a link and a script of the page to the other item of the same origin
+            ui(() -> browser.execute("document.getElementById('other').click();")); //$NON-NLS-1$
+            Thread.sleep(1_500);
+            assertShows(browser, b, "B"); //$NON-NLS-1$
+            ui(() -> browser.execute("location.href = " + BrowserShims.json(a.toString()) + ";")); //$NON-NLS-1$ //$NON-NLS-2$
+            Thread.sleep(1_500);
+            assertShows(browser, b, "B"); //$NON-NLS-1$
+
+            // the empty href of the attachment links of the e-mail reloads the same item
+            ui(() -> browser.execute("window.__before = true; document.getElementById('self').click();")); //$NON-NLS-1$
+            waitFor("the empty href reloads the item", () -> "B".equals(eval(browser, //$NON-NLS-1$
+                    "return window.__before === undefined && document.readyState === 'complete' ? document.title : null;")), //$NON-NLS-1$
+                    LOAD_TIMEOUT_MS);
+            // a fragment of the document
+            ui(() -> browser.execute("location.hash = 'part2';")); //$NON-NLS-1$
+            waitFor("a fragment of the document passes", () -> String.valueOf(ui(browser::getUrl)).endsWith("#part2"), //$NON-NLS-1$
+                    10_000);
+
+            // Back/Forward: the path of the menu, of Alt+Left/Right and of the side buttons of the mouse
+            for (int i = 0; i < 3; i++) {
+                ui(browser::back);
+                Thread.sleep(1_000);
+                assertShows(browser, b, "B"); //$NON-NLS-1$
+            }
+            for (int i = 0; i < 3; i++) {
+                ui(browser::forward);
+                Thread.sleep(1_000);
+                assertShows(browser, b, "B"); //$NON-NLS-1$
+            }
+            ui(() -> browser.execute("history.go(-3);")); //$NON-NLS-1$
+            Thread.sleep(1_000);
+            assertShows(browser, b, "B"); //$NON-NLS-1$
+            String vetoed = vetoes.text();
+            LOGGER.info("T128 veto: navigations vetoed while item B was shown: {}", //$NON-NLS-1$
+                    lines(vetoed, "Navigation vetoed: ")); //$NON-NLS-1$
+            assertTrue("the veto refused the page of the other item: " + vetoed, vetoed.contains("/doc/" + first + "/")); //$NON-NLS-1$ //$NON-NLS-2$
+        } finally {
+            ContentServer.get().retireStamp(first);
+            ContentServer.get().retireStamp(second);
+            dispose(shell);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // reload and hits
+
+    @Test
+    public void reloadShowsTheSameItemWithTheSameHits() throws Exception {
+        long stamp = PAGE_STAMP + 30;
+        Shell shell = ui(() -> newShell("T128 hits"));
+        try {
+            WebSurface surface = ui(() -> BrowserFactory.create(shell));
+            assumeTrue("no web engine here: the degraded leg covers it", !ui(surface::isDegraded));
+            Browser browser = surface.browser();
+            ui(() -> {
+                shell.open();
+                return null;
+            });
+            String nonce = ContentServer.newNonce();
+            String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 hits</title>" //$NON-NLS-1$
+                    + "<style>.x{content:'iped'}</style></head><body><p>IPED one iped two Iped</p>" //$NON-NLS-1$
+                    + "<details><summary>more</summary><p>hidden iped</p></details>" //$NON-NLS-1$
+                    + "<script>var iped = 'iped';</script><div style=\"height:3000px\"></div><p>last iped</p></body></html>"; //$NON-NLS-1$
+            URI uri = serve(stamp, html, Page.of(nonce).withTerms(List.of("iped")), //$NON-NLS-1$
+                    ContentServer.cspWithoutPageScripts(nonce));
+            ui(() -> surface.setUrl(uri.toString()));
+            waitTitle(browser, "T128 hits"); //$NON-NLS-1$
+            String count = "return document.querySelectorAll('span[id^=\"ipedHit-\"]').length;"; //$NON-NLS-1$
+            waitFor("the terms are highlighted", () -> number(eval(browser, count)) == 5, 15_000);
+            assertEquals("the details of a hit open", Boolean.TRUE, eval(browser, "return document.querySelector('details').open;")); //$NON-NLS-1$
+            assertEquals("the first hit is the current one", 0, number(eval(browser, "return window.__ipedHL.current();"))); //$NON-NLS-1$
+
+            HitNavigator hits = ui(() -> BrowserShims.hits(surface));
+            ui(() -> {
+                hits.next(true);
+                return null;
+            });
+            waitFor("next moves to the second hit", () -> number(eval(browser, "return window.__ipedHL.current();")) == 1, //$NON-NLS-1$
+                    10_000);
+            assertEquals(SELECTED_STYLE, eval(browser, "return document.getElementById('ipedHit-1').getAttribute('style');")); //$NON-NLS-1$
+            AtomicReference<String> position = new AtomicReference<>();
+            ui(() -> {
+                hits.search("hidden", (current, total) -> position.set(current + "/" + total)); //$NON-NLS-1$ //$NON-NLS-2$
+                return null;
+            });
+            waitFor("the in-viewer search reports N/M", () -> "1/1".equals(position.get()), 10_000); //$NON-NLS-1$
+            position.set(null);
+            ui(() -> {
+                hits.nextSearchHit(true, (current, total) -> position.set(current + "/" + total)); //$NON-NLS-1$
+                return null;
+            });
+            waitFor("the search wraps around", () -> "1/1".equals(position.get()), 10_000); //$NON-NLS-1$
+
+            // Reload of the default menu: the same item, highlighted again with the terms of the query
+            ui(() -> browser.execute("window.__before = true;")); //$NON-NLS-1$
+            ui(() -> {
+                browser.refresh();
+                return null;
+            });
+            waitFor("Reload shows the item again", () -> "T128 hits".equals(eval(browser, //$NON-NLS-1$
+                    "return window.__before === undefined && document.readyState === 'complete' ? document.title : null;")), //$NON-NLS-1$
+                    LOAD_TIMEOUT_MS);
+            waitFor("the same hits after Reload", () -> number(eval(browser, count)) == 5, 15_000);
+            assertEquals("the same item after Reload", uri.toString(), ui(browser::getUrl));
+        } finally {
+            ContentServer.get().retireStamp(stamp);
+            dispose(shell);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // pop-ups
+
+    @Test
+    public void popUpsOpenNoWindow() throws Exception {
+        assumeTrue("the windows of the runtime are counted on Windows", WINDOWS);
+        long stamp = PAGE_STAMP + 40;
+        Shell shell = ui(() -> newShell("T128 pop-ups"));
+        try {
+            WebSurface surface = ui(() -> BrowserFactory.create(shell));
+            assumeTrue("no web engine here: the degraded leg covers it", !ui(surface::isDegraded));
+            Browser browser = surface.browser();
+            List<String> requests = Collections.synchronizedList(new ArrayList<>());
+            ui(() -> {
+                // after the listener of the factory: sees what it decided
+                browser.addOpenWindowListener((OpenWindowListener) event -> requests
+                        .add("required=" + event.required + " browser=" + (event.browser != null)));
+                shell.open();
+                return null;
+            });
+            URI uri = serve(stamp, "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 pop-ups</title></head>" //$NON-NLS-1$
+                    + "<body><a id=\"blank\" target=\"_blank\" href=\"#popup\">new window</a></body></html>", //$NON-NLS-1$
+                    Page.of(null), ContentServer.CSP_WITH_PAGE_SCRIPTS);
+            ui(() -> surface.setUrl(uri.toString()));
+            waitTitle(browser, "T128 pop-ups"); //$NON-NLS-1$
+            int shellsBefore = ui(() -> shell.getDisplay().getShells().length);
+            int windowsBefore = ui(WebContentSafetyTest::visibleRuntimeWindows);
+
+            ui(() -> browser.execute("window.__opened = window.open(location.href);")); //$NON-NLS-1$
+            waitFor("window.open gives no window to the page", () -> Boolean.TRUE.equals(eval(browser, //$NON-NLS-1$
+                    "return window.__opened === null;")), 10_000); //$NON-NLS-1$
+            ui(() -> browser.execute("document.getElementById('blank').click();")); //$NON-NLS-1$
+            Thread.sleep(2_000);
+
+            assertEquals("no shell was made", shellsBefore, (int) ui(() -> shell.getDisplay().getShells().length));
+            assertEquals("no window of the runtime was opened", windowsBefore, (int) ui(WebContentSafetyTest::visibleRuntimeWindows));
+            assertEquals("the page of the item stays", uri.toString(), ui(browser::getUrl));
+            for (String request : requests) {
+                assertEquals("a new window is refused: required, without a browser", "required=true browser=false", request); //$NON-NLS-1$
+            }
+            LOGGER.info("T128 pop-ups: window.open gave null to the page; requests of new windows seen by the listener: {};" //$NON-NLS-1$
+                    + " visible windows of the runtime {} before, {} after", requests, windowsBefore, //$NON-NLS-1$
+                    ui(WebContentSafetyTest::visibleRuntimeWindows));
+        } finally {
+            ContentServer.get().retireStamp(stamp);
+            dispose(shell);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // keyboard shim (KB-07)
+
+    @Test
+    public void windowShortcutsActWithTheFocusInsideAPage() throws Exception {
+        MWindow window = findMainWindow();
+        assertNotNull("main window model not found", window);
+        List<String> exits = Collections.synchronizedList(new ArrayList<>());
+        IEclipseContext keys = ui(() -> {
+            IEclipseContext child = window.getContext().createChild("T128 keys"); //$NON-NLS-1$
+            child.get(EHandlerService.class).activateHandler(EXIT_COMMAND, new ExitRecorder(exits));
+            return child;
+        });
+        Shell shell = ui(() -> newShell("T128 keys"));
+        try {
+            WebSurface surface = ui(() -> BrowserFactory.create(shell, keys));
+            assumeTrue("no web engine here: the degraded leg covers it", !ui(surface::isDegraded));
+            Browser browser = surface.browser();
+            BrowserKeyForwarder forwarder = ui(() -> BrowserKeyForwarder.of(browser));
+            assertNotNull("the factory installs the forwarder with a context", forwarder);
+            List<String> forwarded = forwarder.forwardedKeys();
+            if (!WINDOWS) {
+                // WebKitGTK hands the keys to SWT, where the binding dispatcher runs them (the Linux leg is T154)
+                assertEquals(List.of(), forwarded);
+                return;
+            }
+            assertEquals("the window bindings of Application.e4xmi", List.of("M1+B", "M1+Q"), forwarded); //$NON-NLS-1$ //$NON-NLS-2$
+            ui(() -> {
+                shell.open();
+                surface.setText("<!DOCTYPE html><html><head><title>T128 keys</title></head><body><p id=\"p\">keys</p>" //$NON-NLS-1$
+                        + "<script>window.__seen = []; window.addEventListener('keydown', function (e) {" //$NON-NLS-1$
+                        + " window.__seen.push(e.key + ':' + e.defaultPrevented); });</script></body></html>"); //$NON-NLS-1$
+                return null;
+            });
+            waitTitle(browser, "T128 keys"); //$NON-NLS-1$
+            waitFor("the forwarder installed the shim in a page it did not assemble", () -> Boolean.TRUE //$NON-NLS-1$
+                    .equals(eval(browser, "return window.__ipedKeysInstalled === true;")), 15_000); //$NON-NLS-1$
+            boolean focused = ui(() -> browser.setFocus() && browser.isFocusControl());
+
+            // keys of the engine and of the page go on: F5, F12, Ctrl+S, Ctrl+Shift+I, Alt+Left (to the veto)
+            for (String key : List.of("{key:'F5',code:'F5'}", "{key:'F12',code:'F12'}", //$NON-NLS-1$ //$NON-NLS-2$
+                    "{key:'s',code:'KeyS',ctrlKey:true}", "{key:'I',code:'KeyI',ctrlKey:true,shiftKey:true}", //$NON-NLS-1$ //$NON-NLS-2$
+                    "{key:'ArrowLeft',code:'ArrowLeft',altKey:true}", "{key:'b',code:'KeyB'}")) { //$NON-NLS-1$ //$NON-NLS-2$
+                ui(() -> browser.execute(keyDown(key)));
+            }
+            waitFor("the page saw the keys the shim lets go", () -> number(eval(browser, "return window.__seen.length;")) == 6, //$NON-NLS-1$
+                    10_000);
+            assertEquals("F5:false,F12:false,s:false,I:false,ArrowLeft:false,b:false", //$NON-NLS-1$
+                    eval(browser, "return window.__seen.join(',');")); //$NON-NLS-1$
+
+            // M1+Q: the Exit command, on the recording handler of the child context
+            ui(() -> browser.execute(keyDown("{key:'q',code:'KeyQ',ctrlKey:true}"))); //$NON-NLS-1$
+            waitFor("M1+Q runs the command of its binding", () -> exits.size() == 1, 10_000); //$NON-NLS-1$
+
+            // M1+B: the bookmark manager, by the handler of the application model
+            assumeTrue("the bookmark manager needs a case (-Dcase.dir)", //$NON-NLS-1$
+                    service(ICaseSessionManager.class).getSession() != null);
+            ui(() -> browser.execute(keyDown("{key:'b',code:'KeyB',ctrlKey:true}"))); //$NON-NLS-1$
+            WaitForObjectCondition<Shell> opened = Conditions
+                    .waitForShell(WidgetMatcherFactory.withText(Messages.getString(BOOKMARK_MANAGER_TITLE_KEY)));
+            MainWindow.bot().waitUntil(opened, LOAD_TIMEOUT_MS);
+            SWTBotShell manager = new SWTBotShell(opened.get(0));
+            manager.close();
+            assertEquals("the page never saw the window shortcuts", 6, number(eval(browser, "return window.__seen.length;"))); //$NON-NLS-1$
+            LOGGER.info("T128 keys: shortcuts forwarded from pages {}; the focus inside the browser {}; M1+Q ran the" //$NON-NLS-1$
+                    + " command of its binding, M1+B opened the bookmark manager; the other keys went on to the page", //$NON-NLS-1$
+                    forwarded, focused ? "taken" : "not taken (locked desktop)"); //$NON-NLS-1$ //$NON-NLS-2$
+        } finally {
+            dispose(shell);
+            UIThreadRunnable.syncExec((VoidResult) keys::dispose);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // user agent and bridges
+
+    @Test
+    public void theUserAgentShimRunsBeforeTheInlineScriptsAndTheBridgesAnswerEvents() throws Exception {
+        long stamp = PAGE_STAMP + 50;
+        Shell shell = ui(() -> newShell("T128 shims"));
+        List<String> calls = Collections.synchronizedList(new ArrayList<>());
+        try {
+            WebSurface surface = ui(() -> BrowserFactory.create(shell));
+            assumeTrue("no web engine here: the degraded leg covers it", !ui(surface::isDegraded));
+            Browser browser = surface.browser();
+            ui(() -> {
+                BrowserShims.installBridge(browser, new PageBridge() {
+                    @Override
+                    public Object checkedOf(Object[] arguments) {
+                        calls.add("checkedOf " + Arrays.toString(arguments)); //$NON-NLS-1$
+                        return "h1".equals(arguments[0]); //$NON-NLS-1$
+                    }
+
+                    @Override
+                    public Object selectMessage(Object[] arguments) {
+                        calls.add("selectMessage " + Arrays.toString(arguments)); //$NON-NLS-1$
+                        return null;
+                    }
+
+                    @Override
+                    public Object open(Object[] arguments) {
+                        calls.add("open " + Arrays.toString(arguments)); //$NON-NLS-1$
+                        return null;
+                    }
+                });
+                shell.open();
+                return null;
+            });
+            String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 shims</title><script>" //$NON-NLS-1$
+                    + "window.__agentAtParse = navigator.userAgent;" //$NON-NLS-1$
+                    + "window.__chatJs = navigator.userAgent.search('JavaFX') >= 0;" //$NON-NLS-1$
+                    + "window.__appAtParse = typeof window.app + '/' + typeof window.msgApp;" //$NON-NLS-1$
+                    + "</script></head><body><button id=\"b\" onclick=\"window.__checked = app.isChecked('h1');" //$NON-NLS-1$
+                    + " msgApp.selectMessage('m1', true); app.open('hash:abc');\">b</button></body></html>"; //$NON-NLS-1$
+            URI uri = serve(stamp, html, Page.of(null).withApp().withMsgApp(), ContentServer.CSP_WITH_PAGE_SCRIPTS);
+            ui(() -> surface.setUrl(uri.toString()));
+            waitTitle(browser, "T128 shims"); //$NON-NLS-1$
+            Object agent = eval(browser, "return window.__agentAtParse;"); //$NON-NLS-1$
+            assertTrue("the user agent has JavaFX before the inline scripts: " + agent, String.valueOf(agent).endsWith(" JavaFX")); //$NON-NLS-1$
+            assertEquals("chat.js behaves as in the JavaFX viewer", Boolean.TRUE, eval(browser, "return window.__chatJs;")); //$NON-NLS-1$
+            assertEquals("object/object", eval(browser, "return window.__appAtParse;")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            // an event of the page: the bridges reach Java and answer
+            ui(() -> browser.execute("document.getElementById('b').click();")); //$NON-NLS-1$
+            waitFor("app.isChecked answers from Java", () -> Boolean.TRUE.equals(eval(browser, "return window.__checked;")), //$NON-NLS-1$ //$NON-NLS-2$
+                    10_000);
+            waitFor("msgApp and app reach Java", () -> calls.size() == 3, 10_000); //$NON-NLS-1$
+            assertEquals(List.of("checkedOf [h1]", "selectMessage [m1, true]", "open [hash:abc]"), new ArrayList<>(calls)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+            // a page never closes the viewer
+            ui(() -> browser.execute("window.close();")); //$NON-NLS-1$
+            Thread.sleep(1_000);
+            assertFalse("window.close() leaves the browser of the viewer", ui(browser::isDisposed));
+            LOGGER.info("T128 shims: user agent at parse time '{}'; bridge calls {}", agent, calls); //$NON-NLS-1$
+        } finally {
+            ContentServer.get().retireStamp(stamp);
+            dispose(shell);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // parts with a browser (VW-14)
+
+    @Test
+    public void partsWithABrowserKeepRenderingInAnyOrder() throws Exception {
+        assumeTrue("the window capture is a Windows API", WINDOWS);
+        MWindow window = findMainWindow();
+        assertNotNull("main window model not found", window);
+        EPartService parts = ui(() -> window.getContext().get(EPartService.class));
+        MPart preview = ui(() -> parts.findPart(ViewerPipelineTest.PREVIEW_PART_ID));
+        MPart results = ui(() -> parts.findPart(RESULTS_PART_ID));
+        assumeTrue("the viewer and results parts are in the model", preview != null && results != null);
+        MPartStack viewers = ui(() -> stackOf(preview));
+        MPartStack other = ui(() -> stackOf(results));
+        assumeTrue("both parts are in part stacks", viewers != null && other != null && viewers != other);
+        MPart activeBefore = ui(parts::getActivePart);
+        MStackElement viewersSelected = ui(viewers::getSelectedElement);
+        MStackElement otherSelected = ui(other::getSelectedElement);
+        List<MPart> made = new ArrayList<>();
+        try {
+            MPart green = ui(() -> probePart(parts, viewers, 1, "rgb(0,180,0)")); //$NON-NLS-1$
+            made.add(green);
+            assertRenders(green, GREEN, "a part made");
+            MPart magenta = ui(() -> probePart(parts, viewers, 2, "rgb(200,0,200)")); //$NON-NLS-1$
+            made.add(magenta);
+            assertRenders(magenta, MAGENTA, "a second part in the same stack");
+            ui(() -> {
+                parts.activate(green);
+                return null;
+            });
+            assertRenders(green, GREEN, "a part shown again after another one hid it");
+            ui(() -> {
+                parts.hidePart(green, true);
+                return null;
+            });
+            made.remove(green);
+            ui(() -> {
+                parts.activate(magenta);
+                return null;
+            });
+            assertRenders(magenta, MAGENTA, "a part after the other one was closed");
+            MPart blue = ui(() -> probePart(parts, viewers, 3, "rgb(0,0,200)")); //$NON-NLS-1$
+            made.add(blue);
+            assertRenders(blue, BLUE, "a part reopened");
+            ui(() -> {
+                other.getChildren().add(blue);
+                parts.activate(blue);
+                return null;
+            });
+            assertRenders(blue, BLUE, "a part moved to another stack");
+            ui(() -> {
+                parts.activate(magenta);
+                return null;
+            });
+            assertRenders(magenta, MAGENTA, "the part left in the first stack");
+            LOGGER.info("T128 VW-14: parts with a browser rendered after being made, hidden, closed, reopened and moved"); //$NON-NLS-1$
+        } finally {
+            UIThreadRunnable.syncExec((VoidResult) () -> {
+                for (MPart part : made) {
+                    parts.hidePart(part, true);
+                }
+                if (viewersSelected != null && viewers.getChildren().contains(viewersSelected)) {
+                    viewers.setSelectedElement(viewersSelected);
+                }
+                if (otherSelected != null && other.getChildren().contains(otherSelected)) {
+                    other.setSelectedElement(otherSelected);
+                }
+                if (activeBefore != null && activeBefore.getContext() != null) {
+                    parts.activate(activeBefore);
+                }
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------
     // helpers
 
     /** The page of the go/no-go leg: one nonce script, one blocked inline script, one blocked remote image. */
@@ -559,6 +1104,277 @@ public class WebContentSafetyTest {
                 Thread.currentThread().interrupt();
                 throw new AssertionError("interrupted while waiting: " + what, e);
             }
+        }
+    }
+
+    /** Publishes {@code html} under {@code stamp}, with the head injection of {@code page}, and gives its URL. */
+    private static URI serve(long stamp, String html, Page page, String policy) throws IOException {
+        ContentServer server = ContentServer.get();
+        server.openStamp(stamp);
+        Content content = WebPageAssembler.assemble(html.getBytes(StandardCharsets.UTF_8), BrowserShims.headInjection(page));
+        assertTrue("the stamp of the page is open", server.publishDocument(stamp, content, policy));
+        return server.documentUri(stamp);
+    }
+
+    /** Waits until the page of {@code browser} is loaded with the title {@code title}. */
+    private static void waitTitle(Browser browser, String title) {
+        waitFor("the page '" + title + "' loads", () -> title.equals(eval(browser, //$NON-NLS-1$
+                "return document.readyState === 'complete' ? document.title : null;")), LOAD_TIMEOUT_MS); //$NON-NLS-1$
+    }
+
+    /** Asserts that {@code browser} shows the page of {@code uri} (any fragment) with the title {@code title}. */
+    private static void assertShows(Browser browser, URI uri, String title) {
+        String url = String.valueOf(ui(browser::getUrl));
+        int hash = url.indexOf('#');
+        assertEquals("the URL of the shown item", uri.toString(), hash < 0 ? url : url.substring(0, hash));
+        assertEquals("the sentinel of the shown item", title, eval(browser, "return document.getElementById('sentinel').textContent;")); //$NON-NLS-1$
+    }
+
+    /** A page of an item: its sentinel, a link to {@code other} and the empty href of the e-mail attachments. */
+    private static String itemPage(String title, String other) {
+        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>" + title + "</title></head><body>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<p id=\"sentinel\">" + title + "</p><a id=\"other\" href=\"" + other + "\">other item</a> " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "<a id=\"self\" href=\"\">attachment</a><div style=\"height:3000px\"></div>" //$NON-NLS-1$
+                + "<p id=\"part2\">part 2</p></body></html>"; //$NON-NLS-1$
+    }
+
+    /** An evidence page without scripts of its own: every way to load something points at {@code target}. */
+    private static String pageWithoutScripts(String target) {
+        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 zero</title>" //$NON-NLS-1$
+                + "<link rel=\"prefetch\" href=\"" + target + "/prefetch\">" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<link rel=\"preload\" as=\"image\" href=\"" + target + "/preload.png\">" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<link rel=\"stylesheet\" href=\"" + target + "/sheet.css\">" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<link rel=\"icon\" href=\"" + target + "/icon.png\">" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<style>@import url(\"" + target + "/import.css\"); body { background: url(\"" + target //$NON-NLS-1$ //$NON-NLS-2$
+                + "/background.png\") } @font-face { font-family: t128; src: url(\"" + target + "/font.woff\") }" //$NON-NLS-1$ //$NON-NLS-2$
+                + " p { font-family: t128 }</style>" //$NON-NLS-1$
+                + "<script src=\"" + target + "/script.js\"></script>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<script>fetch(\"" + target + "/inline-fetch\");</script>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<meta http-equiv=\"refresh\" content=\"1;url=" + target + "/refresh\">" //$NON-NLS-1$ //$NON-NLS-2$
+                + "</head><body><p class=\"ipedtheme\" id=\"themed\">themed</p><p id=\"plain\">plain</p>" //$NON-NLS-1$
+                + "<img src=\"" + target + "/image.png\" alt=\"\"><img srcset=\"" + target + "/srcset.png 2x\" alt=\"\">" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "<iframe src=\"" + target + "/frame\"></iframe><object data=\"" + target + "/object\"></object>" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "<embed src=\"" + target + "/embed\">" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<video poster=\"" + target + "/poster.png\" src=\"" + target + "/video.mp4\" preload=\"auto\"></video>" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "<audio src=\"" + target + "/audio.mp3\" preload=\"auto\"></audio>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<svg width=\"10\" height=\"10\"><image href=\"" + target + "/svg.png\" width=\"10\" height=\"10\"/></svg>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<div style=\"background-image:url(" + target + "/inline-style.png)\">x</div>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<a id=\"link\" href=\"" + target + "/link\" ping=\"" + target + "/ping\">link</a>" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "<form id=\"form\" action=\"" + target + "/form\" method=\"post\"><input name=\"x\" value=\"1\"></form>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "</body></html>"; //$NON-NLS-1$
+    }
+
+    /** An evidence page with scripts of its own, which try every request a script can make. */
+    private static String pageWithScripts(String target, int port) {
+        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 zero 2</title><script>" //$NON-NLS-1$
+                + "window.__ran = true;" + networkCalls(target, port) //$NON-NLS-1$
+                + "try { import('" + target + "/module.js').catch(function () {}); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
+                + "try { new Worker('" + target + "/worker.js'); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
+                + "try { window.open('" + target + "/popup'); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
+                + "setTimeout(function () { location.href = '" + target + "/location'; }, 300);" //$NON-NLS-1$ //$NON-NLS-2$
+                + "</script></head><body>page scripts</body></html>"; //$NON-NLS-1$
+    }
+
+    /** The requests a script can make, each to {@code target} (or its port). */
+    private static String networkCalls(String target, int port) {
+        return "try { fetch('" + target + "/fetch').catch(function () {}); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
+                + "try { var x = new XMLHttpRequest(); x.open('GET', '" + target + "/xhr'); x.send(); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
+                + "try { navigator.sendBeacon('" + target + "/beacon', 'x'); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
+                + "try { new WebSocket('ws://127.0.0.1:" + port + "/socket'); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
+                + "try { new EventSource('" + target + "/events'); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
+                + "try { var i = new Image(); i.src = '" + target + "/new-image.png'; } catch (e) {}"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The {@code route status} of each request the local delivery logged at DEBUG. */
+    private static List<String> deliveryRequests(String log) {
+        List<String> requests = new ArrayList<>();
+        Matcher matcher = DELIVERY_REQUEST.matcher(log);
+        while (matcher.find()) {
+            requests.add(matcher.group(2) + ' ' + matcher.group(3));
+        }
+        return requests;
+    }
+
+    /** The rest of each log line holding {@code prefix}. */
+    private static List<String> lines(String log, String prefix) {
+        return log.lines().filter(line -> line.contains(prefix))
+                .map(line -> line.substring(line.indexOf(prefix) + prefix.length()).trim()).collect(Collectors.toList());
+    }
+
+    private static int number(Object value) {
+        return value instanceof Number n ? n.intValue() : -1;
+    }
+
+    /** A script that dispatches a {@code keydown} with {@code init} on the paragraph of the page, as a key press does. */
+    private static String keyDown(String init) {
+        return "(function () { var o = " + init + "; o.bubbles = true; o.cancelable = true;" //$NON-NLS-1$ //$NON-NLS-2$
+                + " document.getElementById('p').dispatchEvent(new KeyboardEvent('keydown', o)); })();"; //$NON-NLS-1$
+    }
+
+    /** A handler of the Exit command in a child context: records instead of exiting. */
+    public static final class ExitRecorder {
+
+        private final List<String> calls;
+
+        ExitRecorder(List<String> calls) {
+            this.calls = calls;
+        }
+
+        @Execute
+        public void execute() {
+            calls.add("exit"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * UI thread: the visible top-level windows of the processes of the web
+     * runtime this JVM started (an Edge window opened for a pop-up would be
+     * one).
+     */
+    private static int visibleRuntimeWindows() {
+        Set<Long> runtime = ProcessHandle.current().descendants()
+                .filter(process -> process.info().command().map(c -> c.toLowerCase().endsWith("msedgewebview2.exe")) //$NON-NLS-1$
+                        .orElse(false))
+                .map(ProcessHandle::pid).collect(Collectors.toSet());
+        try {
+            Class<?> os = Class.forName("org.eclipse.swt.internal.win32.OS"); //$NON-NLS-1$
+            Method desktop = os.getMethod("GetDesktopWindow"); //$NON-NLS-1$
+            Method window = os.getMethod("GetWindow", long.class, int.class); //$NON-NLS-1$
+            Method visible = os.getMethod("IsWindowVisible", long.class); //$NON-NLS-1$
+            Method process = os.getMethod("GetWindowThreadProcessId", long.class, int[].class); //$NON-NLS-1$
+            int count = 0;
+            long hwnd = (long) window.invoke(null, desktop.invoke(null), 5); // GW_CHILD
+            while (hwnd != 0) {
+                int[] pid = new int[1];
+                process.invoke(null, hwnd, pid);
+                if (runtime.contains((long) pid[0]) && (boolean) visible.invoke(null, hwnd)) {
+                    count++;
+                }
+                hwnd = (long) window.invoke(null, hwnd, 2); // GW_HWNDNEXT
+            }
+            return count;
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("the window API of SWT is not reachable: " + e, e);
+        }
+    }
+
+    /** UI thread: the part stack holding {@code part}, or {@code null}. */
+    private static MPartStack stackOf(MPart part) {
+        MElementContainer<?> parent = part.getParent();
+        return parent instanceof MPartStack stack ? stack : null;
+    }
+
+    /** UI thread: a part with a browser whose page has {@code color}, made in {@code stack} and activated. */
+    private static MPart probePart(EPartService parts, MPartStack stack, int n, String color) {
+        MPart part = MBasicFactory.INSTANCE.createPart();
+        part.setElementId("iped.rcp.tests.webprobe." + n); //$NON-NLS-1$
+        part.setLabel("T128 web " + n); //$NON-NLS-1$
+        part.setContributionURI(WebProbePart.CONTRIBUTION_URI);
+        part.setCloseable(true);
+        part.getTags().add(EPartService.REMOVE_ON_HIDE_TAG);
+        part.getPersistedState().put(WebProbePart.COLOR_KEY, color);
+        stack.getChildren().add(part);
+        parts.showPart(part, PartState.ACTIVATE);
+        return part;
+    }
+
+    /** Waits until the page of {@code part} loaded and a capture of the window shows {@code color} at its center. */
+    private static void assertRenders(MPart part, RGB color, String what) {
+        WebProbePart probe = ui(() -> (WebProbePart) part.getObject());
+        assertNotNull(what + ": the part was made", probe);
+        assertFalse(what + ": a web engine", ui(probe.surface::isDegraded));
+        waitFor(what + ": the page of the part loads", () -> probe.loads > 0, LOAD_TIMEOUT_MS);
+        RGB[] seen = new RGB[1];
+        try {
+            waitFor(what + ": the part renders its page", () -> {
+                seen[0] = ui(() -> colorAtCenterOf(probe.surface.browser()));
+                return near(seen[0], color);
+            }, 20_000);
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + " (last color " + seen[0] + ")", e);
+        }
+    }
+
+    /**
+     * UI thread: the color at the center of {@code control} in a
+     * {@code PrintWindow} capture (with {@code PW_RENDERFULLCONTENT}) of its
+     * shell, located by the fractions of the shell bounds, which hold at any
+     * scale.
+     */
+    private static RGB colorAtCenterOf(Control control) {
+        Shell shell = control.getShell();
+        Rectangle bounds = shell.getBounds();
+        Point size = control.getSize();
+        Point center = control.toDisplay(size.x / 2, size.y / 2);
+        double fx = (center.x - bounds.x) / (double) bounds.width;
+        double fy = (center.y - bounds.y) / (double) bounds.height;
+        Image image = new Image(shell.getDisplay(), bounds.width, bounds.height);
+        try {
+            GC gc = new GC(image);
+            try {
+                long hdc = GC.class.getField("handle").getLong(gc); //$NON-NLS-1$
+                long hwnd = Control.class.getField("handle").getLong(shell); //$NON-NLS-1$
+                Class<?> os = Class.forName("org.eclipse.swt.internal.win32.OS"); //$NON-NLS-1$
+                os.getMethod("PrintWindow", long.class, long.class, int.class).invoke(null, hwnd, hdc, //$NON-NLS-1$
+                        PW_RENDERFULLCONTENT);
+            } finally {
+                gc.dispose();
+            }
+            ImageData data = image.getImageData();
+            int x = Math.min(data.width - 1, Math.max(0, (int) (fx * data.width)));
+            int y = Math.min(data.height - 1, Math.max(0, (int) (fy * data.height)));
+            return data.palette.getRGB(data.getPixel(x, y));
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("PrintWindow of SWT not reachable: " + e, e);
+        } finally {
+            image.dispose();
+        }
+    }
+
+    /** A loopback server that records every connection made to it: the sink of the zero-request leg. */
+    private static final class Trap implements AutoCloseable {
+
+        final List<String> seen = Collections.synchronizedList(new ArrayList<>());
+        private final ServerSocket socket;
+
+        Trap() throws IOException {
+            socket = new ServerSocket(0, 50, InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }));
+            Thread acceptor = new Thread(this::accept, "T128 trap"); //$NON-NLS-1$
+            acceptor.setDaemon(true);
+            acceptor.start();
+        }
+
+        String base() {
+            return "http://127.0.0.1:" + socket.getLocalPort(); //$NON-NLS-1$
+        }
+
+        int port() {
+            return socket.getLocalPort();
+        }
+
+        private void accept() {
+            while (!socket.isClosed()) {
+                try (Socket client = socket.accept()) {
+                    client.setSoTimeout(2_000);
+                    String line;
+                    try {
+                        line = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.ISO_8859_1))
+                                .readLine();
+                    } catch (IOException e) {
+                        line = null;
+                    }
+                    seen.add(line == null ? "(a connection without a request)" : line); //$NON-NLS-1$
+                } catch (IOException e) {
+                    if (socket.isClosed()) {
+                        return;
+                    }
+                }
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
         }
     }
 

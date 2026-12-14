@@ -75,7 +75,7 @@ class ViewerThemeTest {
     @Test
     void theColorsAreWrittenAsTheLegacyWritesThem() {
         assertEquals("#0", ViewerTheme.hex(new RGB(0, 0, 0)));
-        assertEquals("#f0f0f", ViewerTheme.hex(new RGB(0, 240, 240)), "unpadded, as UiUtil.getHexRGB");
+        assertEquals("#f0f0", ViewerTheme.hex(new RGB(0, 240, 240)), "unpadded, as UiUtil.getHexRGB");
         assertEquals("#1d262f", ViewerTheme.hex(new RGB(29, 38, 47)), "the background of the legacy DarkTheme");
         for (RGB rgb : new RGB[] { new RGB(0, 0, 0), new RGB(1, 2, 3), new RGB(255, 128, 7) }) {
             assertEquals(UiUtil.getHexRGB(new Color(rgb.red, rgb.green, rgb.blue)), ViewerTheme.hex(rgb));

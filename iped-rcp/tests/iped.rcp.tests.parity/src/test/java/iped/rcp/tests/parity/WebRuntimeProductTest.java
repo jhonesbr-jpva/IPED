@@ -92,6 +92,8 @@ class WebRuntimeProductTest {
             assertEquals("win32".equals(platform), lines.contains(EDGE_DEFAULT), platform + ": " + EDGE_DEFAULT);
             assertFalse(lines.stream().anyMatch(l -> l.startsWith("-Dorg.eclipse.swt.browser.EdgeDataDir")),
                     platform + ": the data folder of WebView2 is set by the life cycle, not the launcher");
+            assertFalse(lines.stream().anyMatch(l -> l.startsWith("-Dorg.eclipse.swt.browser.EdgeArgs")),
+                    platform + ": the fixed arguments of WebView2 are set by the life cycle (T128 2/2), not the launcher");
             LOGGER.info("T128 launcher of {}: {}{}", platform, delegation,
                     lines.contains(EDGE_DEFAULT) ? ", " + EDGE_DEFAULT : "");
         }
