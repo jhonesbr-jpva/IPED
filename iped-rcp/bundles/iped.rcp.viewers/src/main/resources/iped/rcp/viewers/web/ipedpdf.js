@@ -303,18 +303,18 @@
         app.save = save;
         app.initializedPromise.then(function () {
             var bus = app.eventBus;
-            bus.on('documentloaded', function () {
+            // the document is open once its first page is set up: documentloaded comes only after
+            // the whole file was downloaded, which a document read by byte ranges never is
+            bus.on('pagesinit', function () {
                 state.phase = 'loaded';
                 state.pages = app.pagesCount;
                 call('__ipedPdfLoaded', stamp, app.pagesCount);
+                find('', false);
             });
             bus.on('documenterror', function (event) {
                 state.phase = 'error';
                 state.reason = String(event && event.reason ? event.reason : (event && event.message) || 'error');
                 call('__ipedPdfError', stamp, state.reason);
-            });
-            bus.on('pagesinit', function () {
-                find('', false);
             });
             if (app.downloadManager) {
                 var manager = app.downloadManager;
