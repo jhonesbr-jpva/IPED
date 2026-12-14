@@ -71,7 +71,7 @@ iped/rcp/core/awt/AwtImageIoPlugins -> javax/imageio/spi/IIORegistry ; registry 
 
 # --- migration seeds: references that exist today, removed by the cited task -------------
 
-iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host and the EDT and JavaFX thread marshalling of the bridged viewers ; migration:T143
+iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host, the EDT and JavaFX thread marshalling of the bridged viewers and the class initialization of the JavaFX scene graph that the bridged JavaFX components need before they start JavaFX (FxSceneGraphInit) ; migration:T143
 iped/rcp/viewers/part/AbstractBridgedViewerPart -> * ; base of the bridged viewer parts with Swing content on the EDT ; migration:T143
 iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer with the PDF viewer in an SWT_AWT bridge, loaded off the UI threads by the SWT pipeline (T126), without the HTML viewer since T133 and the e-mail viewer since T135 ; migration:T143
 iped/rcp/viewers/part/MetadataViewerPart -> * ; bridged legacy MetadataViewer ; migration:T131

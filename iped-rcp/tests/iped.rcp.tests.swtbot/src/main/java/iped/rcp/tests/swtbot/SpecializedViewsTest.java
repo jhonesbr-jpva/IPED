@@ -4,7 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
+import java.awt.EventQueue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,6 +16,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -37,12 +43,15 @@ import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.specialized.bridge.LegacyUiBridge;
+import iped.rcp.viewers.bridge.UiThreads;
 
 /**
  * SWTBot flow for US3 (task T033, FR-012): the specialized views (map,
@@ -84,6 +93,19 @@ import iped.rcp.specialized.bridge.LegacyUiBridge;
  * included ({@link CaseBookmarkFiles}, task T201).
  *
  * <p>
+ * The bridged map starts JavaFX without locking the EDT: since task T135 the
+ * preview starts no JavaFX, and the map can be the first JavaFX user of the
+ * process, whose legacy {@code JFXPanel} and first scene would race on the
+ * class initialization of the JavaFX scene graph and lock the EDT for good
+ * (the hung full suite of checkpoint s2 of wave 5 lane C; the bridged parts
+ * initialize it first, {@code FxSceneGraphInit}). Once the map has started
+ * JavaFX, the EDT and the JavaFX thread must both answer; the log says
+ * whether the map was the first JavaFX user of the run (in the full suite
+ * {@code MailViewerTest} checks before that the preview started none), and
+ * the staged race itself is {@code FxSceneGraphInitTest} of the parity
+ * module.
+ *
+ * <p>
  * Contract of ids published by the US3 parts (this test is written first —
  * TDD):
  * <ul>
@@ -123,6 +145,25 @@ public class SpecializedViewsTest {
 
     private static final long SEARCH_TIMEOUT_MS = 120_000;
     private static final long SYNC_TIMEOUT_MS = 30_000;
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(SpecializedViewsTest.class);
+
+    /** The thread a started JavaFX runs its scenes on. */
+    private static final String FX_THREAD = "JavaFX Application Thread";
+
+    /** How long the map is given to start JavaFX once its tab shows. */
+    private static final long FX_START_TIMEOUT_MS = 60_000;
+
+    /**
+     * Wait after the JavaFX thread appeared: the race of the first scene of the
+     * map forms within milliseconds of the start of JavaFX, and the first
+     * answer of the EDT could otherwise come from the nested event loop the
+     * {@code JFXPanel} runs while JavaFX starts.
+     */
+    private static final long FX_SETTLE_MS = 2_000;
+
+    /** How long the EDT and the JavaFX thread are given to run a task. */
+    private static final long ANSWER_TIMEOUT_MS = 30_000;
 
     private final SWTBot bot = MainWindow.bot();
 
@@ -180,8 +221,12 @@ public class SpecializedViewsTest {
 
         // 2. activate the two specialized tabs: each part must create its
         // bridge host without breaking the workbench (FR-012, research R4)
+        boolean fxBefore = fxApplicationThread() != null;
         bot.cTabItem(MAP_TAB).activate();
         assertNotNull("map part must publish its host composite id", waitForHost(MAP_HOST_ID));
+        // 2a. the map starts JavaFX without locking the EDT (FxSceneGraphInit;
+        // the hung full suite of checkpoint s2 of wave 5 lane C)
+        assertTheMapStartsJavaFxWithoutLockingTheEdt(fxBefore);
         bot.cTabItem(TIMELINE_TAB).activate();
         assertNotNull("timeline part must publish its host composite id", waitForHost(TIMELINE_HOST_ID));
         assertTrue("legacy bridge must be installed once a specialized part exists", LegacyUiBridge.isInstalled());
@@ -404,6 +449,72 @@ public class SpecializedViewsTest {
         }, SEARCH_TIMEOUT_MS);
         assertEquals("the reload refreshes the same listing", ResultSet.Relation.REFRESHED,
                 searchService.getCurrent().relationTo(listed));
+    }
+
+    /**
+     * The map tab shows: waits until the map started JavaFX, then the EDT and
+     * the JavaFX thread must each run a task. A class initialization deadlock
+     * of the JavaFX scene graph between them (the legacy {@code JFXPanel} on
+     * the EDT against the first scene of the map on the JavaFX thread) never
+     * ends, and fails here with both stacks instead of hanging the run at the
+     * next EDT probe of the bridge. The map builds its JavaFX canvas on the
+     * first change of results it takes while its tab shows
+     * ({@code AppMapPanel.updateMap}); when it builds none in
+     * {@value #FX_START_TIMEOUT_MS} ms, only the EDT is checked, and the log
+     * says so.
+     */
+    private void assertTheMapStartsJavaFxWithoutLockingTheEdt(boolean fxBefore) throws InterruptedException {
+        long start = System.nanoTime();
+        long end = start + TimeUnit.MILLISECONDS.toNanos(FX_START_TIMEOUT_MS);
+        while (fxApplicationThread() == null && System.nanoTime() < end) {
+            Thread.sleep(100);
+        }
+        boolean fxStarted = fxApplicationThread() != null;
+        long startMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        if (fxStarted) {
+            Thread.sleep(FX_SETTLE_MS);
+        }
+        long edtMillis = answerMillis("EDT", EventQueue::invokeLater);
+        if (!fxStarted) {
+            LOGGER.info("T135 fix: the map did not start JavaFX in {} s; the EDT answered in {} ms",
+                    FX_START_TIMEOUT_MS / 1000, edtMillis);
+            return;
+        }
+        long fxMillis = answerMillis("JavaFX thread", UiThreads::onFxAsync);
+        LOGGER.info("T135 fix: the map started JavaFX {} ({} ms after its host showed); {} s later the EDT answered"
+                + " in {} ms and the JavaFX thread in {} ms",
+                fxBefore ? "after another JavaFX user of this run" : "as the first JavaFX user of the process",
+                startMillis, FX_SETTLE_MS / 1000, edtMillis, fxMillis);
+    }
+
+    /** The JavaFX Application Thread of this JVM, or null when JavaFX was not started. */
+    private static Thread fxApplicationThread() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.isAlive() && FX_THREAD.equals(thread.getName())).findFirst().orElse(null);
+    }
+
+    /** Posts a task with {@code poster} and returns how long it took to run. */
+    private static long answerMillis(String thread, Consumer<Runnable> poster) throws InterruptedException {
+        CountDownLatch answered = new CountDownLatch(1);
+        long start = System.nanoTime();
+        poster.accept(answered::countDown);
+        if (!answered.await(ANSWER_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            fail("the " + thread + " did not run a task in " + ANSWER_TIMEOUT_MS / 1000 + " s after the map started"
+                    + " JavaFX (class initialization deadlock of the JavaFX scene graph? FxSceneGraphInit):\n"
+                    + uiThreadStacks());
+        }
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    }
+
+    /** The stacks of the EDT and of the JavaFX thread, for the failure message. */
+    private static String uiThreadStacks() {
+        return Thread.getAllStackTraces().entrySet().stream()
+                .filter(entry -> entry.getKey().getName().startsWith("AWT-EventQueue")
+                        || FX_THREAD.equals(entry.getKey().getName()))
+                .map(entry -> entry.getKey().getName() + " (" + entry.getKey().getState() + ")\n    at "
+                        + Arrays.stream(entry.getValue()).limit(25).map(String::valueOf)
+                                .collect(Collectors.joining("\n    at ")))
+                .collect(Collectors.joining("\n"));
     }
 
     private static <T> T service(Class<T> type) {

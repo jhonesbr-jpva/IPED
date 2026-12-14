@@ -7,6 +7,7 @@ import javax.swing.JComponent;
 import iped.data.IItem;
 import iped.engine.data.IPEDSource;
 import iped.engine.task.index.IndexItem;
+import iped.rcp.viewers.bridge.FxSceneGraphInit;
 import iped.rcp.viewers.bridge.SwtAwtBridgeHost;
 import iped.viewers.MetadataViewer;
 
@@ -24,6 +25,11 @@ public class MetadataViewerPart extends AbstractBridgedViewerPart {
 
     @Override
     protected JComponent buildViewer(SwtAwtBridgeHost bridge) {
+        // the legacy viewer can be the first JavaFX user of the process (the
+        // preview starts none since T135): its JFXPanels and the scenes it
+        // posts to the JavaFX thread would otherwise race on the class
+        // initialization of the scene graph and lock the EDT for good
+        FxSceneGraphInit.initialize(MetadataViewer.class);
         MetadataViewer viewer = new MetadataViewer() {
             @Override
             public boolean isNumeric(String field) {

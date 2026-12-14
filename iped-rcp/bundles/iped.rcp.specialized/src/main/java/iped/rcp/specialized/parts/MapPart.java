@@ -6,6 +6,7 @@ import javax.swing.JPanel;
 
 import bibliothek.gui.dock.common.DefaultSingleCDockable;
 import iped.geo.impl.MapViewer;
+import iped.rcp.viewers.bridge.FxSceneGraphInit;
 
 /**
  * Map part (task T034, FR-012): hosts the EXISTING {@code iped-geo}
@@ -36,6 +37,11 @@ public class MapPart extends AbstractBridgedPart {
 
     @Override
     protected void createLegacyContent() {
+        // the map can be the first JavaFX user of the process (the preview
+        // starts none since T135): its JFXPanel and the scene it posts to the
+        // JavaFX thread would otherwise race on the class initialization of
+        // the scene graph and lock the EDT for good (FxSceneGraphInit)
+        FxSceneGraphInit.initialize(MapViewer.class);
         MapViewer viewer = new MapViewer();
         viewer.init(bridge.getMirrorTable(), bridge.getProviders(), bridge.getProviders());
 
