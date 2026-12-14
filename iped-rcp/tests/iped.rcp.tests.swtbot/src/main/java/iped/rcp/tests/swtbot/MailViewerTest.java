@@ -644,7 +644,7 @@ public class MailViewerTest {
                 + "Content-Disposition: attachment; filename=\"loose.png\"" + CRLF //$NON-NLS-1$
                 + "Content-Transfer-Encoding: base64" + CRLF + CRLF + PNG + CRLF //$NON-NLS-1$
                 + "--MIX" + CRLF + "Content-Type: text/plain; charset=utf-8" + CRLF //$NON-NLS-1$ //$NON-NLS-2$
-                + "Content-Disposition: attachment; filename*=utf-8''rel%C3%A1t%C3%B3rio.txt" + CRLF //$NON-NLS-1$
+                + "Content-Disposition: attachment; filename*=utf-8''relat%C3%B3rio.txt" + CRLF //$NON-NLS-1$
                 + "Content-Transfer-Encoding: 8bit" + CRLF + CRLF), //$NON-NLS-1$
                 utf8("Texto do anexo iped: evidência." + CRLF), ascii("--MIX--" + CRLF)); //$NON-NLS-1$ //$NON-NLS-2$
     }
