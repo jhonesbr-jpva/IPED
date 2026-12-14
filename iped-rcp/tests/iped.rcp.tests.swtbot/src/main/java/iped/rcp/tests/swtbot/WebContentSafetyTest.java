@@ -512,7 +512,10 @@ public class WebContentSafetyTest {
             Thread.sleep(4_000);
             assertEquals("the page of the item stays", scripted.toString(), ui(browser::getUrl));
             assertEquals("the inline scripts of the page ran", Boolean.TRUE, eval(browser, "return window.__ran === true;")); //$NON-NLS-1$
-            List<String> subresources = trap.paths();
+            // requests (a request line): subresources and scripts; a connection without a request (a
+            // speculative connection of the engine, seen with a frame blocked by frame-src) is recorded
+            List<String> subresources = trap.requests();
+            List<String> speculative = trap.paths().stream().filter(p -> p.startsWith("(")).collect(Collectors.toList()); //$NON-NLS-1$
 
             // a click on a link to another page starts no navigation (the shim of the page)
             URI refreshing = serve(refresh, "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 refresh</title>" //$NON-NLS-1$
@@ -543,11 +546,13 @@ public class WebContentSafetyTest {
             String blocked = violations.text();
             String vetoed = vetoes.text();
             List<String> served = deliveryRequests(delivery.text());
-            LOGGER.info("T128 zero requests: requests of subresources and scripts that reached the trap {}; after the"
-                    + " links {}; all the trap saw {}; policy violations reported by the pages: {}; navigations vetoed: {};"
-                    + " requests of the local delivery: {}; new windows refused: {}; sandbox probe: {}", subresources, links,
-                    trapped, lines(blocked, "Blocked by the policy of the page: "), lines(vetoed, "Navigation vetoed: "), //$NON-NLS-1$ //$NON-NLS-2$
-                    served, lines(factory.text(), "New window of a web page refused").size(), sandbox); //$NON-NLS-1$
+            LOGGER.info("T128 zero requests: requests of subresources and scripts that reached the trap {}; connections"
+                    + " without a request before the navigations {}; after the links {}; all the trap saw (the vetoed"
+                    + " navigations the page starts by itself still send their request: spike S1) {}; policy violations"
+                    + " reported by the pages: {}; navigations vetoed: {}; requests of the local delivery: {}; new windows"
+                    + " refused: {}; sandbox probe: {}", subresources, speculative, links, trapped,
+                    lines(blocked, "Blocked by the policy of the page: "), lines(vetoed, "Navigation vetoed: "), served, //$NON-NLS-1$ //$NON-NLS-2$
+                    lines(factory.text(), "New window of a web page refused").size(), sandbox); //$NON-NLS-1$
             assertTrue("no subresource and no script request of the pages reached the network: " + trapped,
                     subresources.isEmpty());
             assertFalse("a link to another page starts no request: " + trapped,
