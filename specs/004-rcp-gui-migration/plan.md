@@ -64,7 +64,8 @@ do Sleuthkit movida no `sleuth.db` de um caso gravável (T209)
 
 **Testing**: JUnit 5 + Tycho-surefire (bundles); SWTBot (fluxos de UI; roda local
 no Windows; no CI `.github/workflows/rcp.yml` fica pulado por falta de caso (a variante sem caso entra no CI no T145) — pernas
-Linux/GTK no T154); harness de paridade headless sobre a API do engine (método do
+Linux/GTK no T154, numa fase Linux depois do lado Windows do porte e antes do gate T058, num host Linux real —
+decisão do usuário de 2026-12-13); harness de paridade headless sobre a API do engine (método do
 baseline: decisão I2); varredura de bytecode de toolkit em todo build do reactor
 (T121) e sonda de runtime no SWTBot com a JVM headless (T145) — FR-031; inventário de
 paridade versionado (`parity-inventory.md`)
@@ -186,6 +187,14 @@ aprovação de 2026-12-08 previa, sem violação: o `LoadGraphDatabaseWorker`, d
 voltou ao texto do `master`, e o override `iped.neo4j.lib.dir` fica no
 `Neo4jChildLauncher`, arquivo do fork (feature 003), sem quem o defina na produção,
 como gancho dos testes do T210, que não mudam.
+
+**Re-check 2026-12-13 (2)** (decisão do usuário, mais tarde na mesma data, sobre as
+pernas Linux): nenhuma violação. As pernas Linux ficam para uma fase Linux, depois do
+lado Windows do porte e antes do gate T058, num host Linux real que o usuário indica no
+início dela, e não no WSL da máquina de desenvolvimento: muda só o momento e o ambiente
+da verificação (T154), não o produto nem o que o release redistribui (linha Build). Os
+defeitos que a etapa L2a achou no GTK antes da decisão (T244–T246) mudam só a tabela de
+resultados da RCP e os testes, sem tocar módulo do upstream (linha II).
 
 ## Project Structure
 

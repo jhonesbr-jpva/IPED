@@ -305,7 +305,8 @@ base.
   usuário, literal: `Sim, autorizo.`): (1) as pernas Linux da verificação (T154 e as que as tarefas mandaram para ele)
   rodam no WSL da máquina de desenvolvimento (WSL 2.7.14, WSLg 1.0.73, distribuição Ubuntu-26.04), com o JDK 21, o
   WebKitGTK 4.1 e o LibreOffice instalados nele — os pré-requisitos Linux das Assumptions —, depois de um passo de
-  preparação do ambiente; a autorização cobre só esses três pacotes, e outro pacote pede nova autorização do usuário;
+  preparação do ambiente; a autorização cobre só esses três pacotes, e outro pacote pede nova autorização do usuário
+  (desde a decisão do usuário da Session 2026-12-13, abaixo, as pernas Linux rodam num host Linux real, e não nesse WSL);
   (2) a linha "T114" de "Decisões pendentes do usuário" do [tasks.md](tasks.md) (cliente BFAC, reformulada em
   2026-11-30) fica com a opção (a′): o diálogo do cliente BFAC (EX-05 do [inventário](parity-inventory.md)) é portado
   para SWT/JFace, reaproveitando sem mudança a camada de cliente do `iped-bfac` (`BfacApiClient` e DTOs, `BfacConfig`,
@@ -322,7 +323,8 @@ base.
   fonts-liberation2, fonts-crosextra-carlito, fonts-crosextra-caladea, sqlite3, unzip e zip, e cerca de 40 GB do disco
   do WSL, com duas cópias Linux dos casos de teste e a imagem E01 deles ligada ao `E:` por atalho, sem cópia; outro
   pacote ou mudança no sistema do WSL segue pedindo autorização do usuário (nota **Andamento (2026-12-12/13)** no T154
-  do [tasks.md](tasks.md)).
+  do [tasks.md](tasks.md)); desde a decisão do usuário da Session 2026-12-13, abaixo, nenhuma perna Linux roda nesse
+  ambiente, que fica como está até o usuário decidir.
 
 ### Session 2026-12-13
 
@@ -350,6 +352,23 @@ base.
   `GraphImportRunnerIntegrationTest`, que não mudam) e de execuções no IDE; a opção (b), mudar esses dois testes e
   depois tirar a propriedade, ficou de fora. A proposta (d) da Session 2026-12-08 fica reduzida à volta do
   `LoadGraphDatabaseWorker` ao texto do `master`, já feita, e o aceite do T206 muda junto.
+- Q: nenhuma pergunta foi feita — mais tarde na mesma data, enquanto a lane B da onda 5 rodava no Windows e a etapa
+  L2a das pernas Linux do T154 (a descoberta do SWTBot no GTK) rodava no WSL da máquina de desenvolvimento, o usuário
+  escreveu sobre a plataforma Linux das evidências (a linha "Plataforma Linux (T154)" de "Decisões pendentes do
+  usuário" do [tasks.md](tasks.md)) e o momento das pernas Linux → A (decisão do usuário, literal, um parágrafo):
+  `As  pernas do SWT no Linux estão demorando muito e consumindo muitos tokens. Vamos deixar a parte do Linux para depois e focar no Windows. Quando a portabilidade terminar no Windows passamos para o Linux (até porque a proposta do SWT seria não ter tanto atrito quando mudássemos de Sistema Operacional). Podemos continuar os workflows que estão rodando relacionados a perna Linux. Só não vamos abrir mais um relacionado ao Linux agora. Também estou preocupado com esse ambiente de teste de Linux q estamos utilizando (baseado em WSL). Acho q o melhor seria utilizar um host Linux real para isso.`
+  (1) toda perna Linux — as do T154 e as que as tarefas mandam para ele, a metade Linux do T055 e do T061 e as pernas
+  Linux da inspeção do T058 — espera uma fase Linux, que começa quando termina o lado Windows do porte (o resto da UI
+  somente SWT/JFace, FR-031, e das lacunas de paridade no Windows, com as integrações das ondas dele) e vem antes do
+  gate T058; até lá nenhuma etapa Linux roda, e as tarefas que só esperam a perna Linux ficam abertas ou parciais como
+  estão; (2) a etapa L2a, lançada antes da decisão, pôde terminar ("Podemos continuar os workflows que estão rodando")
+  e fica registrada como descoberta preliminar; nada mais roda no Linux agora; (3) a linha "Plataforma Linux (T154)"
+  fica decidida sem as opções (a) e (b) dela: todas as pernas Linux (do T154, do T058, do T055 e do T061, inclusive a
+  aparência nativa AN-01..AN-08, a escala WS-04 e os dois monitores AN-07 do [inventário](parity-inventory.md)) rodam
+  num host Linux real, que o usuário indica quando a fase Linux começar, e não no WSL da máquina de desenvolvimento; o
+  host, a distribuição dele e o acesso a ele ainda não estão decididos. Esse host é a plataforma Linux das evidências
+  do SC-010 e da verificação; as pernas Linux já feitas no WSL ficam registradas, com o plano de reconfirmação na nota
+  de mesma data no T154 do [tasks.md](tasks.md).
 
 ## User Scenarios & Testing *(mandatory)*
 

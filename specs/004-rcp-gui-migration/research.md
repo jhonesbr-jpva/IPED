@@ -404,7 +404,10 @@ peso desnecessário para uma janela.
   (`.github/workflows/rcp.yml`, Ubuntu + `xvfb-run`) fica pulado por falta de caso (a
   variante sem caso entra no CI no T145) — o CI roda o reactor e os testes headless que
   não usam caso; as pernas Linux/GTK com caso e a perna sem display do
-  `HeadlessProgressTest` estão no T154.
+  `HeadlessProgressTest` estão no T154, que, pela decisão do usuário de 2026-12-13, roda
+  numa fase Linux, depois do lado Windows do porte e antes do gate T058, num host Linux
+  real (não no WSL da máquina de desenvolvimento, onde rodaram, antes dela, as etapas L1
+  e L2a).
 - **Tycho-surefire** para testes de bundle (serviços, adaptadores).
 - **Harness de paridade headless**: consultas/filtragens executadas via API do
   engine comparando contagens entre baseline (UI atual) e nova UI — itens do
