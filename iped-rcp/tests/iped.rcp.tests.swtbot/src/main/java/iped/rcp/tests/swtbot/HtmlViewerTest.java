@@ -445,6 +445,8 @@ public class HtmlViewerTest {
         IThemeEngine engine = ui(() -> window.getContext().get(IThemeEngine.class));
         assumeTrue("no theme engine in the workbench under test", engine != null);
         ITheme before = ui(engine::getActiveTheme);
+        assumeTrue("no active theme to put back", before != null);
+        boolean restored = false;
         try {
             showPart(PREVIEW_PART_ID);
             long stamp = ui(() -> coordinator.showContent("t133-theme.html", new FileContentSource(file.toFile()), //$NON-NLS-1$
@@ -464,6 +466,7 @@ public class HtmlViewerTest {
             assertTrue("the chrome of the preview is dark", ui(() -> isDark(chrome().getBackground().getRGB())));
             RGB background = ui(() -> htmlViewer().surface().control().getBackground().getRGB());
             RGB foreground = ui(() -> htmlViewer().surface().control().getForeground().getRGB());
+            assertTrue("the theme of the viewer is dark", isDark(background));
             assertEquals("the .ipedtheme elements take the background of the theme", css(background),
                     eval(darkBrowser, "return getComputedStyle(document.getElementById('themed')).backgroundColor;")); //$NON-NLS-1$
             assertEquals("the .ipedtheme elements take the foreground of the theme", css(foreground),
@@ -472,21 +475,32 @@ public class HtmlViewerTest {
                     eval(darkBrowser, "return getComputedStyle(document.getElementById('plain')).backgroundColor;")); //$NON-NLS-1$
             LOGGER.info("T133 theme: dark chrome and .ipedtheme {} on {}; the chrome was dark before: {}", //$NON-NLS-1$
                     css(foreground), css(background), darkBefore);
+
+            // the theme of the start again: the page is shown again in it
+            ui(() -> {
+                engine.setTheme(before, false);
+                return null;
+            });
+            restored = true;
+            long light = waitNewStamp(dark);
+            Browser lightBrowser = waitHtmlShows(light);
+            waitPage(lightBrowser, light);
+            if (!darkBefore) {
+                assertEquals("the light theme is the legacy one: white .ipedtheme elements", "rgb(255, 255, 255)", //$NON-NLS-1$
+                        eval(lightBrowser, "return getComputedStyle(document.getElementById('themed')).backgroundColor;")); //$NON-NLS-1$
+                assertEquals("the evidence HTML is shown as it is", "rgba(0, 0, 0, 0)", //$NON-NLS-1$
+                        eval(lightBrowser, "return getComputedStyle(document.getElementById('plain')).backgroundColor;")); //$NON-NLS-1$
+            }
         } finally {
-            if (before != null) {
+            if (!restored) {
                 ui(() -> {
                     engine.setTheme(before, false);
                     return null;
                 });
             }
+            // the page shown is a file of the test: nothing shows it once it is gone
+            select(null);
             Files.deleteIfExists(file);
-        }
-        long light = ui(coordinator::currentStamp);
-        Browser lightBrowser = waitHtmlShows(light);
-        waitPage(lightBrowser, light);
-        if (!ui(() -> isDark(chrome().getBackground().getRGB()))) {
-            assertEquals("the light theme is the legacy one: white .ipedtheme elements", "rgb(255, 255, 255)", //$NON-NLS-1$
-                    eval(lightBrowser, "return getComputedStyle(document.getElementById('themed')).backgroundColor;")); //$NON-NLS-1$
         }
     }
 
