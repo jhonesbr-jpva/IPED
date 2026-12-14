@@ -288,13 +288,15 @@ public class ChatViewerTest {
             ui(() -> browser.execute("document.getElementsByName('" + b.hash() + "')[0].click();")); //$NON-NLS-1$ //$NON-NLS-2$
             waitFor("the click checks the item of the box", () -> bookmarks.isChecked(b.id()), LOAD_TIMEOUT_MS);
             waitFor("the change is posted", () -> changes.get() > seen, LOAD_TIMEOUT_MS);
-            waitFor("the results table shows the item checked", () -> tableChecked(b) != Boolean.FALSE, LOAD_TIMEOUT_MS);
+            waitFor("the results table shows the item checked", () -> Boolean.TRUE.equals(tableChecked(b)), LOAD_TIMEOUT_MS);
             assertEquals("the boxes of the page", List.of(new Box(a.hash(), true), new Box(b.hash(), true),
                     new Box(a.hash(), false), new Box(c.hash(), false), new Box(UNKNOWN_HASH, false)), boxes(browser));
 
             // app.check of the page (the handler of the boxes), unchecking
             ui(() -> browser.execute("app.check('hash:" + b.hash() + "', false);")); //$NON-NLS-1$ //$NON-NLS-2$
             waitFor("app.check unchecks the item", () -> !bookmarks.isChecked(b.id()), LOAD_TIMEOUT_MS);
+            waitFor("the results table shows the item unchecked", () -> Boolean.FALSE.equals(tableChecked(b)),
+                    LOAD_TIMEOUT_MS);
 
             // a change made elsewhere checks the boxes of the page
             ui(() -> {
@@ -1010,8 +1012,9 @@ public class ChatViewerTest {
 
     /**
      * Whether the results table shows {@code item} checked, read on the row
-     * of the listing where it was found; {@code null} when that row holds
-     * another item (the table was sorted or filtered meanwhile).
+     * of the listing where it was found (the table shows the rows of the
+     * current result set; a change of the bookmarks clears its items, which
+     * are filled again here); {@code null} when that row holds another item.
      */
     private Boolean tableChecked(Listed item) {
         // the table of the results part, shown or behind another tab (the finders of SWTBot see visible widgets)
