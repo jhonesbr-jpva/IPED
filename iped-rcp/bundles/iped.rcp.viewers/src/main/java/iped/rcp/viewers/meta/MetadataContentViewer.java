@@ -38,13 +38,13 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItem;
 import iped.properties.MediaTypes;
 import iped.rcp.viewers.html.HtmlContentViewer;
-import iped.rcp.viewers.meta.MetadataCellPainter.Cell;
-import iped.rcp.viewers.meta.MetadataCellPainter.Column;
-import iped.rcp.viewers.meta.MetadataCellPainter.Emoji;
-import iped.rcp.viewers.meta.MetadataCellPainter.Palette;
+import iped.rcp.viewers.meta.MetadataCells.Cell;
+import iped.rcp.viewers.meta.MetadataCells.Column;
+import iped.rcp.viewers.meta.MetadataCells.Hit;
+import iped.rcp.viewers.meta.MetadataCells.Palette;
+import iped.rcp.viewers.meta.MetadataCells.TabCells;
 import iped.rcp.viewers.meta.MetadataRows.Page;
 import iped.rcp.viewers.meta.MetadataRows.Row;
-import iped.rcp.viewers.meta.MetadataRows.Tab;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
@@ -153,53 +153,14 @@ public final class MetadataContentViewer implements ContentViewer {
     // ------------------------------------------------------------------
     // model
 
-    /**
-     * One hit of a tab.
-     *
-     * @param row    the row
-     * @param column the cell of the row
-     * @param start  first character of the hit in the name or in the whole value
-     * @param end    character after it
-     */
-    public record Hit(int row, Column column, int start, int end) {
-    }
-
-    /** The content of one tab: the rows, the emoji of the texts drawn and the hits. */
-    static final class TabModel {
-        final Tab tab;
-        final List<List<Emoji.Run>> nameRuns;
-        final List<List<Emoji.Run>> shownRuns;
-        final List<Hit> hits;
-        /** Index of the first hit of each row, and the number of hits at the end. */
-        final int[] firstHit;
-        /** The current hit, -1 when there is none. UI thread. */
-        int current;
-
-        TabModel(Tab tab, List<List<Emoji.Run>> nameRuns, List<List<Emoji.Run>> shownRuns, List<Hit> hits) {
-            this.tab = tab;
-            this.nameRuns = nameRuns;
-            this.shownRuns = shownRuns;
-            this.hits = hits;
-            firstHit = new int[tab.rows().size() + 1];
-            int hit = 0;
-            for (int row = 0; row <= tab.rows().size(); row++) {
-                while (hit < hits.size() && hits.get(hit).row() < row) {
-                    hit++;
-                }
-                firstHit[row] = hit;
-            }
-            current = hits.isEmpty() ? -1 : 0;
-        }
-    }
-
-    /** The content of one input. */
+    /** The content of one input: the page of the item and the cells of its tabs. */
     static final class Model {
         final long stamp;
         final Page page;
-        final TabModel[] tabs;
+        final TabCells[] tabs;
         final boolean metadataEntry;
 
-        Model(long stamp, Page page, TabModel[] tabs, boolean metadataEntry) {
+        Model(long stamp, Page page, TabCells[] tabs, boolean metadataEntry) {
             this.stamp = stamp;
             this.page = page;
             this.tabs = tabs;
@@ -275,7 +236,10 @@ public final class MetadataContentViewer implements ContentViewer {
         Canvas title = new Canvas(page, SWT.NONE);
         title.setData(SWTBOT_KEY, titleId(tab));
         GridData titleData = new GridData(SWT.FILL, SWT.TOP, true, false);
+        // no title until an item is shown (the legacy page was empty)
+        titleData.exclude = true;
         title.setLayoutData(titleData);
+        title.setVisible(false);
         titles[tab] = title;
 
         TableViewer viewer = new TableViewer(page,
@@ -339,7 +303,7 @@ public final class MetadataContentViewer implements ContentViewer {
         Canvas title = titles[tab];
         Table table = tables[tab].getTable();
         Rectangle area = title.getClientArea();
-        Palette palette = MetadataCellPainter.palette(table.getBackground().getRGB(), table.getForeground().getRGB());
+        Palette palette = MetadataCells.palette(table.getBackground().getRGB(), table.getForeground().getRGB());
         GC gc = event.gc;
         gc.setBackground(new Color(palette.header()));
         gc.fillRectangle(area);
@@ -366,40 +330,14 @@ public final class MetadataContentViewer implements ContentViewer {
             LOGGER.warn("The metadata of '{}' could not be shown: {}", input.name(), page.failure().toString());
         }
         List<String> terms = HtmlContentViewer.legacyTermOrder(input.highlightTerms());
-        TabModel[] tabs = new TabModel[MetadataRows.TAB_COUNT];
+        TabCells[] tabs = new TabCells[MetadataRows.TAB_COUNT];
         for (int tab = 0; tab < MetadataRows.TAB_COUNT; tab++) {
             if (monitor.isCanceled()) {
                 return;
             }
-            tabs[tab] = tabModel(page.tab(tab), terms);
+            tabs[tab] = TabCells.of(page.tab(tab), terms);
         }
         prepared = new Model(input.stamp(), page, tabs, isMetadataEntry(input.mediaType()));
-    }
-
-    /** The emoji runs of the texts drawn and the hits of {@code terms}, rows in order, the name before the value. */
-    static TabModel tabModel(Tab tab, List<String> terms) {
-        List<Row> rows = tab.rows();
-        List<String> texts = new ArrayList<>(rows.size() * 2);
-        for (Row row : rows) {
-            texts.add(row.name());
-            texts.add(row.collapsed() ? row.summary() : row.value());
-        }
-        List<List<Emoji.Run>> runs = Emoji.runs(texts);
-        List<List<Emoji.Run>> nameRuns = new ArrayList<>(rows.size());
-        List<List<Emoji.Run>> shownRuns = new ArrayList<>(rows.size());
-        List<Hit> hits = new ArrayList<>();
-        for (int i = 0; i < rows.size(); i++) {
-            nameRuns.add(runs.get(2 * i));
-            shownRuns.add(runs.get(2 * i + 1));
-            Row row = rows.get(i);
-            for (int[] hit : MetadataCellPainter.findHits(row.name(), terms)) {
-                hits.add(new Hit(i, Column.NAME, hit[0], hit[1]));
-            }
-            for (int[] hit : MetadataCellPainter.findHits(row.value(), terms)) {
-                hits.add(new Hit(i, Column.VALUE, hit[0], hit[1]));
-            }
-        }
-        return new TabModel(tab, nameRuns, shownRuns, hits);
     }
 
     /** Legacy {@code MetadataViewer.isMetadataEntry}: the type or one of its parent types is a metadata entry. */
@@ -430,23 +368,23 @@ public final class MetadataContentViewer implements ContentViewer {
         updateDetail();
     }
 
-    private void install(int tab, TabModel model) {
+    private void install(int tab, TabCells model) {
         TableViewer viewer = tables[tab];
         Table table = viewer.getTable();
         table.deselectAll();
         viewer.setInput(model);
-        viewer.setItemCount(model.tab.rows().size());
+        viewer.setItemCount(model.tab().rows().size());
         table.clearAll();
         Canvas title = titles[tab];
-        boolean hasTable = model.tab.hasTable();
+        boolean hasTable = model.tab().hasTable();
         ((GridData) title.getLayoutData()).exclude = !hasTable;
         title.setVisible(hasTable);
         title.redraw();
         pages[tab].layout(true, true);
         fitValueColumn(table);
-        if (model.current >= 0) {
+        if (model.current() >= 0) {
             // the legacy page scrolled to its first hit, which was the current one
-            table.setSelection(model.hits.get(model.current).row());
+            table.setSelection(model.hits().get(model.current()).row());
         } else if (table.getItemCount() > 0) {
             table.setTopIndex(0);
         }
@@ -524,29 +462,7 @@ public final class MetadataContentViewer implements ContentViewer {
     /** The cell of {@code row} of tab {@code tab}, for the painter. UI thread. */
     Cell cellOf(int tab, int row, Column column) {
         Model model = shown;
-        if (model == null) {
-            return null;
-        }
-        TabModel tabModel = model.tabs[tab];
-        List<Row> rows = tabModel.tab.rows();
-        if (row < 0 || row >= rows.size()) {
-            return null;
-        }
-        Row r = rows.get(row);
-        List<int[]> marks = new ArrayList<>();
-        for (int i = tabModel.firstHit[row]; i < tabModel.firstHit[row + 1]; i++) {
-            Hit hit = tabModel.hits.get(i);
-            if (hit.column() == column) {
-                marks.add(new int[] { hit.start(), hit.end(), i == tabModel.current ? 1 : 0 });
-            }
-        }
-        if (column == Column.NAME) {
-            return new Cell(r.name(), r.name(), null, null, tabModel.nameRuns.get(row), marks);
-        }
-        if (r.collapsed()) {
-            return new Cell(r.value(), r.summary(), r.lengthLabel(), "...", tabModel.shownRuns.get(row), marks); //$NON-NLS-1$
-        }
-        return new Cell(r.value(), r.value(), null, null, tabModel.shownRuns.get(row), marks);
+        return model == null ? null : model.tabs[tab].cell(row, column);
     }
 
     /** The whole value of the selected row of the visible tab, with its hits. */
@@ -557,30 +473,30 @@ public final class MetadataContentViewer implements ContentViewer {
         Model model = shown;
         Table table = tables[activeTab].getTable();
         int row = table.getSelectionIndex();
-        if (model == null || row < 0 || row >= model.tabs[activeTab].tab.rows().size()) {
+        if (model == null || row < 0 || row >= model.tabs[activeTab].tab().rows().size()) {
             detail.setText(""); //$NON-NLS-1$
             return;
         }
-        TabModel tabModel = model.tabs[activeTab];
-        String value = tabModel.tab.rows().get(row).value();
+        TabCells cells = model.tabs[activeTab];
+        String value = cells.tab().rows().get(row).value();
         boolean cut = value.length() > DETAIL_LIMIT;
-        String text = cut ? value.substring(0, DETAIL_LIMIT) + "…" : value; //$NON-NLS-1$
+        String text = cut ? value.substring(0, DETAIL_LIMIT) + "\u2026" : value; //$NON-NLS-1$
         detail.setText(text);
         List<StyleRange> ranges = new ArrayList<>();
-        for (int i = tabModel.firstHit[row]; i < tabModel.firstHit[row + 1]; i++) {
-            Hit hit = tabModel.hits.get(i);
+        int[] ofRow = cells.hitsOfRow(row);
+        for (int i = ofRow[0]; i < ofRow[1]; i++) {
+            Hit hit = cells.hits().get(i);
             if (hit.column() != Column.VALUE || hit.start() >= Math.min(value.length(), DETAIL_LIMIT)) {
                 continue;
             }
             int end = Math.min(hit.end(), Math.min(value.length(), DETAIL_LIMIT));
-            boolean current = i == tabModel.current;
+            boolean current = i == cells.current();
             ranges.add(new StyleRange(hit.start(), end - hit.start(),
-                    new Color(current ? MetadataCellPainter.CURRENT_HIT_FOREGROUND : MetadataCellPainter.HIT_FOREGROUND),
-                    new Color(current ? MetadataCellPainter.CURRENT_HIT_BACKGROUND
-                            : MetadataCellPainter.HIT_BACKGROUND)));
+                    new Color(current ? MetadataCells.CURRENT_HIT_FOREGROUND : MetadataCells.HIT_FOREGROUND),
+                    new Color(current ? MetadataCells.CURRENT_HIT_BACKGROUND : MetadataCells.HIT_BACKGROUND)));
         }
         detail.setStyleRanges(ranges.toArray(new StyleRange[0]));
-        Hit current = tabModel.current >= 0 ? tabModel.hits.get(tabModel.current) : null;
+        Hit current = cells.current() >= 0 ? cells.hits().get(cells.current()) : null;
         if (current != null && current.row() == row && current.column() == Column.VALUE
                 && current.start() < text.length()) {
             detail.setSelection(current.start());
@@ -601,7 +517,7 @@ public final class MetadataContentViewer implements ContentViewer {
             return;
         }
         Arrays.sort(selected);
-        List<Row> rows = model.tabs[tab].tab.rows();
+        List<Row> rows = model.tabs[tab].tab().rows();
         StringBuilder text = new StringBuilder();
         for (int index : selected) {
             if (index < 0 || index >= rows.size()) {
@@ -633,10 +549,10 @@ public final class MetadataContentViewer implements ContentViewer {
         if (model == null) {
             return;
         }
-        TabModel tabModel = model.tabs[tab];
-        tabModel.current = index;
+        TabCells cells = model.tabs[tab];
+        cells.setCurrent(index);
         Table table = tables[tab].getTable();
-        table.setSelection(tabModel.hits.get(index).row());
+        table.setSelection(cells.hits().get(index).row());
         table.redraw();
         if (tab == activeTab) {
             updateDetail();
@@ -654,7 +570,7 @@ public final class MetadataContentViewer implements ContentViewer {
     /** The rows shown in tab {@code tab} (none while nothing is shown). */
     public List<Row> rows(int tab) {
         Model model = shown;
-        return model == null ? List.of() : model.tabs[tab].tab.rows();
+        return model == null ? List.of() : model.tabs[tab].tab().rows();
     }
 
     /** The title drawn above the table of tab {@code tab}, or {@code null} when that tab has no table. */
@@ -666,13 +582,13 @@ public final class MetadataContentViewer implements ContentViewer {
     /** The hits of tab {@code tab}. */
     public List<Hit> hitsOf(int tab) {
         Model model = shown;
-        return model == null ? List.of() : List.copyOf(model.tabs[tab].hits);
+        return model == null ? List.of() : model.tabs[tab].hits();
     }
 
     /** The current hit of tab {@code tab}, -1 for none. */
     public int currentHit(int tab) {
         Model model = shown;
-        return model == null ? -1 : model.tabs[tab].current;
+        return model == null ? -1 : model.tabs[tab].current();
     }
 
     /** What the painter draws in a cell. */
@@ -725,12 +641,12 @@ public final class MetadataContentViewer implements ContentViewer {
             if (model == null) {
                 return;
             }
-            TabModel tabModel = model.tabs[activeTab];
-            int total = tabModel.hits.size();
+            TabCells cells = model.tabs[activeTab];
+            int total = cells.hits().size();
             if (total <= 0) {
                 return;
             }
-            int current = tabModel.current;
+            int current = cells.current();
             if (forward && current < total - 1) {
                 setCurrent(activeTab, current + 1);
             } else if (!forward && current > 0) {
