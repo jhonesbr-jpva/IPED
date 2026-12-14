@@ -47,12 +47,12 @@ import org.eclipse.e4.ui.model.application.commands.MBindingTable;
 import org.eclipse.e4.ui.model.application.commands.MCommand;
 import org.eclipse.e4.ui.model.application.commands.MCommandsFactory;
 import org.eclipse.e4.ui.model.application.commands.MKeyBinding;
-import org.eclipse.e4.ui.model.application.ui.MElementContainer;
 import org.eclipse.e4.ui.model.application.ui.basic.MBasicFactory;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MPartStack;
 import org.eclipse.e4.ui.model.application.ui.basic.MStackElement;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EModelService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.swt.SWT;
@@ -201,6 +201,8 @@ public class WebContentSafetyTest {
     /** Legacy style of the selected hit ({@code HtmlViewer.java:48}). */
     private static final String SELECTED_STYLE = "color:#2F0201; background-color:#F79131"; //$NON-NLS-1$
     private static final String EXIT_COMMAND = "iped.rcp.command.exit"; //$NON-NLS-1$
+    private static final String CENTER_STACK_ID = "iped.rcp.app.partstack.center"; //$NON-NLS-1$
+    private static final String BOTTOM_STACK_ID = "iped.rcp.app.partstack.bottom"; //$NON-NLS-1$
     private static final String BOOKMARK_MANAGER_TITLE_KEY = "BookmarksManager.Title"; //$NON-NLS-1$
     private static final Pattern DELIVERY_REQUEST = Pattern.compile("Content request (GET|HEAD) (\\S+) -> (\\d+)"); //$NON-NLS-1$
 
@@ -965,12 +967,11 @@ public class WebContentSafetyTest {
         MWindow window = findMainWindow();
         assertNotNull("main window model not found", window);
         EPartService parts = ui(() -> window.getContext().get(EPartService.class));
-        MPart preview = ui(() -> parts.findPart(ViewerPipelineTest.PREVIEW_PART_ID));
-        MPart results = ui(() -> parts.findPart(RESULTS_PART_ID));
-        assumeTrue("the viewer and results parts are in the model", preview != null && results != null);
-        MPartStack viewers = ui(() -> stackOf(preview));
-        MPartStack other = ui(() -> stackOf(results));
-        assumeTrue("both parts are in part stacks", viewers != null && other != null && viewers != other);
+        EModelService models = ui(() -> window.getContext().get(EModelService.class));
+        // the stack of the results and of the preview, and the one of the auxiliary tables (Application.e4xmi)
+        MPartStack viewers = ui(() -> models.find(CENTER_STACK_ID, window) instanceof MPartStack stack ? stack : null);
+        MPartStack other = ui(() -> models.find(BOTTOM_STACK_ID, window) instanceof MPartStack stack ? stack : null);
+        assumeTrue("the part stacks of Application.e4xmi are in the model", viewers != null && other != null);
         MPart activeBefore = ui(parts::getActivePart);
         MStackElement viewersSelected = ui(viewers::getSelectedElement);
         MStackElement otherSelected = ui(other::getSelectedElement);
@@ -1406,12 +1407,6 @@ public class WebContentSafetyTest {
         } catch (ReflectiveOperationException e) {
             throw new AssertionError("the window API of SWT is not reachable: " + e, e);
         }
-    }
-
-    /** UI thread: the part stack holding {@code part}, or {@code null}. */
-    private static MPartStack stackOf(MPart part) {
-        MElementContainer<?> parent = part.getParent();
-        return parent instanceof MPartStack stack ? stack : null;
     }
 
     /** UI thread: a part with a browser whose page has {@code color}, made in {@code stack} and activated. */

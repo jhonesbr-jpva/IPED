@@ -93,6 +93,10 @@
 > bindings de janela) passam por um shim de teclado (`keydown` → `BrowserFunction`
 > → comando e4; T128, linha KB-07 do inventário), como os atalhos globais do legado
 > (`App.java:899-929`).
+> No código desde o T128 (2026-12-13): o `BrowserKeyForwarder` lê os bindings de uma tecla da tabela
+> `iped.rcp.app.bindingtable.window` do modelo, e o `ipedkeys.js` da página os pega no `keydown` em captura e
+> roda o comando e4 (Edge; SWTBot `WebContentSafetyTest`); no WebKitGTK as teclas do web view chegam ao SWT e o
+> despachante de bindings as roda, sem o shim (a conferir no T154).
 >
 > Com a DS-05 (b) (2026-12-08), as teclas do motor seguem valendo nos viewers de
 > evidência: F12/Ctrl+Shift+I abrem o DevTools, F5/Ctrl+R recarregam o mesmo item,
