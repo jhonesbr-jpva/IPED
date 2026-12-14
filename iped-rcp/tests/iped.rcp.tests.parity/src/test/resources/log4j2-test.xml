@@ -16,6 +16,8 @@
         <Logger name="iped.rcp.views.common.SwtImageDataTest" level="info"/>
         <!-- T132: the image viewer parity tally -->
         <Logger name="iped.rcp.viewers.image.ImageViewerParityTest" level="info"/>
+        <!-- T135: the golden pages of the e-mail and MSG viewers -->
+        <Logger name="iped.rcp.viewers.mail.MailHtmlGoldenTest" level="info"/>
         <Root level="error">
             <AppenderRef ref="Console"/>
         </Root>

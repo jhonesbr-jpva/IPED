@@ -416,6 +416,29 @@ public abstract class AbstractMailViewer implements ContentViewer {
 
     /** Releases every generated page but {@code keep}. Any thread. */
     private void releaseAllBut(GeneratedMail keep) {
+        takeAllBut(keep).forEach(GeneratedMail::release);
+    }
+
+    /**
+     * Releases in a Job (deleting files never runs on the UI thread) every
+     * page generated so far but {@code keep}: the pages are taken now, so a
+     * page a later load generates is never released by this Job.
+     */
+    private void releaseLater(GeneratedMail keep) {
+        List<GeneratedMail> stale = takeAllBut(keep);
+        if (stale.isEmpty()) {
+            return;
+        }
+        Job job = Job.create("Release the pages of the mail viewer", monitor -> { //$NON-NLS-1$
+            stale.forEach(GeneratedMail::release);
+            return Status.OK_STATUS;
+        });
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    /** Takes out of the generated pages every one but {@code keep}. Any thread. */
+    private List<GeneratedMail> takeAllBut(GeneratedMail keep) {
         List<GeneratedMail> stale = new ArrayList<>();
         synchronized (generated) {
             generated.removeIf(mail -> {
@@ -426,22 +449,7 @@ public abstract class AbstractMailViewer implements ContentViewer {
                 return false;
             });
         }
-        stale.forEach(GeneratedMail::release);
-    }
-
-    /** Releases every generated page but {@code keep} in a Job (deleting files never runs on the UI thread). */
-    private void releaseLater(GeneratedMail keep) {
-        synchronized (generated) {
-            if (generated.isEmpty() || (generated.size() == 1 && generated.get(0) == keep)) {
-                return;
-            }
-        }
-        Job job = Job.create("Release the pages of the mail viewer", monitor -> { //$NON-NLS-1$
-            releaseAllBut(keep);
-            return Status.OK_STATUS;
-        });
-        job.setSystem(true);
-        job.schedule();
+        return stale;
     }
 
     /**
