@@ -133,8 +133,14 @@ public final class BrowserDataFolder {
     private static final String IPED_FOLDER = ".iped"; //$NON-NLS-1$
     private static final String WEBVIEW_FOLDER = "webview"; //$NON-NLS-1$
 
-    /** Guards the shared lock and the hand-over of this process. */
+    /** Guards the state of the shared lock and of the hand-over of this process (held briefly). */
     private static final Object LOCK = new Object();
+
+    /**
+     * Held by the thread that takes the shared lock, for the whole wait: one
+     * taking at a time, without holding {@link #LOCK} while it waits.
+     */
+    private static final Object TAKING = new Object();
 
     /** The open lock file of this process, which keeps its shared lock until the process ends. */
     private static RandomAccessFile lockHolder;
@@ -365,14 +371,17 @@ public final class BrowserDataFolder {
 
     /** {@link #holdSharedLock()}, the first call waiting {@code firstWaitMillis} at most. */
     static void holdSharedLock(long firstWaitMillis) {
-        synchronized (LOCK) {
-            if (sharedLock != null) {
-                return;
-            }
+        synchronized (TAKING) {
             Path lockFile = lockFile().toAbsolutePath().normalize();
             long start = System.nanoTime();
-            long deadline = lockWaited ? start : start + firstWaitMillis * 1_000_000L;
-            lockWaited = true;
+            long deadline;
+            synchronized (LOCK) {
+                if (sharedLock != null) {
+                    return;
+                }
+                deadline = lockWaited ? start : start + firstWaitMillis * 1_000_000L;
+                lockWaited = true;
+            }
             String problem = null;
             int reopenings = 0;
             while (true) {
@@ -383,9 +392,11 @@ public final class BrowserDataFolder {
                     file = new RandomAccessFile(lockFile.toFile(), "rw"); //$NON-NLS-1$
                     FileLock lock = file.getChannel().tryLock(0, Long.MAX_VALUE, true);
                     if (lock != null && isSameFile(before, fileKey(lockFile))) {
-                        lockHolder = file;
-                        sharedLock = lock;
-                        lockedFile = lockFile;
+                        synchronized (LOCK) {
+                            lockHolder = file;
+                            sharedLock = lock;
+                            lockedFile = lockFile;
+                        }
                         long waited = (System.nanoTime() - start) / 1_000_000L;
                         if (waited >= LOCK_POLL_MILLIS) {
                             LOGGER.info("Shared lock of the web engine data folder taken after {} ms: {}", waited, //$NON-NLS-1$
