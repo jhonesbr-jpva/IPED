@@ -49,6 +49,13 @@ import iped.rcp.viewers.spi.ViewerInput;
  * item itself; and, while a similar faces filter is active, the faces of the
  * item that match its reference join the highlight terms
  * ({@link FaceOverlay#similarFaceTerms}).
+ *
+ * <p>
+ * Since task T134 the input carries the scroll target the view that made the
+ * selection asked for ({@link iped.rcp.core.items.ViewerScroll}: the entry of
+ * the item in the preview of a {@code known.met} chosen in the "referenced by"
+ * table, the message of "go to chat"), which the chat and preview viewer
+ * scrolls to.
  */
 public final class ViewerResolveJob extends Job {
 
@@ -84,6 +91,7 @@ public final class ViewerResolveJob extends Job {
     private final ItemAccessService itemAccess;
     private final SearchService searchService;
     private final IItem facesReference;
+    private final String scrollTarget;
     private final Done done;
     private final StatusListener status;
 
@@ -97,19 +105,24 @@ public final class ViewerResolveJob extends Job {
      * @param facesReference reference item of the active similar faces filter
      *                       (legacy {@code App.similarFacesRefItem}), or
      *                       {@code null}
+     * @param scrollTarget   where the viewers scroll to once they show the
+     *                       item ({@link iped.rcp.core.items.ViewerScroll}), or
+     *                       {@code null}
      * @param done           receives the resolved input (in the job thread)
      *                       unless the job was canceled
      * @param status         receives the status-line notifications (in the
      *                       job thread), or {@code null}
      */
     public ViewerResolveJob(long stamp, SelectionContext selection, ItemAccessService itemAccess,
-            SearchService searchService, IItem facesReference, Done done, StatusListener status) {
+            SearchService searchService, IItem facesReference, String scrollTarget, Done done,
+            StatusListener status) {
         super("Resolve the selected item for the viewers"); //$NON-NLS-1$
         this.stamp = stamp;
         this.selection = selection;
         this.itemAccess = itemAccess;
         this.searchService = searchService;
         this.facesReference = facesReference;
+        this.scrollTarget = scrollTarget;
         this.done = done;
         this.status = status == null ? NO_STATUS : status;
         setSystem(true);
@@ -166,7 +179,7 @@ public final class ViewerResolveJob extends Job {
             Set<String> terms = new HashSet<>(highlight.terms());
             terms.addAll(FaceOverlay.similarFaceTerms(facesReference, item));
             return new ViewerInput(stamp, itemId, item, items.viewItem(), items.viewItem(), mediaType, viewType, terms,
-                    highlight.query(), null, origin, item.getName());
+                    highlight.query(), scrollTarget, origin, item.getName());
         } catch (RuntimeException e) {
             // the session closed or was swapped while resolving: show nothing
             LOGGER.debug("Could not resolve item {} for the viewers: {}", itemId, e.toString());

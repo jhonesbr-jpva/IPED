@@ -1,7 +1,9 @@
 package iped.rcp.viewers.part;
 
 import iped.rcp.viewers.SwtMultiViewer;
+import iped.rcp.viewers.html.AudioContentViewer;
 import iped.rcp.viewers.html.HtmlContentViewer;
+import iped.rcp.viewers.html.LinkContentViewer;
 import iped.rcp.viewers.image.ImageContentViewer;
 import iped.rcp.viewers.image.TiffContentViewer;
 import iped.rcp.viewers.mail.EmailContentViewer;
@@ -34,8 +36,12 @@ import iped.rcp.viewers.mail.MsgContentViewer;
  * and the e-mail ({@code message/rfc822}, {@code message/x-emlx}) and MSG
  * ({@code application/vnd.ms-outlook}) viewers of task T135, which the
  * fallback no longer has (since tasks T133 and T135 no legacy viewer of the
- * preview builds a JavaFX component). Tasks T095, T134 and T136 insert theirs
- * at their legacy places.
+ * preview builds a JavaFX component), and the viewers of task T134: the chats
+ * and previews with links after the MSG viewer ({@link LinkContentViewer}, the
+ * legacy {@code HtmlLinkViewer}: it wins over the HTML and e-mail viewers for
+ * its types, subtypes of theirs) and the audio viewer after the TIFF one
+ * ({@link AudioContentViewer}, {@code audio/*}). Tasks T095 and T136 insert
+ * theirs at their legacy places.
  */
 public class PreviewViewerPart extends AbstractViewerPart {
 
@@ -46,7 +52,9 @@ public class PreviewViewerPart extends AbstractViewerPart {
         multiViewer.addViewer(new HtmlContentViewer());
         multiViewer.addViewer(new EmailContentViewer());
         multiViewer.addViewer(new MsgContentViewer());
+        multiViewer.addViewer(new LinkContentViewer());
         multiViewer.addViewer(new TiffContentViewer());
+        multiViewer.addViewer(new AudioContentViewer());
     }
 
     @Override

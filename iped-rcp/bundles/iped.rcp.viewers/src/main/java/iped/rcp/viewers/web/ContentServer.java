@@ -108,11 +108,14 @@ public final class ContentServer {
      * Content-Security-Policy of the viewers whose pages run scripts of their
      * own (chats, e-mail, MSG, audio; research R15.3): inline scripts and
      * handlers allowed, nothing from the network ({@code connect-src swt:} is
-     * the {@code BrowserFunction} bridge of WebKitGTK).
+     * the {@code BrowserFunction} bridge of WebKitGTK). Since task T134 the
+     * scripts may also fetch {@code data:} URLs, which read nothing from the
+     * network: the {@code lottie-player.js} of the Discord chats loads the
+     * animation of a sticker from the {@code data:} URL in its {@code src}.
      */
     public static final String CSP_WITH_PAGE_SCRIPTS = "default-src 'none'; img-src 'self' data:; " //$NON-NLS-1$
             + "style-src 'self' 'unsafe-inline' data:; font-src 'self' data:; script-src 'self' 'unsafe-inline'; " //$NON-NLS-1$
-            + "connect-src swt:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"; //$NON-NLS-1$
+            + "connect-src swt: data:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"; //$NON-NLS-1$
 
     /**
      * Content-Security-Policy of the pdf.js page (task T136; research R15.3,

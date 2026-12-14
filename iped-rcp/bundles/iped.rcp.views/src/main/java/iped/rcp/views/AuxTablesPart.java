@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import org.apache.lucene.document.Document;
 import org.apache.lucene.search.Query;
@@ -43,6 +44,7 @@ import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemIcons;
+import iped.rcp.core.items.ViewerScroll;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.bookmarks.BookmarkIcons;
 import iped.rcp.views.common.ExternalOpenUi;
@@ -89,6 +91,13 @@ import jakarta.inject.Named;
  * the count before the title, the parent tab without a count, the references
  * tabs with the count after it ({@code onListItemsResultsComplete} of each
  * model).
+ *
+ * <p>
+ * Task T134 (inventory TA-05): an item chosen in the "referenced by" tab is
+ * shown with the request that its preview scrolls to the entry of the item
+ * whose references are listed ({@link RelatedItemsQueries#referencedByScrollName},
+ * legacy {@code ReferencedByTableModel.java:61-75}): the request goes to the
+ * application context right before the selection ({@link ViewerScroll}).
  */
 public class AuxTablesPart {
 
@@ -164,12 +173,17 @@ public class AuxTablesPart {
             }
         });
 
-        tabs.add(new AuxTab("SubitemTableModel.Subitens", this::subitemsQuery, BasicProps.NAME, TitleForm.COUNT_FIRST));
-        tabs.add(new AuxTab("ParentTableModel.ParentCount", this::parentQuery, BasicProps.NAME, TitleForm.NO_COUNT));
+        tabs.add(new AuxTab("SubitemTableModel.Subitens", this::subitemsQuery, BasicProps.NAME, TitleForm.COUNT_FIRST,
+                false));
+        tabs.add(new AuxTab("ParentTableModel.ParentCount", this::parentQuery, BasicProps.NAME, TitleForm.NO_COUNT,
+                false));
         tabs.add(new AuxTab("DuplicatesTableModel.Duplicates", this::duplicatesQuery, BasicProps.PATH,
-                TitleForm.RAW_COUNT_FIRST));
-        tabs.add(new AuxTab("ReferencesTab.Title", this::referencingQuery, BasicProps.NAME, TitleForm.COUNT_LAST));
-        tabs.add(new AuxTab("ReferencedByTab.Title", this::referencedByQuery, BasicProps.NAME, TitleForm.COUNT_LAST));
+                TitleForm.RAW_COUNT_FIRST, false));
+        tabs.add(new AuxTab("ReferencesTab.Title", this::referencingQuery, BasicProps.NAME, TitleForm.COUNT_LAST,
+                false));
+        // the preview of an item chosen here scrolls to the entry of the item (task T134)
+        tabs.add(new AuxTab("ReferencedByTab.Title", this::referencedByQuery, BasicProps.NAME, TitleForm.COUNT_LAST,
+                true));
 
         for (AuxTab tab : tabs) {
             tab.create(folder);
@@ -254,7 +268,7 @@ public class AuxTablesPart {
         long stamp = refreshStamp.incrementAndGet();
         if (active == null) {
             for (AuxTab tab : tabs) {
-                tab.show(stamp, "", List.of(), 0);
+                tab.show(stamp, "", List.of(), 0, null);
             }
             return;
         }
@@ -281,7 +295,7 @@ public class AuxTablesPart {
             }
             Query query = tab.queryFactory.create(doc);
             if (query == null) {
-                tab.show(stamp, "", List.of(), 0);
+                tab.show(stamp, "", List.of(), 0, doc);
                 continue;
             }
             // legacy BaseTableModel.listItems: sorted, the query as built
@@ -289,16 +303,17 @@ public class AuxTablesPart {
             searcher.setRewritequery(false);
             MultiSearchResult result = searcher.multiSearch();
             List<Row> rows = new ArrayList<>(Math.min(result.getLength(), MAX_ROWS));
-            Set<String> fieldsToLoad = new HashSet<>(Set.of(BasicProps.NAME, BasicProps.PATH));
+            Set<String> fieldsToLoad = new HashSet<>(Set.of(BasicProps.NAME, BasicProps.PATH, BasicProps.CONTENTTYPE));
             fieldsToLoad.addAll(ItemIcons.FIELDS);
             for (int i = 0; i < result.getLength() && i < MAX_ROWS; i++) {
                 IItemId itemId = result.getItem(i);
                 Document rowDoc = source.getReader().document(source.getLuceneId(itemId), fieldsToLoad);
                 // the legacy row counter shows the number as it is (BaseTableModel column 0)
                 rows.add(new Row(new ItemId(itemId.getSourceId(), itemId.getId()), String.valueOf(i + 1),
-                        rowDoc.get(BasicProps.NAME), rowDoc.get(BasicProps.PATH), ItemIcons.forDocument(rowDoc)));
+                        rowDoc.get(BasicProps.NAME), rowDoc.get(BasicProps.PATH), ItemIcons.forDocument(rowDoc),
+                        rowDoc.get(BasicProps.CONTENTTYPE)));
             }
-            tab.show(stamp, tab.titleForm.count(result.getLength()), rows, result.getLength());
+            tab.show(stamp, tab.titleForm.count(result.getLength()), rows, result.getLength(), doc);
         }
     }
 
@@ -316,8 +331,12 @@ public class AuxTablesPart {
         }
     }
 
-    /** One row of an auxiliary table, read off the UI thread. */
-    private record Row(ItemId id, String seq, String name, String path, ItemIcons.Icon icon) {
+    /**
+     * One row of an auxiliary table, read off the UI thread; {@code mediaType}
+     * picks the entry its preview scrolls to in the "referenced by" tab (task
+     * T134).
+     */
+    private record Row(ItemId id, String seq, String name, String path, ItemIcons.Icon icon, String mediaType) {
     }
 
     // ------------------------------------------------------------------
@@ -356,13 +375,23 @@ public class AuxTablesPart {
      * context directly (the {@code UiEventsAddon} active-part aggregator is
      * focus-dependent); the own-origin echo guard in {@link #onSelectionChanged}
      * stops the aux tables from refreshing themselves into a loop.
+     *
+     * <p>
+     * With {@code scrollName}, the name of the entry the preview of the
+     * selected item scrolls to (the "referenced by" tab, task T134), the
+     * request goes to the application context right before the selection,
+     * which the viewers take with it ({@link ViewerScroll}).
      */
-    private void publishSelection(Table table) {
+    private void publishSelection(Table table, Function<TableItem, String> scrollName) {
         TableItem[] selection = table.getSelection();
         List<ItemId> selected = new ArrayList<>(selection.length);
+        TableItem activeRow = null;
         for (TableItem item : selection) {
             if (item.getData() instanceof ItemId id) {
                 selected.add(id);
+                if (activeRow == null) {
+                    activeRow = item;
+                }
             }
         }
         if (selected.isEmpty()) {
@@ -371,6 +400,8 @@ public class AuxTablesPart {
         ItemId active = selected.get(0);
         SelectionContext context = new SelectionContext(active, selected, part.getElementId());
         selectionService.setSelection(context);
+        String name = scrollName == null ? null : scrollName.apply(activeRow);
+        application.getContext().set(ViewerScroll.KEY, ViewerScroll.of(context, ViewerScroll.byName(name)));
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
     }
 
@@ -410,6 +441,13 @@ public class AuxTablesPart {
         /** The field the rows are sorted by (legacy {@code BaseTableModel.sortResultsBy}). */
         private final String sortField;
         private final TitleForm titleForm;
+        /** The preview of a chosen row scrolls to the entry of the listed item (the "referenced by" tab, task T134). */
+        private final boolean scrollsToReference;
+        /**
+         * The document of the item whose related items the rows are (legacy
+         * {@code BaseTableModel.refDoc}), or {@code null}. UI thread.
+         */
+        private Document refDoc;
         private CTabItem tabItem;
         private Table table;
         /** Bookmark icons of the rows shown, renewed with the rows. */
@@ -419,11 +457,13 @@ public class AuxTablesPart {
         private TableColumn seqColumn;
         private TableColumn bookmarkIconColumn;
 
-        AuxTab(String titleKey, QueryFactory queryFactory, String sortField, TitleForm titleForm) {
+        AuxTab(String titleKey, QueryFactory queryFactory, String sortField, TitleForm titleForm,
+                boolean scrollsToReference) {
             this.titleKey = titleKey;
             this.queryFactory = queryFactory;
             this.sortField = sortField;
             this.titleForm = titleForm;
+            this.scrollsToReference = scrollsToReference;
         }
 
         void create(CTabFolder parent) {
@@ -467,7 +507,7 @@ public class AuxTablesPart {
                 if (e.detail == SWT.CHECK) {
                     onCheck((TableItem) e.item);
                 } else {
-                    publishSelection(table);
+                    publishSelection(table, scrollsToReference ? this::scrollNameOf : null);
                 }
             });
             // double click opens the item externally, as in the results
@@ -481,14 +521,29 @@ public class AuxTablesPart {
             tabItem.setControl(table);
         }
 
-        void show(long stamp, String countLabel, List<Row> rows, int total) {
+        void show(long stamp, String countLabel, List<Row> rows, int total, Document listedDoc) {
             uiSync.asyncExec(() -> {
                 if (table.isDisposed() || stamp != refreshStamp.get()) {
                     return;
                 }
+                refDoc = listedDoc;
                 fill(rows);
                 tabItem.setText(title(total > 0 ? countLabel : ""));
             });
+        }
+
+        /**
+         * The name of the entry of the listed item in the preview of the item
+         * of {@code row} (task T134; legacy {@code ReferencedByTableModel.valueChanged}),
+         * or {@code null}. UI thread.
+         */
+        private String scrollNameOf(TableItem row) {
+            if (row == null || row.isDisposed()) {
+                return null;
+            }
+            int index = table.indexOf(row);
+            String mediaType = index >= 0 && index < shownRows.size() ? shownRows.get(index).mediaType() : null;
+            return RelatedItemsQueries.referencedByScrollName(refDoc, mediaType);
         }
 
         /** Lists {@code rows}, with new bookmark icons. UI thread. */

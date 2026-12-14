@@ -1,5 +1,6 @@
 package iped.rcp.viewers.html;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -345,15 +346,38 @@ public final class HtmlContentViewer implements ContentViewer {
     public static String textOf(IStreamSource source) {
         WriteOutContentHandler out = new WriteOutContentHandler(DEGRADED_TEXT_LIMIT);
         try (InputStream in = source.getSeekableInputStream()) {
+            parseText(in, out);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Could not read the text of an HTML document: {}", e.toString()); //$NON-NLS-1$
+        }
+        return out.toString().strip();
+    }
+
+    /**
+     * The text of an HTML page held in memory, as {@link #textOf(IStreamSource)}
+     * gives it (the audio card of task T134 without a web engine).
+     */
+    public static String textOf(byte[] html) {
+        WriteOutContentHandler out = new WriteOutContentHandler(DEGRADED_TEXT_LIMIT);
+        try (InputStream in = new ByteArrayInputStream(html)) {
+            parseText(in, out);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Could not read the text of an HTML document: {}", e.toString()); //$NON-NLS-1$
+        }
+        return out.toString().strip();
+    }
+
+    /** Parses the text of an HTML document into {@code out}, up to its write limit. */
+    private static void parseText(InputStream in, WriteOutContentHandler out) throws IOException {
+        try {
             new HtmlParser().parse(in, new BodyContentHandler(out), new Metadata(), new ParseContext());
         } catch (SAXException e) {
             if (!WriteLimitReachedException.isWriteLimitReached(e)) {
                 LOGGER.debug("Could not read the text of an HTML document: {}", e.toString()); //$NON-NLS-1$
             }
-        } catch (IOException | TikaException | RuntimeException e) {
+        } catch (TikaException e) {
             LOGGER.debug("Could not read the text of an HTML document: {}", e.toString()); //$NON-NLS-1$
         }
-        return out.toString().strip();
     }
 
     private static long sizeOf(IStreamSource source) throws IOException {

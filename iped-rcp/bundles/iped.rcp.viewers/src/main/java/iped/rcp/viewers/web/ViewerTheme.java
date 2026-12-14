@@ -133,9 +133,9 @@ public final class ViewerTheme {
     /**
      * {@code rgb} as the legacy {@code UiUtil.getHexRGB} writes a color:
      * {@code #} and the hexadecimal digits of the 24-bit value, without zero
-     * padding.
+     * padding. Also the colors of the audio card of task T134.
      */
-    static String hex(RGB rgb) {
+    public static String hex(RGB rgb) {
         return "#" + Integer.toHexString(((rgb.red & 0xff) << 16) | ((rgb.green & 0xff) << 8) | (rgb.blue & 0xff)); //$NON-NLS-1$
     }
 

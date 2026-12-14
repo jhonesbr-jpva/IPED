@@ -21,6 +21,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ParentChat;
+import iped.rcp.core.items.ViewerScroll;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.trees.EvidenceTreePart;
@@ -98,10 +99,11 @@ final class NavigationActions {
      * "Go to chat" (legacy {@code MenuListener.java:476-491}): shows the chat
      * of {@code item} in the content viewers, without changing the rows of the
      * results views nor the related items, or the legacy "Parent chat not
-     * found" message. The legacy
-     * also has the chat viewer scroll to the message
-     * ({@link ParentChat#positionIn}): that part waits for the chat viewer of
-     * the RCP (task T134).
+     * found" message. As in the legacy, the chat viewer scrolls to the element
+     * of the message ({@link ParentChat#positionIn}, the legacy
+     * {@code setElementIDToScroll}): since task T134 the request goes to the
+     * application context right before the selection of the chat
+     * ({@link ViewerScroll}, inventory TA-06).
      */
     static void goToChat(Shell shell, ItemId item, ICaseSessionManager sessions, MApplication application) {
         CaseSession session = item == null ? null : sessions.getSession();
@@ -109,9 +111,13 @@ final class NavigationActions {
             return;
         }
         IItemId chat;
+        String position = null;
         try {
             IPEDMultiSource source = session.getSource();
             chat = ParentChat.chatOf(source, engineId(item));
+            if (chat != null) {
+                position = ParentChat.positionIn(source.getItemByItemId(engineId(item)));
+            }
         } catch (RuntimeException e) {
             LOGGER.warn("Could not find the chat of item {}", item, e);
             chat = null;
@@ -123,6 +129,8 @@ final class NavigationActions {
         }
         ItemId chatId = new ItemId(chat.getSourceId(), chat.getId());
         SelectionContext context = new SelectionContext(chatId, List.of(chatId), GO_TO_CHAT_ORIGIN);
+        // the chat viewer scrolls to the message (task T134, legacy setElementIDToScroll)
+        application.getContext().set(ViewerScroll.KEY, ViewerScroll.of(context, ViewerScroll.byId(position)));
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
     }
 

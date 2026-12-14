@@ -133,6 +133,33 @@ public final class RelatedItemsQueries {
         return query.clauses().size() > 1 ? query : null;
     }
 
+    /**
+     * Where the preview of an item chosen in the "referenced by" table scrolls
+     * to (task T134, inventory TA-05; legacy
+     * {@code ReferencedByTableModel.valueChanged}, {@code :61-75}, which passed
+     * it to {@code HtmlLinkViewer.setElementNameToScroll}): the name of the
+     * entry of the item whose references are listed ({@code refDoc}) in the
+     * page of the chosen item ({@code selectedMediaType}) — its eDonkey hash
+     * in the preview of a {@code known.met} (the type of upstream #2424 and
+     * the legacy one, {@code KnownMetParser.isKnownMetMimeType}), its SHA-1 in
+     * an Ares library, its MD5 in a Shareaza library and its hash elsewhere
+     * (the check box of the attachment in a chat) —, or {@code null} without a
+     * document or a value.
+     */
+    public static String referencedByScrollName(Document refDoc, String selectedMediaType) {
+        if (refDoc == null) {
+            return null;
+        }
+        if (KnownMetParser.isKnownMetMimeType(selectedMediaType)) {
+            return refDoc.get(HashTask.HASH.EDONKEY.toString());
+        } else if (AresParser.ARES_MIME_TYPE.equals(selectedMediaType)) {
+            return refDoc.get(HashTask.HASH.SHA1.toString());
+        } else if (ShareazaLibraryDatParser.LIBRARY_DAT_MIME_TYPE.equals(selectedMediaType)) {
+            return refDoc.get(HashTask.HASH.MD5.toString());
+        }
+        return refDoc.get(BasicProps.HASH);
+    }
+
     /** Items referencing this document (legacy {@code ReferencedByTableModel}). */
     public static Query referencedBy(IPEDMultiSource source, Document doc) {
         BooleanQuery.Builder builder = new BooleanQuery.Builder();

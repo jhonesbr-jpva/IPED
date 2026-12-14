@@ -42,6 +42,7 @@ import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.items.CaseHelp;
 import iped.rcp.core.items.ItemAccessService;
+import iped.rcp.core.items.ViewerScroll;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -83,6 +84,10 @@ import jakarta.inject.Named;
  * <li>resolves the selection again on {@code case/RELOADED}: the near-live
  * reload swaps the engine source, and items of the replaced source stop being
  * readable one reload later;</li>
+ * <li>gives the input of a selection the scroll target the view that made it
+ * asked for ({@link ViewerScroll}, task T134: the entry of the item in the
+ * preview chosen in the "referenced by" table, the message of "go to
+ * chat"), also when the same selection is resolved again;</li>
  * <li>resolves the selection again when the reference item of the similar
  * faces filter changes (task T094; legacy {@code App.similarFacesRefItem}):
  * the shown image highlights its faces that match the new reference, and none
@@ -200,6 +205,13 @@ public final class ViewerLoadCoordinator {
     @Optional
     private ICaseSessionManager sessions;
 
+    /**
+     * The latest scroll request of the application context
+     * ({@link ViewerScroll#KEY}, task T134), taken by {@link #scrollRequested}
+     * before the selection it is for; written on the thread that set it.
+     */
+    private volatile ViewerScroll scrollRequest;
+
     /** The case topics of the coordinator (task T195); closed with it. */
     private UiEventSubscriptions subscriptions;
 
@@ -300,6 +312,19 @@ public final class ViewerLoadCoordinator {
     @Optional
     void selectionChanged(@Named(UiEventTopics.SELECTION_KEY) @Optional SelectionContext newSelection) {
         runOnUi(() -> onSelection(newSelection));
+    }
+
+    /**
+     * A scroll request of a view (task T134): the view puts it in the
+     * application context right before the selection it is for, so it is kept
+     * here before {@link #selectionChanged} takes that selection. The e4
+     * injector calls this at creation and on every change of
+     * {@link ViewerScroll#KEY}, on the thread that changed it.
+     */
+    @Inject
+    @Optional
+    void scrollRequested(@Named(ViewerScroll.KEY) @Optional ViewerScroll request) {
+        scrollRequest = request;
     }
 
     /**
@@ -419,6 +444,14 @@ public final class ViewerLoadCoordinator {
         resolve(newStamp, newSelection);
     }
 
+    /**
+     * The scroll target the view that made {@code toResolve} asked for (task
+     * T134), or {@code null}: the request must be for that very selection.
+     */
+    private String scrollTargetOf(SelectionContext toResolve) {
+        return ViewerScroll.targetOf(scrollRequest, toResolve);
+    }
+
     /** A new stamp from the counter of the process, as the current one. UI thread. */
     private long nextStamp() {
         stamp = STAMPS.incrementAndGet();
@@ -429,7 +462,7 @@ public final class ViewerLoadCoordinator {
         IItem reference = SimilarityFilters.similarFacesReference(filterState);
         facesReference = reference;
         ViewerResolveJob job = new ViewerResolveJob(resolveStamp, toResolve, itemAccess, searchService, reference,
-                input -> runOnUi(() -> resolved(input)),
+                scrollTargetOf(toResolve), input -> runOnUi(() -> resolved(input)),
                 opening -> postStatus(StatusLineTopics.EVIDENCE_OPENING, opening));
         resolveJob = job;
         job.schedule();
