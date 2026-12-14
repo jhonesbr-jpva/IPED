@@ -119,6 +119,7 @@
 | Menu `View → Clear browser data on exit` ("Limpar dados do navegador ao sair") | Item checável: ligado, a saída da UI entrega os dados e o cache do `Browser` (cookies, tiles do mapa) a um processo auxiliar que os apaga depois que o processo termina, se nenhuma outra UI os usa; o que sobra sai na próxima subida (T208, decisão DS-06(d)) | Sem atalho; escolha por usuário em `~/.iped/UiBrowserData.txt`, desligada por padrão; DV-91 do inventário |
 | `F12` / `Ctrl+Shift+I` (foco num viewer de evidência com `Browser`) | DevTools do motor (WebView2; no WebKitGTK, "Inspecionar elemento" do menu) | DS-05 (b), 2026-12-08; DV-86 do inventário |
 | `Ctrl+P` / `Ctrl+S` / `F5` (idem) | Imprimir, salvar a página e recarregar o mesmo item, do motor (no pdf.js, Ctrl+S salva a cópia do PDF em Java) | DS-05 (b); sem equivalente nos viewers HTML legados |
+| `Ctrl+F` / `Ctrl+O` (foco no viewer de PDF, T136) | Ctrl+F abre a barra de busca do pdf.js, ao lado do realce dos termos da consulta; Ctrl+O e um arquivo solto na página não fazem nada (o viewer mostra só o item; o "Abrir arquivo" do pdf.js fica oculto). Ctrl+S é o salvar cópia em Java (`__ipedSavePdf` e o `FileDialog` SWT) e Ctrl+P o `window.print` do pdf.js | DS-01 (a), 2026-12-08; o IcePDF legado tinha a barra de busca oculta (`IcePDFViewer.java:133`); DV-82 do inventário |
 
 ## Notas de implementação
 

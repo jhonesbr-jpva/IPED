@@ -119,8 +119,13 @@ public final class ContentServer {
             + "connect-src swt: data:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"; //$NON-NLS-1$
 
     /**
-     * Content-Security-Policy of the pdf.js page (task T136; research R15.3,
-     * to be confirmed by spike S2).
+     * Content-Security-Policy of the pdf.js page and of the files of its
+     * distribution (task T136; research R15.3, confirmed by the Windows half of
+     * spike S2): the scripts of the dist and of the application, WebAssembly
+     * (the qcms, OpenJPEG and JBIG2 decoders) but no {@code eval}, the module
+     * worker of the same origin, fetches of the same origin (the item by byte
+     * ranges, locales, cmaps, fonts, profiles) and the {@code swt:} bridge of
+     * WebKitGTK, nothing from the network.
      */
     public static final String CSP_PDFJS = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; " //$NON-NLS-1$
             + "worker-src 'self'; connect-src 'self' swt:; img-src 'self' data: blob:; " //$NON-NLS-1$
