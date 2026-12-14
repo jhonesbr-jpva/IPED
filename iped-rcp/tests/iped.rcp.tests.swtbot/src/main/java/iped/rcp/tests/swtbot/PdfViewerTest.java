@@ -238,6 +238,7 @@ public class PdfViewerTest {
         assumeTrue("the case copy has no PDF with text", !pdfs.isEmpty());
         List<String> report = new ArrayList<>();
         List<String> mismatches = new ArrayList<>();
+        List<String> hyphenated = new ArrayList<>();
         try (Probe probe = new Probe("T136 case PDFs")) { //$NON-NLS-1$
             for (IItem item : pdfs) {
                 File file = item.getTempFile();
@@ -252,15 +253,24 @@ public class PdfViewerTest {
                 }
                 for (String term : terms) {
                     List<Integer> oracle = PdfFixtures.termCounts(texts, term);
+                    List<Integer> joined = PdfFixtures.termCounts(PdfFixtures.joinHyphenatedLines(texts), term);
                     List<Integer> viewer = dispatchFind(browser, term);
-                    report.add(item.getName() + " '" + term + "': viewer " + viewer + ", oracle " + oracle);
+                    report.add(item.getName() + " '" + term + "': viewer " + viewer + ", oracle " + oracle
+                            + (joined.equals(oracle) ? "" : ", oracle with the hyphenated words joined " + joined));
                     if (!oracle.equals(viewer)) {
-                        mismatches.add(item.getName() + " '" + term + "': viewer " + viewer + ", oracle " + oracle);
+                        if (joined.equals(viewer)) {
+                            // pdf.js joins a word hyphenated at the end of a line (DV-82)
+                            hyphenated.add(item.getName() + " '" + term + "': viewer " + viewer + ", oracle " + oracle);
+                        } else {
+                            mismatches.add(item.getName() + " '" + term + "': viewer " + viewer + ", oracle " + oracle
+                                    + ", joined " + joined);
+                        }
                     }
                 }
             }
         }
-        LOGGER.info("T136 PDFs of the case copy against the oracle: {}", report); //$NON-NLS-1$
+        LOGGER.info("T136 PDFs of the case copy against the oracle: {}; counts explained by words hyphenated at the end"
+                + " of a line, which pdf.js joins: {}", report, hyphenated); //$NON-NLS-1$
         assertTrue("the PDFs of the case copy against the legacy pages and the oracle: " + mismatches,
                 mismatches.isEmpty());
     }
@@ -375,13 +385,21 @@ public class PdfViewerTest {
     public void g_aBigPdfIsReadByRangesOnly() throws Exception {
         Path dir = Path.of(System.getProperty("user.dir"), "target", "t136-big"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Files.createDirectories(dir);
-        try (Probe probe = new Probe("T136 big")) { //$NON-NLS-1$
+        try (Probe probe = new Probe("T136 big"); //$NON-NLS-1$
+                UiLogCapture delivery = UiLogCapture.start(ContentServer.class, "DEBUG")) { //$NON-NLS-1$
             Path pdf = PdfFixtures.bigPdf(dir.resolve("t136-big.pdf"), BIG_FILLER); //$NON-NLS-1$
             long size = Files.size(pdf);
             assertTrue(size > BIG_FILLER);
             long start = System.nanoTime();
             ViewerInput input = probe.show("t136-big.pdf", new FileContentSource(pdf.toFile()), Set.of()); //$NON-NLS-1$
-            Browser browser = probe.waitLoaded(input);
+            Browser browser;
+            try {
+                browser = probe.waitLoaded(input);
+            } finally {
+                LOGGER.info("T136 big PDF: requests of the delivery {}, {} bytes of the item in {} requests", //$NON-NLS-1$
+                        HtmlViewerTest.deliveryRequests(delivery.text()), ContentServer.get().itemBytesServed(input.stamp()),
+                        ContentServer.get().itemRequests(input.stamp()));
+            }
             long loadedMs = (System.nanoTime() - start) / 1_000_000;
             assertEquals(3, ui(probe.viewer::loadedPages).intValue());
             ui(() -> browser.execute("PDFViewerApplication.page = 3;")); //$NON-NLS-1$
@@ -727,8 +745,16 @@ public class PdfViewerTest {
         Browser waitLoaded(ViewerInput input) {
             Browser browser = ui(() -> viewer.surface().browser());
             assertNotNull("the web engine of the platform is missing", browser);
-            waitFor("pdf.js loads " + input.name(), () -> ui(() -> viewer.shownInput() != null
-                    && viewer.shownInput().stamp() == input.stamp() && viewer.loadedPages() > 0), LOAD_TIMEOUT_MS);
+            try {
+                waitFor("pdf.js loads " + input.name(), () -> ui(() -> viewer.shownInput() != null
+                        && viewer.shownInput().stamp() == input.stamp() && viewer.loadedPages() > 0), LOAD_TIMEOUT_MS);
+            } catch (AssertionError e) {
+                Object state = HtmlViewerTest.eval(browser, "var a = window.PDFViewerApplication, s = window.__ipedPdf;" //$NON-NLS-1$
+                        + " return JSON.stringify({phase: s && s.phase, reason: s && s.reason, violations: s && s.violations," //$NON-NLS-1$
+                        + " app: !!a, task: !!(a && a.pdfLoadingTask), doc: !!(a && a.pdfDocument)," //$NON-NLS-1$
+                        + " percent: a && a.loadingBar ? a.loadingBar.percent : null, url: String(location.href).replace(/[0-9a-f]{32}/, '<token>')});"); //$NON-NLS-1$
+                throw new AssertionError(e.getMessage() + " (page: " + state + ")", e);
+            }
             waitFor("the page of " + input.name() + " is idle", () -> "loaded".equals(HtmlViewerTest.eval(browser, //$NON-NLS-1$ //$NON-NLS-2$
                     "return window.__ipedPdf ? window.__ipedPdf.phase : null;")), LOAD_TIMEOUT_MS); //$NON-NLS-1$
             return browser;
@@ -798,9 +824,13 @@ public class PdfViewerTest {
         return found;
     }
 
-    /** Whether a composite under {@code control} is {@code SWT.EMBEDDED} (the AWT frame of {@code SwtAwtBridgeHost}). */
+    /**
+     * Whether a composite under {@code control} is {@code SWT.EMBEDDED} (the
+     * AWT frame of {@code SwtAwtBridgeHost}), the web engines left aside: the
+     * {@code Browser} of Edge is an embedded composite too.
+     */
     private static boolean embeddedUnder(Control control) {
-        if (control == null || control.isDisposed()) {
+        if (control == null || control.isDisposed() || control instanceof Browser) {
             return false;
         }
         if (control instanceof Composite composite) {

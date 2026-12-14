@@ -308,6 +308,20 @@ final class PdfFixtures {
     }
 
     /**
+     * The texts with every word hyphenated at the end of a line joined
+     * ({@code "exam-\nple"} becomes {@code "example"}), as the find of pdf.js
+     * normalizes the text of a page (the legacy viewer and the oracle count
+     * the two halves as words of their own).
+     */
+    static List<String> joinHyphenatedLines(List<String> pageTexts) {
+        List<String> joined = new ArrayList<>();
+        for (String text : pageTexts) {
+            joined.add(text.replaceAll("(\\p{L})-\\r?\\n(\\p{L})", "$1$2")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return joined;
+    }
+
+    /**
      * Up to {@code max} words of the text of a document that make good terms:
      * letters only, at least 6 of them, the most frequent first (ties in
      * alphabetical order), lower case.
