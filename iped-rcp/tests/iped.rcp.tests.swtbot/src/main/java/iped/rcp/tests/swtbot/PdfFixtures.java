@@ -50,7 +50,7 @@ final class PdfFixtures {
     /**
      * A letter PDF with one page per text (Helvetica 12, one line each 16
      * units from the top), the first page with a black square from (72, 72) to
-     * (172, 172).
+     * (172, 172), filled in DeviceCMYK.
      */
     static Path textPdf(Path file, List<List<String>> pages) throws IOException {
         try (PDDocument document = new PDDocument()) {
@@ -60,7 +60,9 @@ final class PdfFixtures {
                 document.addPage(page);
                 try (PDPageContentStream content = new PDPageContentStream(document, page)) {
                     if (first) {
-                        content.setNonStrokingColor(0f, 0f, 0f);
+                        // CMYK black: pdf.js converts DeviceCMYK with its ICC profile and the qcms decoder
+                        // (WebAssembly), the content the policy of the page must let load
+                        content.setNonStrokingColor(0f, 0f, 0f, 1f);
                         content.addRect(72, 72, 100, 100);
                         content.fill();
                     }

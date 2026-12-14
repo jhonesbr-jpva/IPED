@@ -198,7 +198,8 @@ public class PdfViewerTest {
     @Test
     public void b_aGeneratedPdfMatchesTheLegacyPagesAndTheOracleHighlight() throws Exception {
         Path dir = Files.createTempDirectory("iped-rcp-t136-text-"); //$NON-NLS-1$
-        try (Probe probe = new Probe("T136 text")) { //$NON-NLS-1$
+        try (Probe probe = new Probe("T136 text"); //$NON-NLS-1$
+                UiLogCapture delivery = UiLogCapture.start(ContentServer.class, "DEBUG")) { //$NON-NLS-1$
             Path pdf = PdfFixtures.textPdf(dir.resolve("t136-text.pdf"), TEXT_PAGES); //$NON-NLS-1$
             List<String> texts = PdfFixtures.pageTexts(pdf.toFile());
             ViewerInput input = probe.show("t136-text.pdf", new FileContentSource(pdf.toFile()), Set.copyOf(TEXT_TERMS)); //$NON-NLS-1$
@@ -223,6 +224,15 @@ public class PdfViewerTest {
                 assertEquals("the matches of '" + term + "' per page", PdfFixtures.termCounts(texts, term),
                         dispatchFind(browser, term));
             }
+            // the CMYK square of the first page: pdf.js loads its ICC profile and the qcms WebAssembly under the policy
+            waitFor("the first page is drawn", () -> Boolean.TRUE.equals(HtmlViewerTest.eval(browser, //$NON-NLS-1$
+                    "var v = PDFViewerApplication.pdfViewer.getPageView(0); return !!v && v.renderingState === 3;")), //$NON-NLS-1$
+                    LOAD_TIMEOUT_MS);
+            List<String> served = HtmlViewerTest.deliveryRequests(delivery.text());
+            LOGGER.info("T136 text PDF: requests of the delivery {}", served); //$NON-NLS-1$
+            assertTrue("the qcms decoder is served: " + served, served.contains("pdfjs/web/wasm/qcms_bg.wasm 200")); //$NON-NLS-1$
+            assertTrue("the CMYK profile is served: " + served,
+                    served.contains("pdfjs/web/iccs/CGATS001Compat-v2-micro.icc 200")); //$NON-NLS-1$
             assertEquals("the page raises no violation of its policy", "[]", //$NON-NLS-1$
                     String.valueOf(HtmlViewerTest.eval(browser, "return JSON.stringify(window.__ipedPdf.violations);"))); //$NON-NLS-1$
             assertEquals("no eval option left in pdf.js 6.5", "undefined", //$NON-NLS-1$
