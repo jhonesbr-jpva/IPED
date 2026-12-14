@@ -151,13 +151,18 @@ import iped.rcp.viewers.web.WebSurface;
  * decision DS-05 (b); inventory VW-14, VW-29 and KB-07):
  * <ul>
  * <li>an evidence page with remote images, prefetch, preload, a remote style
- * sheet and {@code @import}, fonts, media, frames, objects, forms, links,
- * {@code meta refresh}, {@code fetch}, XHR, beacons, WebSocket,
- * EventSource, workers, dynamic imports and pop-ups originates no request: a
- * loopback trap that every one of those URLs points to gets no connection,
- * the policy violations of the page reach the log through the shim, the veto
- * logs the navigations it refused and the local delivery served only the
- * documents of the pages;</li>
+ * sheet and {@code @import}, fonts, media, frames, objects, forms,
+ * {@code fetch}, XHR, beacons, WebSocket, EventSource, workers and dynamic
+ * imports originates no request for them: a loopback trap that every one of
+ * those URLs points to gets no request, the policy violations of the page
+ * reach the log through the shim and the local delivery served only the
+ * documents of the pages; a click on a link to another page (HTML or SVG) and
+ * {@code window.open} start nothing (the shim of the page). The navigations
+ * the page starts by itself ({@code meta refresh}, a script) are vetoed and
+ * the page of the item stays, but the engine still sends their request, and
+ * it opens speculative connections without a request: both are recorded, for
+ * spike S1 and the decision they need; a {@code sandbox} probe records what
+ * that directive blocks;</li>
  * <li>the veto keeps the page of the shown item through a link and a script
  * to another item of the same origin and through Back/Forward
  * ({@code Browser.back()}/{@code forward()}, the path of the menu, Alt+Left/Right
