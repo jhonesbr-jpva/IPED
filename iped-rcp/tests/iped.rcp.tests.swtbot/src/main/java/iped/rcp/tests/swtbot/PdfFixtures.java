@@ -109,7 +109,9 @@ final class PdfFixtures {
             page.getAnnotations().add(uri);
             PDAnnotationLink launch = link(100, 520);
             PDActionLaunch launchAction = new PDActionLaunch();
-            launchAction.setFile(new PDSimpleFileSpecification(trap + "/launch")); //$NON-NLS-1$
+            PDSimpleFileSpecification launched = new PDSimpleFileSpecification();
+            launched.setFile(trap + "/launch"); //$NON-NLS-1$
+            launchAction.setFile(launched);
             launch.setAction(launchAction);
             page.getAnnotations().add(launch);
             document.save(file.toFile());
