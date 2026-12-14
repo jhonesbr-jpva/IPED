@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -326,7 +327,9 @@ class MailHtmlGoldenTest {
             }
             return new Legacy(replaceUris(html, uris), parts);
         } finally {
-            mch.getClass().getMethod("deleteFiles").invoke(mch); //$NON-NLS-1$
+            Method delete = mch.getClass().getDeclaredMethod("deleteFiles"); //$NON-NLS-1$
+            delete.setAccessible(true);
+            delete.invoke(mch);
         }
     }
 
@@ -502,12 +505,22 @@ class MailHtmlGoldenTest {
         return fixtures;
     }
 
+    /**
+     * The Outlook messages, copied to a folder of the build ({@code target/})
+     * instead of the temporary folder of the test: the legacy {@code MsgViewer}
+     * never closes the {@code MAPIMessage} it opens, so the copies it read stay
+     * open until the JVM collects them (the next {@code clean} deletes them).
+     */
     private List<Fixture> msgFixtures() throws IOException {
+        Path dir = Files.createDirectories(Path.of(System.getProperty("user.dir"), "target", "t135-msg-fixtures")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Path run = Files.createTempDirectory(dir, "run"); //$NON-NLS-1$
         List<Fixture> fixtures = new ArrayList<>();
         for (String name : List.of("test_msgSample.msg", "test_msgSampleAttach.msg")) { //$NON-NLS-1$ //$NON-NLS-2$
-            fixtures.add(new Fixture(name, item(copyOf(name), name, "application/vnd.ms-outlook"), List.of())); //$NON-NLS-1$
+            Path copy = run.resolve(name);
+            Files.copy(fixtureFile(name).toPath(), copy);
+            fixtures.add(new Fixture(name, item(copy, name, "application/vnd.ms-outlook"), List.of())); //$NON-NLS-1$
         }
-        Path corrupt = tmp.resolve("corrupt.msg"); //$NON-NLS-1$
+        Path corrupt = run.resolve("corrupt.msg"); //$NON-NLS-1$
         Files.write(corrupt, "not an Outlook message".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
         fixtures.add(new Fixture("corrupt.msg", item(corrupt, "corrupt.msg", "application/vnd.ms-outlook"), List.of())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         return fixtures;

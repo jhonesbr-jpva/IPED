@@ -148,7 +148,7 @@ import iped.viewers.api.AbstractViewer;
  * {@code PrintWindow} with {@code PW_RENDERFULLCONTENT});</li>
  * <li>the legacy fallback of the preview no longer has the legacy HTML viewer
  * (step L2a of task T154: its {@code JFXPanel} started JavaFX as soon as the
- * preview was created).</li>
+ * preview was created) nor, since task T135, the legacy e-mail viewer.</li>
  * </ul>
  * Pages that are not items go through a probe multi-viewer in a shell of the
  * test (inputs with terms of the test, stamps opened and retired in the local
@@ -187,7 +187,7 @@ public class HtmlViewerTest {
      * {@code ipedHit-*}) and the text nodes beside them are merged back into
      * the text node they were split from.
      */
-    private static final String SERIALIZE = "return (function () {" //$NON-NLS-1$
+    static final String SERIALIZE = "return (function () {" //$NON-NLS-1$
             + "function isHit(n) { return n.nodeType === 1 && n.nodeName === 'SPAN' && /^ipedHit-/.test(n.getAttribute('id') || ''); }" //$NON-NLS-1$
             + "function ser(n) {" //$NON-NLS-1$
             + " if (n.nodeType === 3) { return {t: 3, v: n.nodeValue}; }" //$NON-NLS-1$
@@ -685,7 +685,9 @@ public class HtmlViewerTest {
         for (String type : HtmlContentViewer.TYPES) {
             assertFalse("the legacy fallback no longer takes " + type, fallback.supports(type));
         }
-        assertTrue("the fallback keeps the e-mail viewer until T135", fallback.supports("message/rfc822")); //$NON-NLS-1$
+        // the e-mail viewer left it too (T135, MailViewerTest); the PDF viewer stays until T136
+        assertFalse("the e-mail viewer left the legacy fallback in T135", fallback.supports("message/rfc822")); //$NON-NLS-1$
+        assertTrue("the fallback keeps the PDF viewer until T136", fallback.supports("application/pdf")); //$NON-NLS-1$
         List<Class<?>> registered = ui(() -> preview.multiViewer().viewers().stream()
                 .map(viewer -> (Class<?>) viewer.getClass()).collect(Collectors.toList()));
         assertTrue("the preview registers the SWT HTML viewer: " + registered,
@@ -760,7 +762,7 @@ public class HtmlViewerTest {
     }
 
     /** The hits the RCP viewer highlighted ({@code span} with an id {@code ipedHit-*}). */
-    private static Highlight rcpHits(Browser browser) {
+    static Highlight rcpHits(Browser browser) {
         int count = number(eval(browser, HIT_COUNT));
         assertEquals("the highlight of the page counts what it highlighted", count,
                 number(eval(browser, "return window.__ipedHL ? window.__ipedHL.count() : -1;"))); //$NON-NLS-1$
@@ -971,7 +973,7 @@ public class HtmlViewerTest {
      * A loopback server that records every connection made to it and answers
      * 204: the sink of the zero-request leg (as the trap of the T128 legs).
      */
-    private static final class Trap implements AutoCloseable {
+    static final class Trap implements AutoCloseable {
 
         private final List<String> seen = Collections.synchronizedList(new ArrayList<>());
         private final ServerSocket socket;
@@ -1036,7 +1038,7 @@ public class HtmlViewerTest {
     // helpers: pages, parts and items
 
     /** Waits until {@code browser} shows the page of {@code stamp}, loaded and highlighted. */
-    private static void waitPage(Browser browser, long stamp) {
+    static void waitPage(Browser browser, long stamp) {
         waitFor("the page of stamp " + stamp + " loads", () -> { //$NON-NLS-1$
             String url = String.valueOf(ui(browser::getUrl));
             return url.contains("/doc/" + stamp + "/") //$NON-NLS-1$ //$NON-NLS-2$
@@ -1250,7 +1252,7 @@ public class HtmlViewerTest {
         return service;
     }
 
-    private static Object eval(Browser browser, String script) {
+    static Object eval(Browser browser, String script) {
         return UIThreadRunnable.syncExec((Result<Object>) () -> browser.isDisposed() ? null : browser.evaluate(script));
     }
 
@@ -1274,7 +1276,7 @@ public class HtmlViewerTest {
     }
 
     /** The {@code route status} of each request the local delivery logged at DEBUG. */
-    private static List<String> deliveryRequests(String log) {
+    static List<String> deliveryRequests(String log) {
         List<String> requests = new ArrayList<>();
         Matcher matcher = DELIVERY_REQUEST.matcher(log);
         while (matcher.find()) {
@@ -1283,7 +1285,7 @@ public class HtmlViewerTest {
         return requests;
     }
 
-    private static int number(Object value) {
+    static int number(Object value) {
         return value instanceof Number n ? n.intValue() : -1;
     }
 
