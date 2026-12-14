@@ -514,36 +514,49 @@ public class WebContentSafetyTest {
             assertEquals("the inline scripts of the page ran", Boolean.TRUE, eval(browser, "return window.__ran === true;")); //$NON-NLS-1$
             List<String> subresources = trap.paths();
 
-            // the navigations the page starts: a link, a script, a meta refresh (vetoed; recorded)
+            // a click on a link to another page starts no navigation (the shim of the page)
+            URI refreshing = serve(refresh, "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 refresh</title>" //$NON-NLS-1$
+                    + "<meta http-equiv=\"refresh\" content=\"2;url=" + target + "/refresh\"></head>" //$NON-NLS-1$
+                    + "<body><a id=\"link\" href=\"" + target + "/link\">link</a>" //$NON-NLS-1$
+                    + "<svg width=\"10\" height=\"10\"><a id=\"svglink\" href=\"" + target //$NON-NLS-1$
+                    + "/svglink\"><rect width=\"10\" height=\"10\"/></a></svg></body></html>", Page.of(nonce), //$NON-NLS-1$
+                    ContentServer.cspWithoutPageScripts(nonce));
+            ui(() -> surface.setUrl(refreshing.toString()));
+            waitTitle(browser, "T128 refresh"); //$NON-NLS-1$
+            ui(() -> browser.execute("document.getElementById('link').click();" //$NON-NLS-1$
+                    + "document.getElementById('svglink').dispatchEvent(new MouseEvent('click', {bubbles: true," //$NON-NLS-1$
+                    + " cancelable: true}));")); //$NON-NLS-1$
+            Thread.sleep(1_000);
+            assertEquals("a link keeps the page of the item", refreshing.toString(), ui(browser::getUrl));
+            List<String> links = trap.paths();
+            // the navigations the page starts by itself: a meta refresh, a script (vetoed; recorded)
+            Thread.sleep(3_000); // the meta refresh waits 2 s
+            assertEquals("the veto keeps the page of the item", refreshing.toString(), ui(browser::getUrl));
+            ui(() -> surface.setUrl(scripted.toString()));
+            waitTitle(browser, "T128 zero 2"); //$NON-NLS-1$
             ui(() -> browser.execute("location.href = '" + target + "/location';")); //$NON-NLS-1$ //$NON-NLS-2$
             Thread.sleep(2_000);
             assertEquals("the veto keeps the page of the item", scripted.toString(), ui(browser::getUrl));
-            URI refreshing = serve(refresh, "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 refresh</title>" //$NON-NLS-1$
-                    + "<meta http-equiv=\"refresh\" content=\"0;url=" + target + "/refresh\"></head>" //$NON-NLS-1$
-                    + "<body><a id=\"link\" href=\"" + target + "/link\">link</a></body></html>", Page.of(nonce), //$NON-NLS-1$
-                    ContentServer.cspWithoutPageScripts(nonce));
-            ui(() -> surface.setUrl(refreshing.toString()));
-            Thread.sleep(3_000);
-            ui(() -> browser.execute("document.getElementById('link').click();")); //$NON-NLS-1$
-            Thread.sleep(2_000);
-            assertEquals("the veto keeps the page of the item", refreshing.toString(), ui(browser::getUrl));
+            String sandbox = sandboxProbe(surface, browser, trap, target);
 
             List<String> trapped = new ArrayList<>(trap.seen);
             String blocked = violations.text();
             String vetoed = vetoes.text();
             List<String> served = deliveryRequests(delivery.text());
-            LOGGER.info("T128 zero requests: requests of subresources and scripts that reached the trap {}; all the"
-                    + " trap saw {}; policy violations reported by the pages: {}; navigations vetoed: {}; requests of the"
-                    + " local delivery: {}; new windows refused: {}", subresources, trapped,
-                    lines(blocked, "Blocked by the policy of the page: "), lines(vetoed, "Navigation vetoed: "), served, //$NON-NLS-1$ //$NON-NLS-2$
-                    lines(factory.text(), "New window of a web page refused").size()); //$NON-NLS-1$
+            LOGGER.info("T128 zero requests: requests of subresources and scripts that reached the trap {}; after the"
+                    + " links {}; all the trap saw {}; policy violations reported by the pages: {}; navigations vetoed: {};"
+                    + " requests of the local delivery: {}; new windows refused: {}; sandbox probe: {}", subresources, links,
+                    trapped, lines(blocked, "Blocked by the policy of the page: "), lines(vetoed, "Navigation vetoed: "), //$NON-NLS-1$ //$NON-NLS-2$
+                    served, lines(factory.text(), "New window of a web page refused").size(), sandbox); //$NON-NLS-1$
             assertTrue("no subresource and no script request of the pages reached the network: " + trapped,
                     subresources.isEmpty());
+            assertFalse("a link to another page starts no request: " + trapped,
+                    trapped.stream().anyMatch(r -> r.startsWith("GET /link ") || r.startsWith("GET /svglink "))); //$NON-NLS-1$ //$NON-NLS-2$
             for (String directive : List.of("img-src", "style-src", "script-src", "connect-src", "font-src", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
                     "frame-src", "media-src", "object-src", "form-action")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 assertTrue("the shim reported a " + directive + " violation: " + blocked, blocked.contains(directive));
             }
-            for (String navigation : List.of("/location", "/refresh", "/link")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            for (String navigation : List.of("/location", "/refresh")) { //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue("the veto refused the navigation to " + navigation + ": " + vetoed,
                         vetoed.contains(target + navigation));
             }
@@ -553,7 +566,8 @@ public class WebContentSafetyTest {
             }
             for (String request : served) {
                 boolean document = request.startsWith("doc/" + withoutScripts + "/ ") //$NON-NLS-1$ //$NON-NLS-2$
-                        || request.startsWith("doc/" + withScripts + "/ ") || request.startsWith("doc/" + refresh + "/ "); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                        || request.startsWith("doc/" + withScripts + "/ ") || request.startsWith("doc/" + refresh + "/ ") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                        || request.startsWith("doc/" + (PAGE_STAMP + 13) + "/ "); //$NON-NLS-1$ //$NON-NLS-2$
                 boolean refused = request.startsWith("<no token> ") && request.endsWith(" 403"); //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue("the delivery served only the documents (and refused what has no token): " + served,
                         document || refused);
@@ -562,8 +576,39 @@ public class WebContentSafetyTest {
             ContentServer.get().retireStamp(withoutScripts);
             ContentServer.get().retireStamp(withScripts);
             ContentServer.get().retireStamp(refresh);
+            ContentServer.get().retireStamp(PAGE_STAMP + 13);
             dispose(shell);
         }
+    }
+
+    /**
+     * Spike S1 (log only): a page under the policy without page scripts plus the {@code sandbox} directive
+     * without {@code allow-scripts}, whose meta refresh Chromium refuses ("the document is sandboxed"):
+     * whether the refresh still reaches the trap, and whether the script of the application (nonce) and
+     * {@code Browser.execute} still run there.
+     */
+    private static String sandboxProbe(WebSurface surface, Browser browser, Trap trap, String target) throws Exception {
+        long stamp = PAGE_STAMP + 13;
+        String nonce = ContentServer.newNonce();
+        URI uri = serve(stamp, "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 sandbox</title>" //$NON-NLS-1$
+                + "<meta http-equiv=\"refresh\" content=\"0;url=" + target + "/sandboxed-refresh\"></head>" //$NON-NLS-1$
+                + "<body>sandboxed</body></html>", Page.of(nonce), //$NON-NLS-1$
+                "sandbox allow-same-origin; " + ContentServer.cspWithoutPageScripts(nonce)); //$NON-NLS-1$
+        ui(() -> surface.setUrl(uri.toString()));
+        Thread.sleep(3_000);
+        ui(() -> browser.execute("window.__executed = 'yes';")); //$NON-NLS-1$
+        Thread.sleep(500);
+        Object injected;
+        Object executed;
+        try {
+            injected = eval(browser, "return typeof window.__ipedHL;"); //$NON-NLS-1$
+            executed = eval(browser, "return String(window.__executed);"); //$NON-NLS-1$
+        } catch (RuntimeException e) {
+            injected = executed = "evaluate failed: " + e; //$NON-NLS-1$
+        }
+        boolean refreshed = trap.paths().contains("/sandboxed-refresh"); //$NON-NLS-1$
+        return "meta refresh reached the trap " + refreshed + ", script of the application " + injected //$NON-NLS-1$ //$NON-NLS-2$
+                + ", execute " + executed + ", URL " + ContentServer.redact(String.valueOf(ui(browser::getUrl))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ------------------------------------------------------------------

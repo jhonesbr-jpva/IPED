@@ -9,6 +9,12 @@
  *    boxes and navigate to evidence paths, chat.js:2,18,34,138);
  *  - window.close() does nothing: SWT disposes the Browser of the viewer when a page closes
  *    its window, and the legacy JavaFX WebView ignored it;
+ *  - a click on a link (or area) to another page does nothing, and window.open gives no window:
+ *    the navigation veto of the application stops a navigation only after the engine sent its
+ *    request (the Edge WebView2 raises NavigationStarting after the request is on its way, and a
+ *    refused new window still opens a connection to its origin: spike S1), so the page must not
+ *    start them. Fragments of the document, the empty href (which reloads the item) and
+ *    javascript: links stay;
  *  - window.app and window.msgApp, as the legacy viewers exposed them, forward to the
  *    BrowserFunctions of the application. On Edge (SWT 3.126) a BrowserFunction is defined
  *    only after the inline scripts of the page ran (spike S1): the objects exist at once and
@@ -40,9 +46,49 @@
     try {
         window.close = function () {
         };
+        window.open = function () {
+            return null;
+        };
     } catch (e) {
         // read-only in this engine
     }
+
+    function withoutFragment(url) {
+        var hash = url.indexOf('#');
+        return hash < 0 ? url : url.substring(0, hash);
+    }
+
+    // a link to another page: its href, resolved; null for one that stays on this page
+    function otherPage(element) {
+        var raw = element.href;
+        if (raw && typeof raw === 'object' && typeof raw.baseVal === 'string') {
+            raw = raw.baseVal; // SVG link
+        }
+        if (typeof raw !== 'string') {
+            return null;
+        }
+        var url;
+        try {
+            url = new URL(raw, document.baseURI);
+        } catch (e) {
+            return null;
+        }
+        if (url.protocol === 'javascript:') {
+            return null;
+        }
+        return withoutFragment(url.href) === withoutFragment(location.href) ? null : url.href;
+    }
+
+    function keepOnThePage(event) {
+        var target = event.target;
+        var link = target && target.closest ? target.closest('a[href], area[href]') : null;
+        if (link && otherPage(link) !== null) {
+            event.preventDefault();
+        }
+    }
+
+    document.addEventListener('click', keepOnThePage, true);
+    document.addEventListener('auxclick', keepOnThePage, true);
 
     function bridge(name) {
         return function () {
