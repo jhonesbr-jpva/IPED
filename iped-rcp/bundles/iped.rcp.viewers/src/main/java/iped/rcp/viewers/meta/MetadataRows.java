@@ -7,7 +7,6 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HexFormat;
@@ -63,6 +62,12 @@ import iped.utils.LocalizedFormat;
  * ({@code EmojiUtil.replaceByImages(String)}), which turned a lone surrogate into
  * {@code ?} (a summary that cut a surrogate pair at its 32nd character showed
  * one): the texts of the rows went through it too.
+ *
+ * <p>
+ * The multi-valued metadata are formatted in a copy of their values: the legacy
+ * loop wrote the formatted values over the array Tika keeps
+ * ({@code Metadata.getValues} gives it, {@code MetadataViewer.java:271-295}), so
+ * the next page of the same item read formatted numbers (divergence DV-128).
  *
  * <p>
  * Like the legacy page, a numeric metadata value that is not a number fails the
@@ -280,7 +285,11 @@ public final class MetadataRows {
                     }
                 }
             } else {
-                String[] vals = metadata.getValues(meta);
+                // a copy: Tika gives its own array, which the legacy loop
+                // overwrote with the formatted values (a later page of the same
+                // item, as the re-render of a theme change, then failed on the
+                // formatted numbers; divergence DV-128)
+                String[] vals = metadata.getValues(meta).clone();
                 if (numeric.test(meta)) {
                     for (int i = 0; i < vals.length; i++) {
                         vals[i] = df.format(Double.valueOf(vals[i]));
@@ -401,23 +410,5 @@ public final class MetadataRows {
             }
         }
         return text;
-    }
-
-    /** The rows of every tab of {@code page}, for logs and probes. */
-    static int rowCount(Page page) {
-        int count = 0;
-        for (Tab tab : page.tabs()) {
-            count += tab.rows().size();
-        }
-        return count;
-    }
-
-    /** An empty page (no item). */
-    static Page emptyPage() {
-        List<Tab> tabs = new ArrayList<>(TAB_COUNT);
-        for (int index = 0; index < TAB_COUNT; index++) {
-            tabs.add(new Tab(index, text(TITLE_KEYS.get(index)), false, Collections.emptyList()));
-        }
-        return new Page(tabs, null);
     }
 }

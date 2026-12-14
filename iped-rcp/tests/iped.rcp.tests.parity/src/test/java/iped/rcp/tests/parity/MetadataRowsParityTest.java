@@ -241,6 +241,7 @@ class MetadataRowsParityTest {
         private final Map<String, Integer> rowsPerTab = new LinkedHashMap<>();
         private final Set<String> types = new LinkedHashSet<>();
         private int failuresMatched;
+        private int pagesAgain;
 
         Comparison(IPEDMultiSource source, String language) throws ReflectiveOperationException {
             this.source = source;
@@ -279,12 +280,15 @@ class MetadataRowsParityTest {
                         "no item has a " + feature + " row");
             }
             check(failuresMatched >= 2, "the two failing synthetic items failed " + failuresMatched + " times");
+            check(pagesAgain > 0, "no item with multi-valued metadata was shown twice");
             return "language " + language + " (JVM default " + Locale.getDefault().toLanguageTag() + ", dates '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + MetadataRows.text(MetadataRows.DATE_FORMAT_KEY) + "'): " + sample.size() //$NON-NLS-1$
                     + " items of the case and " + syntheticItems().size() + " synthetic items, rows per tab " //$NON-NLS-1$ //$NON-NLS-2$
                     + rowsPerTab + " equal to the legacy generatePreview; case rows by kind " + features //$NON-NLS-1$
                     + "; synthetic rows by kind " + syntheticFeatures + "; " + failuresMatched //$NON-NLS-1$ //$NON-NLS-2$
-                    + " failures of the legacy generation matched; " + types.size() + " types of the case: " + types; //$NON-NLS-1$ //$NON-NLS-2$
+                    + " failures of the legacy generation matched; " + pagesAgain //$NON-NLS-1$
+                    + " items with multi-valued metadata gave the same rows twice (DV-128); " + types.size() //$NON-NLS-1$
+                    + " types of the case: " + types; //$NON-NLS-1$
         }
 
         // --------------------------------------------------------------
@@ -367,6 +371,18 @@ class MetadataRowsParityTest {
 
         private void compareItem(IItemReader item, String label, Map<String, Integer> kinds) throws Exception {
             for (int tab = 0; tab < MetadataRows.TAB_COUNT; tab++) {
+                // the RCP rows first: the legacy loop overwrites the multi-valued
+                // metadata of the item with their formatted values (DV-128)
+                Tab mine = null;
+                RuntimeException rcpFailure = null;
+                try {
+                    mine = rows.tab(item, tab);
+                } catch (RuntimeException e) {
+                    rcpFailure = e;
+                }
+                if (tab == MetadataRows.METADATA && rcpFailure == null) {
+                    checkNoChange(item, mine, label);
+                }
                 String html;
                 Throwable legacyFailure = null;
                 try {
@@ -375,10 +391,8 @@ class MetadataRowsParityTest {
                     html = null;
                     legacyFailure = e.getCause();
                 }
-                Tab mine;
-                try {
-                    mine = rows.tab(item, tab);
-                } catch (RuntimeException e) {
+                if (rcpFailure != null) {
+                    RuntimeException e = rcpFailure;
                     if (legacyFailure != null && legacyFailure.getClass() == e.getClass()) {
                         failuresMatched++;
                         checkPage(item, tab, label);
@@ -396,6 +410,29 @@ class MetadataRowsParityTest {
                 compareTab(LegacyTab.parse(html), mine, item, label + " tab " + tab, kinds);
                 rowsPerTab.merge(MetadataRows.TITLE_KEYS.get(tab), mine.rows().size(), Integer::sum);
             }
+        }
+
+        /**
+         * The RCP rows leave the metadata of the item as they found it: a second
+         * page of the same item has the same rows (the legacy loop overwrote the
+         * multi-valued values, DV-128).
+         */
+        private void checkNoChange(IItemReader item, Tab first, String label) {
+            Tab again = rows.tab(item, MetadataRows.METADATA);
+            if (!first.equals(again)) {
+                mismatch(label + ": a second page of the item has other metadata rows");
+            } else if (hasMultiValued(item)) {
+                pagesAgain++;
+            }
+        }
+
+        private static boolean hasMultiValued(IItemReader item) {
+            for (String name : item.getMetadata().names()) {
+                if (item.getMetadata().isMultiValued(name)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** A page whose tab {@code failed} failed: that tab and the ones after it are empty, and it is not complete. */
@@ -842,10 +879,11 @@ class MetadataRowsParityTest {
         int heart = text.indexOf(HEART);
         assertTrue(runs.stream().anyMatch(r -> r.start() == heart && r.end() == heart + HEART.length()),
                 "the heart takes its variation selector: " + runs);
-        // the keycap starts below U+2000: the legacy page left it as text
+        // the keycap starts below U+2000: the legacy page left '#' and its selector as text
+        // and replaced only the enclosing keycap mark, which has an image of its own
         int keycap = text.indexOf(KEYCAP);
-        assertTrue(runs.stream().noneMatch(r -> r.start() >= keycap && r.start() < keycap + KEYCAP.length()),
-                "no image for the keycap: " + runs);
+        assertEquals(List.of(new Emoji.Run(keycap + 2, keycap + 3, "20e3")), //$NON-NLS-1$
+                runs.stream().filter(r -> r.start() >= keycap && r.start() < keycap + KEYCAP.length()).toList());
         // a text without emoji has no run, a line break does not break the runs of a text
         List<List<Emoji.Run>> more = Emoji.runs(List.of("plain", "line\r\nbreak " + GRINNING)); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(more.get(0).isEmpty());

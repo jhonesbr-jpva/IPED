@@ -3,7 +3,6 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -376,21 +375,7 @@ public class MetadataViewerTest {
             viewer.selectTab(MetadataRows.BASIC);
             Table table = viewer.table(MetadataRows.BASIC);
             table.deselectAll();
-            table.redraw();
-            table.update();
-            Rectangle size = table.getBounds();
-            Image image = new Image(table.getDisplay(), Math.max(1, size.width), Math.max(1, size.height));
-            GC gc = new GC(image);
-            try {
-                if (!table.print(gc)) {
-                    return null;
-                }
-            } finally {
-                gc.dispose();
-            }
-            ImageData data = image.getImageData();
-            image.dispose();
-            return data;
+            return print(table);
         });
         assumeTrue("Control.print is not supported here", printed != null);
         Rectangle first = ui(() -> viewer.table(MetadataRows.BASIC).getItem(0).getBounds(0));
@@ -403,6 +388,30 @@ public class MetadataViewerTest {
 
     private static RGB pixel(ImageData data, int x, int y) {
         return data.palette.getRGB(data.getPixel(x, y));
+    }
+
+    /**
+     * The table as it draws itself, through {@code Control.print} (the owner
+     * draw of the cells runs for it; it works with the desktop locked, where a
+     * window gets no paint), or {@code null} when the platform cannot print it.
+     * UI thread.
+     */
+    private static ImageData print(Table table) {
+        Rectangle size = table.getBounds();
+        Image image = new Image(table.getDisplay(), Math.max(1, size.width), Math.max(1, size.height));
+        try {
+            GC gc = new GC(image);
+            try {
+                if (!table.print(gc)) {
+                    return null;
+                }
+            } finally {
+                gc.dispose();
+            }
+            return image.getImageData();
+        } finally {
+            image.dispose();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -423,12 +432,10 @@ public class MetadataViewerTest {
             assertEquals("the name row", item.getName(), name.itemText());
             assertEquals(1, name.emoji().size());
             assertEquals("1f600", name.emoji().get(0).key()); //$NON-NLS-1$
-            waitFor("the emoji of the name was drawn as an image", () -> ui(() -> {
-                Table table = viewer.table(MetadataRows.BASIC);
-                table.redraw();
-                table.update();
-                return viewer.resources().emojiDrawn() > drawnBefore && viewer.resources().emojiImages() > 0;
-            }));
+            ImageData printed = ui(() -> print(viewer.table(MetadataRows.BASIC)));
+            assumeTrue("Control.print is not supported here", printed != null);
+            assertTrue("the emoji of the name was drawn as an image",
+                    ui(() -> viewer.resources().emojiDrawn() > drawnBefore && viewer.resources().emojiImages() > 0));
         }
     }
 
