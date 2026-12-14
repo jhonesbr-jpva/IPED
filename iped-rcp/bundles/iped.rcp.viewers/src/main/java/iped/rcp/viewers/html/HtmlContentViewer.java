@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.apache.tika.exception.TikaException;
+import org.apache.tika.exception.WriteLimitReachedException;
 import org.apache.tika.metadata.Metadata;
 import org.apache.tika.parser.ParseContext;
 import org.apache.tika.parser.html.HtmlParser;
@@ -343,7 +344,7 @@ public final class HtmlContentViewer implements ContentViewer {
         try (InputStream in = source.getSeekableInputStream()) {
             new HtmlParser().parse(in, new BodyContentHandler(out), new Metadata(), new ParseContext());
         } catch (SAXException e) {
-            if (!out.isWriteLimitReached(e)) {
+            if (!WriteLimitReachedException.isWriteLimitReached(e)) {
                 LOGGER.debug("Could not read the text of an HTML document: {}", e.toString()); //$NON-NLS-1$
             }
         } catch (IOException | TikaException | RuntimeException e) {

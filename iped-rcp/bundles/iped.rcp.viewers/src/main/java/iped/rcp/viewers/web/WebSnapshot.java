@@ -4,7 +4,6 @@ import java.lang.reflect.Method;
 
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.SWTError;
-import org.eclipse.swt.SWTException;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
@@ -55,7 +54,7 @@ public final class WebSnapshot {
         }
         try {
             return "win32".equals(SWT.getPlatform()) ? printWindow(control) : printControl(control, size); //$NON-NLS-1$
-        } catch (ReflectiveOperationException | SWTException | SWTError | RuntimeException e) {
+        } catch (ReflectiveOperationException | SWTError | RuntimeException e) {
             LOGGER.debug("The web page could not be captured: {}", e.toString()); //$NON-NLS-1$
             return null;
         }
