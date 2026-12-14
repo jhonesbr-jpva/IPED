@@ -153,6 +153,9 @@ public final class BrowserDataFolder {
     /** Whether this process already waited once for the shared lock. */
     private static boolean lockWaited;
 
+    /** Whether this process already logged that it goes on without the shared lock. */
+    private static boolean lockWarned;
+
     /** The lock file whose data the helper process of this JVM deletes, once it was started. */
     private static Path handedOver;
 
@@ -359,7 +362,9 @@ public final class BrowserDataFolder {
      * another process cannot delete it while this process has it open (its
      * deletion then fails, and that cleanup leaves the folder). A cleanup
      * holds the exclusive lock while it deletes: the first call waits for it,
-     * polling, {@link #LOCK_WAIT_MILLIS} at most, and later calls try once.
+     * polling, {@link #LOCK_WAIT_MILLIS} at most, and later calls try once
+     * (the first that goes on without the lock logs a WARN, the later ones a
+     * DEBUG line).
      * Outside Windows a cleanup may delete the file this process opened while
      * it waited: the lock counts only when the file at the path is still the
      * one opened (its file key before the opening and after the lock), else
@@ -418,9 +423,19 @@ public final class BrowserDataFolder {
                 }
                 close(file);
                 if (System.nanoTime() - deadline >= 0) {
-                    LOGGER.warn("Could not take the shared lock of the web engine data folder {} ({}): the web " //$NON-NLS-1$
-                            + "viewers of this UI go on without it, and a cleanup of another UI may delete the " //$NON-NLS-1$
-                            + "data they use", lockFile, problem); //$NON-NLS-1$
+                    boolean first;
+                    synchronized (LOCK) {
+                        first = !lockWarned;
+                        lockWarned = true;
+                    }
+                    if (first) {
+                        LOGGER.warn("Could not take the shared lock of the web engine data folder {} ({}): the web " //$NON-NLS-1$
+                                + "viewers of this UI go on without it, and a cleanup of another UI may delete the " //$NON-NLS-1$
+                                + "data they use", lockFile, problem); //$NON-NLS-1$
+                    } else {
+                        LOGGER.debug("Shared lock of the web engine data folder {} still not taken ({})", lockFile, //$NON-NLS-1$
+                                problem);
+                    }
                     return;
                 }
                 try {
@@ -446,6 +461,7 @@ public final class BrowserDataFolder {
             sharedLock = null;
             lockedFile = null;
             lockWaited = false;
+            lockWarned = false;
         }
     }
 

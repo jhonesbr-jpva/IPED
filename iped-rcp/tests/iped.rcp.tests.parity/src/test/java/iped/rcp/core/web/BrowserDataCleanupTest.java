@@ -280,10 +280,9 @@ class BrowserDataCleanupTest {
         assertTrue(again.waitFor(HELPER_END_SECONDS, TimeUnit.SECONDS));
         assertEquals(BrowserDataReaper.GONE, again.exitValue());
         assertFalse(Files.exists(folder), "released, the lock and its folder go");
-        System.out.println("T208 first Browser waited " + millis + " ms for the cleanup of another process ("
-                + deleted + ": " + (WINDOWS ? "on Windows the open lock file cannot be deleted"
-                        : "outside Windows the file is taken again at its path")
-                + ")");
+        System.out.println("T208 first Browser waited " + millis + " ms for the cleanup of another process, which "
+                + "deleted the lock file under its lock (" + deleted + "; false when the waiting UI had the file open "
+                + "at that moment, on Windows); the lock was then taken on the file at the path");
     }
 
     @Test
@@ -302,12 +301,13 @@ class BrowserDataCleanupTest {
             assertEquals(1, warnings.size(), "one warning: " + warnings);
             assertTrue(warnings.get(0).contains("another process cleans the folder"), warnings.get(0));
 
-            // a later Browser tries once, without waiting
+            // a later Browser tries once, without waiting, and without another warning
             start = System.nanoTime();
             BrowserDataFolder.holdSharedLock(60_000);
             millis = (System.nanoTime() - start) / 1_000_000;
             assertFalse(BrowserDataFolder.holdsSharedLock());
             assertTrue(millis < 5_000, "a later try does not wait: " + millis + " ms");
+            assertEquals(1, log.messages(Level.WARN).size(), "one warning for the process");
         }
         cleanup.send("keep");
         cleanup.await("PROBE END");
