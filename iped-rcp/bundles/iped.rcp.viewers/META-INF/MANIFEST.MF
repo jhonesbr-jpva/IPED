@@ -20,7 +20,9 @@ Require-Bundle: org.eclipse.swt,
  org.eclipse.e4.ui.di,
  org.eclipse.e4.core.di,
  org.eclipse.e4.core.contexts,
- org.eclipse.e4.core.services
+ org.eclipse.e4.core.services,
+ org.eclipse.e4.core.commands,
+ org.eclipse.core.commands
 Import-Package: jakarta.annotation,
  jakarta.inject,
  org.osgi.service.event

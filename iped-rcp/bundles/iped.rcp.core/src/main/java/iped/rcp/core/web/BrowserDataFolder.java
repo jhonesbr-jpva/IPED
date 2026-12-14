@@ -26,7 +26,11 @@ import org.slf4j.LoggerFactory;
  * sends {@code Cache-Control: no-store}; it holds the map tiles and the Google
  * resources. The other environment options of WebView2
  * ({@code EdgeArgs}, {@code EdgeLanguage}) must be the same in every UI that
- * shares the folder, so they are fixed, never per case.
+ * shares the folder, so they are fixed, never per case: {@link #configure()}
+ * also sets {@code org.eclipse.swt.browser.EdgeArgs} to {@link #EDGE_ARGS}
+ * (task T128 2/2, spike S1: the background traffic of the runtime that browser
+ * arguments turn off), and leaves {@code EdgeLanguage} to the runtime (the
+ * language of the system, the same in every UI of a user).
  *
  * <p>
  * On Linux the engine is WebKitGTK, whose default {@code WebKitWebContext}
@@ -52,6 +56,23 @@ public final class BrowserDataFolder {
 
     /** System property of SWT 3.126 with the data folder of the WebView2 environment. */
     public static final String EDGE_DATA_DIR_PROP = "org.eclipse.swt.browser.EdgeDataDir"; //$NON-NLS-1$
+
+    /** System property of SWT 3.126 with the additional arguments of the WebView2 browser process. */
+    public static final String EDGE_ARGS_PROP = "org.eclipse.swt.browser.EdgeArgs"; //$NON-NLS-1$
+
+    /**
+     * The fixed arguments of the WebView2 browser process (task T128 2/2;
+     * research R15.3 and R15.11): no SmartScreen check of the URLs of the
+     * pages ({@code msSmartScreenProtection}), no background requests of the
+     * runtime (component updates, domain reliability uploads and the other
+     * background networking of Chromium) and no hyperlink auditing pings. They
+     * change nothing a page loads: the map page still loads its tiles (task
+     * T137). The same in every UI, since WebView2 shares a data folder only
+     * between processes with the same environment options.
+     */
+    public static final String EDGE_ARGS = "--disable-features=msSmartScreenProtection" //$NON-NLS-1$
+            + " --disable-background-networking --disable-component-update --disable-domain-reliability" //$NON-NLS-1$
+            + " --no-pings"; //$NON-NLS-1$
 
     /** Subfolder where WebView2 keeps its data inside the data folder. */
     public static final String EDGE_PROFILE_FOLDER = "EBWebView"; //$NON-NLS-1$
@@ -94,11 +115,13 @@ public final class BrowserDataFolder {
     }
 
     /**
-     * Points the WebView2 environment of this process at the data folder,
-     * before the first {@code Browser} (task T128): on Windows, sets
-     * {@code org.eclipse.swt.browser.EdgeDataDir} to {@link #defaultFolder()}
-     * unless the command line already set it; on other systems, nothing. No
-     * I/O: the folder is made by {@link #ensureExists()} when the first
+     * Points the WebView2 environment of this process at the data folder and
+     * gives it the fixed browser arguments, before the first {@code Browser}
+     * (task T128): on Windows, sets {@code org.eclipse.swt.browser.EdgeDataDir}
+     * to {@link #defaultFolder()} and {@code org.eclipse.swt.browser.EdgeArgs}
+     * to {@link #EDGE_ARGS}, each unless the command line already set it (a
+     * value given there is kept as it is); on other systems, nothing. No I/O:
+     * the folder is made by {@link #ensureExists()} when the first
      * {@code Browser} is created. Any thread; idempotent.
      */
     public static void configure() {
@@ -109,11 +132,18 @@ public final class BrowserDataFolder {
         String explicit = System.getProperty(EDGE_DATA_DIR_PROP);
         if (explicit != null && !explicit.isBlank()) {
             LOGGER.info("Web engine data folder given on the command line: {}", explicit); //$NON-NLS-1$
-            return;
+        } else {
+            Path folder = defaultFolder();
+            System.setProperty(EDGE_DATA_DIR_PROP, folder.toString());
+            LOGGER.info("Web engine data folder: {}", folder); //$NON-NLS-1$
         }
-        Path folder = defaultFolder();
-        System.setProperty(EDGE_DATA_DIR_PROP, folder.toString());
-        LOGGER.info("Web engine data folder: {}", folder); //$NON-NLS-1$
+        String arguments = System.getProperty(EDGE_ARGS_PROP);
+        if (arguments != null && !arguments.isBlank()) {
+            LOGGER.info("Web engine arguments given on the command line: {}", arguments); //$NON-NLS-1$
+        } else {
+            System.setProperty(EDGE_ARGS_PROP, EDGE_ARGS);
+            LOGGER.info("Web engine arguments: {}", EDGE_ARGS); //$NON-NLS-1$
+        }
     }
 
     /**

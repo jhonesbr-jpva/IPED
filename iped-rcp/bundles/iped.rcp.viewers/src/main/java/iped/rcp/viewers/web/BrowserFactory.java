@@ -2,12 +2,17 @@ package iped.rcp.viewers.web;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.eclipse.e4.core.contexts.IEclipseContext;
+import org.eclipse.e4.ui.model.application.ui.MContext;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.SWTError;
 import org.eclipse.swt.SWTException;
 import org.eclipse.swt.browser.Browser;
+import org.eclipse.swt.browser.CloseWindowListener;
+import org.eclipse.swt.browser.OpenWindowListener;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,6 +46,18 @@ import iped.rcp.core.web.BrowserDataFolder;
  * set to stop when the display is disposed, at the end of the workbench.
  *
  * <p>
+ * Every browser it makes (task T128 2/2; research R15.3; user decision DS-05
+ * (b) of 2026-12-08) is under the navigation veto of {@link WebSurface}, opens
+ * no window ({@link OpenWindowListener} with {@code required = true} and no
+ * browser: {@code window.open}, {@code target=_blank} and the "Open link in new
+ * window" of the default menu of the engine; without {@code required}, the
+ * Edge of SWT 3.126 opens a window of its own, {@code Edge.java:758-781}),
+ * reports the policy violations of its pages to the log
+ * ({@link BrowserShims}) and, with an e4 context, forwards the window
+ * shortcuts of the workbench from its pages ({@link BrowserKeyForwarder}). The
+ * default context menu of the engine and its DevTools stay (DS-05 (b)).
+ *
+ * <p>
  * Test hook: {@code -D}{@value #FORCE_FAILURE_PROP}{@code =true} makes every
  * creation fail with an {@link SWTError}, as on a system without the engine
  * (the SWTBot leg of the degraded viewer; also a way to look at the degraded
@@ -65,6 +82,9 @@ public final class BrowserFactory {
     /** Display data key marking that the delivery stops with the display. */
     private static final String DELIVERY_HOOK_KEY = "iped.rcp.viewers.web.deliveryStopsWithDisplay"; //$NON-NLS-1$
 
+    /** Widget data key of the model element the e4 renderers set on the widgets of a part or window. */
+    static final String MODEL_ELEMENT_KEY = "modelElement"; //$NON-NLS-1$
+
     private static final AtomicBoolean ENGINE_REPORTED = new AtomicBoolean();
     private static final AtomicBoolean DEGRADED_REPORTED = new AtomicBoolean();
 
@@ -73,20 +93,49 @@ public final class BrowserFactory {
 
     /**
      * Creates the web control of a viewer under {@code parent}: a browser of a
-     * supported engine, or the degraded viewer. Never throws for a missing
-     * engine. UI thread.
+     * supported engine, or the degraded viewer. The window shortcuts are
+     * forwarded in the e4 context of the part or window that holds
+     * {@code parent}, when there is one. Never throws for a missing engine. UI
+     * thread.
      */
     public static WebSurface create(Composite parent) {
+        return create(parent, contextOf(parent));
+    }
+
+    /**
+     * Creates the web control of a viewer under {@code parent}, forwarding the
+     * window shortcuts of its pages to the commands run in {@code context} (the
+     * context of the viewer part; {@code null}: no forwarding). UI thread.
+     */
+    public static WebSurface create(Composite parent, IEclipseContext context) {
         Composite container = new Composite(parent, SWT.NONE);
         container.setLayout(new FillLayout());
         WebSurface surface = new WebSurface(container);
         stopDeliveryWithDisplay(container.getDisplay());
         try {
-            surface.useBrowser(newBrowser(container));
+            Browser browser = newBrowser(container);
+            surface.useBrowser(browser);
+            if (context != null) {
+                BrowserKeyForwarder.install(browser, context);
+            }
         } catch (SWTError | LinkageError e) {
             surface.degrade(e);
         }
         return surface;
+    }
+
+    /**
+     * The e4 context of the nearest part or window holding {@code control}
+     * (the model element the e4 renderers set on their widgets), or
+     * {@code null}.
+     */
+    static IEclipseContext contextOf(Control control) {
+        for (Control current = control; current != null; current = current.getParent()) {
+            if (current.getData(MODEL_ELEMENT_KEY) instanceof MContext element && element.getContext() != null) {
+                return element.getContext();
+            }
+        }
+        return null;
     }
 
     /**
@@ -133,6 +182,18 @@ public final class BrowserFactory {
                     + "; the WebView2 runtime or WebKitGTK is missing]"); //$NON-NLS-1$
         }
         reportEngine(browser, type);
+        // no window of its own: window.open, target=_blank and "Open link in new
+        // window" of the default menu are refused (required, and no browser)
+        browser.addOpenWindowListener((OpenWindowListener) event -> {
+            event.required = true;
+            event.browser = null;
+            LOGGER.debug("New window of a web page refused"); //$NON-NLS-1$
+        });
+        // the shim of the pages makes window.close() a no-op; a close that still
+        // comes (a page without the shim) disposes the browser, as SWT does
+        browser.addCloseWindowListener((CloseWindowListener) event -> LOGGER
+                .debug("A web page closed its window: the browser is disposed")); //$NON-NLS-1$
+        BrowserShims.installViolationReport(browser);
         return browser;
     }
 

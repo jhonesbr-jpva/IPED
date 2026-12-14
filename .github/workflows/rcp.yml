@@ -37,6 +37,13 @@ jobs:
     - name: Install IPED modules to the local repository
       run: mvn -B clean install -DskipTests --file pom.xml
 
+    # WebKitGTK 4.1 is the engine of the SWT Browser of the web viewers on
+    # Linux (task T128; user decision DS-03 (a): a documented prerequisite of
+    # the system, not shipped with the release); without it the viewers
+    # degrade to the localized notice.
+    - name: Install the WebKitGTK runtime of the SWT Browser
+      run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0
+
     # xvfb provides the X display that SWT/SWTBot tests require on GTK.
     # UI tests (iped.rcp.tests.swtbot) stay skipped until a reference case
     # is available on CI (-DskipUiTests=false -Dcase.dir=...); the headless

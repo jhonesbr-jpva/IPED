@@ -1,0 +1,9 @@
+/*
+ * Theme class of the IPED web viewers (task T128): a port of UiUtil.getUIHtmlStyle, which the
+ * legacy HtmlViewer set as the user style sheet of the JavaFX WebView. Only the elements with
+ * the class ipedtheme, which the parsers and viewers of IPED generate (previews of PST, Win10
+ * mail, e-mail, help), follow the theme of the viewer; the rest of the evidence HTML is shown
+ * as it is (FR-018). ViewerTheme fills the placeholders with the colors of the e4 theme, written
+ * as the legacy UiUtil.getHexRGB writes them, and the link rule only on a dark theme.
+ */
+.ipedtheme { background-color:@BACKGROUND@ !important;color:@FOREGROUND@ !important;}@LINK_RULE@

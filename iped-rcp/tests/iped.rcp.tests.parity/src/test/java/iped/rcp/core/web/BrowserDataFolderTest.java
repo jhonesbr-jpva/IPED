@@ -20,8 +20,10 @@ import org.junit.jupiter.api.io.TempDir;
  * replaced by {@code -Diped.rcp.webview.dir} (the test harness), set as
  * {@code org.eclipse.swt.browser.EdgeDataDir} on Windows only, never over a
  * value given on the command line, and made only when the first
- * {@code Browser} is created. The system properties of this JVM are put back
- * after each test.
+ * {@code Browser} is created; with it, on Windows, the fixed arguments of the
+ * WebView2 browser process ({@code org.eclipse.swt.browser.EdgeArgs}, T128
+ * 2/2), never over arguments given on the command line. The system properties
+ * of this JVM are put back after each test.
  */
 class BrowserDataFolderTest {
 
@@ -33,19 +35,23 @@ class BrowserDataFolderTest {
 
     private String savedOverride;
     private String savedEdge;
+    private String savedArgs;
 
     @BeforeEach
     void saveTheProperties() {
         savedOverride = System.getProperty(BrowserDataFolder.FOLDER_PROP);
         savedEdge = System.getProperty(BrowserDataFolder.EDGE_DATA_DIR_PROP);
+        savedArgs = System.getProperty(BrowserDataFolder.EDGE_ARGS_PROP);
         System.clearProperty(BrowserDataFolder.FOLDER_PROP);
         System.clearProperty(BrowserDataFolder.EDGE_DATA_DIR_PROP);
+        System.clearProperty(BrowserDataFolder.EDGE_ARGS_PROP);
     }
 
     @AfterEach
     void restoreTheProperties() {
         restore(BrowserDataFolder.FOLDER_PROP, savedOverride);
         restore(BrowserDataFolder.EDGE_DATA_DIR_PROP, savedEdge);
+        restore(BrowserDataFolder.EDGE_ARGS_PROP, savedArgs);
     }
 
     @Test
@@ -95,6 +101,32 @@ class BrowserDataFolderTest {
             assertEquals(explicit.toAbsolutePath().normalize(), BrowserDataFolder.folder(),
                     "the folder in force is the one WebView2 gets");
         }
+    }
+
+    @Test
+    void configureGivesTheFixedArgumentsOfTheBrowserProcessOnWindowsOnly() {
+        BrowserDataFolder.configure();
+        if (WINDOWS) {
+            assertEquals(BrowserDataFolder.EDGE_ARGS, System.getProperty(BrowserDataFolder.EDGE_ARGS_PROP));
+            assertTrue(BrowserDataFolder.EDGE_ARGS.contains("--disable-features=msSmartScreenProtection"),
+                    "no SmartScreen check of the URLs of the pages");
+            assertTrue(BrowserDataFolder.EDGE_ARGS.contains("--disable-background-networking"));
+            assertTrue(BrowserDataFolder.EDGE_ARGS.contains("--disable-component-update"));
+        } else {
+            assertNull(System.getProperty(BrowserDataFolder.EDGE_ARGS_PROP), "no WebView2 outside Windows");
+        }
+        BrowserDataFolder.configure();
+        if (WINDOWS) {
+            assertEquals(BrowserDataFolder.EDGE_ARGS, System.getProperty(BrowserDataFolder.EDGE_ARGS_PROP),
+                    "idempotent");
+        }
+    }
+
+    @Test
+    void argumentsGivenOnTheCommandLineAreKept() {
+        System.setProperty(BrowserDataFolder.EDGE_ARGS_PROP, "--host-resolver-rules=\"MAP * ~NOTFOUND\"");
+        BrowserDataFolder.configure();
+        assertEquals("--host-resolver-rules=\"MAP * ~NOTFOUND\"", System.getProperty(BrowserDataFolder.EDGE_ARGS_PROP));
     }
 
     @Test

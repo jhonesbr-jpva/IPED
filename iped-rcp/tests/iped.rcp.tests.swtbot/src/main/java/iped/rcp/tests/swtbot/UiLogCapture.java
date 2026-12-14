@@ -37,11 +37,13 @@ final class UiLogCapture implements AutoCloseable {
     private final List<Runnable> undo = new ArrayList<>();
     private final Log4j log4j;
     private final Object appender;
+    private final Object least;
     private final int contexts;
 
-    private UiLogCapture(Class<?> loggerClass) throws ReflectiveOperationException {
+    private UiLogCapture(Class<?> loggerClass, String levelName) throws ReflectiveOperationException {
         String loggerName = loggerClass.getName();
         log4j = new Log4j(LoggerFactory.getLogger(loggerClass).getClass().getClassLoader());
+        least = log4j.levelNamed(levelName);
         appender = log4j.newAppender("iped-rcp-test-capture-" + System.identityHashCode(this), text); //$NON-NLS-1$
         int attached = 0;
         try {
@@ -67,9 +69,19 @@ final class UiLogCapture implements AutoCloseable {
      *             2 core the capture expects
      */
     static UiLogCapture start(Class<?> loggerClass) {
+        return start(loggerClass, "WARN"); //$NON-NLS-1$
+    }
+
+    /**
+     * Starts capturing the lines {@code loggerClass} logs at {@code levelName}
+     * ({@code DEBUG}, {@code INFO}...) and above (task T128: the DEBUG lines of
+     * the requests of the local delivery and of the navigation veto); the
+     * logger is set to that level while the capture runs.
+     */
+    static UiLogCapture start(Class<?> loggerClass, String levelName) {
         UiLogCapture capture;
         try {
-            capture = new UiLogCapture(loggerClass);
+            capture = new UiLogCapture(loggerClass, levelName);
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw new AssertionError("could not capture the log of " + loggerClass.getName()
                     + " through the log4j 2 core of iped.rcp.libs: " + e, e);
@@ -131,7 +143,7 @@ final class UiLogCapture implements AutoCloseable {
         Object configuration = log4j.configuration(context);
         Object found = log4j.loggerConfig(configuration, loggerName);
         Object foundLevel = log4j.level(found);
-        Object level = log4j.moreVerboseOf(foundLevel, log4j.warn);
+        Object level = log4j.moreVerboseOf(foundLevel, least);
         String appenderName = log4j.name(appender);
         if (loggerName.equals(log4j.name(found))) {
             log4j.addAppender(found, appender);
@@ -192,6 +204,11 @@ final class UiLogCapture implements AutoCloseable {
             filterType = load("org.apache.logging.log4j.core.Filter"); //$NON-NLS-1$
             intLevel = levelType.getMethod("intLevel"); //$NON-NLS-1$
             warn = levelType.getField("WARN").get(null); //$NON-NLS-1$
+        }
+
+        /** The level of log4j of that name ({@code WARN}, {@code DEBUG}...). */
+        Object levelNamed(String name) throws ReflectiveOperationException {
+            return levelType.getField(name).get(null);
         }
 
         private Class<?> load(String name) throws ClassNotFoundException {
