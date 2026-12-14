@@ -367,8 +367,8 @@ base.
   aparência nativa AN-01..AN-08, a escala WS-04 e os dois monitores AN-07 do [inventário](parity-inventory.md)) rodam
   num host Linux real, que o usuário indica quando a fase Linux começar, e não no WSL da máquina de desenvolvimento; o
   host, a distribuição dele e o acesso a ele ainda não estão decididos. Esse host é a plataforma Linux das evidências
-  do SC-010 e da verificação; as pernas Linux já feitas no WSL ficam registradas, com o plano de reconfirmação na nota
-  de mesma data no T154 do [tasks.md](tasks.md).
+  do SC-010 e da verificação. O plano do orquestrador para as pernas Linux já feitas no WSL (ficam registradas, e a
+  fase Linux as reconfirma; não é decisão do usuário) está na nota de mesma data no T154 do [tasks.md](tasks.md).
 
 ## User Scenarios & Testing *(mandatory)*
 
