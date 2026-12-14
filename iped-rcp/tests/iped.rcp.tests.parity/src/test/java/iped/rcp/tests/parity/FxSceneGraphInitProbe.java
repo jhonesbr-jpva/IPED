@@ -39,17 +39,17 @@ import iped.rcp.viewers.bridge.FxSceneGraphInit;
  * parts do before they build the legacy component, and {@code edt-like}
  * initializes {@code NodeHelper} as in {@code legacy}.</li>
  * </ul>
- * The result is {@code DEADLOCK} when both threads are still waiting after
- * {@value #JOIN_MILLIS} ms (a class initialization deadlock never ends),
- * {@code COMPLETED} when both ended. The JVM halts at the end: deadlocked
- * threads cannot end.
+ * The result is {@code DEADLOCK} when both threads are still waiting
+ * {@value #JOIN_MILLIS} ms after the race is released (a class initialization
+ * deadlock never ends), {@code COMPLETED} when both ended. The JVM halts at
+ * the end: deadlocked threads cannot end.
  */
 public final class FxSceneGraphInitProbe {
 
     /** Prefix of the result line. */
     static final String RESULT = "FX-SCENE-GRAPH-INIT "; //$NON-NLS-1$
 
-    /** How long each thread is given to end once the race is released. */
+    /** How long the two threads are given to end once the race is released. */
     static final long JOIN_MILLIS = 10_000;
 
     private static final long STAGE_MILLIS = 20_000;
@@ -88,8 +88,9 @@ public final class FxSceneGraphInitProbe {
             // (or ended): let it settle before the fx-like thread goes on
             Thread.sleep(200);
         }
-        fx.join(JOIN_MILLIS);
-        edt.join(JOIN_MILLIS);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(JOIN_MILLIS);
+        fx.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
+        edt.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
         String result;
         if (fx.isAlive() && edt.isAlive()) {
             result = "DEADLOCK"; //$NON-NLS-1$
