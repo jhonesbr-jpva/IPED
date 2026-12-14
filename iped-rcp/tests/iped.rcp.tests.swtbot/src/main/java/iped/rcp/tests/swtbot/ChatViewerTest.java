@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.Hashtable;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
@@ -27,7 +28,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
@@ -54,6 +54,8 @@ import org.junit.runners.MethodSorters;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
+import org.osgi.framework.ServiceRegistration;
+import org.osgi.service.event.EventConstants;
 import org.osgi.service.event.EventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -247,9 +249,7 @@ public class ChatViewerTest {
         boolean[] before = { bookmarks.isChecked(a.id()), bookmarks.isChecked(b.id()), bookmarks.isChecked(c.id()) };
         List<IItemId> checkedBefore = bookmarks.getTotalChecked() <= 10_000 ? bookmarks.getCheckedItems() : null;
         AtomicInteger changes = new AtomicInteger();
-        IEventBroker broker = ui(() -> window.getContext().get(IEventBroker.class));
-        EventHandler counter = event -> changes.incrementAndGet();
-        ui(() -> broker.subscribe(UiEventTopics.BOOKMARKS_CHANGED, counter));
+        ServiceRegistration<EventHandler> counter = countBookmarkChanges(changes);
         try {
             ui(() -> {
                 bookmarks.setChecked(a.id(), true);
@@ -324,10 +324,7 @@ public class ChatViewerTest {
             }
             LOGGER.info("T134 boxes: {} changes posted, the boxes followed both ways", changes.get() - seen); //$NON-NLS-1$
         } finally {
-            ui(() -> {
-                broker.unsubscribe(counter);
-                return null;
-            });
+            counter.unregister();
             if (checkedBefore != null) {
                 bookmarks.clearChecked(session);
                 bookmarks.setCheckedEngine(checkedBefore, true);
@@ -922,6 +919,14 @@ public class ChatViewerTest {
             }
         }
         return found;
+    }
+
+    /** Counts every {@code bookmarks/CHANGED} published while registered (as {@code SearchBarTest} does). */
+    private static ServiceRegistration<EventHandler> countBookmarkChanges(AtomicInteger changes) {
+        BundleContext context = FrameworkUtil.getBundle(ChatViewerTest.class).getBundleContext();
+        Hashtable<String, Object> properties = new Hashtable<>();
+        properties.put(EventConstants.EVENT_TOPIC, UiEventTopics.BOOKMARKS_CHANGED);
+        return context.registerService(EventHandler.class, event -> changes.incrementAndGet(), properties);
     }
 
     /** The check boxes of the page, in document order. */
