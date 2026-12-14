@@ -41,6 +41,12 @@
         </children>
         <children xsi:type="menu:MenuSeparator" xmi:id="_miViewSep1" elementId="iped.rcp.app.menu.view.sep1"/>
         <children xsi:type="menu:DirectMenuItem" xmi:id="_miUiScale" elementId="iped.rcp.app.menuitem.uiscale" label="UI Scale..." contributionURI="bundleclass://iped.rcp.app/iped.rcp.app.settings.UiScaleHandler"/>
+        <!-- T208 (user decision DS-06(d)): delete the data of the web engine of
+             the Browser (cookies, cache, map tiles) when the UI exits. The
+             checked state is the per-user choice in ~/.iped/UiBrowserData.txt,
+             set by the lifecycle on every boot; the label is localized by it.
+             Same layout generation as the removal of the graph part (T206). -->
+        <children xsi:type="menu:DirectMenuItem" xmi:id="_miClearBrowserData" elementId="iped.rcp.app.menuitem.clearbrowserdata" label="Clear browser data on exit" type="Check" contributionURI="bundleclass://iped.rcp.app/iped.rcp.app.settings.BrowserDataCleanupHandler"/>
       </children>
       <children xsi:type="menu:Menu" xmi:id="_menuHelp" elementId="iped.rcp.app.menu.help" label="Help">
         <children xsi:type="menu:HandledMenuItem" xmi:id="_miAbout" elementId="iped.rcp.app.menuitem.about" label="About IPED" command="_cmdAbout"/>

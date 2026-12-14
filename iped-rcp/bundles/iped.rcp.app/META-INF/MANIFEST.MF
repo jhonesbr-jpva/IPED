@@ -30,4 +30,5 @@ Import-Package: javax.xml,
  org.osgi.service.event,
  org.osgi.service.prefs
 Export-Package: iped.rcp.app;x-internal:=true,
+ iped.rcp.app.settings;x-internal:=true,
  iped.rcp.app.theme;x-internal:=true

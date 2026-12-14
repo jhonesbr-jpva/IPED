@@ -167,7 +167,12 @@
                          load (NoSuchFileException, parts not created).
                          The two add-exports are the ones the product vmArgs
                          pass (iped-ui.product) for the headless image decoding
-                         of the gallery and the viewers (research R17, T121). -->
+                         of the gallery and the viewers (research R17, T121).
+                         The choice of View > "Clear browser data on exit"
+                         (BrowserDataSettings.FILE_PROP, T208) goes to target/,
+                         as the data folder of the web engine, whose lock file
+                         (.lock) follows it: no test reads or writes the
+                         ~/.iped/UiBrowserData.txt of the user. -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -181,6 +186,7 @@
                         -Diped.rcp.savedfilters.file=${project.build.directory}/ipedFilters.txt
                         -Diped.rcp.reportprops.file=${project.build.directory}/reportProps.dat
                         -Diped.rcp.webview.dir=${project.build.directory}/webview
+                        -Diped.rcp.browserdata.file=${project.build.directory}/UiBrowserData.txt
                         -Dorg.eclipse.swt.browser.DefaultType=edge
                         -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
                         --add-opens=java.base/java.util=ALL-UNNAMED

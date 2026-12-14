@@ -38,6 +38,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.app.settings.BrowserDataCleanupHandler;
+import iped.rcp.app.settings.BrowserDataSettings;
 import iped.rcp.app.startup.EarlyStartup;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
@@ -128,6 +130,14 @@ public class LifeCycle {
         // WebView2 environment once per display (no property moves the
         // WebKitGTK folders on Linux: the default XDG ones stay)
         BrowserDataFolder.configure();
+
+        // T208 (decision DS-06(d)): with View ▸ "Clear browser data on exit" on,
+        // what an earlier exit could not delete of the data of the web engine
+        // goes now, before the first Browser, unless another UI still uses it
+        // (logged at WARN); the exit hands the data to a helper process
+        if (BrowserDataSettings.isClearOnExit()) {
+            BrowserDataFolder.cleanUpLeftovers(Display.getAppName());
+        }
 
         // T050 (US6, FR-022): install drop-in third-party extensions BEFORE
         // the application model loads, so their fragment.e4xmi contributions
@@ -245,6 +255,7 @@ public class LifeCycle {
         MODEL_LABEL_KEYS.put("iped.rcp.app.menuitem.theme.light", "RcpMenu.Theme.Light");
         MODEL_LABEL_KEYS.put("iped.rcp.app.menuitem.theme.dark", "RcpMenu.Theme.Dark");
         MODEL_LABEL_KEYS.put("iped.rcp.app.menuitem.uiscale", "RcpMenu.UiScale");
+        MODEL_LABEL_KEYS.put(BrowserDataCleanupHandler.MENU_ITEM_ID, "RcpMenu.ClearBrowserDataOnExit");
         MODEL_LABEL_KEYS.put("iped.rcp.app.menu.help", "RcpMenu.Help");
         MODEL_LABEL_KEYS.put("iped.rcp.app.menuitem.about", "RcpMenu.About");
     }
@@ -255,6 +266,8 @@ public class LifeCycle {
         purgeGeneratedRecentCaseItems(application, modelService);
         localizeModelLabels(application, modelService);
         ThemeManager.syncMenuSelection(application, modelService);
+        // T208: the check of "Clear browser data on exit" shows the user's file
+        BrowserDataCleanupHandler.syncMenuSelection(application, modelService);
         applyWindowIcons(application);
         createHitsPartAtStartup(application, eventBroker);
         // T153: the default arrangement "Restore layout" puts the parts back in
@@ -489,6 +502,20 @@ public class LifeCycle {
         // engine temporary folder of this JVM (iped-temp<n>) goes once the
         // process ends, as the legacy Bootstrap deleted the one of its child (T156)
         EngineTempFolder.releaseAtExit();
+        releaseBrowserDataAtExit();
+    }
+
+    /**
+     * The data of the web engine of the {@code Browser} goes once this process
+     * ends, when the user turned View ▸ "Clear browser data on exit" on (task
+     * T208, decision DS-06(d)): a helper process deletes it then, unless
+     * another UI uses it; what it leaves goes at the next start. Read at the
+     * exit: the item may have changed during the session.
+     */
+    private static void releaseBrowserDataAtExit() {
+        if (BrowserDataSettings.isClearOnExit()) {
+            BrowserDataFolder.deleteAfterExit(Display.getAppName());
+        }
     }
 
     /**
@@ -515,6 +542,8 @@ public class LifeCycle {
         // (T156); no content was read, but the exit is the same as the
         // workbench's: no SleuthkitServer of this JVM outlives it (T221)
         EngineTempFolder.releaseAtExit();
+        // nor the data of the web engine, when the user asked so (T208)
+        releaseBrowserDataAtExit();
         System.exit(1);
     }
 

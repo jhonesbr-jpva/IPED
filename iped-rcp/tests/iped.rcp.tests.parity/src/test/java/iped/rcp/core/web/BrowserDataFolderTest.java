@@ -22,8 +22,12 @@ import org.junit.jupiter.api.io.TempDir;
  * value given on the command line, and made only when the first
  * {@code Browser} is created; with it, on Windows, the fixed arguments of the
  * WebView2 browser process ({@code org.eclipse.swt.browser.EdgeArgs}, T128
- * 2/2), never over arguments given on the command line. The system properties
- * of this JVM are put back after each test.
+ * 2/2), never over arguments given on the command line. Since task T208 the
+ * first {@code Browser} also takes the shared lock of the folder
+ * ({@code .lock}), released after each test (in a UI it stays until the
+ * process ends; the cleanup and the helper process are
+ * {@code BrowserDataCleanupTest}). The system properties of this JVM are put
+ * back after each test.
  */
 class BrowserDataFolderTest {
 
@@ -49,6 +53,8 @@ class BrowserDataFolderTest {
 
     @AfterEach
     void restoreTheProperties() {
+        // the lock file is open in this JVM: released, the temporary folder can go
+        BrowserDataFolder.releaseSharedLock();
         restore(BrowserDataFolder.FOLDER_PROP, savedOverride);
         restore(BrowserDataFolder.EDGE_DATA_DIR_PROP, savedEdge);
         restore(BrowserDataFolder.EDGE_ARGS_PROP, savedArgs);
@@ -130,14 +136,20 @@ class BrowserDataFolderTest {
     }
 
     @Test
-    void theFolderIsMadeBeforeTheFirstBrowserOnWindows() {
+    void theFolderAndItsLockAreTakenBeforeTheFirstBrowser() {
         Path moved = folder.resolve("a").resolve("webview");
         System.setProperty(BrowserDataFolder.FOLDER_PROP, moved.toString());
         BrowserDataFolder.configure();
+        assertFalse(BrowserDataFolder.holdsSharedLock(), "no lock before the first Browser");
         BrowserDataFolder.ensureExists();
-        assertEquals(WINDOWS, Files.isDirectory(moved), "made on Windows only");
+        assertTrue(Files.isDirectory(moved), "made on Windows, and elsewhere as the folder of the lock file (T208)");
+        assertTrue(BrowserDataFolder.holdsSharedLock(), "the first Browser takes the shared lock of the folder (T208)");
+        assertEquals(moved.toAbsolutePath().normalize().resolve(BrowserDataFolder.LOCK_FILE),
+                BrowserDataFolder.lockFile().toAbsolutePath().normalize());
+        assertTrue(Files.isRegularFile(moved.resolve(BrowserDataFolder.LOCK_FILE)), "the lock file is in the folder");
         BrowserDataFolder.ensureExists();
-        assertEquals(WINDOWS, Files.isDirectory(moved), "making it again changes nothing");
+        assertTrue(Files.isDirectory(moved), "making it again changes nothing");
+        assertTrue(BrowserDataFolder.holdsSharedLock(), "the lock stays taken");
         assertTrue(BrowserDataFolder.EDGE_PROFILE_FOLDER.equals("EBWebView"));
     }
 
