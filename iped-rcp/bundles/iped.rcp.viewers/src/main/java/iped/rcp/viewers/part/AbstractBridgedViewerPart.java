@@ -65,8 +65,9 @@ import jakarta.inject.Named;
  *
  * <p>
  * Transitional since task T126: the preview moved to the SWT base
- * {@link AbstractViewerPart}; Text, Hex and Metadata stay here until tasks
- * T129, T130 and T131, and this class goes away with the bridge (T143).
+ * {@link AbstractViewerPart}, then Text, Hex and Metadata (tasks T129, T130
+ * and T131); no viewer part extends this class any more, and it goes away
+ * with the bridge (T143).
  */
 public abstract class AbstractBridgedViewerPart {
 

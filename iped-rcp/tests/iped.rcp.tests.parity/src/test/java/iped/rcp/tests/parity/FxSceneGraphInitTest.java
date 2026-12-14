@@ -15,7 +15,7 @@ import iped.rcp.viewers.bridge.FxSceneGraphInit;
 /**
  * Fix of the hung full suite of checkpoint s2 of wave 5 lane C (task T135): the
  * class initialization order of the JavaFX scene graph that the bridged legacy
- * JavaFX components (the map until T137, the metadata viewer until T131) need
+ * JavaFX components (the map until T137; the metadata viewer until T131) need
  * since the preview starts no JavaFX ({@link FxSceneGraphInit}).
  *
  * <p>

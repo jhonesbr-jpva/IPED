@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Initializes the JavaFX scene graph base class before a bridged legacy
  * component that builds a {@code JFXPanel} - the {@code iped-geo} map until
- * task T137 and the legacy metadata viewer until task T131 - so that the
+ * task T137 (the legacy metadata viewer was one too, until task T131) - so that the
  * component cannot lock the EDT against the JavaFX Application Thread. Debt of
  * the bridge, removed with it (task T143).
  *
@@ -27,8 +27,8 @@ import org.slf4j.LoggerFactory;
  * checkpoint s2 of wave 5 lane C, in the map). Until task T135 the legacy
  * e-mail viewer of the preview started JavaFX and built its scene as soon as
  * the preview existed, long before any of these components, and closed the
- * race by accident; since T135 the preview starts no JavaFX, and the map or the
- * metadata viewer can be the first JavaFX user of the process.
+ * race by accident; since T135 the preview starts no JavaFX, and the map (and,
+ * until T131, the metadata viewer) can be the first JavaFX user of the process.
  *
  * <p>
  * {@link #initialize(Class)} initializes {@code Node} on the calling thread,

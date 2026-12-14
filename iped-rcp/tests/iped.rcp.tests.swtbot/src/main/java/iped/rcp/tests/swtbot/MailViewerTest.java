@@ -98,8 +98,8 @@ import iped.utils.FileContentSource;
  * {@code JavaFX Application Thread} appears in the UI process while it shows
  * an HTML page, an e-mail and an Outlook message (step L2a of task T154; the
  * leg is skipped, with the reason, when an earlier class of the run already
- * started JavaFX — the bridged map and metadata viewers do, until tasks T137
- * and T131 — since it could then tell nothing);</li>
+ * started JavaFX — the bridged map does, until task T137 (the bridged
+ * metadata viewer did, until task T131) — since it could then tell nothing);</li>
  * <li>the hits the viewers highlight ({@code ipedHit-*}) are the hits of the
  * legacy {@code HtmlViewer} that the legacy {@code EmailViewer} and
  * {@code MsgViewer} extend: the legacy {@code highlightNode} — the legacy code
@@ -189,8 +189,8 @@ public class MailViewerTest {
     @Test
     public void a_thePreviewStartsNoJavaFxForAnHtmlPageAnEmailAndAnOutlookMessage() throws Exception {
         Set<String> before = fxThreads();
-        assumeFalse("JavaFX was started earlier in this JVM by another class of the run (the bridged map or"
-                + " metadata viewer start it until T137 and T131), so this leg can tell nothing: " + before,
+        assumeFalse("JavaFX was started earlier in this JVM by another class of the run (the bridged map"
+                + " starts it until T137), so this leg can tell nothing: " + before,
                 !before.isEmpty());
         Path page = write("t135-fx-page.html", ascii("<!DOCTYPE html><html><head><meta charset=\"utf-8\">" //$NON-NLS-1$
                 + "<title>T135 page</title></head><body><p>iped page</p></body></html>")); //$NON-NLS-1$
