@@ -136,7 +136,7 @@ Camadas:
 | `MultiViewer` + `ViewerController` + `FileProcessor` | `SwtMultiViewer` (`StackLayout`, ordem legada, último compatível) + `ViewerLoadCoordinator` | `MediaTypes`, `IndexItem.getItem(doc, case, true)` | `MultiViewer.getSupportedViewer`, subida de tipo pai do `AbstractViewer`, `ViewerController.loadInViewer/updateViewer`, efeitos do `FileProcessor` | T126, T127 |
 | `TextViewer`/`ATextViewer`/`TextParser`/`TextHighlighter` e o `RcpTextViewer` (Swing) | `StyledText` com `StyledTextContent` em arquivo temporário; Ocorrências em `TableViewer` virtual | `ParsingTask`, `ParsingReader`, `StandardParser`, `Highlighter`/`QueryScorer` do Lucene | paginação de 1M do `TextParser`, fragmentos de 100 caracteres e teto de 10.000 do `TextHighlighter` | T129 |
 | `HexViewerPlus` (DeltaHex Swing) + `RcpHexSearcher` | `Canvas` SWT próprio (`iped.rcp.viewers.hex.HexCanvas`; o spike S5 descartou o `bined-swt`, ver **Hex** no R17) + diálogos JFace | — | `ByteArraySeekData`, KMP e laço de buffer deslizante do `HexSearcherImpl`, semântica das configurações, formatos do `CodeAreaUtils` do DeltaHex; configurações num arquivo próprio, `~/.iped/hexviewer.properties`, sem ler o `iped.hvp` (DS-09 (a), decisão do usuário de 2026-12-08) | T130 |
-| `MetadataViewer` (JavaFX `TabPane` + 3 `HtmlViewer`) | `TableViewer` JFace por aba, abas à direita num `ToolBar` vertical e painel de detalhe (DS-10 (b), decisão do usuário de 2026-12-08) | `LocalizedProperties`, `DateUtil`, `LocalizedFormat`, `IndexItem.isNumeric`, `MetadataUtil.ignorePreviewMetas` | `MetadataViewer.generatePreview` e `fill*` (como linhas), `FieldComparator`, emoji do `EmojiUtil` (chamado ou portado, T131) | T131 |
+| `MetadataViewer` (JavaFX `TabPane` + 3 `HtmlViewer`) | `TableViewer` JFace por aba, abas à direita num `ToolBar` vertical e painel de detalhe (DS-10 (b), decisão do usuário de 2026-12-08) | `LocalizedProperties`, `DateUtil`, `LocalizedFormat`, `IndexItem.isNumeric`, `MetadataUtil.ignorePreviewMetas`, `EmojiUtil.replaceByImages` (os emoji: chamado sobre uma página com uma linha por texto e lido de volta, T131, 2026-12-14) | `MetadataViewer.generatePreview` e `fill*` (como linhas, `MetadataRows`), `FieldComparator`, o realce do `HtmlViewer.highlightNode` e as cores da página (`MetadataCells`) | T131 |
 | `ImageViewer`/`TiffViewer`/`ImageViewPanel` | `Canvas` SWT + decodificação pela fronteira | `ImageUtil`, `ExternalImageConverter`, `ImageMetadataUtil`, `SimilarFacesSearch.getMatchLocations` | zoom/pan, filtros, sobreposição de faces, mosaico de vídeo, páginas TIFF | T132 |
 | `HtmlViewer` (JavaFX WebView) | `Browser` + entrega local + CSP | HTML que os parsers gravaram no caso | realce e rolagem (JS), página > 10 MB | T128, T133 |
 | `HtmlLinkViewer` + `AudioViewer` | `Browser` + shims `app`/`msgApp` (`BrowserFunction`) + shim de user agent | `AttachmentSearcher`, `MessageSelector` (`iped-viewers-api`), `chat.js`/`threema.js` gravados no caso | scripts/ponte do `HtmlLinkViewer`, `AudioViewer.generatePreview` | T134 |
@@ -205,8 +205,11 @@ estilo T090 confere estes arquivos; mudança em qualquer um exige porte manual n
   procura da imagem antes da falha `"Image not found: "` que o `CaseSessionService`
   reconhece e derivação dos segmentos que o T209 reproduz, CI-09 (a));
 - `iped-utils/src/main/java/iped/utils/UiUtil.java` (CSS do tema), `IOUtil.java` (política
-  de abertura externa e extensões perigosas) e `EmojiUtil.java` (casamento de sequências
-  dos emoji, se o T131 o portar — DS-10 (b));
+  de abertura externa e extensões perigosas) e `EmojiUtil.java` (o T131, em 2026-12-14,
+  chama o `replaceByImages` e lê de volta o HTML dele — as linhas `img.e<chave>{...base64,...}`
+  do estilo e os `<img class="e<chave>">` do corpo — no `MetadataCells.Emoji`, sem portar o
+  casamento das sequências: uma mudança nesse formato exige mudar o leitor, que o
+  `MetadataRowsParityTest` acusa — DS-10 (b));
 - `iped-bfac/src/main/java/iped/bfac/SubmissionWorker.java` (portado para o
   `BfacSubmissionJob` do T114, opção (a′), decisão do usuário de 2026-12-12);
 - recursos copiados do `iped-app` para o `iped.rcp.core` (`icons/legacy/`; decisão
