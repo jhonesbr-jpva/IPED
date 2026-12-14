@@ -32,13 +32,11 @@ import org.eclipse.swt.widgets.Display;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.bridge.SwtAwtBridgeHost;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
-import iped.viewers.EmailViewer;
 import iped.viewers.IcePDFViewer;
 import iped.viewers.MultiViewer;
 import iped.viewers.api.AbstractViewer;
@@ -46,9 +44,10 @@ import iped.viewers.search.HitsUpdater;
 
 /**
  * Transitional viewer of the preview (task T126; removed with the bridge in
- * task T143): the legacy {@link MultiViewer} with the e-mail and PDF viewers
- * (the image and TIFF viewers left it for their SWT ports in task T132, the
- * HTML viewer for its SWT port in task T133), hosted in an
+ * task T143): the legacy {@link MultiViewer} with the PDF viewer (the image
+ * and TIFF viewers left it for their SWT ports in task T132, the HTML viewer
+ * for its SWT port in task T133 and the e-mail viewer for its SWT port in
+ * task T135), hosted in an
  * {@link SwtAwtBridgeHost}, registered first
  * in the {@code SwtMultiViewer} so that every SWT viewer registered after it
  * (tasks T095 and T132-T136) wins over it for the types it renders. This is
@@ -108,24 +107,23 @@ public final class LegacyPreviewFallbackViewer implements ContentViewer {
         Composite area = new Composite(parent, SWT.NONE);
         area.setLayout(new FillLayout());
         bridge = new SwtAwtBridgeHost(area);
-        ICaseSessionManager sessions = host.getService(ICaseSessionManager.class);
-        SwingUtilities.invokeLater(() -> build(sessions));
+        SwingUtilities.invokeLater(this::build);
         return area;
     }
 
     /** Builds the legacy viewers on the EDT, then initializes them off both UI threads. */
-    private void build(ICaseSessionManager sessions) {
+    private void build() {
         MultiViewer viewer;
         try {
             viewer = new MultiViewer();
-            RcpAttachmentSearcher attachments = new RcpAttachmentSearcher(sessions);
-            // legacy relative order of these viewers (ViewerController.java:105-114);
-            // the image and TIFF viewers are the SWT ones of task T132, and the
-            // HTML viewer the SWT one of task T133: its legacy constructor made a
-            // JFXPanel, which started JavaFX as soon as the preview was created,
-            // whatever the type of the item (on GTK a second GTK loop that hangs
-            // the UI thread, R7, step L2a of task T154)
-            viewer.addViewer(new EmailViewer(attachments));
+            // the image and TIFF viewers are the SWT ones of task T132, the HTML
+            // viewer the SWT one of task T133 and the e-mail viewer the SWT one of
+            // task T135: the legacy HTML and e-mail viewers made a JFXPanel in
+            // their constructors (EmailViewer extends HtmlLinkViewer, an
+            // HtmlViewer), which started JavaFX as soon as the preview was
+            // created, whatever the type of the item (on GTK a second GTK loop
+            // that hangs the UI thread, R7, step L2a of task T154); the legacy
+            // PDF viewer left is Swing, without JavaFX
             viewer.addViewer(new IcePDFViewer());
         } catch (RuntimeException | LinkageError e) {
             LOGGER.error("Could not build the legacy preview viewers", e);

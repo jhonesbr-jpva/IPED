@@ -312,9 +312,11 @@ public final class HtmlContentViewer implements ContentViewer {
      * then the link that opens the document outside. The body has the theme
      * class, as the other pages IPED generates. The link calls
      * {@code app.openExternal()} from its click, through the nonce script of
-     * the page, since the policy of the viewer keeps inline handlers off.
+     * the page, since the policy of the viewer keeps inline handlers off. The
+     * MSG viewer of task T135 shows it too (the legacy {@code MsgViewer}
+     * extends {@code HtmlViewer} and has its limit).
      */
-    static String tooBigPage(String nonce) {
+    public static String tooBigPage(String nonce) {
         return "<html><head><meta charset=\"utf-8\"></head><body class=\"ipedtheme\">" //$NON-NLS-1$
                 + escape(Messages.getString(VIEWER_BUNDLE, TOO_BIG_KEY)) + "<br><br><a id=\"" + OPEN_LINK_ID //$NON-NLS-1$
                 + "\" href=\"#\">" + escape(Messages.getString(VIEWER_BUNDLE, OPEN_KEY)) + "</a>" //$NON-NLS-1$ //$NON-NLS-2$
@@ -337,9 +339,10 @@ public final class HtmlContentViewer implements ContentViewer {
     /**
      * The text of an HTML document, at most {@value #DEGRADED_TEXT_LIMIT}
      * characters (the HTML parser of Tika), or an empty text when it cannot be
-     * read.
+     * read. The degraded viewers of the e-mail and MSG pages of task T135 show
+     * it too.
      */
-    static String textOf(IStreamSource source) {
+    public static String textOf(IStreamSource source) {
         WriteOutContentHandler out = new WriteOutContentHandler(DEGRADED_TEXT_LIMIT);
         try (InputStream in = source.getSeekableInputStream()) {
             new HtmlParser().parse(in, new BodyContentHandler(out), new Metadata(), new ParseContext());

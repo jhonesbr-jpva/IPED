@@ -43,6 +43,7 @@ iped/rcp/views/** -> iped/viewers/api/IFilter ; filter interface the filter pane
 iped/rcp/views/** -> iped/viewers/api/IQueryFilter ; query filter interface the views pass to the core filter model ; permitted
 iped/rcp/views/** -> iped/viewers/api/IResultSetFilter ; result set filter interface the views pass to the core filter model ; permitted
 iped/rcp/viewers/part/RcpAttachmentSearcher -> iped/viewers/api/AttachmentSearcher ; plain attachment search interface of the e-mail viewer implemented over the case session ; permitted
+iped/rcp/viewers/mail/EmailHtmlGenerator -> iped/viewers/util/LuceneSimpleHTMLEncoder ; HTML encoder of the header values and plain text bodies of the legacy e-mail page generator (T135), plain Java over the Lucene highlight Encoder interface ; permitted
 
 # --- boundary: the headless AWT image and value API, from iped/rcp/core/awt/ only (T122) ---
 
@@ -72,7 +73,7 @@ iped/rcp/core/awt/AwtImageIoPlugins -> javax/imageio/spi/IIORegistry ; registry 
 
 iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host and the EDT and JavaFX thread marshalling of the bridged viewers ; migration:T143
 iped/rcp/viewers/part/AbstractBridgedViewerPart -> * ; base of the bridged viewer parts with Swing content on the EDT ; migration:T143
-iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer with the e-mail and PDF viewers in an SWT_AWT bridge, loaded off the UI threads by the SWT pipeline (T126), without the HTML viewer since T133 ; migration:T143
+iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer with the PDF viewer in an SWT_AWT bridge, loaded off the UI threads by the SWT pipeline (T126), without the HTML viewer since T133 and the e-mail viewer since T135 ; migration:T143
 iped/rcp/viewers/part/MetadataViewerPart -> * ; bridged legacy MetadataViewer ; migration:T131
 iped/rcp/specialized/bridge/* -> * ; legacy App binding, ResultSetViewer providers and hidden JTable mirror of the bridged map and timeline ; migration:T143
 iped/rcp/specialized/parts/AbstractBridgedPart -> * ; base of the bridged specialized parts with Swing content on the EDT ; migration:T143

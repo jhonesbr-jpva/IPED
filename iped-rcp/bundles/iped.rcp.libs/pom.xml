@@ -141,7 +141,18 @@
                              iped.rcp.core) write the ZIP of the legacy
                              ExportFilesToZip/ExportFileTree with the same
                              ZipArchiveOutputStream and date extra fields. -->
-                        <Export-Package>iped.*;x-internal:=true,org.slf4j;x-internal:=true,org.apache.lucene.*;x-internal:=true,org.apache.tika.*;x-internal:=true,bibliothek.*;x-internal:=true,org.exbin.deltahex.*;x-internal:=true,org.sqlite;x-internal:=true,com.google.common.*;x-internal:=true,com.google.gson.*;x-internal:=true,com.mchange.v2.c3p0;x-internal:=true,com.zaxxer.sparsebits;x-internal:=true,org.apache.commons.lang3;x-internal:=true,org.joda.time;x-internal:=true,org.postgresql.util;x-internal:=true,org.apache.commons.compress.archivers;x-internal:=true,org.apache.commons.compress.archivers.zip;x-internal:=true</Export-Package>
+                        <!-- T135: the generators of the SWT e-mail and MSG
+                             viewers (iped.rcp.viewers.mail), ports of the legacy
+                             EmailViewer and MsgViewer: mime4j
+                             (org.apache.james.mime4j.*), POI HSMF and HMEF and
+                             the POI ReplacingInputStream (org.apache.poi.hsmf.*,
+                             org.apache.poi.hmef.*, org.apache.poi.util),
+                             rtf-to-html (org.bbottema.rtftohtml.*), commons-io
+                             (org.apache.commons.io.*) and the subpackages of
+                             commons-lang3 (org.apache.commons.lang3.*, which
+                             also matches org.apache.commons.lang3, exported
+                             before for the Sleuthkit datamodel). -->
+                        <Export-Package>iped.*;x-internal:=true,org.slf4j;x-internal:=true,org.apache.lucene.*;x-internal:=true,org.apache.tika.*;x-internal:=true,bibliothek.*;x-internal:=true,org.exbin.deltahex.*;x-internal:=true,org.sqlite;x-internal:=true,com.google.common.*;x-internal:=true,com.google.gson.*;x-internal:=true,com.mchange.v2.c3p0;x-internal:=true,com.zaxxer.sparsebits;x-internal:=true,org.apache.commons.lang3.*;x-internal:=true,org.joda.time;x-internal:=true,org.postgresql.util;x-internal:=true,org.apache.commons.compress.archivers;x-internal:=true,org.apache.commons.compress.archivers.zip;x-internal:=true,org.apache.james.mime4j.*;x-internal:=true,org.apache.poi.hsmf.*;x-internal:=true,org.apache.poi.hmef.*;x-internal:=true,org.apache.poi.util;x-internal:=true,org.bbottema.rtftohtml.*;x-internal:=true,org.apache.commons.io.*;x-internal:=true</Export-Package>
                         <!-- Self-contained: never wire engine internals to other
                              bundles; JDK packages come from the boot delegation. -->
                         <Import-Package>!*</Import-Package>

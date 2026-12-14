@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -34,6 +35,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.export.ExportActions;
+import iped.utils.IOUtil;
 
 /**
  * SWT side of the external opening of an item (task T127, inventory VW-24
@@ -51,6 +53,12 @@ public final class ExternalOpenUi {
 
     /** SWTBot widget id of the confirmation dialog shell. */
     public static final String CONFIRM_DIALOG_ID = "iped.rcp.views.externalopen.confirm"; //$NON-NLS-1$
+
+    /** SWTBot widget id of the shell of the legacy "attachment not found" message (task T135). */
+    public static final String NOT_FOUND_DIALOG_ID = "iped.rcp.views.externalopen.notfound"; //$NON-NLS-1$
+
+    /** Catalog of the legacy texts of the viewers. */
+    private static final String VIEWER_BUNDLE = "iped-viewer-messages"; //$NON-NLS-1$
 
     /** Launches a file with the program associated with it; replaced by the UI tests. */
     private static volatile Predicate<String> launcher = Program::launch;
@@ -199,6 +207,159 @@ public final class ExternalOpenUi {
         LOGGER.info("Externally opening a copy of {}", name); //$NON-NLS-1$
         String path = copy.getCanonicalPath();
         asyncOnUi(display, () -> launchOrLog(path));
+    }
+
+    /**
+     * Opens an attachment of a shown e-mail or Outlook message externally, as
+     * the legacy viewers opened it by its index in the page (task T135,
+     * inventory VW-33; {@code EmailViewer.internalAttachOpen},
+     * {@code EmailViewer.java:169-176}, and {@code MsgViewer.AttachmentOpen.open},
+     * {@code MsgViewer.java:589-602}): a temporary copy of {@code content} named
+     * with the extension of {@code attachName}, renamed to its true extension
+     * ({@code Util.getTrueExtension}, {@code Util.getFileRenamedToExt}), the
+     * double-click policy decided on that extension with the confirmation
+     * naming the attachment (legacy {@code IOUtil.isToOpenExternally(name, ext)}),
+     * and the program the operating system associates with the copy. The copy
+     * goes to the temporary folder of the process (the folder of the engine
+     * once a case is open, task T156) and is deleted when it exits. UI thread;
+     * returns at once.
+     */
+    public static void openAttachment(Shell shell, String attachName, IStreamSource content) {
+        if (content == null || shell == null || shell.isDisposed()) {
+            return;
+        }
+        Display display = shell.getDisplay();
+        Job job = new Job("Open an attachment externally") { //$NON-NLS-1$
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
+                try {
+                    openAttachmentInJob(display, shell, attachName, content);
+                } catch (IOException | RuntimeException e) {
+                    LOGGER.warn("Could not open attachment {} externally", attachName, e); //$NON-NLS-1$
+                }
+                return Status.OK_STATUS;
+            }
+        };
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    private static void openAttachmentInJob(Display display, Shell shell, String attachName, IStreamSource content)
+            throws IOException {
+        String fileExt = ""; //$NON-NLS-1$
+        if (attachName != null && attachName.lastIndexOf('.') > -1) {
+            fileExt = IOUtil.getValidFilename(attachName.substring(attachName.lastIndexOf('.')));
+        }
+        File copy = File.createTempFile("attach", fileExt, new File(System.getProperty("java.io.tmpdir"))); //$NON-NLS-1$ //$NON-NLS-2$
+        copy.deleteOnExit();
+        try (InputStream in = content.getSeekableInputStream()) {
+            Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+        String extension = Util.getTrueExtension(copy);
+        File renamed = Util.getFileRenamedToExt(copy, extension);
+        renamed.deleteOnExit();
+        String name = attachName == null ? renamed.getName() : attachName;
+        switch (ExternalOpenPolicy.decide(ExternalOpenPolicy.configured(), extension)) {
+            case REFUSE:
+                return;
+            case CONFIRM:
+                if (!confirm(display, shell, ExternalOpenPolicy.confirmationMessage(name, extension))) {
+                    return;
+                }
+                break;
+            case OPEN:
+            default:
+                break;
+        }
+        LOGGER.info("Externally opening attachment {}", name); //$NON-NLS-1$
+        String path = renamed.getCanonicalPath();
+        asyncOnUi(display, () -> launchOrLog(path));
+    }
+
+    /**
+     * Opens externally the item of the case a link of a shown page points to
+     * by a query — the partial attachment of an {@code .emlx} found in the case
+     * (task T135, inventory VW-33; legacy {@code HtmlLinkViewer.AttachmentHandler.open},
+     * {@code HtmlLinkViewer.java:198-226}): the first item of
+     * {@code luceneQuery} ({@code finder}, which reads the index), the
+     * double-click policy decided on its type with the confirmation naming it,
+     * the file of the item with the extension of its type
+     * ({@code Util.getFileWithRightExt}) and the program the operating system
+     * associates with it; the legacy message {@code HtmlLinkViewer.AttachNotFound}
+     * when there is no file (the legacy viewer failed on an item it did not
+     * find; here it gets the same message). UI thread; returns at once.
+     */
+    public static void openLinkedItem(Shell shell, String luceneQuery, Function<String, IItem> finder) {
+        if (luceneQuery == null || finder == null || shell == null || shell.isDisposed()) {
+            return;
+        }
+        Display display = shell.getDisplay();
+        Job job = new Job("Open a linked item externally") { //$NON-NLS-1$
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
+                try {
+                    openLinkedItemInJob(display, shell, luceneQuery, finder);
+                } catch (RuntimeException e) {
+                    LOGGER.warn("Could not open the item of query {} externally", luceneQuery, e); //$NON-NLS-1$
+                }
+                return Status.OK_STATUS;
+            }
+        };
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    private static void openLinkedItemInJob(Display display, Shell shell, String luceneQuery,
+            Function<String, IItem> finder) {
+        IItem item = finder.apply(luceneQuery);
+        File file = null;
+        if (item != null) {
+            String type = item.getType() == null ? "" : item.getType(); //$NON-NLS-1$
+            switch (ExternalOpenPolicy.decide(ExternalOpenPolicy.configured(), type)) {
+                case REFUSE:
+                    return;
+                case CONFIRM:
+                    if (!confirm(display, shell, ExternalOpenPolicy.confirmationMessage(item.getName(), type))) {
+                        return;
+                    }
+                    break;
+                case OPEN:
+                default:
+                    break;
+            }
+            try {
+                file = ExternalOpenPolicy.prepareFile(item);
+            } catch (IOException e) {
+                LOGGER.warn("Could not prepare the file of the item of query {}", luceneQuery, e); //$NON-NLS-1$
+            }
+        }
+        if (file == null) {
+            LOGGER.info("Attachment not found by query {}", luceneQuery); //$NON-NLS-1$
+            asyncOnUi(display, () -> {
+                if (!shell.isDisposed()) {
+                    MessageDialog dialog = new MessageDialog(shell, "", null, //$NON-NLS-1$
+                            Messages.getString(VIEWER_BUNDLE, "HtmlLinkViewer.AttachNotFound"), //$NON-NLS-1$
+                            MessageDialog.INFORMATION, 0, IDialogConstants.OK_LABEL) {
+                        @Override
+                        protected void configureShell(Shell newShell) {
+                            super.configureShell(newShell);
+                            newShell.setData(SearchBarPart.SWTBOT_KEY, NOT_FOUND_DIALOG_ID);
+                        }
+                    };
+                    dialog.open();
+                }
+            });
+            return;
+        }
+        LOGGER.info("Externally opening file {}", item.getPath()); //$NON-NLS-1$
+        String path;
+        try {
+            path = file.getCanonicalPath();
+        } catch (IOException e) {
+            path = file.getAbsolutePath();
+        }
+        String launched = path;
+        asyncOnUi(display, () -> launchOrLog(launched));
     }
 
     /**
