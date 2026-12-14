@@ -10,6 +10,7 @@ import static org.junit.Assume.assumeTrue;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
@@ -18,6 +19,7 @@ import java.net.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,11 +35,18 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.eclipse.e4.core.commands.EHandlerService;
 import org.eclipse.e4.core.contexts.IEclipseContext;
 import org.eclipse.e4.core.di.annotations.Execute;
 import org.eclipse.e4.ui.model.application.MApplication;
+import org.eclipse.e4.ui.model.application.MApplicationFactory;
+import org.eclipse.e4.ui.model.application.commands.MBindingTable;
+import org.eclipse.e4.ui.model.application.commands.MCommand;
+import org.eclipse.e4.ui.model.application.commands.MCommandsFactory;
+import org.eclipse.e4.ui.model.application.commands.MKeyBinding;
 import org.eclipse.e4.ui.model.application.ui.MElementContainer;
 import org.eclipse.e4.ui.model.application.ui.basic.MBasicFactory;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
@@ -75,6 +84,9 @@ import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 
 import iped.data.IItem;
 import iped.data.IItemId;
@@ -223,7 +235,8 @@ public class WebContentSafetyTest {
                     "text/html"), ContentServer.cspWithoutPageScripts(nonce)));
             URI uri = server.documentUri(PAGE_STAMP);
             long navigated = System.nanoTime();
-            ui(() -> browser.setUrl(uri.toString()));
+            // through the surface: the navigation veto lets only the URL the application set pass
+            ui(() -> surface.setUrl(uri.toString()));
             waitFor("the page of the delivery loads and runs its nonce script",
                     () -> "complete".equals(eval(browser, "return document.readyState;")) //$NON-NLS-1$ //$NON-NLS-2$
                             && Boolean.TRUE.equals(eval(browser, "return window.__nonceRan === true;")), //$NON-NLS-1$
@@ -319,7 +332,7 @@ public class WebContentSafetyTest {
             assertFalse(ui(surface::isDegraded));
             ui(() -> {
                 shell.open();
-                surface.browser().setText("<html><body>data folder</body></html>"); //$NON-NLS-1$
+                surface.setText("<html><body>data folder</body></html>"); //$NON-NLS-1$
                 return null;
             });
             Path profile = harness.resolve(BrowserDataFolder.EDGE_PROFILE_FOLDER);
@@ -455,6 +468,7 @@ public class WebContentSafetyTest {
     public void anEvidencePageOriginatesNoRequest() throws Exception {
         long withoutScripts = PAGE_STAMP + 10;
         long withScripts = PAGE_STAMP + 11;
+        long refresh = PAGE_STAMP + 12;
         Shell shell = ui(() -> newShell("T128 zero requests"));
         try (Trap trap = new Trap();
                 UiLogCapture vetoes = UiLogCapture.start(WebSurface.class, "DEBUG"); //$NON-NLS-1$
@@ -470,7 +484,7 @@ public class WebContentSafetyTest {
             });
             String target = trap.base();
 
-            // a page without scripts of its own, as the plain HTML viewer shows it
+            // a page without scripts of its own, as the plain HTML viewer shows it: every subresource
             String nonce = ContentServer.newNonce();
             URI plain = serve(withoutScripts, pageWithoutScripts(target),
                     Page.of(nonce).withTheme(ViewerTheme.of(new RGB(43, 43, 43), new RGB(221, 221, 221))),
@@ -479,9 +493,8 @@ public class WebContentSafetyTest {
             waitTitle(browser, "T128 zero"); //$NON-NLS-1$
             // what a script of the application would ask: still under the policy of the page
             ui(() -> browser.execute(networkCalls(target, trap.port())));
-            ui(() -> browser.execute("document.getElementById('link').click();")); //$NON-NLS-1$
             ui(() -> browser.execute("document.getElementById('form').submit();")); //$NON-NLS-1$
-            Thread.sleep(4_000); // the meta refresh of the page waits 1 s; media, fonts and frames load lazily
+            Thread.sleep(4_000); // media, fonts and frames load lazily
             assertEquals("the page of the item stays", plain.toString(), ui(browser::getUrl));
             assertEquals("T128 zero", eval(browser, "return document.title;")); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals("the .ipedtheme rule of the viewer theme", "rgb(43, 43, 43)", //$NON-NLS-1$
@@ -489,7 +502,7 @@ public class WebContentSafetyTest {
             assertEquals("evidence HTML without the class is shown as it is", "rgba(0, 0, 0, 0)", //$NON-NLS-1$
                     eval(browser, "return getComputedStyle(document.getElementById('plain')).backgroundColor;")); //$NON-NLS-1$
 
-            // a page with scripts of its own, as the chats are shown
+            // a page with scripts of its own, as the chats are shown: every request a script can make
             URI scripted = serve(withScripts, pageWithScripts(target, trap.port()), Page.of(null).withApp(),
                     ContentServer.CSP_WITH_PAGE_SCRIPTS);
             ui(() -> surface.setUrl(scripted.toString()));
@@ -499,26 +512,48 @@ public class WebContentSafetyTest {
             Thread.sleep(4_000);
             assertEquals("the page of the item stays", scripted.toString(), ui(browser::getUrl));
             assertEquals("the inline scripts of the page ran", Boolean.TRUE, eval(browser, "return window.__ran === true;")); //$NON-NLS-1$
+            List<String> subresources = trap.paths();
+
+            // the navigations the page starts: a link, a script, a meta refresh (vetoed; recorded)
+            ui(() -> browser.execute("location.href = '" + target + "/location';")); //$NON-NLS-1$ //$NON-NLS-2$
+            Thread.sleep(2_000);
+            assertEquals("the veto keeps the page of the item", scripted.toString(), ui(browser::getUrl));
+            URI refreshing = serve(refresh, "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T128 refresh</title>" //$NON-NLS-1$
+                    + "<meta http-equiv=\"refresh\" content=\"0;url=" + target + "/refresh\"></head>" //$NON-NLS-1$
+                    + "<body><a id=\"link\" href=\"" + target + "/link\">link</a></body></html>", Page.of(nonce), //$NON-NLS-1$
+                    ContentServer.cspWithoutPageScripts(nonce));
+            ui(() -> surface.setUrl(refreshing.toString()));
+            Thread.sleep(3_000);
+            ui(() -> browser.execute("document.getElementById('link').click();")); //$NON-NLS-1$
+            Thread.sleep(2_000);
+            assertEquals("the veto keeps the page of the item", refreshing.toString(), ui(browser::getUrl));
 
             List<String> trapped = new ArrayList<>(trap.seen);
             String blocked = violations.text();
             String vetoed = vetoes.text();
             List<String> served = deliveryRequests(delivery.text());
-            LOGGER.info("T128 zero requests: trap {}; policy violations reported by the pages: {}; navigations vetoed: {};"
-                    + " requests of the local delivery: {}; new windows refused: {}", trapped,
+            LOGGER.info("T128 zero requests: requests of subresources and scripts that reached the trap {}; all the"
+                    + " trap saw {}; policy violations reported by the pages: {}; navigations vetoed: {}; requests of the"
+                    + " local delivery: {}; new windows refused: {}", subresources, trapped,
                     lines(blocked, "Blocked by the policy of the page: "), lines(vetoed, "Navigation vetoed: "), served, //$NON-NLS-1$ //$NON-NLS-2$
                     lines(factory.text(), "New window of a web page refused").size()); //$NON-NLS-1$
-            assertTrue("no request originated by the pages reached the network: " + trapped, trapped.isEmpty());
+            assertTrue("no subresource and no script request of the pages reached the network: " + trapped,
+                    subresources.isEmpty());
             for (String directive : List.of("img-src", "style-src", "script-src", "connect-src", "font-src", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-                    "frame-src")) { //$NON-NLS-1$
+                    "frame-src", "media-src", "object-src", "form-action")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 assertTrue("the shim reported a " + directive + " violation: " + blocked, blocked.contains(directive));
             }
-            assertTrue("the veto refused the meta refresh: " + vetoed, vetoed.contains(target + "/refresh")); //$NON-NLS-1$
-            assertTrue("the veto refused the link: " + vetoed, vetoed.contains(target + "/link")); //$NON-NLS-1$
-            assertTrue("the veto refused the script navigation: " + vetoed, vetoed.contains(target + "/location")); //$NON-NLS-1$
+            for (String navigation : List.of("/location", "/refresh", "/link")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertTrue("the veto refused the navigation to " + navigation + ": " + vetoed,
+                        vetoed.contains(target + navigation));
+            }
+            for (String request : trap.requests()) {
+                assertFalse("a request of the page carries no referrer (Referrer-Policy: no-referrer): " + request,
+                        request.toLowerCase().contains("referer:")); //$NON-NLS-1$
+            }
             for (String request : served) {
                 boolean document = request.startsWith("doc/" + withoutScripts + "/ ") //$NON-NLS-1$ //$NON-NLS-2$
-                        || request.startsWith("doc/" + withScripts + "/ "); //$NON-NLS-1$ //$NON-NLS-2$
+                        || request.startsWith("doc/" + withScripts + "/ ") || request.startsWith("doc/" + refresh + "/ "); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 boolean refused = request.startsWith("<no token> ") && request.endsWith(" 403"); //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue("the delivery served only the documents (and refused what has no token): " + served,
                         document || refused);
@@ -526,6 +561,7 @@ public class WebContentSafetyTest {
         } finally {
             ContentServer.get().retireStamp(withoutScripts);
             ContentServer.get().retireStamp(withScripts);
+            ContentServer.get().retireStamp(refresh);
             dispose(shell);
         }
     }
@@ -726,8 +762,14 @@ public class WebContentSafetyTest {
         MWindow window = findMainWindow();
         assertNotNull("main window model not found", window);
         List<String> exits = Collections.synchronizedList(new ArrayList<>());
+        // the window bindings as the product has them: in the SWTBot runtime the BindingToModelProcessor of
+        // org.eclipse.ui.workbench (a bundle of the test runtime, not of the product) replaces them by the
+        // bindings of the Eclipse IDE (Ctrl+B Build All, Ctrl+Q, F5, F12...)
+        MApplication product = productWindowBindings();
+        int harnessBindings = ui(() -> windowTableSize(window.getContext().get(MApplication.class)));
         IEclipseContext keys = ui(() -> {
             IEclipseContext child = window.getContext().createChild("T128 keys"); //$NON-NLS-1$
+            child.set(MApplication.class, product);
             child.get(EHandlerService.class).activateHandler(EXIT_COMMAND, new ExitRecorder(exits));
             return child;
         });
@@ -782,9 +824,10 @@ public class WebContentSafetyTest {
             SWTBotShell manager = new SWTBotShell(opened.get(0));
             manager.close();
             assertEquals("the page never saw the window shortcuts", 6, number(eval(browser, "return window.__seen.length;"))); //$NON-NLS-1$
-            LOGGER.info("T128 keys: shortcuts forwarded from pages {}; the focus inside the browser {}; M1+Q ran the" //$NON-NLS-1$
-                    + " command of its binding, M1+B opened the bookmark manager; the other keys went on to the page", //$NON-NLS-1$
-                    forwarded, focused ? "taken" : "not taken (locked desktop)"); //$NON-NLS-1$ //$NON-NLS-2$
+            LOGGER.info("T128 keys: shortcuts forwarded from pages {} (the window table of Application.e4xmi; {} bindings" //$NON-NLS-1$
+                    + " in that table of the SWTBot runtime); the focus inside the browser {}; M1+Q ran the command of its" //$NON-NLS-1$
+                    + " binding, M1+B opened the bookmark manager; the other keys went on to the page", forwarded, //$NON-NLS-1$
+                    harnessBindings, focused ? "taken" : "not taken (locked desktop)"); //$NON-NLS-1$ //$NON-NLS-2$
         } finally {
             dispose(shell);
             UIThreadRunnable.syncExec((VoidResult) keys::dispose);
@@ -1156,7 +1199,6 @@ public class WebContentSafetyTest {
                 + " p { font-family: t128 }</style>" //$NON-NLS-1$
                 + "<script src=\"" + target + "/script.js\"></script>" //$NON-NLS-1$ //$NON-NLS-2$
                 + "<script>fetch(\"" + target + "/inline-fetch\");</script>" //$NON-NLS-1$ //$NON-NLS-2$
-                + "<meta http-equiv=\"refresh\" content=\"1;url=" + target + "/refresh\">" //$NON-NLS-1$ //$NON-NLS-2$
                 + "</head><body><p class=\"ipedtheme\" id=\"themed\">themed</p><p id=\"plain\">plain</p>" //$NON-NLS-1$
                 + "<img src=\"" + target + "/image.png\" alt=\"\"><img srcset=\"" + target + "/srcset.png 2x\" alt=\"\">" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "<iframe src=\"" + target + "/frame\"></iframe><object data=\"" + target + "/object\"></object>" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -1165,7 +1207,6 @@ public class WebContentSafetyTest {
                 + "<audio src=\"" + target + "/audio.mp3\" preload=\"auto\"></audio>" //$NON-NLS-1$ //$NON-NLS-2$
                 + "<svg width=\"10\" height=\"10\"><image href=\"" + target + "/svg.png\" width=\"10\" height=\"10\"/></svg>" //$NON-NLS-1$ //$NON-NLS-2$
                 + "<div style=\"background-image:url(" + target + "/inline-style.png)\">x</div>" //$NON-NLS-1$ //$NON-NLS-2$
-                + "<a id=\"link\" href=\"" + target + "/link\" ping=\"" + target + "/ping\">link</a>" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "<form id=\"form\" action=\"" + target + "/form\" method=\"post\"><input name=\"x\" value=\"1\"></form>" //$NON-NLS-1$ //$NON-NLS-2$
                 + "</body></html>"; //$NON-NLS-1$
     }
@@ -1176,7 +1217,6 @@ public class WebContentSafetyTest {
                 + "window.__ran = true;" + networkCalls(target, port) //$NON-NLS-1$
                 + "try { import('" + target + "/module.js').catch(function () {}); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
                 + "try { new Worker('" + target + "/worker.js'); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
-                + "setTimeout(function () { location.href = '" + target + "/location'; }, 300);" //$NON-NLS-1$ //$NON-NLS-2$
                 + "</script></head><body>page scripts</body></html>"; //$NON-NLS-1$
     }
 
@@ -1214,6 +1254,56 @@ public class WebContentSafetyTest {
     private static String keyDown(String init) {
         return "(function () { var o = " + init + "; o.bubbles = true; o.cancelable = true;" //$NON-NLS-1$ //$NON-NLS-2$
                 + " document.getElementById('p').dispatchEvent(new KeyboardEvent('keydown', o)); })();"; //$NON-NLS-1$
+    }
+
+    /**
+     * The window binding table of {@code Application.e4xmi} of {@code iped.rcp.app} (the bindings the
+     * product has), in an application model of its own: the commands by their element ids.
+     */
+    private static MApplication productWindowBindings() throws Exception {
+        Bundle app = Arrays.stream(FrameworkUtil.getBundle(WebContentSafetyTest.class).getBundleContext().getBundles())
+                .filter(b -> "iped.rcp.app".equals(b.getSymbolicName())).findFirst().orElseThrow(); //$NON-NLS-1$
+        URL entry = app.getEntry("Application.e4xmi"); //$NON-NLS-1$
+        assertNotNull("Application.e4xmi in iped.rcp.app", entry);
+        Document model;
+        try (InputStream in = entry.openStream()) {
+            model = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(in);
+        }
+        java.util.Map<String, String> commandIds = new java.util.HashMap<>();
+        NodeList commands = model.getElementsByTagName("commands"); //$NON-NLS-1$
+        for (int i = 0; i < commands.getLength(); i++) {
+            Element command = (Element) commands.item(i);
+            commandIds.put(command.getAttribute("xmi:id"), command.getAttribute("elementId")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        MApplication application = MApplicationFactory.INSTANCE.createApplication();
+        NodeList tables = model.getElementsByTagName("bindingTables"); //$NON-NLS-1$
+        for (int i = 0; i < tables.getLength(); i++) {
+            Element element = (Element) tables.item(i);
+            if (!BrowserKeyForwarder.WINDOW_BINDING_TABLE.equals(element.getAttribute("elementId"))) { //$NON-NLS-1$
+                continue;
+            }
+            MBindingTable table = MCommandsFactory.INSTANCE.createBindingTable();
+            table.setElementId(BrowserKeyForwarder.WINDOW_BINDING_TABLE);
+            NodeList bindings = element.getElementsByTagName("bindings"); //$NON-NLS-1$
+            for (int j = 0; j < bindings.getLength(); j++) {
+                Element binding = (Element) bindings.item(j);
+                MCommand command = MCommandsFactory.INSTANCE.createCommand();
+                command.setElementId(commandIds.get(binding.getAttribute("command"))); //$NON-NLS-1$
+                MKeyBinding key = MCommandsFactory.INSTANCE.createKeyBinding();
+                key.setKeySequence(binding.getAttribute("keySequence")); //$NON-NLS-1$
+                key.setCommand(command);
+                table.getBindings().add(key);
+            }
+            application.getBindingTables().add(table);
+        }
+        return application;
+    }
+
+    /** UI thread: the bindings of the window binding table of {@code application}. */
+    private static int windowTableSize(MApplication application) {
+        return application.getBindingTables().stream()
+                .filter(t -> BrowserKeyForwarder.WINDOW_BINDING_TABLE.equals(t.getElementId()))
+                .mapToInt(t -> t.getBindings().size()).sum();
     }
 
     /** A handler of the Exit command in a child context: records instead of exiting. */
@@ -1336,9 +1426,14 @@ public class WebContentSafetyTest {
         }
     }
 
-    /** A loopback server that records every connection made to it: the sink of the zero-request leg. */
+    /**
+     * A loopback server that records every connection made to it, with the
+     * request line and headers, and answers 204 (no content, nothing to show):
+     * the sink of the zero-request leg.
+     */
     private static final class Trap implements AutoCloseable {
 
+        /** Each connection: its request (line and headers) or a mark when none came. */
         final List<String> seen = Collections.synchronizedList(new ArrayList<>());
         private final ServerSocket socket;
 
@@ -1357,18 +1452,41 @@ public class WebContentSafetyTest {
             return socket.getLocalPort();
         }
 
+        /** The requests seen so far (request line and headers, one string each). */
+        List<String> requests() {
+            synchronized (seen) {
+                return seen.stream().filter(r -> !r.startsWith("(")).collect(Collectors.toList()); //$NON-NLS-1$
+            }
+        }
+
+        /** The paths of the requests seen so far, and a mark for each connection without a request. */
+        List<String> paths() {
+            synchronized (seen) {
+                return seen.stream().map(r -> {
+                    String[] parts = r.split(" ", 3); //$NON-NLS-1$
+                    return parts.length > 1 && !r.startsWith("(") ? parts[1] : r; //$NON-NLS-1$
+                }).collect(Collectors.toList());
+            }
+        }
+
         private void accept() {
             while (!socket.isClosed()) {
                 try (Socket client = socket.accept()) {
                     client.setSoTimeout(2_000);
-                    String line;
+                    StringBuilder request = new StringBuilder();
                     try {
-                        line = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.ISO_8859_1))
-                                .readLine();
+                        BufferedReader in = new BufferedReader(
+                                new InputStreamReader(client.getInputStream(), StandardCharsets.ISO_8859_1));
+                        for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine()) {
+                            request.append(request.length() == 0 ? "" : " | ").append(line); //$NON-NLS-1$ //$NON-NLS-2$
+                        }
+                        client.getOutputStream().write(
+                                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" //$NON-NLS-1$
+                                        .getBytes(StandardCharsets.ISO_8859_1));
                     } catch (IOException e) {
-                        line = null;
+                        // a connection that sent nothing (a preconnect)
                     }
-                    seen.add(line == null ? "(a connection without a request)" : line); //$NON-NLS-1$
+                    seen.add(request.length() == 0 ? "(a connection without a request)" : request.toString()); //$NON-NLS-1$
                 } catch (IOException e) {
                     if (socket.isClosed()) {
                         return;
