@@ -252,6 +252,15 @@ public class PdfViewerTest {
 
     private void comparePdfsOfTheCaseCopy() throws Exception {
         List<IItem> pdfs = casePdfs(CASE_PDFS);
+        try {
+            comparePdfsOfTheCaseCopy(pdfs);
+        } finally {
+            // the probe is closed: the temporary copies of the PDFs (item.getTempFile) go with their items
+            pdfs.forEach(PdfViewerTest::release);
+        }
+    }
+
+    private void comparePdfsOfTheCaseCopy(List<IItem> pdfs) throws Exception {
         assumeTrue("the case copy has no PDF with text", !pdfs.isEmpty());
         List<String> report = new ArrayList<>();
         List<String> mismatches = new ArrayList<>();
@@ -813,7 +822,12 @@ public class PdfViewerTest {
     // ------------------------------------------------------------------
     // helpers
 
-    /** PDFs of the case copy with text, at most {@code max} and {@link #MAX_CASE_BYTES} each. */
+    /**
+     * PDFs of the case copy with text, at most {@code max} and
+     * {@link #MAX_CASE_BYTES} each. The caller releases them
+     * ({@link #release}): {@code getTempFile} writes a copy of each one to the
+     * temporary folder of the JVM, which only {@code IItem.dispose} deletes.
+     */
     private static List<IItem> casePdfs(int max) throws IOException {
         CaseSession session = service(ICaseSessionManager.class).getSession();
         ItemAccessService access = service(ItemAccessService.class);
@@ -824,21 +838,40 @@ public class PdfViewerTest {
         for (int i = 0; i < result.getLength() && found.size() < max; i++) {
             IItemId engineId = result.getItem(i);
             IItem item = access.resolve(new ItemId(engineId.getSourceId(), engineId.getId()));
-            if (item == null || item.isDir() || item.getMediaType() == null
-                    || !PdfJsContentViewer.TYPE.equals(item.getMediaType().toString()) || item.getLength() == null
-                    || item.getLength() > MAX_CASE_BYTES || item.getLength() < 1_000) {
+            if (item == null) {
                 continue;
             }
+            if (item.isDir() || item.getMediaType() == null
+                    || !PdfJsContentViewer.TYPE.equals(item.getMediaType().toString()) || item.getLength() == null
+                    || item.getLength() > MAX_CASE_BYTES || item.getLength() < 1_000) {
+                release(item);
+                continue;
+            }
+            boolean kept = false;
             try {
                 List<String> texts = PdfFixtures.pageTexts(item.getTempFile());
                 if (!PdfFixtures.frequentWords(texts, 1).isEmpty()) {
                     found.add(item);
+                    kept = true;
                 }
             } catch (IOException | RuntimeException e) {
                 LOGGER.info("T136: {} skipped, PDFBox cannot read it: {}", item.getName(), e.toString()); //$NON-NLS-1$
+            } finally {
+                if (!kept) {
+                    release(item);
+                }
             }
         }
         return found;
+    }
+
+    /** Disposes an item of the case the test resolved: its temporary copy goes. */
+    private static void release(IItem item) {
+        try {
+            item.dispose();
+        } catch (RuntimeException e) {
+            LOGGER.debug("T136: an item of the case copy was not released: {}", e.toString()); //$NON-NLS-1$
+        }
     }
 
     /**

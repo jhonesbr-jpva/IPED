@@ -379,8 +379,11 @@ public class AuxTablesPart {
      * <p>
      * With {@code scrollName}, the name of the entry the preview of the
      * selected item scrolls to (the "referenced by" tab, task T134), the
-     * request goes to the application context right before the selection,
-     * which the viewers take with it ({@link ViewerScroll}).
+     * request goes to the application context before the selection is
+     * published anywhere, which the viewers take with it ({@link ViewerScroll}):
+     * also before the e4 selection service, which hands the selection of the
+     * active part over synchronously to its listeners, the
+     * {@code UiEventsAddon} among them by its contract.
      */
     private void publishSelection(Table table, Function<TableItem, String> scrollName) {
         TableItem[] selection = table.getSelection();
@@ -399,9 +402,12 @@ public class AuxTablesPart {
         }
         ItemId active = selected.get(0);
         SelectionContext context = new SelectionContext(active, selected, part.getElementId());
-        selectionService.setSelection(context);
+        // the scroll request first: it is for this very selection (ViewerScroll
+        // matches it by identity), and any publication below may reach the
+        // viewers at once
         String name = scrollName == null ? null : scrollName.apply(activeRow);
         application.getContext().set(ViewerScroll.KEY, ViewerScroll.of(context, ViewerScroll.byName(name)));
+        selectionService.setSelection(context);
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
     }
 
