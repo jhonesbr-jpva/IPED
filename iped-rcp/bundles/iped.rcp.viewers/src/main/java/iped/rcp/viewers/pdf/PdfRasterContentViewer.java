@@ -145,12 +145,17 @@ public final class PdfRasterContentViewer implements ContentViewer {
         }
     }
 
+    /**
+     * Renders the first page. Besides the load Job of the multi-viewer, the
+     * PDF viewer calls it from a Job of its own when the page reports that
+     * pdf.js does not run: a render of an older stamp finishing late never
+     * replaces the one of a newer stamp ({@link #offer}).
+     */
     @Override
     public void prepare(ViewerInput input, IProgressMonitor monitor) throws Exception {
-        prepared = null;
         checkCanceled(monitor);
         if (input.stream() == null) {
-            prepared = new Prepared(input.stamp(), null, 0, null);
+            offer(new Prepared(input.stamp(), null, 0, null));
             return;
         }
         Prepared result;
@@ -168,15 +173,23 @@ public final class PdfRasterContentViewer implements ContentViewer {
             result = new Prepared(input.stamp(), null, 0, openError());
         }
         checkCanceled(monitor);
-        prepared = result;
+        offer(result);
+    }
+
+    /** Keeps {@code result} unless a render of a newer stamp is already waiting for its {@link #show}. */
+    private synchronized void offer(Prepared result) {
+        Prepared waiting = prepared;
+        if (waiting == null || waiting.stamp() <= result.stamp()) {
+            prepared = result;
+        }
     }
 
     @Override
     public void show(ViewerInput input) {
-        Prepared ready = prepared;
-        prepared = null;
-        if (ready == null || ready.stamp() != input.stamp() || area == null || area.isDisposed()) {
-            clear();
+        Prepared ready = take(input.stamp());
+        if (ready == null || area == null || area.isDisposed()) {
+            // nothing rendered for this input (a render of a newer stamp may still wait for its show)
+            showNothing();
             return;
         }
         shown = input;
@@ -190,9 +203,26 @@ public final class PdfRasterContentViewer implements ContentViewer {
         page.redraw();
     }
 
+    /** The render waiting for {@code stamp}, taken; {@code null} when there is none for it. */
+    private synchronized Prepared take(long stamp) {
+        Prepared waiting = prepared;
+        if (waiting == null || waiting.stamp() != stamp) {
+            return null;
+        }
+        prepared = null;
+        return waiting;
+    }
+
     @Override
     public void clear() {
-        prepared = null;
+        synchronized (this) {
+            prepared = null;
+        }
+        showNothing();
+    }
+
+    /** Drops the page shown, keeping what waits for a {@link #show}. UI thread. */
+    private void showNothing() {
         shown = null;
         shownData = null;
         message = null;
@@ -207,7 +237,9 @@ public final class PdfRasterContentViewer implements ContentViewer {
 
     @Override
     public void dispose() {
-        prepared = null;
+        synchronized (this) {
+            prepared = null;
+        }
         shown = null;
         disposeImage();
     }
