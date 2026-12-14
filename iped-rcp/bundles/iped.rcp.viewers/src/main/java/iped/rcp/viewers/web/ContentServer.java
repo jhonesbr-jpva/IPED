@@ -24,6 +24,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -153,7 +154,8 @@ public final class ContentServer {
             Map.entry("ico", "image/x-icon"), Map.entry("wasm", "application/wasm"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             Map.entry("woff", "font/woff"), Map.entry("woff2", "font/woff2"), Map.entry("ttf", "font/ttf"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             Map.entry("otf", "font/otf"), Map.entry("pfb", "application/x-font-type1"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            Map.entry("bcmap", "application/octet-stream"), Map.entry("pdf", "application/pdf")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            Map.entry("bcmap", "application/octet-stream"), Map.entry("pdf", "application/pdf"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            Map.entry("icc", "application/vnd.iccprofile")); //$NON-NLS-1$ //$NON-NLS-2$
 
     /** The range of a satisfiable request is outside the body: 416. */
     static final ByteRange UNSATISFIABLE = new ByteRange(-1, -1);
@@ -238,6 +240,10 @@ public final class ContentServer {
         volatile String documentPolicy;
         volatile List<Content> attachments = List.of();
         volatile Content item;
+        /** Bytes of the item sent in responses (probe of the PDF of task T136, read by byte ranges). */
+        final AtomicLong itemBytes = new AtomicLong();
+        /** Requests of the item answered with its bytes. */
+        final AtomicInteger itemRequests = new AtomicInteger();
     }
 
     ContentServer(ResourceRoot resources, ResourceRoot pdfjs) {
@@ -276,6 +282,22 @@ public final class ContentServer {
     /** Whether {@code stamp} is open. Any thread. */
     public boolean isOpen(long stamp) {
         return entries.containsKey(stamp);
+    }
+
+    /**
+     * Bytes of the item of {@code stamp} sent so far (the PDF viewer of task
+     * T136 reads it by byte ranges), or -1 when the stamp is not open. Probe;
+     * any thread.
+     */
+    public long itemBytesServed(long stamp) {
+        Entry entry = entries.get(stamp);
+        return entry == null ? -1 : entry.itemBytes.get();
+    }
+
+    /** Requests of the item of {@code stamp} answered with its bytes, or -1. Probe; any thread. */
+    public int itemRequests(long stamp) {
+        Entry entry = entries.get(stamp);
+        return entry == null ? -1 : entry.itemRequests.get();
     }
 
     /**
@@ -558,8 +580,16 @@ public final class ContentServer {
     // ------------------------------------------------------------------
     // resolution of a route (no HTTP type)
 
-    /** What a request resolves to: a body and its policy, or a status without a body. */
-    record Resolved(int status, Content content, String policy) {
+    /**
+     * What a request resolves to: a body and its policy, or a status without a
+     * body; {@code entry} is the open stamp whose item the body is, or
+     * {@code null} (it counts the bytes sent).
+     */
+    record Resolved(int status, Content content, String policy, Entry entry) {
+        Resolved(int status, Content content, String policy) {
+            this(status, content, policy, null);
+        }
+
         static Resolved notFound() {
             return new Resolved(404, null, CSP_NONE);
         }
@@ -600,7 +630,7 @@ public final class ContentServer {
                 }
                 Entry entry = entryOf(segments.get(1));
                 Content item = entry == null ? null : entry.item;
-                return item == null ? Resolved.notFound() : new Resolved(200, item, CSP_NONE);
+                return item == null ? Resolved.notFound() : new Resolved(200, item, CSP_NONE, entry);
             }
             case RES:
                 return resource(resources, segments.subList(1, segments.size()), CSP_NONE);
@@ -843,6 +873,10 @@ public final class ContentServer {
                 }
                 exchange.sendResponseHeaders(status, length);
                 in.seek(first);
+                Entry counted = resolved.entry();
+                if (counted != null) {
+                    counted.itemRequests.incrementAndGet();
+                }
                 OutputStream out = exchange.getResponseBody();
                 byte[] buffer = new byte[(int) Math.min(COPY_BUFFER, length)];
                 long remaining = length;
@@ -852,6 +886,9 @@ public final class ContentServer {
                         throw new IOException("Content ended " + remaining + " bytes before its size"); //$NON-NLS-1$ //$NON-NLS-2$
                     }
                     out.write(buffer, 0, read);
+                    if (counted != null) {
+                        counted.itemBytes.addAndGet(read);
+                    }
                     remaining -= read;
                 }
                 out.flush();

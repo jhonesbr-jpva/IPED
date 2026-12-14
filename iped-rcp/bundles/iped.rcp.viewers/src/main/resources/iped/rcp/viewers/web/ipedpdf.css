@@ -1,0 +1,19 @@
+/*
+ * Rules of the pdf.js page of the preview (task T136; PdfJsPage links it after viewer.css):
+ *  - "Open file" of pdf.js is hidden: the viewer shows only the item (ipedpdf.js also refuses
+ *    Ctrl+O and dropped files);
+ *  - html.ipedNoToolbar hides the toolbar of pdf.js, for the "show/hide toolbar" of the preview
+ *    part (the legacy IcePDF toolbar followed it too).
+ * ASCII only.
+ */
+#secondaryOpenFile {
+    display: none !important;
+}
+
+html.ipedNoToolbar {
+    --toolbar-height: 0px !important;
+}
+
+html.ipedNoToolbar #toolbarContainer {
+    display: none !important;
+}

@@ -79,6 +79,7 @@ import iped.rcp.viewers.mail.GeneratedMail;
 import iped.rcp.viewers.mail.MsgContentViewer;
 import iped.rcp.viewers.part.LegacyPreviewFallbackViewer;
 import iped.rcp.viewers.part.PreviewViewerPart;
+import iped.rcp.viewers.pdf.PdfJsContentViewer;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
@@ -119,7 +120,7 @@ import iped.utils.FileContentSource;
  * serves only the page and its parts; the inline {@code cid:} image is
  * shown;</li>
  * <li>e-mails and Outlook messages of the case copy show in the new viewers,
- * and the legacy fallback of the preview no longer has the e-mail viewer.</li>
+ * and the preview no longer registers the legacy fallback (task T136).</li>
  * </ul>
  * Messages that are not case items go through probe multi-viewers in a shell
  * of the test (inputs with the terms of the test, stamps opened and retired
@@ -538,29 +539,26 @@ public class MailViewerTest {
     }
 
     @Test
-    public void j_theLegacyFallbackOfThePreviewHasNoEmailViewer() {
-        LegacyPreviewFallbackViewer fallback = ui(() -> {
-            for (ContentViewer viewer : preview.multiViewer().viewers()) {
-                if (viewer instanceof LegacyPreviewFallbackViewer legacy) {
-                    return legacy;
-                }
-            }
-            return null;
-        });
-        assertNotNull("the preview keeps its legacy fallback until T143", fallback);
-        // off the UI thread: the fallback answers once its legacy viewers exist
-        for (String type : List.of(EMAIL, "message/x-emlx", "message/x-rfc822-mac", MSG)) { //$NON-NLS-1$ //$NON-NLS-2$
-            assertFalse("the legacy fallback no longer takes " + type, fallback.supports(type));
-        }
-        assertTrue("the fallback keeps the PDF viewer until T136", fallback.supports("application/pdf")); //$NON-NLS-1$
+    public void j_thePreviewHasNoLegacyFallbackSinceT136() {
         List<Class<?>> registered = ui(() -> preview.multiViewer().viewers().stream()
                 .map(viewer -> (Class<?>) viewer.getClass()).collect(Collectors.toList()));
+        // the e-mail viewer left the legacy fallback in T135 and the PDF viewer, the last
+        // legacy viewer of the preview, in T136: the preview no longer registers the fallback
+        assertFalse("the preview registers no legacy fallback since T136: " + registered,
+                registered.contains(LegacyPreviewFallbackViewer.class));
         int html = registered.indexOf(HtmlContentViewer.class);
         int email = registered.indexOf(EmailContentViewer.class);
         int msg = registered.indexOf(MsgContentViewer.class);
+        int pdf = registered.indexOf(PdfJsContentViewer.class);
         int tiff = registered.indexOf(TiffContentViewer.class);
-        assertTrue("the legacy order HTML, e-mail, MSG, TIFF (ViewerController.java:105-113): " + registered,
-                html >= 0 && email > html && msg > email && tiff > msg);
+        assertTrue("the legacy order HTML, e-mail, MSG, PDF, TIFF (ViewerController.java:105-137): " + registered,
+                html >= 0 && email > html && msg > email && pdf > msg && tiff > pdf);
+        for (String type : List.of(EMAIL, "message/x-emlx", "message/x-rfc822-mac", MSG)) { //$NON-NLS-1$ //$NON-NLS-2$
+            ContentViewer elected = ui(() -> preview.multiViewer().viewers().stream()
+                    .filter(viewer -> viewer.supports(type)).reduce((first, second) -> second).orElse(null));
+            assertTrue(type + " is rendered by an SWT viewer: " + elected,
+                    elected instanceof EmailContentViewer || elected instanceof MsgContentViewer);
+        }
     }
 
     // ------------------------------------------------------------------

@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
 
@@ -18,12 +19,15 @@ import org.slf4j.LoggerFactory;
 
 /**
  * T128 (2/2) — the web resources of the viewers ({@code ipedshim.js},
- * {@code ipedhighlight.js}, {@code ipedkeys.js}, {@code ipedtheme.css}) are in
- * the jar of {@code iped.rcp.viewers} next to its classes
+ * {@code ipedhighlight.js}, {@code ipedkeys.js}, {@code ipedtheme.css} and,
+ * since T136, {@code ipedpdf.js} and {@code ipedpdf.css}) are in the jar of
+ * {@code iped.rcp.viewers} next to its classes
  * ({@code source.. = src/main/java/,src/main/resources/} of its
- * {@code build.properties}; the {@code jar tf} of the Aceite): in the jar the
- * reactor builds and in the {@code iped.rcp.viewers} jar of every platform of
- * the materialized product.
+ * {@code build.properties}; the {@code jar tf} of the Aceite), and so is the
+ * pdf.js dist of T136 ({@code web/} in its {@code bin.includes}), without
+ * source maps, sample PDF or scripting sandbox: in the jar the reactor builds
+ * and in the {@code iped.rcp.viewers} jar of every platform of the
+ * materialized product.
  */
 class WebResourcesInJarTest {
 
@@ -31,7 +35,11 @@ class WebResourcesInJarTest {
 
     private static final List<String> ENTRIES = List.of("iped/rcp/viewers/web/ipedshim.js",
             "iped/rcp/viewers/web/ipedhighlight.js", "iped/rcp/viewers/web/ipedkeys.js",
-            "iped/rcp/viewers/web/ipedtheme.css");
+            "iped/rcp/viewers/web/ipedtheme.css", "iped/rcp/viewers/web/ipedpdf.js", "iped/rcp/viewers/web/ipedpdf.css",
+            "web/vendor/pdfjs/LICENSE", "web/vendor/pdfjs/build/pdf.mjs", "web/vendor/pdfjs/build/pdf.worker.mjs",
+            "web/vendor/pdfjs/web/viewer.html", "web/vendor/pdfjs/web/viewer.mjs", "web/vendor/pdfjs/web/viewer.css",
+            "web/vendor/pdfjs/web/locale/locale.json", "web/vendor/pdfjs/web/locale/pt-BR/viewer.ftl",
+            "web/vendor/pdfjs/web/wasm/openjpeg.wasm");
 
     @Test
     void theWebResourcesAreInTheJarOfTheViewers() throws IOException {
@@ -59,6 +67,10 @@ class WebResourcesInJarTest {
                     assertNotNull(file.getEntry(entry), entry + " in " + jar);
                     assertFalse(file.getEntry(entry).isDirectory());
                 }
+                // T136: the pdf.js dist goes without source maps, the sample PDF and the scripting sandbox
+                file.stream().map(JarEntry::getName).filter(name -> name.startsWith("web/vendor/pdfjs/"))
+                        .forEach(name -> assertFalse(name.endsWith(".map") || name.endsWith(".pdf")
+                                || name.contains("sandbox") || name.contains("quickjs"), name + " in " + jar));
             }
         }
         LOGGER.info("T128 web resources {} in {}", ENTRIES, jars);

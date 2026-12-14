@@ -77,7 +77,6 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.image.FaceOverlay;
-import iped.rcp.viewers.part.LegacyPreviewFallbackViewer;
 import iped.rcp.viewers.part.PreviewViewerPart;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ContentViewer;
@@ -157,18 +156,6 @@ public class ViewItemTest {
         synchronized (Item.getAllExtraAttributes()) {
             attributeNames = new HashSet<>(Item.getAllExtraAttributes());
         }
-        LegacyPreviewFallbackViewer fallback = fallback();
-        bot.waitUntil(new DefaultCondition() {
-            @Override
-            public boolean test() {
-                return fallback.isReady();
-            }
-
-            @Override
-            public String getFailureMessage() {
-                return "the legacy preview viewers were not initialized";
-            }
-        }, LOAD_TIMEOUT_MS);
     }
 
     @After
@@ -435,17 +422,6 @@ public class ViewItemTest {
             }
         }, LOAD_TIMEOUT_MS);
         return shown.get();
-    }
-
-    private LegacyPreviewFallbackViewer fallback() {
-        return UIThreadRunnable.syncExec((Result<LegacyPreviewFallbackViewer>) () -> {
-            for (ContentViewer viewer : preview.multiViewer().viewers()) {
-                if (viewer instanceof LegacyPreviewFallbackViewer fallback) {
-                    return fallback;
-                }
-            }
-            throw new AssertionError("the preview has no legacy fallback viewer");
-        });
     }
 
     // ------------------------------------------------------------------

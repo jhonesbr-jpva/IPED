@@ -146,9 +146,11 @@ import iped.viewers.api.AbstractViewer;
  * Help ▸ Help, which brings the preview to the front;</li>
  * <li>"copy viewer image" takes the page as the screen shows it (Windows:
  * {@code PrintWindow} with {@code PW_RENDERFULLCONTENT});</li>
- * <li>the legacy fallback of the preview no longer has the legacy HTML viewer
- * (step L2a of task T154: its {@code JFXPanel} started JavaFX as soon as the
- * preview was created) nor, since task T135, the legacy e-mail viewer.</li>
+ * <li>the HTML types are rendered by the SWT HTML viewer, and the preview no
+ * longer registers the legacy fallback (step L2a of task T154: the
+ * {@code JFXPanel} of its legacy HTML viewer started JavaFX as soon as the
+ * preview was created; the e-mail viewer left it in task T135 and the PDF
+ * viewer, the last one, in task T136).</li>
  * </ul>
  * Pages that are not items go through a probe multi-viewer in a shell of the
  * test (inputs with terms of the test, stamps opened and retired in the local
@@ -671,27 +673,20 @@ public class HtmlViewerTest {
     }
 
     @Test
-    public void theLegacyFallbackOfThePreviewHasNoHtmlViewer() {
-        LegacyPreviewFallbackViewer fallback = ui(() -> {
-            for (ContentViewer viewer : preview.multiViewer().viewers()) {
-                if (viewer instanceof LegacyPreviewFallbackViewer legacy) {
-                    return legacy;
-                }
-            }
-            return null;
-        });
-        assertNotNull("the preview keeps its legacy fallback until T143", fallback);
-        // off the UI thread: the fallback answers once its legacy viewers exist
-        for (String type : HtmlContentViewer.TYPES) {
-            assertFalse("the legacy fallback no longer takes " + type, fallback.supports(type));
-        }
-        // the e-mail viewer left it too (T135, MailViewerTest); the PDF viewer stays until T136
-        assertFalse("the e-mail viewer left the legacy fallback in T135", fallback.supports("message/rfc822")); //$NON-NLS-1$
-        assertTrue("the fallback keeps the PDF viewer until T136", fallback.supports("application/pdf")); //$NON-NLS-1$
+    public void thePreviewHasNoLegacyFallbackAndRendersHtmlInSwt() {
         List<Class<?>> registered = ui(() -> preview.multiViewer().viewers().stream()
                 .map(viewer -> (Class<?>) viewer.getClass()).collect(Collectors.toList()));
+        // the HTML viewer left the legacy fallback in T133, the e-mail viewer in T135 and the
+        // PDF viewer, the last one, in T136: the preview no longer registers the fallback
+        assertFalse("the preview registers no legacy fallback since T136: " + registered,
+                registered.contains(LegacyPreviewFallbackViewer.class));
         assertTrue("the preview registers the SWT HTML viewer: " + registered,
                 registered.contains(HtmlContentViewer.class));
+        for (String type : HtmlContentViewer.TYPES) {
+            ContentViewer elected = ui(() -> preview.multiViewer().viewers().stream()
+                    .filter(viewer -> viewer.supports(type)).reduce((first, second) -> second).orElse(null));
+            assertTrue(type + " is rendered by the SWT HTML viewer", elected instanceof HtmlContentViewer);
+        }
     }
 
     // ------------------------------------------------------------------

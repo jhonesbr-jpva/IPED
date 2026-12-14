@@ -93,8 +93,8 @@ import iped.rcp.viewers.image.TiffContentViewer;
 import iped.rcp.viewers.part.AbstractBridgedViewerPart;
 import iped.rcp.viewers.part.AbstractViewerPart;
 import iped.rcp.viewers.part.HitsViewerPart;
-import iped.rcp.viewers.part.LegacyPreviewFallbackViewer;
 import iped.rcp.viewers.part.PreviewViewerPart;
+import iped.rcp.viewers.pdf.PdfJsContentViewer;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.ViewerHost;
@@ -106,7 +106,8 @@ import iped.utils.FileContentSource;
  * inventory VW-13, VW-16, VW-25, VW-30): the {@code ViewerLoadCoordinator}
  * resolves the selection in a Job, the preview part loads it with the
  * {@code SwtMultiViewer} in a Job of its own (the SWT image and TIFF viewers of
- * task T132, the transitional {@code LegacyPreviewFallbackViewer} for the other
+ * task T132, the HTML, e-mail, chat and audio viewers of tasks T133 to T135 and
+ * the pdf.js viewer of task T136, which replaced the transitional legacy fallback, for the other
  * types) and shows only the current input.
  *
  * <ul>
@@ -197,18 +198,6 @@ public class ViewerPipelineTest {
         coordinator = UIThreadRunnable.syncExec((Result<ViewerLoadCoordinator>) preview::coordinator);
         assertNotNull("the preview part must have a coordinator", coordinator);
         coordinator.addRenderListener(recorder);
-        LegacyPreviewFallbackViewer fallback = fallback();
-        bot.waitUntil(new DefaultCondition() {
-            @Override
-            public boolean test() {
-                return fallback.isReady();
-            }
-
-            @Override
-            public String getFailureMessage() {
-                return "the legacy preview viewers were not initialized";
-            }
-        }, LOAD_TIMEOUT_MS);
     }
 
     @After
@@ -248,7 +237,7 @@ public class ViewerPipelineTest {
             try {
                 showContentAndSettle(bigJpeg, "image/jpeg", ImageContentViewer.class);
                 showContentAndSettle(tiff, "image/tiff", TiffContentViewer.class);
-                showContentAndSettle(pdf, "application/pdf", LegacyPreviewFallbackViewer.class);
+                showContentAndSettle(pdf, "application/pdf", PdfJsContentViewer.class);
                 for (ItemId item : caseItems) {
                     select(item);
                     waitPreviewShows(item);
@@ -276,8 +265,9 @@ public class ViewerPipelineTest {
         Render render = waitRendered(PREVIEW_PART_ID, stamp);
         assertEquals(file.getFileName() + " must be shown by " + viewer.getSimpleName(), viewer,
                 render.viewer().getClass());
-        if (render.viewer() instanceof LegacyPreviewFallbackViewer fallback) {
-            assertEquals("the legacy viewers must hold " + file.getFileName(), stamp, fallback.loadedStamp());
+        if (render.viewer() instanceof PdfJsContentViewer pdf) {
+            assertEquals("the PDF viewer must hold " + file.getFileName(), Long.valueOf(stamp),
+                    UIThreadRunnable.syncExec((Result<Long>) () -> pdf.shownInput() == null ? null : pdf.shownInput().stamp()));
         }
         Thread.sleep(SETTLE_MS);
     }
@@ -323,10 +313,6 @@ public class ViewerPipelineTest {
         }
         Render lastRender = previewRenders.get(previewRenders.size() - 1);
         assertEquals("the preview must end with the last selected item", last, lastRender.input().itemId());
-        if (lastRender.viewer() instanceof LegacyPreviewFallbackViewer fallback) {
-            assertEquals("the legacy viewers must hold the last selected item", lastRender.input().stamp(),
-                    fallback.loadedStamp());
-        }
     }
 
     // ------------------------------------------------------------------
@@ -1028,17 +1014,6 @@ public class ViewerPipelineTest {
 
     private ViewerInput currentPreviewInput() {
         return UIThreadRunnable.syncExec((Result<ViewerInput>) () -> preview.multiViewer().shownInput());
-    }
-
-    private LegacyPreviewFallbackViewer fallback() {
-        return UIThreadRunnable.syncExec((Result<LegacyPreviewFallbackViewer>) () -> {
-            for (ContentViewer viewer : preview.multiViewer().viewers()) {
-                if (viewer instanceof LegacyPreviewFallbackViewer fallback) {
-                    return fallback;
-                }
-            }
-            throw new AssertionError("the preview has no legacy fallback viewer");
-        });
     }
 
     private static String describe(ViewerInput input) {

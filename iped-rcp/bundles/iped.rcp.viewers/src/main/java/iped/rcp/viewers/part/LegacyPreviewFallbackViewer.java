@@ -37,22 +37,21 @@ import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
-import iped.viewers.IcePDFViewer;
 import iped.viewers.MultiViewer;
 import iped.viewers.api.AbstractViewer;
 import iped.viewers.search.HitsUpdater;
 
 /**
  * Transitional viewer of the preview (task T126; removed with the bridge in
- * task T143): the legacy {@link MultiViewer} with the PDF viewer (the image
- * and TIFF viewers left it for their SWT ports in task T132, the HTML viewer
- * for its SWT port in task T133 and the e-mail viewer for its SWT port in
- * task T135), hosted in an
- * {@link SwtAwtBridgeHost}, registered first
- * in the {@code SwtMultiViewer} so that every SWT viewer registered after it
- * (tasks T095 and T132-T136) wins over it for the types it renders. This is
- * the only place left where the preview touches AWT/Swing, and the toolkit
- * guard of task T121 keeps it in the allowlist as {@code migration:T143}.
+ * task T143): the legacy {@link MultiViewer}, hosted in an
+ * {@link SwtAwtBridgeHost}. It held the legacy viewers no SWT viewer replaced
+ * yet; the image and TIFF viewers left it for their SWT ports in task T132,
+ * the HTML viewer in task T133, the e-mail viewer in task T135 and the PDF
+ * viewer, the last one, in task T136. Empty since then, it supports no type,
+ * and the preview no longer registers it (task T136): nothing of the preview
+ * builds an {@code SwtAwtBridgeHost} or a Swing panel. The class stays until
+ * task T143 deletes it with the rest of the bridge, and the toolkit guard of
+ * task T121 keeps it in the allowlist as {@code migration:T143}.
  *
  * <p>
  * Threads, as in the legacy {@code FileProcessor} ({@code FileProcessor.java:117-143}):
@@ -115,16 +114,15 @@ public final class LegacyPreviewFallbackViewer implements ContentViewer {
     private void build() {
         MultiViewer viewer;
         try {
+            // no legacy viewer is left: the image and TIFF viewers are the SWT
+            // ones of task T132, the HTML viewer the SWT one of task T133, the
+            // e-mail viewer the SWT one of task T135 and the PDF viewer the SWT
+            // one of task T136 (the legacy HTML and e-mail viewers made a
+            // JFXPanel in their constructors, which started JavaFX as soon as the
+            // preview was created, R7 on GTK, step L2a of task T154); since task
+            // T136 the preview no longer registers this viewer, which task T143
+            // deletes with the bridge
             viewer = new MultiViewer();
-            // the image and TIFF viewers are the SWT ones of task T132, the HTML
-            // viewer the SWT one of task T133 and the e-mail viewer the SWT one of
-            // task T135: the legacy HTML and e-mail viewers made a JFXPanel in
-            // their constructors (EmailViewer extends HtmlLinkViewer, an
-            // HtmlViewer), which started JavaFX as soon as the preview was
-            // created, whatever the type of the item (on GTK a second GTK loop
-            // that hangs the UI thread, R7, step L2a of task T154); the legacy
-            // PDF viewer left is Swing, without JavaFX
-            viewer.addViewer(new IcePDFViewer());
         } catch (RuntimeException | LinkageError e) {
             LOGGER.error("Could not build the legacy preview viewers", e);
             constructed.countDown();

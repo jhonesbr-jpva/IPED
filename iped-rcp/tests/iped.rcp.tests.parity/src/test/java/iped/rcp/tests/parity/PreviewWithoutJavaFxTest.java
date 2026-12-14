@@ -20,8 +20,8 @@ import iped.rcp.tests.parity.RcpToolkitFreeBytecodeTest.ConstantPoolReader;
 import iped.rcp.tests.parity.RcpToolkitFreeBytecodeTest.ScannedClass;
 
 /**
- * Tasks T133 and T135 (step L2a of task T154; FR-031): the preview part builds
- * no JavaFX component. The legacy HTML and e-mail viewers that the legacy
+ * Tasks T133, T135 and T136 (step L2a of task T154; FR-031): the preview part
+ * builds no JavaFX component and, since task T136, no legacy viewer at all. The legacy HTML and e-mail viewers that the legacy
  * fallback of the preview ({@code LegacyPreviewFallbackViewer}) built until
  * then made a {@code JFXPanel} in their constructors ({@code EmailViewer}
  * extends {@code HtmlLinkViewer}, an {@code HtmlViewer}), which started
@@ -37,7 +37,11 @@ import iped.rcp.tests.parity.RcpToolkitFreeBytecodeTest.ScannedClass;
  * {@code javafx}), and neither do the legacy viewer classes they name, one
  * level down (the PDF viewer and the multi-viewer it builds);</li>
  * <li>the preview part and the SWT viewers it registers (HTML, e-mail, MSG,
- * image, TIFF) name none of them either.</li>
+ * image, TIFF, PDF) name none of them either;</li>
+ * <li>since task T136 the fallback holds no legacy viewer (the IcePDF viewer,
+ * the last one, left it), and the preview part no longer registers it nor
+ * names the bridge: the preview builds no {@code SwtAwtBridgeHost} and no
+ * Swing panel (task T143 deletes the class).</li>
  * </ul>
  * The run-time leg (no {@code JavaFX Application Thread} after the preview
  * shows an HTML page, an e-mail and an Outlook message) is the SWTBot
@@ -57,7 +61,10 @@ class PreviewWithoutJavaFxTest {
     /** The classes of the preview: the part and the SWT viewers it registers. */
     private static final List<String> PREVIEW_PREFIXES = List.of("iped/rcp/viewers/part/PreviewViewerPart", //$NON-NLS-1$
             "iped/rcp/viewers/html/", "iped/rcp/viewers/mail/", "iped/rcp/viewers/image/", "iped/rcp/viewers/web/", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "iped/rcp/viewers/SwtMultiViewer"); //$NON-NLS-1$
+            "iped/rcp/viewers/pdf/", "iped/rcp/viewers/SwtMultiViewer"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** The part of the preview. */
+    private static final String PREVIEW_PART = "iped/rcp/viewers/part/PreviewViewerPart"; //$NON-NLS-1$
 
     @Test
     void theLegacyFallbackOfThePreviewBuildsNoJavaFxViewer() throws IOException {
@@ -72,7 +79,7 @@ class PreviewWithoutJavaFxTest {
                 }
             }
         }
-        assertTrue(legacy.contains("iped/viewers/IcePDFViewer"), "the fallback keeps the legacy PDF viewer until T136: " + legacy); //$NON-NLS-1$
+        assertFalse(legacy.contains("iped/viewers/IcePDFViewer"), "the legacy PDF viewer left the fallback in T136: " + legacy); //$NON-NLS-1$
         assertTrue(legacy.contains("iped/viewers/MultiViewer"), "the fallback builds the legacy multi-viewer: " + legacy); //$NON-NLS-1$
         // one level down: the legacy classes the fallback names build no JavaFX component either
         for (String type : legacy) {
@@ -96,11 +103,31 @@ class PreviewWithoutJavaFxTest {
                 "the e-mail viewer of T135 is scanned");
         assertTrue(preview.stream().anyMatch(c -> c.refs().name().equals("iped/rcp/viewers/mail/MsgContentViewer")), //$NON-NLS-1$
                 "the MSG viewer of T135 is scanned");
+        assertTrue(preview.stream().anyMatch(c -> c.refs().name().equals("iped/rcp/viewers/pdf/PdfJsContentViewer")), //$NON-NLS-1$
+                "the PDF viewer of T136 is scanned");
         for (ScannedClass scanned : preview) {
             for (String type : types(scanned.refs())) {
                 assertNoJavaFx(scanned.refs().name(), type);
+                assertFalse(type.equals("iped/viewers/IcePDFViewer") || type.startsWith("org/icepdf/"), //$NON-NLS-1$ //$NON-NLS-2$
+                        scanned.refs().name() + " names the legacy PDF viewer " + type);
             }
         }
+    }
+
+    @Test
+    void thePreviewRegistersNoLegacyViewerSinceT136() throws IOException {
+        List<ScannedClass> part = classesOf(List.of(PREVIEW_PART));
+        assertFalse(part.isEmpty(), "the preview part is scanned");
+        for (ScannedClass scanned : part) {
+            Set<String> types = types(scanned.refs());
+            assertFalse(types.contains(FALLBACK), scanned.refs().name() + " still names the legacy fallback");
+            assertFalse(types.stream().anyMatch(t -> t.startsWith("iped/rcp/viewers/bridge/")), //$NON-NLS-1$
+                    scanned.refs().name() + " names the SWT_AWT bridge: " + types);
+            assertFalse(types.stream().anyMatch(t -> t.startsWith("iped/viewers/")), //$NON-NLS-1$
+                    scanned.refs().name() + " names a legacy viewer: " + types);
+        }
+        assertTrue(types(part.get(0).refs()).contains("iped/rcp/viewers/pdf/PdfJsContentViewer"), //$NON-NLS-1$
+                "the preview registers the PDF viewer of T136");
     }
 
     private static void assertNoJavaFx(String owner, String type) {
