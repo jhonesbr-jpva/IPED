@@ -3,6 +3,9 @@ package iped.rcp.tests.parity.webprobe;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -14,6 +17,8 @@ import org.eclipse.swt.browser.ProgressEvent;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
+
+import com.sun.net.httpserver.HttpServer;
 
 /**
  * Child JVM of {@code WebViewSharingTest} (task T128 2/2, spike S1, Windows
@@ -33,8 +38,10 @@ import org.eclipse.swt.widgets.Shell;
  * {@code --args <arguments>} ({@code org.eclipse.swt.browser.EdgeArgs};
  * {@code -} for none), {@code --swtlib <folder>} (where SWT extracts its
  * libraries, out of the home of the user), {@code --browsers <n>},
- * {@code --hold}, {@code --seconds <n>}. The system properties are set before
- * any SWT class is loaded.
+ * {@code --hold}, {@code --seconds <n>}, {@code --serve} (the pages come from
+ * an HTTP server of the probe on {@code 127.0.0.1}, under opaque paths as the
+ * local delivery of the viewers gives them, instead of {@code setText}). The
+ * system properties are set before any SWT class is loaded.
  */
 public final class WebViewProbe {
 
@@ -49,6 +56,7 @@ public final class WebViewProbe {
         String swtLibrary = null;
         int browsers = 1;
         boolean hold = false;
+        boolean serve = false;
         int seconds = 600;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -58,6 +66,7 @@ public final class WebViewProbe {
                 case "--browsers" -> browsers = Integer.parseInt(args[++i]); //$NON-NLS-1$
                 case "--hold" -> hold = true; //$NON-NLS-1$
                 case "--seconds" -> seconds = Integer.parseInt(args[++i]); //$NON-NLS-1$
+                case "--serve" -> serve = true; //$NON-NLS-1$
                 default -> throw new IllegalArgumentException(args[i]);
             }
         }
@@ -70,13 +79,38 @@ public final class WebViewProbe {
         if (swtLibrary != null) {
             System.setProperty("swt.library.path", swtLibrary); //$NON-NLS-1$
         }
-        Run.run(browsers, hold, seconds);
+        HttpServer server = serve ? pages() : null;
+        try {
+            Run.run(browsers, hold, seconds,
+                    server == null ? null : "http://127.0.0.1:" + server.getAddress().getPort() //$NON-NLS-1$
+                            + "/0123456789abcdef0123456789abcdef/doc/"); //$NON-NLS-1$
+        } finally {
+            if (server != null) {
+                server.stop(0);
+            }
+        }
+    }
+
+    /** A loopback server that answers every path with a green page. */
+    private static HttpServer pages() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), 0),
+                0);
+        server.createContext("/", exchange -> { //$NON-NLS-1$
+            byte[] body = "<html><body style=\"background:#00b400\">probe</body></html>".getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
+            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8"); //$NON-NLS-1$ //$NON-NLS-2$
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        return server;
     }
 
     /** The SWT part, loaded only after the system properties are set. */
     private static final class Run {
 
-        static void run(int count, boolean hold, int seconds) throws IOException {
+        static void run(int count, boolean hold, int seconds, String base) throws IOException {
             Display display = new Display();
             try {
                 Shell shell = new Shell(display);
@@ -95,7 +129,11 @@ public final class WebViewProbe {
                                 loaded.incrementAndGet();
                             }
                         });
-                        browser.setText("<html><body style=\"background:#00b400\">probe " + i + "</body></html>"); //$NON-NLS-1$ //$NON-NLS-2$
+                        if (base == null) {
+                            browser.setText("<html><body style=\"background:#00b400\">probe " + i + "</body></html>"); //$NON-NLS-1$ //$NON-NLS-2$
+                        } else {
+                            browser.setUrl(base + (i + 1) + '/');
+                        }
                     }
                 } catch (RuntimeException | Error e) {
                     System.out.println("PROBE FAIL " + e); //$NON-NLS-1$

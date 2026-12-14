@@ -494,6 +494,8 @@ public class WebContentSafetyTest {
                     ContentServer.CSP_WITH_PAGE_SCRIPTS);
             ui(() -> surface.setUrl(scripted.toString()));
             waitTitle(browser, "T128 zero 2"); //$NON-NLS-1$
+            // a pop-up of the page; no evaluate until SWT answered it (see popUpsOpenNoWindow)
+            ui(() -> browser.execute("try { window.open('" + target + "/popup'); } catch (e) {}")); //$NON-NLS-1$ //$NON-NLS-2$
             Thread.sleep(4_000);
             assertEquals("the page of the item stays", scripted.toString(), ui(browser::getUrl));
             assertEquals("the inline scripts of the page ran", Boolean.TRUE, eval(browser, "return window.__ran === true;")); //$NON-NLS-1$
@@ -692,6 +694,10 @@ public class WebContentSafetyTest {
             int windowsBefore = ui(WebContentSafetyTest::visibleRuntimeWindows);
 
             ui(() -> browser.execute("window.__opened = window.open(location.href);")); //$NON-NLS-1$
+            // window.open waits in the page until SWT answers the request, in an asyncExec: an evaluate
+            // in progress then never returns (its wait loop of SWT 3.126 runs no asyncExec), so none
+            // until the UI thread was idle
+            Thread.sleep(2_000);
             waitFor("window.open gives no window to the page", () -> Boolean.TRUE.equals(eval(browser, //$NON-NLS-1$
                     "return window.__opened === null;")), 10_000); //$NON-NLS-1$
             ui(() -> browser.execute("document.getElementById('blank').click();")); //$NON-NLS-1$
@@ -1170,7 +1176,6 @@ public class WebContentSafetyTest {
                 + "window.__ran = true;" + networkCalls(target, port) //$NON-NLS-1$
                 + "try { import('" + target + "/module.js').catch(function () {}); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
                 + "try { new Worker('" + target + "/worker.js'); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
-                + "try { window.open('" + target + "/popup'); } catch (e) {}" //$NON-NLS-1$ //$NON-NLS-2$
                 + "setTimeout(function () { location.href = '" + target + "/location'; }, 300);" //$NON-NLS-1$ //$NON-NLS-2$
                 + "</script></head><body>page scripts</body></html>"; //$NON-NLS-1$
     }

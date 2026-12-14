@@ -42,10 +42,11 @@ import iped.rcp.tests.parity.webprobe.WebViewProbe;
  * same folder is logged (research R15.1: WebView2 may refuse it, which is why
  * the arguments are fixed, never per case);</li>
  * <li>opt-in ({@code -Diped.rcp.test.webTraffic=<seconds>}): the remote TCP
- * connections of the processes of the runtime of a UI with three browsers,
- * without arguments and with the fixed ones, and their memory, for the record
- * of spike S1 (the background traffic of the runtime: SmartScreen, updates,
- * telemetry).</li>
+ * connections of the processes of the runtime of a UI with three browsers on
+ * pages of a loopback server (opaque paths, as the local delivery gives them),
+ * without arguments and with the fixed ones, sampled by {@code netstat} every
+ * second, and their memory, for the record of spike S1 (the background
+ * traffic of the runtime: SmartScreen, updates, telemetry).</li>
  * </ul>
  * Windows only; the folders go under {@code target/}.
  */
@@ -59,7 +60,7 @@ class WebViewSharingTest {
     @Test
     void twoUisWithTheSameFolderAndArgumentsBothShowTheirPages() throws Exception {
         Path data = folder("webview-sharing");
-        Holder first = Holder.start(data, BrowserDataFolder.EDGE_ARGS, 1, 600);
+        Holder first = Holder.start(data, BrowserDataFolder.EDGE_ARGS, 1, 600, false);
         try {
             List<String> second = ChildJvm.run(WebViewProbe.class, CHILD_TIMEOUT, "--data", data.toString(), "--args",
                     BrowserDataFolder.EDGE_ARGS, "--swtlib", swtLibrary().toString());
@@ -82,7 +83,7 @@ class WebViewSharingTest {
         int seconds = Integer.parseInt(System.getProperty("iped.rcp.test.webTraffic"));
         for (String arguments : List.of("-", BrowserDataFolder.EDGE_ARGS)) {
             Path data = folder("webview-traffic");
-            Holder holder = Holder.start(data, arguments, 3, seconds + 60);
+            Holder holder = Holder.start(data, arguments, 3, seconds + 60, true);
             Set<String> remote = new TreeSet<>();
             long memory = 0;
             try {
@@ -115,13 +116,16 @@ class WebViewSharingTest {
             this.process = process;
         }
 
-        static Holder start(Path data, String arguments, int browsers, int seconds) throws Exception {
+        static Holder start(Path data, String arguments, int browsers, int seconds, boolean serve) throws Exception {
             String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe"
                     : "java";
             List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", exe).toString(),
                     "-Xmx512m", "-Dfile.encoding=UTF-8", WebViewProbe.class.getName(), "--data", data.toString(),
                     "--args", arguments, "--swtlib", swtLibrary().toString(), "--browsers", Integer.toString(browsers),
                     "--hold", "--seconds", Integer.toString(seconds)));
+            if (serve) {
+                command.add("--serve");
+            }
             ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
             Holder holder = new Holder(ChildClassPath.start(builder));
             Thread reader = new Thread(() -> {
