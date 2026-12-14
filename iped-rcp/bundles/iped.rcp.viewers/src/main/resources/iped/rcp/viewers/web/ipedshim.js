@@ -9,7 +9,8 @@
  *    boxes and navigate to evidence paths, chat.js:2,18,34,138);
  *  - window.close() does nothing: SWT disposes the Browser of the viewer when a page closes
  *    its window, and the legacy JavaFX WebView ignored it;
- *  - a click on a link (or area) to another page does nothing, and window.open gives no window:
+ *  - a click on a link (an HTML or SVG a, with href or the older xlink:href, or an area) to another
+ *    page does nothing, and window.open gives no window:
  *    the navigation veto of the application stops a navigation only after the engine sent its
  *    request (the Edge WebView2 raises NavigationStarting after the request is on its way, and a
  *    refused new window still opens a connection to its origin: spike S1), so the page must not
@@ -53,16 +54,38 @@
         // read-only in this engine
     }
 
+    var XLINK = 'http://www.w3.org/1999/xlink';
+
     function withoutFragment(url) {
         var hash = url.indexOf('#');
         return hash < 0 ? url : url.substring(0, hash);
+    }
+
+    function hasXlinkHref(element) {
+        return typeof element.hasAttributeNS === 'function' && element.hasAttributeNS(XLINK, 'href');
+    }
+
+    // the link (an HTML or SVG a, or an area) that holds the target of an event, or null. An SVG
+    // link may name its target only in xlink:href, an attribute of the XLink namespace that the
+    // selector a[href] does not match, so the ancestors are looked at one by one
+    function linkOf(target) {
+        var node = target && target.nodeType === 3 ? target.parentNode : target;
+        for (; node && node.nodeType === 1; node = node.parentNode) {
+            var name = node.localName;
+            if ((name === 'a' || name === 'area') && (node.hasAttribute('href') || hasXlinkHref(node))) {
+                return node;
+            }
+        }
+        return null;
     }
 
     // a link to another page: its href, resolved; null for one that stays on this page
     function otherPage(element) {
         var raw = element.href;
         if (raw && typeof raw === 'object' && typeof raw.baseVal === 'string') {
-            raw = raw.baseVal; // SVG link
+            // SVG link: href, else the older xlink:href
+            raw = raw.baseVal || element.getAttribute('href')
+                    || (hasXlinkHref(element) ? element.getAttributeNS(XLINK, 'href') : null);
         }
         if (typeof raw !== 'string') {
             return null;
@@ -80,8 +103,7 @@
     }
 
     function keepOnThePage(event) {
-        var target = event.target;
-        var link = target && target.closest ? target.closest('a[href], area[href]') : null;
+        var link = linkOf(event.target);
         if (link && otherPage(link) !== null) {
             event.preventDefault();
         }
