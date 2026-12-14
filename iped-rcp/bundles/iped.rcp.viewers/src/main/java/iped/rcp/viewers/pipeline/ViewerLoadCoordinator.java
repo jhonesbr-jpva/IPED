@@ -1,5 +1,6 @@
 package iped.rcp.viewers.pipeline;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -39,11 +40,15 @@ import iped.rcp.core.events.StatusLineTopics;
 import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SimilarityFilters;
+import iped.rcp.core.items.CaseHelp;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.viewers.web.ContentServer;
+import iped.utils.FileContentSource;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
@@ -71,6 +76,10 @@ import jakarta.inject.Named;
  * <ul>
  * <li>shows nothing when the selection is emptied or the case closes
  * (inventory VW-16; legacy {@code ResultTableListener.java:82-89});</li>
+ * <li>shows the help page of the case in the preview when a case opens, also
+ * the case of the program arguments, opened before this coordinator existed,
+ * and when Help ▸ Help asks ({@link #showCaseHelp}, task T127, inventory
+ * VW-21; legacy {@code FileProcessor(-1)});</li>
  * <li>resolves the selection again on {@code case/RELOADED}: the near-live
  * reload swaps the engine source, and items of the replaced source stop being
  * readable one reload later;</li>
@@ -186,6 +195,11 @@ public final class ViewerLoadCoordinator {
     @Inject
     private IEventBroker eventBroker;
 
+    /** The case session, for its help page (task T127); absent in a plain test context. */
+    @Inject
+    @Optional
+    private ICaseSessionManager sessions;
+
     /** The case topics of the coordinator (task T195); closed with it. */
     private UiEventSubscriptions subscriptions;
 
@@ -240,11 +254,18 @@ public final class ViewerLoadCoordinator {
     @PostConstruct
     void start() {
         subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.CASE_OPENED, Object.class, this::caseOpened)
                 .on(UiEventTopics.CASE_CLOSED, Object.class, this::caseClosed)
                 .on(UiEventTopics.CASE_RELOADED, Object.class, this::caseReloaded);
         if (filterState != null) {
             filterUnsubscriber = filterState.addChangeListener(this::filtersChanged);
             runOnUi(this::facesReferenceChanged);
+        }
+        // the case the program arguments named opened before the workbench,
+        // and so before this coordinator: its help page goes to the preview
+        // now (task T127; legacy UICaseDataLoader.java:127-128)
+        if (!hasActiveSelection() && (current == null || current.isEmpty())) {
+            showCaseHelp();
         }
     }
 
@@ -274,6 +295,20 @@ public final class ViewerLoadCoordinator {
     @Optional
     void selectionChanged(@Named(UiEventTopics.SELECTION_KEY) @Optional SelectionContext newSelection) {
         runOnUi(() -> onSelection(newSelection));
+    }
+
+    /**
+     * A case opened (File ▸ Open Case, Recent Cases, the near-live open after
+     * New Case): its help page goes to the preview (task T127; legacy
+     * {@code UICaseDataLoader.java:127-128}, which showed it at every case
+     * load, not at the reloads of a case being processed). An item selected
+     * meanwhile keeps the viewers.
+     */
+    private void caseOpened(Object payload) {
+        if (payload == null || disposed || hasActiveSelection()) {
+            return;
+        }
+        showCaseHelp();
     }
 
     /** The case closed: show nothing (the addon also empties the selection). */
@@ -526,6 +561,37 @@ public final class ViewerLoadCoordinator {
         publish(new ViewerInput(newStamp, null, null, null, content, null, mediaType, Set.of(), null, null, null,
                 name));
         return newStamp;
+    }
+
+    /**
+     * Shows the help page of the open case in the preview (task T127,
+     * inventory VW-21; legacy {@code FileProcessor(-1)},
+     * {@code FileProcessor.java:97-114}): {@code <case>/iped/help/Help_<locale>.htm},
+     * else {@code Help.htm} ({@link CaseHelp}), through {@link #showContent},
+     * so the parts that render items show nothing meanwhile. Called when a
+     * case opens and by Help ▸ Help. UI thread.
+     *
+     * @return whether a help page was shown: {@code false} without an open
+     *         case or when the case has no help page
+     */
+    public boolean showCaseHelp() {
+        checkUiThread();
+        if (disposed || sessions == null) {
+            return false;
+        }
+        CaseSession session = sessions.getSession();
+        File help = session == null ? null : CaseHelp.of(session);
+        if (help == null) {
+            LOGGER.debug("No help page to show: {}", session == null ? "no case is open" : "the case has none"); //$NON-NLS-1$ //$NON-NLS-2$
+            return false;
+        }
+        showContent(CaseHelp.NAME, new FileContentSource(help), CaseHelp.MEDIA_TYPE);
+        return true;
+    }
+
+    /** Whether the shared selection has an item (the viewers show it, or will). */
+    private boolean hasActiveSelection() {
+        return selection != null && selection.activeItem() != null;
     }
 
     /**

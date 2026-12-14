@@ -2,6 +2,9 @@ package iped.rcp.views.common;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.function.Predicate;
@@ -21,6 +24,8 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItem;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
+import iped.io.IStreamSource;
+import iped.parsers.util.Util;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ExternalOpenPolicy;
@@ -132,6 +137,64 @@ public final class ExternalOpenUi {
         };
         job.setSystem(true);
         job.schedule();
+    }
+
+    /**
+     * Opens shown web content externally, as the link of the page of an HTML
+     * document too big to be shown does (task T133, inventory VW-28; legacy
+     * {@code HtmlViewer.FileHandler.openExternal}, {@code HtmlViewer.java:182-213}):
+     * a temporary copy of {@code content} with the extension {@code .html},
+     * the double-click policy decided on the true extension of that copy
+     * (legacy {@code IOUtil.isToOpenExternally(fileName, Util.getTrueExtension(tmpFile))}),
+     * the confirmation naming {@code fileName} when the policy asks, and the
+     * program the operating system associates with the copy. The copy goes to
+     * the temporary folder of the process and is deleted when it exits, as
+     * the legacy temporary file. UI thread; returns at once.
+     */
+    public static void openContent(Shell shell, String fileName, IStreamSource content) {
+        if (content == null || shell == null || shell.isDisposed()) {
+            return;
+        }
+        Display display = shell.getDisplay();
+        Job job = new Job("Open web content externally") { //$NON-NLS-1$
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
+                try {
+                    openContentInJob(display, shell, fileName, content);
+                } catch (IOException | RuntimeException e) {
+                    LOGGER.warn("Could not open {} externally", fileName, e); //$NON-NLS-1$
+                }
+                return Status.OK_STATUS;
+            }
+        };
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    private static void openContentInJob(Display display, Shell shell, String fileName, IStreamSource content)
+            throws IOException {
+        File copy = Files.createTempFile("iped", ".html").toFile(); //$NON-NLS-1$ //$NON-NLS-2$
+        copy.deleteOnExit();
+        try (InputStream in = content.getSeekableInputStream()) {
+            Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+        String name = fileName == null || fileName.isBlank() ? copy.getName() : fileName;
+        String extension = Util.getTrueExtension(copy);
+        switch (ExternalOpenPolicy.decide(ExternalOpenPolicy.configured(), extension)) {
+            case REFUSE:
+                return;
+            case CONFIRM:
+                if (!confirm(display, shell, ExternalOpenPolicy.confirmationMessage(name, extension))) {
+                    return;
+                }
+                break;
+            case OPEN:
+            default:
+                break;
+        }
+        LOGGER.info("Externally opening a copy of {}", name); //$NON-NLS-1$
+        String path = copy.getCanonicalPath();
+        asyncOnUi(display, () -> launchOrLog(path));
     }
 
     /**

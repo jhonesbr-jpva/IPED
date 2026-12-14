@@ -1,6 +1,7 @@
 package iped.rcp.viewers.part;
 
 import iped.rcp.viewers.SwtMultiViewer;
+import iped.rcp.viewers.html.HtmlContentViewer;
 import iped.rcp.viewers.image.ImageContentViewer;
 import iped.rcp.viewers.image.TiffContentViewer;
 
@@ -19,14 +20,17 @@ import iped.rcp.viewers.image.TiffContentViewer;
  *
  * <p>
  * Registered viewers, lowest priority first: the
- * {@link LegacyPreviewFallbackViewer} (the legacy multi-viewer with the HTML,
- * e-mail and PDF viewers, transitional until task T143) serves every type no
- * SWT viewer renders yet; then the SWT viewers, in the legacy order of
+ * {@link LegacyPreviewFallbackViewer} (the legacy multi-viewer with the e-mail
+ * and PDF viewers, transitional until task T143) serves every type no SWT
+ * viewer renders yet; then the SWT viewers, in the legacy order of
  * {@code ViewerController.java:105-137} (image, CAD, HTML, e-mail, MSG, HTML
  * link, PDF, TIFF, audio, referenced file, and the office viewer last): today
  * the image viewer and the TIFF viewer of task T132, which win over the
- * fallback for {@code image/*} and for {@code image/tiff} and its subtypes.
- * Tasks T095 and T133-T136 insert theirs at their legacy places.
+ * fallback for {@code image/*} and for {@code image/tiff} and its subtypes,
+ * and between them the HTML viewer of task T133 ({@code text/html},
+ * {@code application/xhtml+xml}, {@code text/asp}, {@code text/aspdotnet}),
+ * which the fallback no longer has. Tasks T095 and T134-T136 insert theirs at
+ * their legacy places.
  */
 public class PreviewViewerPart extends AbstractViewerPart {
 
@@ -34,6 +38,7 @@ public class PreviewViewerPart extends AbstractViewerPart {
     protected void registerViewers(SwtMultiViewer multiViewer) {
         multiViewer.addViewer(new LegacyPreviewFallbackViewer());
         multiViewer.addViewer(new ImageContentViewer());
+        multiViewer.addViewer(new HtmlContentViewer());
         multiViewer.addViewer(new TiffContentViewer());
     }
 

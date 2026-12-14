@@ -39,7 +39,6 @@ import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.viewers.EmailViewer;
-import iped.viewers.HtmlViewer;
 import iped.viewers.IcePDFViewer;
 import iped.viewers.MultiViewer;
 import iped.viewers.api.AbstractViewer;
@@ -47,9 +46,10 @@ import iped.viewers.search.HitsUpdater;
 
 /**
  * Transitional viewer of the preview (task T126; removed with the bridge in
- * task T143): the legacy {@link MultiViewer} with the HTML, e-mail and PDF
- * viewers (the image and TIFF viewers left it for their SWT ports in task
- * T132), hosted in an {@link SwtAwtBridgeHost}, registered first
+ * task T143): the legacy {@link MultiViewer} with the e-mail and PDF viewers
+ * (the image and TIFF viewers left it for their SWT ports in task T132, the
+ * HTML viewer for its SWT port in task T133), hosted in an
+ * {@link SwtAwtBridgeHost}, registered first
  * in the {@code SwtMultiViewer} so that every SWT viewer registered after it
  * (tasks T095 and T132-T136) wins over it for the types it renders. This is
  * the only place left where the preview touches AWT/Swing, and the toolkit
@@ -120,8 +120,11 @@ public final class LegacyPreviewFallbackViewer implements ContentViewer {
             viewer = new MultiViewer();
             RcpAttachmentSearcher attachments = new RcpAttachmentSearcher(sessions);
             // legacy relative order of these viewers (ViewerController.java:105-114);
-            // the image and TIFF viewers are the SWT ones of task T132
-            viewer.addViewer(new HtmlViewer());
+            // the image and TIFF viewers are the SWT ones of task T132, and the
+            // HTML viewer the SWT one of task T133: its legacy constructor made a
+            // JFXPanel, which started JavaFX as soon as the preview was created,
+            // whatever the type of the item (on GTK a second GTK loop that hangs
+            // the UI thread, R7, step L2a of task T154)
             viewer.addViewer(new EmailViewer(attachments));
             viewer.addViewer(new IcePDFViewer());
         } catch (RuntimeException | LinkageError e) {

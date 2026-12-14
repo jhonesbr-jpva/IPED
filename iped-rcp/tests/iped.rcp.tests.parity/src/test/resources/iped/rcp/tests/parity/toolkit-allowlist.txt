@@ -72,7 +72,7 @@ iped/rcp/core/awt/AwtImageIoPlugins -> javax/imageio/spi/IIORegistry ; registry 
 
 iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host and the EDT and JavaFX thread marshalling of the bridged viewers ; migration:T143
 iped/rcp/viewers/part/AbstractBridgedViewerPart -> * ; base of the bridged viewer parts with Swing content on the EDT ; migration:T143
-iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer with the HTML, e-mail and PDF viewers in an SWT_AWT bridge, loaded off the UI threads by the SWT pipeline (T126) ; migration:T143
+iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer with the e-mail and PDF viewers in an SWT_AWT bridge, loaded off the UI threads by the SWT pipeline (T126), without the HTML viewer since T133 ; migration:T143
 iped/rcp/viewers/part/MetadataViewerPart -> * ; bridged legacy MetadataViewer ; migration:T131
 iped/rcp/specialized/bridge/* -> * ; legacy App binding, ResultSetViewer providers and hidden JTable mirror of the bridged map and timeline ; migration:T143
 iped/rcp/specialized/parts/AbstractBridgedPart -> * ; base of the bridged specialized parts with Swing content on the EDT ; migration:T143

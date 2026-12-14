@@ -257,6 +257,8 @@ public class LifeCycle {
         MODEL_LABEL_KEYS.put("iped.rcp.app.menuitem.uiscale", "RcpMenu.UiScale");
         MODEL_LABEL_KEYS.put(BrowserDataCleanupHandler.MENU_ITEM_ID, "RcpMenu.ClearBrowserDataOnExit");
         MODEL_LABEL_KEYS.put("iped.rcp.app.menu.help", "RcpMenu.Help");
+        // T127: Help ▸ Help, the label of the legacy Help button (App.java:552)
+        MODEL_LABEL_KEYS.put("iped.rcp.app.menuitem.help", "App.Help");
         MODEL_LABEL_KEYS.put("iped.rcp.app.menuitem.about", "RcpMenu.About");
     }
 

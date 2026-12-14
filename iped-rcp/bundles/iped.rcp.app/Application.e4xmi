@@ -49,6 +49,11 @@
         <children xsi:type="menu:DirectMenuItem" xmi:id="_miClearBrowserData" elementId="iped.rcp.app.menuitem.clearbrowserdata" label="Clear browser data on exit" type="Check" contributionURI="bundleclass://iped.rcp.app/iped.rcp.app.settings.BrowserDataCleanupHandler"/>
       </children>
       <children xsi:type="menu:Menu" xmi:id="_menuHelp" elementId="iped.rcp.app.menu.help" label="Help">
+        <!-- T127 (inventory VW-21): the help page of the open case in the
+             preview, as the legacy Help button of the top panel (label of the
+             legacy key App.Help, set by the lifecycle). Same layout generation
+             as the removal of the graph part (T206). -->
+        <children xsi:type="menu:HandledMenuItem" xmi:id="_miHelp" elementId="iped.rcp.app.menuitem.help" label="Help" command="_cmdHelp"/>
         <children xsi:type="menu:HandledMenuItem" xmi:id="_miAbout" elementId="iped.rcp.app.menuitem.about" label="About IPED" command="_cmdAbout"/>
       </children>
     </mainMenu>
@@ -127,6 +132,8 @@
   <commands xmi:id="_cmdExit" elementId="iped.rcp.command.exit" commandName="Exit"/>
   <handlers xmi:id="_handlerAbout" elementId="iped.rcp.app.handler.about" contributionURI="bundleclass://iped.rcp.app/iped.rcp.app.handlers.AboutHandler" command="_cmdAbout"/>
   <commands xmi:id="_cmdAbout" elementId="iped.rcp.command.about" commandName="About"/>
+  <handlers xmi:id="_handlerHelp" elementId="iped.rcp.app.handler.help" contributionURI="bundleclass://iped.rcp.viewers/iped.rcp.viewers.html.ShowHelpHandler" command="_cmdHelp"/>
+  <commands xmi:id="_cmdHelp" elementId="iped.rcp.command.help" commandName="Help"/>
   <addons xmi:id="_addonCommandService" elementId="org.eclipse.e4.core.commands.service" contributionURI="bundleclass://org.eclipse.e4.core.commands/org.eclipse.e4.core.commands.CommandServiceAddon"/>
   <addons xmi:id="_addonContextService" elementId="org.eclipse.e4.ui.contexts.service" contributionURI="bundleclass://org.eclipse.e4.ui.services/org.eclipse.e4.ui.services.ContextServiceAddon"/>
   <addons xmi:id="_addonBindingService" elementId="org.eclipse.e4.ui.bindings.service" contributionURI="bundleclass://org.eclipse.e4.ui.bindings/org.eclipse.e4.ui.bindings.BindingServiceAddon"/>
