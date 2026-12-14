@@ -553,7 +553,8 @@ public class MailViewerTest {
         int tiff = registered.indexOf(TiffContentViewer.class);
         assertTrue("the legacy order HTML, e-mail, MSG, PDF, TIFF (ViewerController.java:105-137): " + registered,
                 html >= 0 && email > html && msg > email && pdf > msg && tiff > pdf);
-        for (String type : List.of(EMAIL, "message/x-emlx", "message/x-rfc822-mac", MSG)) { //$NON-NLS-1$ //$NON-NLS-2$
+        // the types the SWT viewers take exactly (message/x-rfc822-mac goes to the e-mail viewer by its parent type)
+        for (String type : List.of(EMAIL, "message/x-emlx", MSG)) { //$NON-NLS-1$
             ContentViewer elected = ui(() -> preview.multiViewer().viewers().stream()
                     .filter(viewer -> viewer.supports(type)).reduce((first, second) -> second).orElse(null));
             assertTrue(type + " is rendered by an SWT viewer: " + elected,
