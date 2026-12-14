@@ -264,7 +264,12 @@ public final class ViewerLoadCoordinator {
         // the case the program arguments named opened before the workbench,
         // and so before this coordinator: its help page goes to the preview
         // now (task T127; legacy UICaseDataLoader.java:127-128)
-        if (!hasActiveSelection() && (current == null || current.isEmpty())) {
+        runOnUi(this::showCaseHelpWhenIdle);
+    }
+
+    /** Shows the help page of the open case unless the viewers show something. UI thread. */
+    private void showCaseHelpWhenIdle() {
+        if (!disposed && !hasActiveSelection() && (current == null || current.isEmpty())) {
             showCaseHelp();
         }
     }
