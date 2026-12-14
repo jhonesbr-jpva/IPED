@@ -73,7 +73,6 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.items.ItemAccessService;
-import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.SwtMultiViewer;
@@ -500,19 +499,18 @@ public class MetadataViewerTest {
     @Test
     public void g_afterASearchPreviousAndNextMoveAmongTheHitsOfTheVisibleTabWithoutWrapping() throws Exception {
         requireCase();
+        ItemId jpeg = jpegFile();
+        assumeTrue("the case has no file of extension jpg", jpeg != null);
         showPart(RESULTS_PART_ID);
-        SWTBotTable results = SearchBarDriver.runSearch(bot, "ext:jpg", SEARCH_TIMEOUT_MS); //$NON-NLS-1$
-        assumeTrue("the case has no JPEG file", results.rowCount() > 0);
+        // the highlight terms are the terms of the content field of the query
+        // (QueryBuilder.getQueryStrings, as the legacy UI): "jpg"
+        SWTBotTable results = SearchBarDriver.runSearch(bot, "content:jpg OR ext:jpg", SEARCH_TIMEOUT_MS); //$NON-NLS-1$
+        assumeTrue("the search found nothing", results.rowCount() > 0);
         try {
-            // the results and the viewer parts share the center stack: the row is
-            // chosen with the results in front, and the Metadata part loads the
-            // selection when it is shown
-            IItemId engineId = service(SearchService.class).getCurrent().result().getItem(0);
-            ItemId clicked = new ItemId(engineId.getSourceId(), engineId.getId());
-            results.click(0, Math.min(1, results.columnCount() - 1));
             showPart(METADATA_PART_ID);
             MetadataViewerPart part = part(METADATA_PART_ID, MetadataViewerPart.class);
-            MetadataContentViewer viewer = waitViewer(part, clicked);
+            select(jpeg);
+            MetadataContentViewer viewer = waitViewer(part, jpeg);
             Set<String> terms = ui(() -> part.multiViewer().shownInput().highlightTerms());
             assertTrue("the term of the search is a highlight term: " + terms, terms.contains("jpg")); //$NON-NLS-1$
             ui(() -> {
@@ -604,6 +602,24 @@ public class MetadataViewerTest {
                 if (item != null && !item.isDir() && item.getMetadata().names().length >= 5) {
                     return id;
                 }
+            }
+        }
+        return null;
+    }
+
+    /** A file of the case whose extension is {@code jpg}. */
+    private static ItemId jpegFile() throws IOException {
+        CaseSession session = service(ICaseSessionManager.class).getSession();
+        ItemAccessService access = service(ItemAccessService.class);
+        MultiSearchResult result = new IPEDSearcher(session.getSource(),
+                new TermQuery(new Term(IndexItem.CONTENTTYPE, "jpeg"))).multiSearch(); //$NON-NLS-1$
+        for (int i = 0; i < result.getLength() && i < 500; i++) {
+            IItemId engineId = result.getItem(i);
+            ItemId id = new ItemId(engineId.getSourceId(), engineId.getId());
+            IItem item = access.resolve(id);
+            if (item != null && "jpg".equalsIgnoreCase(item.getExt()) //$NON-NLS-1$
+                    && item.getName().toLowerCase().endsWith(".jpg")) { //$NON-NLS-1$
+                return id;
             }
         }
         return null;

@@ -112,9 +112,11 @@ public final class MetadataContentViewer implements ContentViewer {
     /**
      * Characters of a value the detail panel shows: a longer value ends with an
      * ellipsis there (the copy of its row has it whole). A value without line
-     * breaks is one line of the {@link StyledText}, laid out whole when it wraps.
+     * breaks is one line of the {@link StyledText}, laid out whole when it wraps
+     * (some 20 microseconds a character on the development machine, a few times
+     * per text set): the limit keeps the UI thread far from a second (VW-13).
      */
-    public static final int DETAIL_LIMIT = 20_000;
+    public static final int DETAIL_LIMIT = 10_000;
 
     /** Padding of the title, as the legacy {@code th {padding: 3px}}. */
     private static final int TITLE_PADDING = 3;
