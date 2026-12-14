@@ -156,8 +156,9 @@ import iped.rcp.viewers.web.WebSurface;
  * imports originates no request for them: a loopback trap that every one of
  * those URLs points to gets no request, the policy violations of the page
  * reach the log through the shim and the local delivery served only the
- * documents of the pages; a click on a link to another page (HTML or SVG) and
- * {@code window.open} start nothing (the shim of the page). The navigations
+ * documents of the pages; a click on a link to another page (HTML, or SVG with
+ * {@code href} or the older {@code xlink:href}) and {@code window.open} start
+ * nothing (the shim of the page). The navigations
  * the page starts by itself ({@code meta refresh}, a script) are vetoed and
  * the page of the item stays, but the engine still sends their request, and
  * it opens speculative connections without a request: both are recorded, for
@@ -529,12 +530,22 @@ public class WebContentSafetyTest {
                     + "<meta http-equiv=\"refresh\" content=\"2;url=" + target + "/refresh\"></head>" //$NON-NLS-1$
                     + "<body><a id=\"link\" href=\"" + target + "/link\">link</a>" //$NON-NLS-1$
                     + "<svg width=\"10\" height=\"10\"><a id=\"svglink\" href=\"" + target //$NON-NLS-1$
-                    + "/svglink\"><rect width=\"10\" height=\"10\"/></a></svg></body></html>", Page.of(nonce), //$NON-NLS-1$
-                    ContentServer.cspWithoutPageScripts(nonce));
+                    + "/svglink\"><rect width=\"10\" height=\"10\"/></a></svg>" //$NON-NLS-1$
+                    // an SVG link of the older form: xlink:href, which the HTML parser puts in the XLink
+                    // namespace (review of lane B of wave 5)
+                    + "<svg width=\"10\" height=\"10\"><a id=\"xlink\" xlink:href=\"" + target //$NON-NLS-1$
+                    + "/xlink\"><rect id=\"xlinkrect\" width=\"10\" height=\"10\"/></a></svg></body></html>", //$NON-NLS-1$
+                    Page.of(nonce), ContentServer.cspWithoutPageScripts(nonce));
             ui(() -> surface.setUrl(refreshing.toString()));
             waitTitle(browser, "T128 refresh"); //$NON-NLS-1$
+            assertEquals("the SVG link of the page names its target in the XLink namespace only", target + "/xlink", //$NON-NLS-1$
+                    eval(browser, "var a = document.getElementById('xlink'); return a.hasAttribute('href') ? 'href' :" //$NON-NLS-1$
+                            + " a.getAttributeNS('http://www.w3.org/1999/xlink', 'href');")); //$NON-NLS-1$
             ui(() -> browser.execute("document.getElementById('link').click();" //$NON-NLS-1$
                     + "document.getElementById('svglink').dispatchEvent(new MouseEvent('click', {bubbles: true," //$NON-NLS-1$
+                    + " cancelable: true}));" //$NON-NLS-1$
+                    // the click lands on the shape inside the link, as a click of the mouse does
+                    + "document.getElementById('xlinkrect').dispatchEvent(new MouseEvent('click', {bubbles: true," //$NON-NLS-1$
                     + " cancelable: true}));")); //$NON-NLS-1$
             Thread.sleep(1_000);
             assertEquals("a link keeps the page of the item", refreshing.toString(), ui(browser::getUrl));
@@ -562,8 +573,9 @@ public class WebContentSafetyTest {
                     lines(factory.text(), "New window of a web page refused").size(), sandbox); //$NON-NLS-1$
             assertTrue("no subresource and no script request of the pages reached the network: " + trapped,
                     subresources.isEmpty());
-            assertFalse("a link to another page starts no request: " + trapped,
-                    trapped.stream().anyMatch(r -> r.startsWith("GET /link ") || r.startsWith("GET /svglink "))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse("a link to another page (HTML, SVG with href or with xlink:href) starts no request: " + trapped,
+                    trapped.stream().anyMatch(r -> r.startsWith("GET /link ") || r.startsWith("GET /svglink ") //$NON-NLS-1$ //$NON-NLS-2$
+                            || r.startsWith("GET /xlink "))); //$NON-NLS-1$
             for (String directive : List.of("img-src", "style-src", "script-src", "connect-src", "font-src", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
                     "frame-src", "media-src", "object-src", "form-action")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 assertTrue("the shim reported a " + directive + " violation: " + blocked, blocked.contains(directive));
