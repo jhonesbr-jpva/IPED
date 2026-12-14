@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 import java.util.List;
@@ -148,8 +149,9 @@ public final class ExternalOpenUi {
      * (legacy {@code IOUtil.isToOpenExternally(fileName, Util.getTrueExtension(tmpFile))}),
      * the confirmation naming {@code fileName} when the policy asks, and the
      * program the operating system associates with the copy. The copy goes to
-     * the temporary folder of the process and is deleted when it exits, as
-     * the legacy temporary file. UI thread; returns at once.
+     * the temporary folder of the process (the folder of the engine once a case
+     * is open, task T156) and is deleted when it exits, as the legacy temporary
+     * file. UI thread; returns at once.
      */
     public static void openContent(Shell shell, String fileName, IStreamSource content) {
         if (content == null || shell == null || shell.isDisposed()) {
@@ -173,7 +175,9 @@ public final class ExternalOpenUi {
 
     private static void openContentInJob(Display display, Shell shell, String fileName, IStreamSource content)
             throws IOException {
-        File copy = Files.createTempFile("iped", ".html").toFile(); //$NON-NLS-1$ //$NON-NLS-2$
+        // the temporary folder of the process now (the one of the engine once a
+        // case is open, task T156), not the one the JVM started with
+        File copy = Files.createTempFile(Path.of(System.getProperty("java.io.tmpdir")), "iped", ".html").toFile(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         copy.deleteOnExit();
         try (InputStream in = content.getSeekableInputStream()) {
             Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
