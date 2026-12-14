@@ -1,85 +1,32 @@
 package iped.rcp.viewers.part;
 
-import java.util.Set;
-
-import javax.swing.JComponent;
-
-import iped.data.IItem;
-import iped.engine.data.IPEDSource;
-import iped.engine.task.index.IndexItem;
-import iped.rcp.viewers.bridge.FxSceneGraphInit;
-import iped.rcp.viewers.bridge.SwtAwtBridgeHost;
-import iped.viewers.MetadataViewer;
+import iped.rcp.viewers.SwtMultiViewer;
+import iped.rcp.viewers.meta.MetadataContentViewer;
 
 /**
- * Item-metadata part (legacy "Metadados"): hosts the {@link MetadataViewer}
- * (JavaFX tab pane with Basic/Advanced/Custom properties of the selected item).
- * In the legacy {@code ViewerController} this was a standalone dockable, not a
- * sub-tab of the preview; here it is its own top-level tab again — distinct from
- * the right-side metadata FACET panel ({@code MetadataPanelPart}), which
- * aggregates field values for filtering.
+ * Item metadata part (legacy "Metadados" dock, {@code MetadataViewer}): a
+ * top-level tab whose {@link SwtMultiViewer} holds the SWT/JFace
+ * {@link MetadataContentViewer} (task T131, inventory VW-32, MD-04 and VW-25;
+ * decision DS-10 (b) of the user, 2026-12-08), which shows every item (legacy
+ * {@code isSupportedType} always {@code true}). In the legacy
+ * {@code ViewerController} this was a standalone dock, not a sub-tab of the
+ * preview; it is distinct from the metadata facet panel on the right
+ * ({@code MetadataPanelPart}), which counts field values for filtering. The
+ * content is the item itself, as the legacy dock loaded the item and not its
+ * view file.
+ *
+ * <p>
+ * Chrome (inventory VW-25; legacy dock actions, {@code App.java:1136-1222}):
+ * previous/next hit, enabled while the item shown has highlight terms (legacy
+ * {@code getHitsSupported() == 0}: they move between the hits of the visible
+ * tab), and "fix viewer", which keeps the tab chosen when a metadata entry is
+ * shown; the legacy metadata viewer had no toolbar of its own, so the toolbar
+ * button stays disabled.
  */
-public class MetadataViewerPart extends AbstractBridgedViewerPart {
-
-    private volatile MetadataViewer metadataViewer;
+public class MetadataViewerPart extends AbstractViewerPart {
 
     @Override
-    protected JComponent buildViewer(SwtAwtBridgeHost bridge) {
-        // the legacy viewer can be the first JavaFX user of the process (the
-        // preview starts none since T135): its JFXPanels and the scenes it
-        // posts to the JavaFX thread would otherwise race on the class
-        // initialization of the scene graph and lock the EDT for good
-        FxSceneGraphInit.initialize(MetadataViewer.class);
-        MetadataViewer viewer = new MetadataViewer() {
-            @Override
-            public boolean isNumeric(String field) {
-                return IndexItem.isIntegerNumber(field) || IndexItem.isRealNumber(field);
-            }
-
-            /**
-             * Legacy "fix viewer" ({@code ViewerController.java:91-95}): while
-             * fixed, a metadata entry keeps the selected tab instead of
-             * switching to the metadata tab.
-             */
-            @Override
-            public boolean isFixed() {
-                return isViewerFixed();
-            }
-        };
-        metadataViewer = viewer;
-        return viewer.getPanel();
-    }
-
-    @Override
-    protected void initViewer() {
-        MetadataViewer viewer = metadataViewer;
-        if (viewer != null) {
-            viewer.init();
-        }
-    }
-
-    @Override
-    protected void loadIntoViewer(IItem item, IPEDSource source, String contentType, Set<String> highlightTerms) {
-        MetadataViewer viewer = metadataViewer;
-        if (viewer != null) {
-            viewer.loadFile(item, contentType, highlightTerms);
-        }
-    }
-
-    @Override
-    protected void clearViewer() {
-        MetadataViewer viewer = metadataViewer;
-        if (viewer != null) {
-            viewer.loadFile(null, null, null);
-        }
-    }
-
-    @Override
-    protected void disposeViewer() {
-        MetadataViewer viewer = metadataViewer;
-        metadataViewer = null;
-        if (viewer != null) {
-            viewer.dispose();
-        }
+    protected void registerViewers(SwtMultiViewer multiViewer) {
+        multiViewer.addViewer(new MetadataContentViewer());
     }
 }
