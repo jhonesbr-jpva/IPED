@@ -69,6 +69,8 @@
 *.patch         -text
 # Unmodified copy of https://github.com/EricZimmerman/JumpList/blob/master/JumpList/Resources/AppIDs.txt
 /iped-app/resources/config/conf/AppIDs.txt -text
+# Unmodified copy of the pdf.js 6.5.438 legacy dist (task T136): stored and checked out as is
+/iped-rcp/bundles/iped.rcp.viewers/web/vendor/** -text
 
 #
 # Exclude files from exporting
