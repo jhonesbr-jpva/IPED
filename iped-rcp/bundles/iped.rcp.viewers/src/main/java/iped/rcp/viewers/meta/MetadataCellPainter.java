@@ -147,7 +147,7 @@ public final class MetadataCellPainter extends OwnerDrawLabelProvider {
 
     @Override
     public void update(ViewerCell cell) {
-        Cell content = cells.apply((Integer) cell.getElement());
+        Cell content = cell.getElement() instanceof Integer row ? cells.apply(row) : null;
         cell.setText(content == null ? "" : content.itemText()); //$NON-NLS-1$
         super.update(cell);
     }
@@ -161,11 +161,14 @@ public final class MetadataCellPainter extends OwnerDrawLabelProvider {
     /** The background of the cell: the legacy cell color, or the selection. */
     @Override
     protected void erase(Event event, Object element) {
+        if (!(element instanceof Integer row)) {
+            return; // an item of the virtual table without its row yet: drawn natively
+        }
         Table table = (Table) event.widget;
         Rectangle bounds = cellBounds(event);
         GC gc = event.gc;
         Color oldBackground = gc.getBackground();
-        boolean selected = (event.detail & SWT.SELECTED) != 0 || table.isSelected((Integer) element);
+        boolean selected = (event.detail & SWT.SELECTED) != 0 || table.isSelected(row);
         if (selected) {
             gc.setBackground(table.getDisplay().getSystemColor(SWT.COLOR_LIST_SELECTION));
         } else {
@@ -180,7 +183,9 @@ public final class MetadataCellPainter extends OwnerDrawLabelProvider {
 
     @Override
     protected void paint(Event event, Object element) {
-        int row = (Integer) element;
+        if (!(element instanceof Integer row)) {
+            return;
+        }
         Cell content = cells.apply(row);
         Table table = (Table) event.widget;
         Rectangle bounds = cellBounds(event);
