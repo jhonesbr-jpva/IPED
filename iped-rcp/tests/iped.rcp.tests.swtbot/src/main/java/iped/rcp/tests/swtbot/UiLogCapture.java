@@ -93,6 +93,50 @@ final class UiLogCapture implements AutoCloseable {
         return capture;
     }
 
+    /**
+     * Raises the level of {@code loggerName} (a package of a library) to
+     * {@code levelName} in every logger context of log4j until the handle is
+     * closed (task T136: the WARN lines PDFBox writes for the fonts of the PDFs
+     * of the case copy while the oracle of the PDF viewer reads their text,
+     * about a thousand per run). Best effort: when log4j cannot be reached the
+     * handle does nothing.
+     */
+    static AutoCloseable quiet(String loggerName, String levelName) {
+        List<Runnable> steps = new ArrayList<>();
+        try {
+            Log4j log4j = new Log4j(LoggerFactory.getLogger(UiLogCapture.class).getClass().getClassLoader());
+            Object level = log4j.levelNamed(levelName);
+            for (Object context : log4j.contexts(UiLogCapture.class)) {
+                Object configuration = log4j.configuration(context);
+                Object found = log4j.loggerConfig(configuration, loggerName);
+                if (loggerName.equals(log4j.name(found))) {
+                    Object before = log4j.level(found);
+                    log4j.setLevel(found, level);
+                    steps.add(unchecked(() -> {
+                        log4j.setLevel(found, before);
+                        log4j.updateLoggers(context);
+                    }));
+                } else {
+                    // additive and without appenders: what passes the level goes to the parents
+                    log4j.addLogger(configuration, loggerName, log4j.newLoggerConfig(loggerName, level));
+                    steps.add(unchecked(() -> {
+                        log4j.removeLogger(configuration, loggerName);
+                        log4j.updateLoggers(context);
+                    }));
+                }
+                log4j.updateLoggers(context);
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LoggerFactory.getLogger(UiLogCapture.class).info("Could not quiet {}: {}", loggerName, e.toString()); //$NON-NLS-1$
+        }
+        return () -> {
+            Collections.reverse(steps);
+            for (Runnable step : steps) {
+                step.run();
+            }
+        };
+    }
+
     /** The lines captured so far. */
     String text() {
         return text.toString();

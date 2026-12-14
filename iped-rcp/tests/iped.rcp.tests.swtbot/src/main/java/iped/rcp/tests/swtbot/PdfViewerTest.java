@@ -244,6 +244,13 @@ public class PdfViewerTest {
 
     @Test
     public void c_pdfsOfTheCaseCopyMatchTheLegacyPagesAndTheOracleHighlight() throws Exception {
+        // the fonts of some PDFs of the case have no Unicode mapping: PDFBox would log a WARN line per glyph
+        try (AutoCloseable quiet = UiLogCapture.quiet("org.apache.pdfbox", "ERROR")) { //$NON-NLS-1$ //$NON-NLS-2$
+            comparePdfsOfTheCaseCopy();
+        }
+    }
+
+    private void comparePdfsOfTheCaseCopy() throws Exception {
         List<IItem> pdfs = casePdfs(CASE_PDFS);
         assumeTrue("the case copy has no PDF with text", !pdfs.isEmpty());
         List<String> report = new ArrayList<>();
