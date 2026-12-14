@@ -452,7 +452,6 @@ public final class EmailHtmlGenerator {
             }
 
             File attach;
-            OutputStream outStream;
             String fileExt = ""; //$NON-NLS-1$
             if (attachName != null && attachName.lastIndexOf(".") > -1) { //$NON-NLS-1$
                 fileExt = attachName.substring(attachName.lastIndexOf(".")); //$NON-NLS-1$
@@ -460,40 +459,43 @@ public final class EmailHtmlGenerator {
             }
 
             attach = createTempFile("attach", fileExt); //$NON-NLS-1$
-            outStream = new BufferedOutputStream(new FileOutputStream(attach));
+            // listed (for the deletion) before it is written, and closed whatever
+            // happens: a canceled read leaves no file behind (the legacy viewer
+            // listed it at the end of this method and closed it after the copy)
+            tmpFilesList.add(attach);
+            try (OutputStream outStream = new BufferedOutputStream(new FileOutputStream(attach))) {
 
-            if (type.equalsIgnoreCase("text/plain") || type.equalsIgnoreCase("text/html")) { //$NON-NLS-1$ //$NON-NLS-2$
-                // Look ahead the beginning of the body to check if it is actually UTF-8,
-                // as it is often mislabeled (or not labeled) as windows-1252/ISO-8859-1.
-                // Only up to the first 1MB is validated (the remaining content, if any, is
-                // assumed to use the same encoding).
-                if (StringUtil.isSingleByteWesternCharset(charset)) {
-                    byte[] head = is.readNBytes(UTF8_LOOKAHEAD);
-                    if (StringUtil.isValidUtf8(head, 0, head.length, head.length == UTF8_LOOKAHEAD)) {
-                        charset = charsetUTF8;
+                if (type.equalsIgnoreCase("text/plain") || type.equalsIgnoreCase("text/html")) { //$NON-NLS-1$ //$NON-NLS-2$
+                    // Look ahead the beginning of the body to check if it is actually UTF-8,
+                    // as it is often mislabeled (or not labeled) as windows-1252/ISO-8859-1.
+                    // Only up to the first 1MB is validated (the remaining content, if any, is
+                    // assumed to use the same encoding).
+                    if (StringUtil.isSingleByteWesternCharset(charset)) {
+                        byte[] head = is.readNBytes(UTF8_LOOKAHEAD);
+                        if (StringUtil.isValidUtf8(head, 0, head.length, head.length == UTF8_LOOKAHEAD)) {
+                            charset = charsetUTF8;
+                        }
+                        is = new SequenceInputStream(new ByteArrayInputStream(head), is);
                     }
-                    is = new SequenceInputStream(new ByteArrayInputStream(head), is);
-                }
-                // Reader/Writer keep the decoding state, so multi-byte chars split
-                // between reads are handled correctly.
-                Reader reader = new InputStreamReader(is, charset);
-                Writer writer = new OutputStreamWriter(outStream, charset);
-                char[] buf = new char[65536];
-                int len;
-                while ((len = reader.read(buf)) >= 0) {
-                    String text = new String(buf, 0, len);
-                    if (type.equalsIgnoreCase("text/plain")) { //$NON-NLS-1$
-                        text = LuceneSimpleHTMLEncoder.htmlEncode(text);
-                        text = text.replaceAll("\n", "<br>"); //$NON-NLS-1$ //$NON-NLS-2$
+                    // Reader/Writer keep the decoding state, so multi-byte chars split
+                    // between reads are handled correctly.
+                    Reader reader = new InputStreamReader(is, charset);
+                    Writer writer = new OutputStreamWriter(outStream, charset);
+                    char[] buf = new char[65536];
+                    int len;
+                    while ((len = reader.read(buf)) >= 0) {
+                        String text = new String(buf, 0, len);
+                        if (type.equalsIgnoreCase("text/plain")) { //$NON-NLS-1$
+                            text = LuceneSimpleHTMLEncoder.htmlEncode(text);
+                            text = text.replaceAll("\n", "<br>"); //$NON-NLS-1$ //$NON-NLS-2$
+                        }
+                        writer.write(text);
                     }
-                    writer.write(text);
+                    writer.flush();
+                } else {
+                    IOUtil.copyInputToOutputStream(is, outStream);
                 }
-                writer.flush();
-            } else {
-                IOUtil.copyInputToOutputStream(is, outStream);
             }
-
-            outStream.close();
 
             AttachInfo attachInfo = new AttachInfo(attach, type,
                     (attachName == null ? message("EmailViewer.UnNamed") : attachName)); //$NON-NLS-1$
@@ -526,8 +528,6 @@ public final class EmailHtmlGenerator {
                 // images (inline or not) and other mimes as attachs
                 attachments.put(contentID, attachInfo);
             }
-
-            tmpFilesList.add(attach);
 
         }
 

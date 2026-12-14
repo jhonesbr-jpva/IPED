@@ -1,0 +1,147 @@
+package iped.rcp.tests.parity;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.rcp.tests.parity.RcpToolkitFreeBytecodeTest.ClassRefs;
+import iped.rcp.tests.parity.RcpToolkitFreeBytecodeTest.ConstantPoolReader;
+import iped.rcp.tests.parity.RcpToolkitFreeBytecodeTest.ScannedClass;
+
+/**
+ * Tasks T133 and T135 (step L2a of task T154; FR-031): the preview part builds
+ * no JavaFX component. The legacy HTML and e-mail viewers that the legacy
+ * fallback of the preview ({@code LegacyPreviewFallbackViewer}) built until
+ * then made a {@code JFXPanel} in their constructors ({@code EmailViewer}
+ * extends {@code HtmlLinkViewer}, an {@code HtmlViewer}), which started
+ * JavaFX as soon as the preview was created, whatever the item shown — on GTK
+ * a second GTK loop that hangs the UI thread (research R7). The toolkit guard
+ * of task T121 accepts every reference of that fallback until task T143
+ * ({@code migration:T143}, with {@code *}), so this check reads it apart:
+ * <ul>
+ * <li>the classes of the fallback name no JavaFX type and none of the legacy
+ * viewers that use JavaFX ({@code HtmlViewer}, {@code HtmlLinkViewer},
+ * {@code EmailViewer}, {@code MsgViewer}, {@code AudioViewer},
+ * {@code MetadataViewer}: the classes of iped-viewers that import
+ * {@code javafx}), and neither do the legacy viewer classes they name, one
+ * level down (the PDF viewer and the multi-viewer it builds);</li>
+ * <li>the preview part and the SWT viewers it registers (HTML, e-mail, MSG,
+ * image, TIFF) name none of them either.</li>
+ * </ul>
+ * The run-time leg (no {@code JavaFX Application Thread} after the preview
+ * shows an HTML page, an e-mail and an Outlook message) is the SWTBot
+ * {@code MailViewerTest}; the GTK leg is the Linux phase (task T154).
+ */
+class PreviewWithoutJavaFxTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(PreviewWithoutJavaFxTest.class);
+
+    private static final String FALLBACK = "iped/rcp/viewers/part/LegacyPreviewFallbackViewer"; //$NON-NLS-1$
+
+    /** The legacy viewers that build JavaFX components (the iped-viewers classes that import javafx). */
+    static final Set<String> JAVAFX_VIEWERS = Set.of("iped/viewers/HtmlViewer", "iped/viewers/HtmlLinkViewer", //$NON-NLS-1$ //$NON-NLS-2$
+            "iped/viewers/EmailViewer", "iped/viewers/MsgViewer", "iped/viewers/AudioViewer", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "iped/viewers/MetadataViewer"); //$NON-NLS-1$
+
+    /** The classes of the preview: the part and the SWT viewers it registers. */
+    private static final List<String> PREVIEW_PREFIXES = List.of("iped/rcp/viewers/part/PreviewViewerPart", //$NON-NLS-1$
+            "iped/rcp/viewers/html/", "iped/rcp/viewers/mail/", "iped/rcp/viewers/image/", "iped/rcp/viewers/web/", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "iped/rcp/viewers/SwtMultiViewer"); //$NON-NLS-1$
+
+    @Test
+    void theLegacyFallbackOfThePreviewBuildsNoJavaFxViewer() throws IOException {
+        List<ScannedClass> fallback = classesOf(List.of(FALLBACK));
+        assertFalse(fallback.isEmpty(), "the fallback of the preview is scanned (until T143)");
+        Set<String> legacy = new TreeSet<>();
+        for (ScannedClass scanned : fallback) {
+            for (String type : types(scanned.refs())) {
+                assertNoJavaFx(scanned.refs().name(), type);
+                if (type.startsWith("iped/viewers/")) { //$NON-NLS-1$
+                    legacy.add(type);
+                }
+            }
+        }
+        assertTrue(legacy.contains("iped/viewers/IcePDFViewer"), "the fallback keeps the legacy PDF viewer until T136: " + legacy); //$NON-NLS-1$
+        assertTrue(legacy.contains("iped/viewers/MultiViewer"), "the fallback builds the legacy multi-viewer: " + legacy); //$NON-NLS-1$
+        // one level down: the legacy classes the fallback names build no JavaFX component either
+        for (String type : legacy) {
+            byte[] bytes = classBytes(type);
+            if (bytes == null) {
+                continue; // a nested type or an interface of the API jar not on this path
+            }
+            ClassRefs refs = ConstantPoolReader.read(bytes);
+            for (String referenced : types(refs)) {
+                assertNoJavaFx(type, referenced);
+            }
+        }
+        LOGGER.info("T135 preview without JavaFX: the fallback names {} legacy viewer classes, none with JavaFX: {}", //$NON-NLS-1$
+                legacy.size(), legacy);
+    }
+
+    @Test
+    void thePreviewAndItsSwtViewersNameNoJavaFxViewer() throws IOException {
+        List<ScannedClass> preview = classesOf(PREVIEW_PREFIXES);
+        assertTrue(preview.stream().anyMatch(c -> c.refs().name().equals("iped/rcp/viewers/mail/EmailContentViewer")), //$NON-NLS-1$
+                "the e-mail viewer of T135 is scanned");
+        assertTrue(preview.stream().anyMatch(c -> c.refs().name().equals("iped/rcp/viewers/mail/MsgContentViewer")), //$NON-NLS-1$
+                "the MSG viewer of T135 is scanned");
+        for (ScannedClass scanned : preview) {
+            for (String type : types(scanned.refs())) {
+                assertNoJavaFx(scanned.refs().name(), type);
+            }
+        }
+    }
+
+    private static void assertNoJavaFx(String owner, String type) {
+        assertFalse(type.startsWith("javafx/") || type.startsWith("com/sun/javafx/"), //$NON-NLS-1$ //$NON-NLS-2$
+                owner + " names the JavaFX type " + type);
+        assertFalse(JAVAFX_VIEWERS.contains(type) || JAVAFX_VIEWERS.stream().anyMatch(v -> type.startsWith(v + '$')),
+                owner + " names the legacy JavaFX viewer " + type);
+    }
+
+    /** The scanned production classes whose names start with one of {@code prefixes} (nested classes included). */
+    private static List<ScannedClass> classesOf(List<String> prefixes) throws IOException {
+        List<ScannedClass> found = new ArrayList<>();
+        for (ScannedClass scanned : RcpToolkitFreeBytecodeTest.rcpClasses()) {
+            String name = scanned.refs().name();
+            for (String prefix : prefixes) {
+                if (prefix.endsWith("/") ? name.startsWith(prefix) //$NON-NLS-1$
+                        : name.equals(prefix) || name.startsWith(prefix + '$')) {
+                    found.add(scanned);
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    /** The class types a class names: its constant pool and its descriptors. */
+    private static Set<String> types(ClassRefs refs) {
+        Set<String> types = new TreeSet<>(refs.classes());
+        types.addAll(refs.descriptorTypes());
+        return types;
+    }
+
+    private static byte[] classBytes(String internalName) throws IOException {
+        try (InputStream in = ClassLoader.getSystemResourceAsStream(internalName + ".class")) { //$NON-NLS-1$
+            if (in == null) {
+                LOGGER.debug("No class file for {}", internalName); //$NON-NLS-1$
+                return null;
+            }
+            byte[] bytes = in.readAllBytes();
+            assertNotNull(bytes);
+            return bytes;
+        }
+    }
+}
