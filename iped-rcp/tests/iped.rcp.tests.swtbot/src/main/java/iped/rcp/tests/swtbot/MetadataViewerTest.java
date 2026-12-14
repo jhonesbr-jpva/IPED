@@ -73,6 +73,7 @@ import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.items.ItemAccessService;
+import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.SwtMultiViewer;
@@ -284,10 +285,15 @@ public class MetadataViewerTest {
             assertEquals(longRow, (int) ui(() -> viewer.table(MetadataRows.METADATA).getSelectionIndex()));
             StyledText detail = ui(viewer::detail);
             assertEquals("the whole value in the detail panel", longValue, ui(detail::getText));
-            StyleRange[] ranges = ui(detail::getStyleRanges);
-            assertEquals(1, ranges.length);
-            assertEquals(longValue.indexOf("report"), ranges[0].start); //$NON-NLS-1$
-            assertEquals(MetadataCells.CURRENT_HIT_BACKGROUND, ui(() -> ranges[0].background.getRGB()));
+            List<int[]> marks = ui(viewer::detailMarks);
+            assertEquals(1, marks.size());
+            int at = longValue.indexOf("report"); //$NON-NLS-1$
+            assertEquals("the hit, current", List.of(at, at + 6, 1), List.of(marks.get(0)[0], marks.get(0)[1], marks.get(0)[2]));
+            // the panel styles the hit in the legacy colors of the current hit
+            StyleRange[] styles = ui(() -> viewer.detailStyles(0, detail.getText()));
+            assertEquals(1, styles.length);
+            assertEquals(at, styles[0].start);
+            assertEquals(MetadataCells.CURRENT_HIT_BACKGROUND, ui(() -> styles[0].background.getRGB()));
 
             // another row: its value
             int lines = indexOf(rows, "t131:c"); //$NON-NLS-1$
@@ -463,7 +469,9 @@ public class MetadataViewerTest {
                 viewer.selectTab(MetadataRows.METADATA);
                 return null;
             });
+            long start = System.nanoTime();
             select(viewer.table(MetadataRows.METADATA), hugeRow);
+            long detailMs = (System.nanoTime() - start) / 1_000_000;
             String shownText = ui(() -> viewer.detail().getText());
             assertEquals("the detail panel shows the start of the value", MetadataContentViewer.DETAIL_LIMIT + 1,
                     shownText.length());
@@ -479,9 +487,10 @@ public class MetadataViewerTest {
             });
             assertEquals("Ctrl+C copies the whole value", rows.get(hugeRow).name() + "\t" + huge, clipboardText()); //$NON-NLS-1$
             hold.close();
-            assertTrue("the UI thread was held " + hold.longestMs() + " ms", hold.longestMs() < MAX_HOLD_MS);
-            LOGGER.info("T131 big item: {} rows, a value of {} characters, {} ms of UI thread at most", rows.size(), //$NON-NLS-1$
-                    huge.length(), hold.longestMs());
+            LOGGER.info("T131 big item: {} rows, a value of {} characters, {} ms of UI thread at most, {} ms to show " //$NON-NLS-1$
+                    + "the long value in the detail panel", rows.size(), huge.length(), hold.longestMs(), detailMs);
+            assertTrue("the UI thread was held " + hold.longestMs() + " ms (detail panel " + detailMs + " ms)",
+                    hold.longestMs() < MAX_HOLD_MS);
         }
     }
 
@@ -498,10 +507,14 @@ public class MetadataViewerTest {
             // the results and the viewer parts share the center stack: the row is
             // chosen with the results in front, and the Metadata part loads the
             // selection when it is shown
+            IItemId engineId = service(SearchService.class).getCurrent().result().getItem(0);
+            ItemId clicked = new ItemId(engineId.getSourceId(), engineId.getId());
             results.click(0, Math.min(1, results.columnCount() - 1));
             showPart(METADATA_PART_ID);
             MetadataViewerPart part = part(METADATA_PART_ID, MetadataViewerPart.class);
-            MetadataContentViewer viewer = waitViewer(part, null);
+            MetadataContentViewer viewer = waitViewer(part, clicked);
+            Set<String> terms = ui(() -> part.multiViewer().shownInput().highlightTerms());
+            assertTrue("the term of the search is a highlight term: " + terms, terms.contains("jpg")); //$NON-NLS-1$
             ui(() -> {
                 viewer.selectTab(MetadataRows.BASIC);
                 return null;

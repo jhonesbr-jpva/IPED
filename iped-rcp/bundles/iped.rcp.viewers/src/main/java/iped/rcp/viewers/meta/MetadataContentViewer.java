@@ -12,6 +12,7 @@ import org.eclipse.jface.viewers.TableViewerColumn;
 import org.eclipse.jface.viewers.Viewer;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.SWTError;
+import org.eclipse.swt.custom.LineStyleEvent;
 import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.custom.StackLayout;
 import org.eclipse.swt.custom.StyleRange;
@@ -108,8 +109,12 @@ public final class MetadataContentViewer implements ContentViewer {
     /** Width of the name column (legacy {@code td.s1 {width:170px}}). */
     public static final int NAME_WIDTH = 170;
 
-    /** Characters of a value the detail panel shows (a longer value ends with an ellipsis there; the copy has it whole). */
-    public static final int DETAIL_LIMIT = 100_000;
+    /**
+     * Characters of a value the detail panel shows: a longer value ends with an
+     * ellipsis there (the copy of its row has it whole). A value without line
+     * breaks is one line of the {@link StyledText}, laid out whole when it wraps.
+     */
+    public static final int DETAIL_LIMIT = 20_000;
 
     /** Padding of the title, as the legacy {@code th {padding: 3px}}. */
     private static final int TITLE_PADDING = 3;
@@ -124,6 +129,8 @@ public final class MetadataContentViewer implements ContentViewer {
     private final ToolItem[] tabItems = new ToolItem[MetadataRows.TAB_COUNT];
     private ToolBar tabBar;
     private StyledText detail;
+    /** The hits of the value in the detail panel: {@code [start, end, current]}. UI thread. */
+    private List<int[]> detailMarks = List.of();
     private MetadataCellPainter.Resources resources;
 
     /** The visible tab; the legacy tab pane started on the first one and kept its choice from item to item. */
@@ -202,6 +209,9 @@ public final class MetadataContentViewer implements ContentViewer {
         }
         detail = new StyledText(sash, SWT.READ_ONLY | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL | SWT.BORDER);
         detail.setData(SWTBOT_KEY, DETAIL_ID);
+        // the hits are styled per line shown: style ranges set after the text
+        // would lay the text out again
+        detail.addLineStyleListener(this::detailLineStyles);
         sash.setWeights(3, 1);
 
         // the tabs on the right, as the legacy Side.RIGHT
@@ -407,6 +417,7 @@ public final class MetadataContentViewer implements ContentViewer {
             title.setVisible(false);
             pages[tab].layout(true, true);
         }
+        detailMarks = List.of();
         if (detail != null && !detail.isDisposed()) {
             detail.setText(""); //$NON-NLS-1$
         }
@@ -474,6 +485,7 @@ public final class MetadataContentViewer implements ContentViewer {
         Table table = tables[activeTab].getTable();
         int row = table.getSelectionIndex();
         if (model == null || row < 0 || row >= model.tabs[activeTab].tab().rows().size()) {
+            detailMarks = List.of();
             detail.setText(""); //$NON-NLS-1$
             return;
         }
@@ -481,29 +493,56 @@ public final class MetadataContentViewer implements ContentViewer {
         String value = cells.tab().rows().get(row).value();
         boolean cut = value.length() > DETAIL_LIMIT;
         String text = cut ? value.substring(0, DETAIL_LIMIT) + "\u2026" : value; //$NON-NLS-1$
-        detail.setText(text);
-        List<StyleRange> ranges = new ArrayList<>();
+        int shownLength = Math.min(value.length(), DETAIL_LIMIT);
+        List<int[]> marks = new ArrayList<>();
         int[] ofRow = cells.hitsOfRow(row);
+        int[] current = null;
         for (int i = ofRow[0]; i < ofRow[1]; i++) {
             Hit hit = cells.hits().get(i);
-            if (hit.column() != Column.VALUE || hit.start() >= Math.min(value.length(), DETAIL_LIMIT)) {
+            if (hit.column() != Column.VALUE || hit.start() >= shownLength) {
                 continue;
             }
-            int end = Math.min(hit.end(), Math.min(value.length(), DETAIL_LIMIT));
-            boolean current = i == cells.current();
-            ranges.add(new StyleRange(hit.start(), end - hit.start(),
+            int[] mark = { hit.start(), Math.min(hit.end(), shownLength), i == cells.current() ? 1 : 0 };
+            marks.add(mark);
+            if (mark[2] != 0) {
+                current = mark;
+            }
+        }
+        detailMarks = marks;
+        detail.setText(text);
+        if (current != null) {
+            detail.setSelection(current[0]);
+            detail.showSelection();
+        }
+    }
+
+    /** The hits of a line of the detail panel, in the legacy hit colors. */
+    private void detailLineStyles(LineStyleEvent event) {
+        if (!detailMarks.isEmpty()) {
+            event.styles = detailStyles(event.lineOffset, event.lineText);
+        }
+    }
+
+    /**
+     * The styles of the line of the detail panel at {@code lineStart}: its hits in
+     * the legacy hit colors, the current one in its own. UI thread (also a probe).
+     */
+    public StyleRange[] detailStyles(int lineStart, String lineText) {
+        List<int[]> marks = detailMarks;
+        int lineEnd = lineStart + lineText.length();
+        List<StyleRange> styles = new ArrayList<>();
+        for (int[] mark : marks) {
+            int start = Math.max(mark[0], lineStart);
+            int end = Math.min(mark[1], lineEnd);
+            if (end <= start) {
+                continue;
+            }
+            boolean current = mark[2] != 0;
+            styles.add(new StyleRange(start, end - start,
                     new Color(current ? MetadataCells.CURRENT_HIT_FOREGROUND : MetadataCells.HIT_FOREGROUND),
                     new Color(current ? MetadataCells.CURRENT_HIT_BACKGROUND : MetadataCells.HIT_BACKGROUND)));
         }
-        detail.setStyleRanges(ranges.toArray(new StyleRange[0]));
-        Hit current = cells.current() >= 0 ? cells.hits().get(cells.current()) : null;
-        if (current != null && current.row() == row && current.column() == Column.VALUE
-                && current.start() < text.length()) {
-            detail.setSelection(current.start());
-            detail.showSelection();
-        } else {
-            detail.setTopIndex(0);
-        }
+        return styles.toArray(new StyleRange[0]);
     }
 
     /** Ctrl+C on a table: the selected rows, name and value separated by a tab, CRLF between rows. */
@@ -619,6 +658,11 @@ public final class MetadataContentViewer implements ContentViewer {
     /** The detail panel. */
     public StyledText detail() {
         return detail;
+    }
+
+    /** The hits of the value in the detail panel: {@code [start, end, current]}. */
+    public List<int[]> detailMarks() {
+        return detailMarks;
     }
 
     /** The fonts and images of the cells. */
