@@ -108,7 +108,9 @@ import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.viewers.web.BrowserFactory;
 import iped.rcp.viewers.web.ContentServer;
+import iped.rcp.viewers.web.WebSurface;
 import iped.rcp.views.common.ExternalOpenUi;
 import iped.utils.FileContentSource;
 import iped.viewers.HtmlViewer;
@@ -425,6 +427,59 @@ public class HtmlViewerTest {
             LOGGER.info("T133 too big: {} bytes shown as the legacy page; the link opened a copy of {} bytes", size, //$NON-NLS-1$
                     size);
         } finally {
+            ExternalOpenUi.setLauncher(savedLauncher);
+            if (savedPolicy == null) {
+                analysis.remove(ExternalOpenPolicy.CONFIG_KEY);
+            } else {
+                analysis.setProperty(ExternalOpenPolicy.CONFIG_KEY, savedPolicy);
+            }
+            Files.deleteIfExists(file);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // without a web engine (VW-10, DV-85)
+
+    @Test
+    public void withoutAWebEngineTheViewerShowsTheTextAndOpensItOutside() throws Exception {
+        Path file = write("t133-degraded", "<html><head><title>T133 degraded</title><style>p { color: red }</style>" //$NON-NLS-1$
+                + "<script>var hidden = 'script text';</script></head><body><p>Visible evidence text</p></body></html>"); //$NON-NLS-1$
+        String previous = System.getProperty(BrowserFactory.FORCE_FAILURE_PROP);
+        System.setProperty(BrowserFactory.FORCE_FAILURE_PROP, "true"); //$NON-NLS-1$
+        List<String> launched = new CopyOnWriteArrayList<>();
+        Predicate<String> savedLauncher = ExternalOpenUi.setLauncher(path -> {
+            launched.add(path);
+            return true;
+        });
+        Properties analysis = ConfigurationManager.get().findObject(AnalysisConfig.class).getConfiguration();
+        String savedPolicy = analysis.getProperty(ExternalOpenPolicy.CONFIG_KEY);
+        analysis.setProperty(ExternalOpenPolicy.CONFIG_KEY, "ALWAYS"); //$NON-NLS-1$
+        try (Probe probe = new Probe("T133 degraded")) {
+            assertTrue("the probe viewer has no web engine", ui(() -> probe.viewer.surface().isDegraded()));
+            probe.show("t133-degraded.html", new FileContentSource(file.toFile()), Set.of("evidence")); //$NON-NLS-1$ //$NON-NLS-2$
+            SWTBot shellBot = new SWTBot(probe.shell);
+            String text = shellBot.textWithId(WebSurface.TEXT_ID).getText();
+            assertTrue("the text of the document: " + text, text.contains("Visible evidence text")); //$NON-NLS-1$
+            assertFalse("without the text of its scripts and style sheets: " + text,
+                    text.contains("script text") || text.contains("color: red")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("the localized notice", Messages.getString("RcpWeb.RuntimeMissing"), //$NON-NLS-1$
+                    shellBot.labelWithId(WebSurface.NOTICE_ID).getText());
+            assertNull("no hit navigation without a page", ui(probe.viewer::hits));
+            assertFalse("no in-viewer search without a page", ui(probe.viewer::supportsSearchInViewer));
+            shellBot.buttonWithId(WebSurface.OPEN_ID).click();
+            waitFor("Open externally opens a copy of the document", () -> !launched.isEmpty(), LOAD_TIMEOUT_MS);
+            Path copy = Path.of(launched.get(0));
+            try {
+                assertEquals("the copy has the whole document", Files.size(file), Files.size(copy));
+            } finally {
+                Files.deleteIfExists(copy);
+            }
+        } finally {
+            if (previous == null) {
+                System.clearProperty(BrowserFactory.FORCE_FAILURE_PROP);
+            } else {
+                System.setProperty(BrowserFactory.FORCE_FAILURE_PROP, previous);
+            }
             ExternalOpenUi.setLauncher(savedLauncher);
             if (savedPolicy == null) {
                 analysis.remove(ExternalOpenPolicy.CONFIG_KEY);
@@ -820,7 +875,7 @@ public class HtmlViewerTest {
     private static final class Probe implements AutoCloseable {
 
         final HtmlContentViewer viewer = new HtmlContentViewer();
-        private final Shell shell;
+        final Shell shell;
         private final SwtMultiViewer viewers;
         private final AtomicLong current = new AtomicLong(-1);
         private final List<Long> shown = new CopyOnWriteArrayList<>();
