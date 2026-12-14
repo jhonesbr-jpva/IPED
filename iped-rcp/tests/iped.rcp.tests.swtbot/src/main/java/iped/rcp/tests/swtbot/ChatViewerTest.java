@@ -689,6 +689,32 @@ public class ChatViewerTest {
                     "return document.querySelector('lottie-player').currentState;")); //$NON-NLS-1$
             Thread.sleep(QUIET_MS);
             assertEquals("no request reaches the network: " + trap.requests(), List.of(), trap.requests());
+
+            // the policy of task T128 without data: in connect-src refuses the fetch of the animation
+            String strict = ContentServer.CSP_WITH_PAGE_SCRIPTS.replace("connect-src swt: data:", "connect-src swt:"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse("the policy lets the scripts fetch data: URLs", strict.equals(ContentServer.CSP_WITH_PAGE_SCRIPTS));
+            long stamp = PROBE_STAMPS.incrementAndGet();
+            ContentServer.get().openStamp(stamp);
+            try {
+                assertTrue(ContentServer.get().publishDocument(stamp,
+                        ContentServer.Content.ofBytes(utf8(html), "text/html; charset=UTF-8"), strict)); //$NON-NLS-1$
+                String url = ContentServer.get().documentUri(stamp).toString();
+                ui(() -> {
+                    probe.viewer.surface().setUrl(url);
+                    return null;
+                });
+                waitFor("the page under the stricter policy loads", () -> String.valueOf(ui(browser::getUrl))
+                        .contains("/doc/" + stamp + "/") //$NON-NLS-1$ //$NON-NLS-2$
+                        && "complete".equals(HtmlViewerTest.eval(browser, "return document.readyState;")), //$NON-NLS-1$ //$NON-NLS-2$
+                        LOAD_TIMEOUT_MS);
+                waitFor("without data: in connect-src the sticker fails to load", () -> "error".equals( //$NON-NLS-1$
+                        HtmlViewerTest.eval(browser, "var p = document.querySelector('lottie-player');" //$NON-NLS-1$
+                                + "return p ? String(p.currentState) : null;")), //$NON-NLS-1$
+                        LOAD_TIMEOUT_MS);
+                LOGGER.info("T134 Discord sticker under the policy without data: in connect-src: state error"); //$NON-NLS-1$
+            } finally {
+                ContentServer.get().retireStamp(stamp);
+            }
         }
     }
 
@@ -985,9 +1011,10 @@ public class ChatViewerTest {
      * another item (the table was sorted or filtered meanwhile).
      */
     private Boolean tableChecked(Listed item) {
+        // the finder of SWTBot waits for the widget: never on the UI thread
+        Table table = (Table) bot.tableWithId(ResultsTablePart.TABLE_WIDGET_ID).widget;
         return ui(() -> {
-            Table table = (Table) bot.tableWithId(ResultsTablePart.TABLE_WIDGET_ID).widget;
-            if (item.row() >= table.getItemCount()) {
+            if (table.isDisposed() || item.row() >= table.getItemCount()) {
                 return null;
             }
             TableItem row = table.getItem(item.row());
