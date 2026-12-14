@@ -166,7 +166,13 @@ SWT 3.126 não deixa trocar (aprovado pelo usuário na mesma data). Nunca dentro
 caso e sem conteúdo de evidência (a
 entrega local manda `Cache-Control: no-store`): guarda os tiles do mapa e os
 recursos do Google. Limpeza opcional ao sair (T208), com a preferência em
-`~/.iped/UiBrowserData.txt`, no estilo do `UiTheme.txt`.
+`~/.iped/UiBrowserData.txt`, no estilo do `UiTheme.txt` (chave `clearOnExit`,
+desligada por padrão): toda UI que cria um `Browser` segura até o fim a trava
+compartilhada de `~/.iped/webview/.lock`; ligada, a saída entrega a `EBWebView` (no
+Linux, as duas pastas XDG do programa) a um processo auxiliar (`BrowserDataReaper`)
+que a apaga, com a trava exclusiva, depois que a UI e os processos do motor dela
+terminam e só se nenhuma outra UI segura a trava, e com ela o `.lock` e a pasta, se
+vazia; o que sobra sai na próxima subida, antes do primeiro `Browser`.
 
 ### GraphDocument e GraphAnalysisService (`iped.rcp.core.graph`) — fora deste release
 

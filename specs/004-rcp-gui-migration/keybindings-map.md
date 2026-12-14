@@ -116,6 +116,7 @@
 |---|---|---|
 | Menu `View → Theme` | Tema claro/escuro/sistema (FR-018, T044) | A UI atual não tem menu bar; divergência DV-14 no §18 do inventário |
 | Menu `View → UI Scale...` | Diálogo de escala (paridade do item do menu Options legado, mesma `~/.iped/UiScale.txt`) | Aplica no próximo start (igual ao legado) |
+| Menu `View → Clear browser data on exit` ("Limpar dados do navegador ao sair") | Item checável: ligado, a saída da UI entrega os dados e o cache do `Browser` (cookies, tiles do mapa) a um processo auxiliar que os apaga depois que o processo termina, se nenhuma outra UI os usa; o que sobra sai na próxima subida (T208, decisão DS-06(d)) | Sem atalho; escolha por usuário em `~/.iped/UiBrowserData.txt`, desligada por padrão; DV-91 do inventário |
 | `F12` / `Ctrl+Shift+I` (foco num viewer de evidência com `Browser`) | DevTools do motor (WebView2; no WebKitGTK, "Inspecionar elemento" do menu) | DS-05 (b), 2026-12-08; DV-86 do inventário |
 | `Ctrl+P` / `Ctrl+S` / `F5` (idem) | Imprimir, salvar a página e recarregar o mesmo item, do motor (no pdf.js, Ctrl+S salva a cópia do PDF em Java) | DS-05 (b); sem equivalente nos viewers HTML legados |
 
