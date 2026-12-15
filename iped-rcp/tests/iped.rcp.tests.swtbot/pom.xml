@@ -175,7 +175,11 @@
                          ~/.iped/UiBrowserData.txt of the user. So do the
                          default settings of the hex viewer
                          (HexSettingsStore.FILE_PROP, T130): no test reads or
-                         writes ~/.iped/hexviewer.properties. -->
+                         writes ~/.iped/hexviewer.properties. So do the last
+                         source of the map tiles and the key of the Google
+                         Maps API (MapTileSettings.TILE_SERVER_FILE_PROP and
+                         GOOGLE_KEY_FILE_PROP, T137): no test reads or writes
+                         ~/.iped/last_tileserver.txt nor ~/.iped/googleApi.key. -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -191,6 +195,8 @@
                         -Diped.rcp.webview.dir=${project.build.directory}/webview
                         -Diped.rcp.browserdata.file=${project.build.directory}/UiBrowserData.txt
                         -Diped.rcp.hexviewer.file=${project.build.directory}/hexviewer.properties
+                        -Diped.rcp.map.tileserver.file=${project.build.directory}/last_tileserver.txt
+                        -Diped.rcp.map.googlekey.file=${project.build.directory}/googleApi.key
                         -Dorg.eclipse.swt.browser.DefaultType=edge
                         -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
                         --add-opens=java.base/java.util=ALL-UNNAMED

@@ -336,13 +336,19 @@
                          code and the report generations run in child JVMs
                          with their own user.home). So do the default settings
                          of the hex viewer (HexSettingsStore.FILE_PROP, T130):
-                         no test reads or writes ~/.iped/hexviewer.properties. -->
+                         no test reads or writes ~/.iped/hexviewer.properties.
+                         So do the last source of the map tiles and the key of
+                         the Google Maps API (MapTileSettings, T137): no test
+                         reads or writes ~/.iped/last_tileserver.txt nor
+                         ~/.iped/googleApi.key. -->
                     <argLine>-Xmx4g
                         -Djava.security.manager=allow
                         -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
                         -Diped.rcp.iconsize.file=${project.build.directory}/UiIconSize.txt
                         -Diped.rcp.reportprops.file=${project.build.directory}/reportProps.dat
                         -Diped.rcp.hexviewer.file=${project.build.directory}/hexviewer.properties
+                        -Diped.rcp.map.tileserver.file=${project.build.directory}/last_tileserver.txt
+                        -Diped.rcp.map.googlekey.file=${project.build.directory}/googleApi.key
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED
