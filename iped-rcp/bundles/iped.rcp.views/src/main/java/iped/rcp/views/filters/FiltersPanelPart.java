@@ -388,7 +388,7 @@ public class FiltersPanelPart {
         // T233 and T227: the filters of the moment, read here on the UI thread
         // once the listeners are in. e4 creates the part the first time its tab
         // shows (behind the metadata tab), so a filter applied before would
-        // leave the label empty, and "Clear" hidden, until the next change; a
+        // leave the list empty, and "Clear" hidden, until the next change; a
         // change made after the subscription reaches them through the
         // listeners, which read the filters again when they run
         showActiveFilters();

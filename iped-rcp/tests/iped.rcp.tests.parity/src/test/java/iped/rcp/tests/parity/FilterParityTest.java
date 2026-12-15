@@ -41,11 +41,13 @@ import iped.engine.search.ImageSimilarityLowScoreFilter;
 import iped.engine.search.ImageSimilarityScorer;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
+import iped.engine.search.SimilarDocumentSearch;
 import iped.engine.task.index.IndexItem;
 import iped.engine.task.similarity.ImageSimilarityTask;
 import iped.properties.BasicProps;
 import iped.rcp.core.filters.BookmarkFilters;
 import iped.rcp.core.filters.ComboFilters;
+import iped.rcp.core.filters.DefinedFilter;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.FilterTreeNode;
 import iped.rcp.core.filters.SavedFiltersStore;
@@ -603,6 +605,60 @@ class FilterParityTest {
         filterState.setQueryFilter(FilterStateService.SIMILAR_DOCUMENT, query, "similarDoc");
         assertEquals(baselineCount(composedBaseline("", query)), (long) searchService.runSearch("").size(),
                 "similar document count diverged from the legacy query");
+    }
+
+    /**
+     * T235 (inventory FI-14): the threshold of the similar documents search,
+     * set in the menu of the list of the applied filters, makes the search
+     * again with the new percentage and the same reference, as the legacy
+     * {@code SimilarDocumentFilter.setQuantityValue} makes its query again
+     * ({@code App.java:2141-2147,2178-2182}): at 50% the slot holds the query
+     * of {@code SimilarDocumentSearch.getQueryForSimilarDocs} with 50% and
+     * lists what the legacy composition lists with it. Guarded by the
+     * capability: the term vectors of the case and a reference with content.
+     */
+    @Test
+    void similarDocumentThresholdMakesTheLegacyQueryAgain() throws Exception {
+        assumeTrue(SimilarityFilters.isSimilarDocumentsEnabled(), "the case stores no term vectors");
+        SimilarDocumentSearch legacy = new SimilarDocumentSearch();
+        IItemId reference = null;
+        for (String candidates : List.of(BasicProps.TYPE + ":txt", BasicProps.TYPE + ":html", BasicProps.TYPE + ":pdf")) {
+            MultiSearchResult found = new IPEDSearcher(source, candidates).multiSearch();
+            for (int i = 0; i < Math.min(found.getLength(), 40) && reference == null; i++) {
+                if (legacy.getQueryForSimilarDocs(found.getItem(i), 70, source) instanceof BooleanQuery bool
+                        && bool.clauses().size() >= 8) {
+                    reference = found.getItem(i);
+                }
+            }
+            if (reference != null) {
+                break;
+            }
+        }
+        assumeTrue(reference != null, "no document with enough terms of its own among the text documents");
+        String name = source.getItemByItemId(reference).getName();
+
+        assertTrue(SimilarityFilters.setSimilarDocument(filterState, source, reference, name, 70));
+        long at70 = searchService.runSearch("").size();
+        assertEquals(SimilarityFilters.similarDocumentLabel(70, name),
+                filterState.getActiveFilters().get(FilterStateService.SIMILAR_DOCUMENT));
+
+        assertTrue(SimilarityFilters.setSimilarDocumentPercent(filterState, source, 50));
+        Query legacy50 = legacy.getQueryForSimilarDocs(reference, 50, source);
+        assertEquals(legacy50, filterState.getQueryFilter(FilterStateService.SIMILAR_DOCUMENT),
+                "the query of the legacy search with 50%");
+        DefinedFilter filter = SimilarityFilters.similarDocumentFilter(filterState);
+        assertNotNull(filter);
+        assertEquals(50, filter.threshold());
+        assertEquals(reference.getSourceId(), filter.reference().getSourceId());
+        assertEquals(reference.getId(), filter.reference().getId());
+        assertEquals(SimilarityFilters.similarDocumentLabel(50, name),
+                filterState.getActiveFilters().get(FilterStateService.SIMILAR_DOCUMENT));
+        long at50 = searchService.runSearch("").size();
+        assertEquals(baselineCount(composedBaseline("", legacy50)), at50,
+                "the listing at 50% diverged from the legacy query with 50%");
+        assertTrue(at50 >= at70, "a lower percentage lists at least the items of a higher one");
+        System.out.println("T235 similar documents of " + name + ": " + at70 + " items at 70%, " + at50
+                + " at 50% (" + ((BooleanQuery) legacy50).clauses().size() + " terms)");
     }
 
     // ------------------------------------------------------------------

@@ -20,10 +20,17 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.apache.lucene.index.FieldInfos;
+import org.apache.lucene.search.BooleanClause;
+import org.apache.lucene.search.BooleanClause.Occur;
+import org.apache.lucene.search.BooleanQuery;
+import org.apache.lucene.search.Query;
+import org.apache.lucene.search.TermQuery;
+import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.MElementContainer;
 import org.eclipse.e4.ui.model.application.ui.MUIElement;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
@@ -31,11 +38,17 @@ import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.jface.dialogs.IDialogConstants;
+import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabItem;
+import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
@@ -69,19 +82,29 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
+import iped.engine.search.SimilarDocumentSearch;
+import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.filters.AppliedFilters;
+import iped.rcp.core.filters.AppliedFilters.Filter;
+import iped.rcp.core.filters.AppliedFilters.Filterer;
 import iped.rcp.core.filters.ComboFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SavedFiltersStore;
+import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.filters.SkippedSavedFilters;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.rcp.views.filters.AppliedFiltersTree;
+import iped.rcp.views.filters.FiltererMenu;
 import iped.rcp.views.filters.FiltersPanelPart;
 import iped.rcp.views.trees.BookmarkTreePart;
 import iped.rcp.views.trees.CategoryTreePart;
@@ -127,10 +150,22 @@ import iped.utils.UTF8Properties;
  *
  * <p>
  * Task T233 (inventory FI-13): the part of the panel made after a filter was
- * applied shows the active filters in its label from its creation on. The
- * workbench is one for every UI test class and the part may exist already, so
- * the test takes it out of the rendering (e4 disposes it), applies the filter
- * and puts it back; the stacks it touched show the parts they showed before.
+ * applied shows the active filters from its creation on (in the list of the
+ * applied filters since task T235). The workbench is one for every UI test
+ * class and the part may exist already, so the test takes it out of the
+ * rendering (e4 disposes it), applies the filter and puts it back; the stacks
+ * it touched show the parts they showed before.
+ *
+ * <p>
+ * Task T235 (inventory FI-14): the list of the applied filters of the legacy —
+ * the legacy filterers by their names, the checked box on the alert color of
+ * those with filters, which takes out only their filters, the filters as
+ * children, the menu with "Clear filters", "Go to the referenced item" and the
+ * threshold of the similar documents — over the case copy; the threshold leg
+ * runs where the case stores the term vectors (the copies do), the leg of the
+ * similar faces waits for a case with faces (decision "Faces (T173/T174)").
+ * The menu opens through the menu-detect event of the tree and the box takes
+ * a mouse-down event at its image, as a click there gives.
  */
 public class FiltersPanelTest {
 
@@ -619,14 +654,16 @@ public class FiltersPanelTest {
 
             AtomicInteger changes = new AtomicInteger();
             Runnable stopCounting = filterState.addChangeListener(changes::incrementAndGet);
-            String label;
+            Shown categories;
             String clear;
             Map<String, String> active;
             try {
                 renderFiltersPart(true);
                 bot.cTabItem(FILTERS_TAB).activate();
                 assertNotNull("the tab of the filters panel made the part", filtersPartObject());
-                label = bot.labelWithId(FiltersPanelPart.ACTIVE_FILTERS_WIDGET_ID).getText();
+                // T235: the list of the applied filters in place of the label
+                categories = node(shown(bot.treeWithId(FiltersPanelPart.ACTIVE_FILTERS_WIDGET_ID)),
+                        CATEGORY_FILTERER);
                 clear = clearAllShown();
                 active = filterState.getActiveFilters();
                 assertEquals("no other change of the filters while the part was made", 0, changes.get());
@@ -635,8 +672,11 @@ public class FiltersPanelTest {
             }
             assertTrue("the category is an active filter: " + active,
                     active.containsKey(FilterStateService.CATEGORIES));
-            assertEquals("the label of the part made after the filter shows the active filters ('Clear' shows "
-                    + clear + ")", active.toString(), label);
+            assertTrue("the list of the part made after the filter shows the category filter with its box ('Clear'"
+                    + " shows " + clear + "): " + categories, categories.box());
+            assertEquals("the list of the part made after the filter shows the category",
+                    termsOfTheCategoryFilter(), categories.filters());
+            String label = categories.name() + " " + categories.filters();
             // T227: "Clear" follows the filters of the moment from the creation on
             assertEquals("'Clear' of the part made after the filter, one filter", 1,
                     filterState.getNumFilters(searchService.isTimelineView()));
@@ -709,6 +749,438 @@ public class FiltersPanelTest {
             showPart(leftBefore);
         }
     }
+
+    // ------------------------------------------------------------------
+    // the list of the applied filters (task T235)
+
+    /** The legacy filterers of the list the legs use (the ids of {@link AppliedFilters}). */
+    private static final String CATEGORY_FILTERER = "iped.app.ui.CategoryTreeListener";
+    private static final String BOOKMARK_FILTERER = "iped.app.ui.BookmarksTreeListener";
+    private static final String DUPLICATES_FILTERER = "iped.app.ui.App$DuplicatesFilterer";
+    private static final String SEARCH_FILTERER = "iped.app.ui.App$SearchFilterer";
+    private static final String DOCUMENTS_FILTERER = "iped.app.ui.App$SimilarDocumentFilterer";
+
+    /**
+     * FI-14 (task T235; legacy {@code FiltersPanel.java:80-127},
+     * {@code CheckBoxTreeCellRenderer.java:58-100}, {@code FiltererMenu.java:
+     * 28-57}): with a category, the bookmark filter "[No Bookmarks]" and the
+     * duplicates filter on, the list shows the legacy filterers in the legacy
+     * order by their names ("Filtro de Categorias", "Filtro de Marcadores"...
+     * in Portuguese), those three with the checked box on the alert color of
+     * the legacy and their filters — the normalized name of the category the
+     * query searches, "[No Bookmarks]", the text of the duplicates filter —,
+     * the others without box nor filters. The box of the category takes out
+     * only it and lists again; "Clear filters" of the menu of the bookmark
+     * filterer takes out only it and lists again; the box of the duplicates
+     * takes it out, and the duplicates box of the panel follows its slot.
+     */
+    @Test
+    public void theListShowsTheFiltersOfEachFiltererAndItsBoxAndMenuTakeOutOnlyThem() throws Exception {
+        MPart leftBefore = shownInTheStackOf(CATEGORY_PART_ID);
+        SWTBotTreeItem categories = null;
+        SWTBotTreeItem bookmarkNodes = null;
+        try {
+            SWTBotTree list = appliedFilters();
+            List<String> names = AppliedFilters.LEGACY_IDS.stream().map(AppliedFilters::name).toList();
+            List<Shown> before = shown(list);
+            assertTrue("the legacy filterers come first: " + before, before.size() >= names.size());
+            assertEquals("the legacy filterers by their names, in the legacy order", names,
+                    before.stream().map(Shown::name).toList().subList(0, names.size()));
+            for (Shown node : before) {
+                assertFalse("no filter yet: " + node, node.box());
+                assertEquals("no filter yet: " + node, List.of(), node.filters());
+            }
+
+            SWTBotTreeItem categoryNodes = categoryRoot();
+            String category = applyACategory(categoryNodes);
+            categories = categoryNodes;
+            SWTBotTreeItem bookmarkTree = bookmarkRoot();
+            applyNoBookmarks(bookmarkTree);
+            bookmarkNodes = bookmarkTree;
+            long beforeDuplicates = searchService.getCurrent().generation();
+            bot.cTabItem(FILTERS_TAB).activate();
+            bot.checkBoxWithId(FiltersPanelPart.DUPLICATES_WIDGET_ID).click();
+            waitForListing(beforeDuplicates, "the duplicates filter",
+                    listed -> filterState.getActiveFilters().containsKey(FilterStateService.DUPLICATES));
+
+            list = appliedFilters();
+            List<String> category0 = termsOfTheCategoryFilter();
+            String noBookmarks = Messages.getString("BookmarksTreeModel.NoBookmarks", new Object[0]);
+            String duplicates = Messages.getString("FilterValue.Duplicates");
+            Shown categoryNode = waitForNode(list, CATEGORY_FILTERER,
+                    node -> node.box() && node.filters().equals(category0),
+                    "the category filterer with the category " + category);
+            Shown bookmarkNode = waitForNode(list, BOOKMARK_FILTERER,
+                    node -> node.box() && node.filters().equals(List.of(noBookmarks)), "the bookmark filterer");
+            Shown duplicatesNode = waitForNode(list, DUPLICATES_FILTERER,
+                    node -> node.box() && node.filters().equals(List.of(duplicates)), "the duplicates filterer");
+            RGB alert = new RGB(AppliedFiltersTree.ALERT_RED, AppliedFiltersTree.ALERT_GREEN,
+                    AppliedFiltersTree.ALERT_BLUE);
+            for (Shown node : List.of(categoryNode, bookmarkNode, duplicatesNode)) {
+                assertEquals("the alert color of the legacy on " + node.name(), alert, node.background());
+            }
+            for (Shown node : shown(list)) {
+                if (!List.of(CATEGORY_FILTERER, BOOKMARK_FILTERER, DUPLICATES_FILTERER).contains(node.id())) {
+                    assertFalse("no box on " + node, node.box());
+                    assertEquals("no filter on " + node, List.of(), node.filters());
+                }
+            }
+            LOGGER.info("T235 FI-14: {} {}, {} {}, {} {}", categoryNode.name(), categoryNode.filters(),
+                    bookmarkNode.name(), bookmarkNode.filters(), duplicatesNode.name(), duplicatesNode.filters());
+
+            // the box of the category takes out only it
+            long beforeBox = searchService.getCurrent().generation();
+            clickTheBox(list, CATEGORY_FILTERER);
+            waitForListing(beforeBox, "the box of the category",
+                    listed -> !filterState.getActiveFilters().containsKey(FilterStateService.CATEGORIES)
+                            && filterState.getActiveFilters().containsKey(FilterStateService.BOOKMARKS)
+                            && filterState.getActiveFilters().containsKey(FilterStateService.DUPLICATES));
+            list = appliedFilters();
+            waitForNode(list, CATEGORY_FILTERER, node -> !node.box() && node.filters().isEmpty(),
+                    "the category filterer without filters");
+
+            // "Clear filters" of the menu of the bookmark filterer takes out only it
+            SWTBotShell menu = openTheMenu(list, BOOKMARK_FILTERER, -1);
+            assertFalse("no 'Go to' on a filterer", hasWidget(menu, FiltererMenu.GO_TO_WIDGET_ID));
+            assertFalse("no threshold on a filterer", hasWidget(menu, FiltererMenu.THRESHOLD_WIDGET_ID));
+            long beforeMenu = searchService.getCurrent().generation();
+            menu.bot().buttonWithId(FiltererMenu.CLEAR_WIDGET_ID).click();
+            waitForListing(beforeMenu, "'Clear filters' of the bookmark filterer",
+                    listed -> !filterState.getActiveFilters().containsKey(FilterStateService.BOOKMARKS)
+                            && filterState.getActiveFilters().containsKey(FilterStateService.DUPLICATES));
+            list = appliedFilters();
+            waitForNode(list, BOOKMARK_FILTERER, node -> !node.box(), "the bookmark filterer without filters");
+            waitForNode(list, DUPLICATES_FILTERER, Shown::box, "the duplicates filterer still on");
+            assertTrue("the duplicates box of the panel stays on",
+                    bot.checkBoxWithId(FiltersPanelPart.DUPLICATES_WIDGET_ID).isChecked());
+
+            // the box of the duplicates takes it out, and the box of the panel follows its slot
+            long beforeDuplicatesBox = searchService.getCurrent().generation();
+            clickTheBox(list, DUPLICATES_FILTERER);
+            waitForListing(beforeDuplicatesBox, "the box of the duplicates", listed -> !filterState.hasFilters());
+            bot.cTabItem(FILTERS_TAB).activate();
+            waitUntil("the duplicates box of the panel must follow its slot",
+                    () -> !bot.checkBoxWithId(FiltersPanelPart.DUPLICATES_WIDGET_ID).isChecked(), SEARCH_TIMEOUT_MS);
+        } finally {
+            // the trees that filtered keep their nodes selected after the list took
+            // their filters out: their roots, which list once more, as they started
+            if (bookmarkNodes != null) {
+                selectTheRootAgain(BOOKMARK_PART_ID, bookmarkNodes);
+            }
+            if (categories != null) {
+                selectTheRootAgain(CATEGORY_PART_ID, categories);
+            }
+            showPart(leftBefore);
+        }
+    }
+
+    /**
+     * FI-14 (task T235; legacy {@code App.SearchFilterer}, {@code App.java:
+     * 2049-2105}): the search of the bar is the keyword search filterer of the
+     * list, with the query as its filter; its box empties the field of the bar
+     * and lists the whole case without a query.
+     */
+    @Test
+    public void theSearchOfTheBarIsAFiltererWhoseBoxEmptiesTheBar() {
+        int total = searchService.getCurrent().size();
+        String query = BasicProps.ISDIR + ":true";
+        SearchBarDriver.runSearch(bot, query, SEARCH_TIMEOUT_MS);
+        assumeTrue("the case must have folders and other items", searchService.getCurrent().size() < total);
+        SWTBotTree list = appliedFilters();
+        waitForNode(list, SEARCH_FILTERER, node -> node.box() && node.filters().equals(List.of(query)),
+                "the keyword search filterer with the query");
+
+        long before = searchService.getCurrent().generation();
+        clickTheBox(list, SEARCH_FILTERER);
+        ResultSet listed = waitForListing(before, "the box of the search",
+                current -> current.queryText().isEmpty() && current.size() == total);
+        assertEquals("the field of the bar empties", "",
+                bot.comboBoxWithId(TriageFlowTest.SEARCH_COMBO_ID).getText());
+        waitForNode(appliedFilters(), SEARCH_FILTERER, node -> !node.box() && node.filters().isEmpty(),
+                "the keyword search filterer without the query");
+        LOGGER.info("T235 FI-14: the box of the search listed the case without '{}': {} items", query,
+                listed.size());
+    }
+
+    /**
+     * FI-14 (task T235; legacy {@code SimilarDocumentFilter}, {@code App.java:
+     * 2118-2183}, {@code FiltererMenu.java:59-105}, {@code SliderMenuItem}):
+     * on the case copy, which stores the term vectors, a similar documents
+     * search of a text document shows its filter in the list; its menu has
+     * "Go to the referenced item" and the threshold at 70 under the text
+     * {@code <Value>:70}; the threshold at 50 makes the search again when the
+     * menu closes and lists what the legacy query with 50% lists; "Go to the
+     * referenced item" highlights the reference in the table and gives it to
+     * the viewers, and gives the legacy message when the listing does not hold
+     * it.
+     */
+    @Test
+    public void theSimilarDocumentsGoToTheirReferenceAndTakeTheThresholdOfTheMenu() throws Exception {
+        assumeTrue("the case stores no term vectors", SimilarityFilters.isSimilarDocumentsEnabled());
+        IPEDMultiSource source = sessions.getSession().getSource();
+        SimilarDocumentSearch legacy = new SimilarDocumentSearch();
+        IItemId reference = documentWithTerms(source, legacy);
+        assumeTrue("no document with enough terms of its own among the text documents", reference != null);
+        String name = source.getItemByItemId(reference).getName();
+        try {
+            assertTrue(SimilarityFilters.setSimilarDocument(filterState, source, reference, name, 70));
+            long before = searchService.getCurrent().generation();
+            searchService.refresh();
+            waitForListing(before, "the similar documents at 70%", listed -> true);
+            String label70 = SimilarityFilters.similarDocumentLabel(70, name);
+            SWTBotTree list = appliedFilters();
+            Shown documents = waitForNode(list, DOCUMENTS_FILTERER,
+                    node -> node.box() && node.filters().equals(List.of(label70)), "the similar documents filterer");
+            Filter filter = documents.data().get(0);
+            assertEquals(70, (int) filter.threshold());
+            assertEquals(reference.getId(), filter.item().getId());
+
+            // the threshold of the menu, from 70 to 50, applied when the menu closes
+            SWTBotShell menu = openTheMenu(list, DOCUMENTS_FILTERER, 0);
+            assertTrue("'Go to the referenced item' on the filter", hasWidget(menu, FiltererMenu.GO_TO_WIDGET_ID));
+            assertFalse("no 'Clear filters' on a filter", hasWidget(menu, FiltererMenu.CLEAR_WIDGET_ID));
+            assertEquals(70, menu.bot().scaleWithId(FiltererMenu.THRESHOLD_WIDGET_ID).getValue());
+            String value = Messages.getString("GraphAnalysis.Value");
+            assertEquals(value + ":70", menu.bot().labelWithId(FiltererMenu.THRESHOLD_LABEL_WIDGET_ID).getText());
+            menu.bot().scaleWithId(FiltererMenu.THRESHOLD_WIDGET_ID).setValue(50);
+            assertEquals(value + ":50", menu.bot().labelWithId(FiltererMenu.THRESHOLD_LABEL_WIDGET_ID).getText());
+            long beforeThreshold = searchService.getCurrent().generation();
+            menu.close();
+            String label50 = SimilarityFilters.similarDocumentLabel(50, name);
+            Query legacy50 = legacy.getQueryForSimilarDocs(reference, 50, source);
+            int expected = composed(source, legacy50).getLength();
+            ResultSet at50 = waitForListing(beforeThreshold, "the similar documents at 50%", listed -> label50
+                    .equals(filterState.getActiveFilters().get(FilterStateService.SIMILAR_DOCUMENT)));
+            assertEquals("the legacy query with 50% lists as many items", expected, at50.size());
+            assertEquals("the query of the legacy with 50%", legacy50,
+                    filterState.getQueryFilter(FilterStateService.SIMILAR_DOCUMENT));
+            list = appliedFilters();
+            waitForNode(list, DOCUMENTS_FILTERER, node -> node.filters().equals(List.of(label50)),
+                    "the filter at 50%");
+
+            // "Go to the referenced item": its row highlighted in the table, the viewers on it
+            int row = rowOf(at50, reference);
+            assertTrue("the reference is listed by its own similar documents", row >= 0);
+            openTheMenu(list, DOCUMENTS_FILTERER, 0).bot().buttonWithId(FiltererMenu.GO_TO_WIDGET_ID).click();
+            SWTBotTable table = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+            ItemId expectedItem = new ItemId(reference.getSourceId(), reference.getId());
+            waitUntil("'Go to' must highlight the row " + row + " of the reference", () -> {
+                int[] selected = UIThreadRunnable.syncExec((Result<int[]>) () -> table.widget.getSelectionIndices());
+                SelectionContext shared = UIThreadRunnable.syncExec(
+                        (Result<SelectionContext>) () -> (SelectionContext) application().getContext()
+                                .get(UiEventTopics.SELECTION_KEY));
+                return selected.length == 1 && selected[0] == row && shared != null
+                        && expectedItem.equals(shared.activeItem());
+            }, SEARCH_TIMEOUT_MS);
+
+            // a listing without the reference: the legacy message
+            SearchBarDriver.runSearch(bot, BasicProps.NAME + ":t235nothingnamedso", SEARCH_TIMEOUT_MS);
+            list = appliedFilters();
+            openTheMenu(list, DOCUMENTS_FILTERER, 0).bot().buttonWithId(FiltererMenu.GO_TO_WIDGET_ID).click();
+            WaitForObjectCondition<Shell> message = Conditions
+                    .waitForShell(WidgetMatcherFactory.withText(Messages.getString("FiltererMenu.goToItem")));
+            bot.waitUntil(message, SEARCH_TIMEOUT_MS);
+            SWTBotShell dialog = new SWTBotShell(message.get(0));
+            assertTrue("the legacy message of an item out of the listing",
+                    dialog.bot().label(Messages.getString("FiltererMenu.ItemNotInRS")).isVisible());
+            dialog.bot().button(IDialogConstants.OK_LABEL).click();
+            bot.waitUntil(Conditions.shellCloses(dialog), SEARCH_TIMEOUT_MS);
+            LOGGER.info("T235 FI-14: '{}' at 70%, then {} items at 50% (the legacy query: {}), 'Go to' row {}",
+                    name, at50.size(), expected, row);
+        } finally {
+            filterState.clear(FilterStateService.SIMILAR_DOCUMENT);
+            SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
+        }
+    }
+
+    /** A node of a filterer of the list, as the tree shows it. */
+    private record Shown(String id, String name, boolean box, RGB background, List<String> filters,
+            List<Filter> data) {
+    }
+
+    /** The list of the applied filters, with the filters tab in front. */
+    private SWTBotTree appliedFilters() {
+        bot.cTabItem(FILTERS_TAB).activate();
+        return bot.treeWithId(FiltersPanelPart.ACTIVE_FILTERS_WIDGET_ID);
+    }
+
+    /** The nodes of the filterers of {@code list}, as it shows them now. */
+    private static List<Shown> shown(SWTBotTree list) {
+        return UIThreadRunnable.syncExec((Result<List<Shown>>) () -> {
+            List<Shown> nodes = new ArrayList<>();
+            for (TreeItem item : list.widget.getItems()) {
+                List<String> filters = new ArrayList<>();
+                List<Filter> data = new ArrayList<>();
+                for (TreeItem child : item.getItems()) {
+                    filters.add(child.getText());
+                    data.add((Filter) child.getData(AppliedFiltersTree.FILTER_KEY));
+                }
+                Filterer filterer = (Filterer) item.getData(AppliedFiltersTree.FILTERER_KEY);
+                nodes.add(new Shown(filterer == null ? null : filterer.id(), item.getText(),
+                        item.getImage() != null, item.getBackground().getRGB(), filters, data));
+            }
+            return nodes;
+        });
+    }
+
+    /** The node of the filterer {@code id} among {@code nodes}. */
+    private static Shown node(List<Shown> nodes, String id) {
+        for (Shown node : nodes) {
+            if (id.equals(node.id())) {
+                return node;
+            }
+        }
+        throw new AssertionError("the list has no filterer " + id + ": " + nodes);
+    }
+
+    /** Waits until the node of the filterer {@code id} meets {@code condition}, and returns it. */
+    private Shown waitForNode(SWTBotTree list, String id, Predicate<Shown> condition, String what) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return condition.test(node(shown(list), id));
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return what + ": the list shows " + node(shown(list), id) + " with "
+                        + filterState.getActiveFilters();
+            }
+        }, SEARCH_TIMEOUT_MS);
+        return node(shown(list), id);
+    }
+
+    /**
+     * UI thread: the item of the filterer {@code id}, or of its filter
+     * {@code filter} (-1: the filterer), scrolled into view.
+     */
+    private static TreeItem itemOf(SWTBotTree list, String id, int filter) {
+        for (TreeItem item : list.widget.getItems()) {
+            if (item.getData(AppliedFiltersTree.FILTERER_KEY) instanceof Filterer filterer
+                    && id.equals(filterer.id())) {
+                TreeItem target = filter < 0 ? item : item.getItem(filter);
+                list.widget.showItem(target);
+                return target;
+            }
+        }
+        throw new AssertionError("the list has no filterer " + id);
+    }
+
+    /** A click on the box of the filterer {@code id}: a mouse-down event of the first button at its image. */
+    private static void clickTheBox(SWTBotTree list, String id) {
+        UIThreadRunnable.syncExec(() -> {
+            TreeItem item = itemOf(list, id, -1);
+            Rectangle image = item.getImageBounds(0);
+            Event event = new Event();
+            event.button = 1;
+            event.x = image.x + image.width / 2;
+            event.y = image.y + image.height / 2;
+            list.widget.notifyListeners(SWT.MouseDown, event);
+        });
+    }
+
+    /**
+     * Opens the menu of the filterer {@code id}, or of its filter
+     * {@code filter} (-1: the filterer), as a click of the right button over
+     * it does, and returns its shell.
+     */
+    private SWTBotShell openTheMenu(SWTBotTree list, String id, int filter) {
+        UIThreadRunnable.syncExec(() -> {
+            TreeItem item = itemOf(list, id, filter);
+            Rectangle bounds = item.getBounds();
+            Point at = list.widget.toDisplay(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+            Event event = new Event();
+            event.x = at.x;
+            event.y = at.y;
+            event.detail = SWT.MENU_MOUSE;
+            list.widget.notifyListeners(SWT.MenuDetect, event);
+        });
+        WaitForObjectCondition<Shell> opened = Conditions
+                .waitForShell(WidgetMatcherFactory.withId(FiltererMenu.SHELL_ID));
+        bot.waitUntil(opened, SEARCH_TIMEOUT_MS);
+        return new SWTBotShell(opened.get(0));
+    }
+
+    /** Whether the menu {@code menu} has the widget {@code id}. */
+    private static boolean hasWidget(SWTBotShell menu, String id) {
+        return !menu.bot().getFinder().findControls(menu.widget, WidgetMatcherFactory.withId(id), true).isEmpty();
+    }
+
+    /**
+     * Waits for a listing newer than {@code before} that meets
+     * {@code condition}, listed by the table with its columns settled.
+     */
+    private ResultSet waitForListing(long before, String what, Predicate<ResultSet> condition) {
+        bot.cTabItem(RESULTS_TAB).activate();
+        SWTBotTable table = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+        waitUntil(what + " did not list a new result", () -> {
+            ResultSet current = searchService.getCurrent();
+            return current != null && current.generation() > before && table.rowCount() == current.size()
+                    && SearchBarDriver.columnsSettled(table) >= current.generation() && condition.test(current);
+        }, SEARCH_TIMEOUT_MS);
+        return searchService.getCurrent();
+    }
+
+    /** The normalized categories the category filter searches (its term queries), as the legacy lists them. */
+    private List<String> termsOfTheCategoryFilter() {
+        Query query = filterState.getQueryFilter(FilterStateService.CATEGORIES);
+        List<String> terms = new ArrayList<>();
+        if (query instanceof BooleanQuery bool) {
+            for (BooleanClause clause : bool.clauses()) {
+                assertEquals(Occur.SHOULD, clause.getOccur());
+                terms.add(((TermQuery) clause.getQuery()).getTerm().text());
+            }
+        }
+        assertFalse("the category filter searches categories: " + query, terms.isEmpty());
+        for (String term : terms) {
+            assertEquals("a normalized name", IndexItem.normalize(term, true), term);
+        }
+        return terms;
+    }
+
+    /**
+     * A text document of the case whose similar documents query at 70% has at
+     * least 8 terms, or {@code null}.
+     */
+    private static IItemId documentWithTerms(IPEDMultiSource source, SimilarDocumentSearch legacy)
+            throws Exception {
+        for (String candidates : List.of(BasicProps.TYPE + ":txt", BasicProps.TYPE + ":html",
+                BasicProps.TYPE + ":pdf")) {
+            MultiSearchResult found = new IPEDSearcher(source, candidates).multiSearch();
+            for (int i = 0; i < Math.min(found.getLength(), 40); i++) {
+                if (legacy.getQueryForSimilarDocs(found.getItem(i), 70, source) instanceof BooleanQuery bool
+                        && bool.clauses().size() >= 8) {
+                    return found.getItem(i);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The legacy listing of {@code filter} over the whole case: the empty query AND the filter. */
+    private static MultiSearchResult composed(IPEDMultiSource source, Query filter) throws Exception {
+        BooleanQuery.Builder builder = new BooleanQuery.Builder();
+        builder.add(filter, Occur.MUST);
+        builder.add(new QueryBuilder(source).getQuery(""), Occur.MUST);
+        return new IPEDSearcher(source, builder.build()).multiSearch();
+    }
+
+    /** The row of {@code item} in {@code listed}, or -1. */
+    private static int rowOf(ResultSet listed, IItemId item) {
+        for (int i = 0; i < listed.size(); i++) {
+            IItemId row = listed.result().getItem(i);
+            if (row.getSourceId() == item.getSourceId() && row.getId() == item.getId()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** UI thread: the application model. */
+    private static MApplication application() {
+        return ((MWindow) MainWindow.find().getData("modelElement")).getContext().get(MApplication.class); //$NON-NLS-1$
+    }
+
 
     // ------------------------------------------------------------------
     // the part of the filters panel and the category tree (task T233)
