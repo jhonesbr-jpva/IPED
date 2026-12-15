@@ -635,8 +635,8 @@ public class FiltersPanelTest {
             }
             assertTrue("the category is an active filter: " + active,
                     active.containsKey(FilterStateService.CATEGORIES));
-            assertEquals("the label of the part made after the filter shows the active filters", active.toString(),
-                    label);
+            assertEquals("the label of the part made after the filter shows the active filters ('Clear' shows "
+                    + clear + ")", active.toString(), label);
             // T227: "Clear" follows the filters of the moment from the creation on
             assertEquals("'Clear' of the part made after the filter, one filter", 1,
                     filterState.getNumFilters(searchService.isTimelineView()));
