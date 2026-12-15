@@ -269,7 +269,8 @@ public class GoToChatTest {
                 .getKey();
         ItemId chatId = new ItemId(chat.getSourceId(), chat.getId());
 
-        // the chat from its top: the message whose line is the farthest below the view
+        // the chat from its top, in the Preview in front: the message whose line is the farthest below the view
+        showPart(HtmlViewerTest.PREVIEW_PART_ID);
         select(chatId);
         ViewerInput plain = waitChatShown(chatId, null, -1);
         assertNull("a plain selection has no scroll target", plain.scrollTarget());
@@ -296,8 +297,11 @@ public class GoToChatTest {
         assumeTrue("the chat needs a message below the view of the preview", target != null);
         String targetLine = position;
 
-        // "Go to chat" on the message, listed alone
+        // "Go to chat" on the message, listed alone in the results table, in front of the Preview (the
+        // same stack of the default layout: the hidden Preview resolves the selection, and shows it when
+        // it comes to the front, AbstractViewerPart)
         select(null);
+        showPart(HtmlViewerTest.RESULTS_PART_ID);
         SWTBotTable table = SearchBarDriver.runSearch(bot, BasicProps.ID + ":" + target.getId(), UI_TIMEOUT_MS); //$NON-NLS-1$
         assertEquals("the search lists the message alone", 1, table.rowCount());
         table.select(0);
@@ -309,6 +313,8 @@ public class GoToChatTest {
             return shared != null && GO_TO_CHAT_ORIGIN.equals(shared.originPartId())
                     && chatId.equals(shared.activeItem());
         });
+        assertEquals("the results keep their row (DV-61)", 1, table.rowCount());
+        showPart(HtmlViewerTest.PREVIEW_PART_ID);
         ViewerInput input = waitChatShown(chatId, ViewerScroll.byId(targetLine), plain.stamp());
         assertEquals("the scroll target of the message (legacy setElementIDToScroll)",
                 ViewerScroll.byId(targetLine), input.scrollTarget());
@@ -318,7 +324,6 @@ public class GoToChatTest {
         waitFor("the chat scrolls to the line of the message",
                 () -> inView(shown, "document.getElementById('" + targetLine + "')")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the chat scrolled down to the message", scrollY(shown) > 0);
-        assertEquals("the results keep their row (DV-61)", 1, table.rowCount());
         LOGGER.info("T153 TA-06: \"Go to chat\" showed chat {} scrolled to {} px with the line {} in view", chatId,
                 scrollY(shown), targetLine);
     }
