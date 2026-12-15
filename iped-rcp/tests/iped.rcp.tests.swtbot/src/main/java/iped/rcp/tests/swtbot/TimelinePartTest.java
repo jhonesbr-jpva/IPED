@@ -1,0 +1,1159 @@
+package iped.rcp.tests.swtbot;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Calendar;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+import org.apache.lucene.search.Query;
+import org.eclipse.e4.ui.css.swt.theme.ITheme;
+import org.eclipse.e4.ui.css.swt.theme.IThemeEngine;
+import org.eclipse.e4.ui.model.application.MApplication;
+import org.eclipse.e4.ui.model.application.ui.basic.MPart;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
+import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Menu;
+import org.eclipse.swt.widgets.MenuItem;
+import org.eclipse.swt.widgets.Sash;
+import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Text;
+import org.eclipse.swtbot.swt.finder.SWTBot;
+import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
+import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.waits.Conditions;
+import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotMenu;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.FixMethodOrder;
+import org.junit.Test;
+import org.junit.runners.MethodSorters;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.ServiceReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.data.IItemId;
+import iped.engine.data.IPEDMultiSource;
+import iped.engine.search.IPEDSearcher;
+import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
+import iped.rcp.app.theme.ThemeManager;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.filters.DefinedFilter;
+import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.CaseSessionService;
+import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.timeline.TimePeriodUnit;
+import iped.rcp.core.timeline.TimelineAggregator;
+import iped.rcp.core.timeline.TimelineAggregator.Base;
+import iped.rcp.core.timeline.TimelineAggregator.Counts;
+import iped.rcp.core.timeline.TimelineAggregator.Request;
+import iped.rcp.core.timeline.TimelineQueries;
+import iped.rcp.core.timeline.TimelineState;
+import iped.rcp.core.timeline.TimelineState.Interval;
+import iped.rcp.core.timeline.PeriodMath;
+import iped.rcp.specialized.parts.TimelinePart;
+import iped.rcp.specialized.timeline.IntervalDialog;
+import iped.rcp.specialized.timeline.LegendStrip;
+import iped.rcp.specialized.timeline.TimelineCanvas;
+import iped.rcp.specialized.timeline.TimelineCanvas.Bar;
+import iped.rcp.specialized.timeline.TimelineActions;
+import iped.rcp.specialized.timeline.TimelineMenus;
+
+/**
+ * SWTBot flow of the SWT time chart of the timeline (task T141;
+ * inventories TL-01, TL-02, TL-04 to TL-13; FR-012/FR-031; user decision DS-07
+ * of 2026-12-08), on the copy of the case ({@code -Dcase.dir}). SWTBot does
+ * not see what a canvas draws: the legs read the probes of the part, of the
+ * chart and of the legend, send synthetic mouse events to them, open the
+ * menus through a recorder ({@link TimelineMenus#setOpener}: a native popup
+ * would run a modal loop only a real click ends) and click their items with
+ * {@link SWTBotMenu}; the confirmations of a switch of scale are answered by
+ * a hook ({@link TimelineCanvas#setConfirmer}).
+ *
+ * <ul>
+ * <li>{@code a_}: the part draws the counts of the core over the listing, in
+ * SWT (no embedded AWT frame), and writes nothing to the case
+ * ({@code iped/data/timecache}, CI-02, TL-13);</li>
+ * <li>{@code b_}: Shift+drag defines an interval snapped to the period, the
+ * menu of the interval filters, the slot of the chart takes the legacy text of
+ * the interval and the table lists its items (TL-02);</li>
+ * <li>{@code c_}: any click without a drag, the left one too, opens the menu
+ * of what is under it (DS-07(i)); the date of the plot menu at 31/12/2024
+ * shows 2024 (DV-101);</li>
+ * <li>{@code d_}: "filter before" has an open start, and the table lists the
+ * items before 1970 the copy has, if any (DV-101);</li>
+ * <li>{@code e_}: the dialog of the intervals keeps 15:30 when the date of an
+ * interval changes (DV-102), shows the open start empty, flashes an invalid
+ * time, puts it back with Esc, adds and deletes;</li>
+ * <li>{@code f_}: the legend wraps its items, selects several, and turns with
+ * Shift+click on the divider (DS-07(j)); hide, show, leave out of the result
+ * and include again through its menu (TL-05);</li>
+ * <li>{@code g_}: the wheel zooms at the mouse (Shift the dates, Ctrl the
+ * counts), Ctrl+drag pans, a drag zooms and a drag to the left does nothing
+ * (TL-01);</li>
+ * <li>{@code h_}: the menu of the date axis changes the scale and the zone,
+ * and the counts follow (TL-07, DV-100);</li>
+ * <li>{@code i_}: clearing all the filters clears the intervals and the events
+ * left out (TL-10);</li>
+ * <li>{@code j_}: "highlight items in range" highlights the items of the bars
+ * drawn in one day from the bar, the hidden series out (DS-07(c)/(d));</li>
+ * <li>{@code k_}: "check items in range" toggles each item and saves
+ * (DS-07(e));</li>
+ * <li>{@code l_}: the dark theme draws the chart and the legend in its colors
+ * (AN-06);</li>
+ * <li>{@code m_}: a near-live reload and a case switch count again (TL-13).</li>
+ * </ul>
+ */
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+public class TimelinePartTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(TimelinePartTest.class);
+
+    private static final String PART_ID = "iped.rcp.specialized.part.timeline";
+    private static final String RESULTS_TAB = Messages.getString("App.Table");
+    private static final long TIMEOUT_MS = 120_000;
+    private static final long OPEN_TIMEOUT_MS = 300_000;
+    private static final long DAY = 86_400_000L;
+    private static final long HOUR = 3_600_000L;
+
+    private final SWTBot bot = MainWindow.bot();
+    private final List<Menu> opened = new CopyOnWriteArrayList<>();
+    private MWindow window;
+    private TimelinePart part;
+    private TimelineCanvas canvas;
+    private Consumer<Menu> previousOpener;
+    private Predicate<String> previousConfirmer;
+    private ZoneId zone;
+    private CaseBookmarkFiles files;
+    private long wheelTime = 10_000;
+
+    private ICaseSessionManager sessions;
+    private SearchService search;
+    private FilterStateService filters;
+
+    @Before
+    public void showTheChart() {
+        assumeTrue("set -Dcase.dir=<copy of the case> to run the timeline flow",
+                System.getProperty(OpenRecentCasesTest.CASE_DIR_PROP) != null);
+        sessions = service(ICaseSessionManager.class);
+        search = service(SearchService.class);
+        filters = service(FilterStateService.class);
+        assertNotNull(sessions);
+        assertNotNull(search);
+        assertNotNull(filters);
+        assumeTrue("no case is open", sessions.getSession() != null);
+        Shell main = MainWindow.shell();
+        window = ui(() -> (MWindow) main.getData("modelElement"));
+        previousOpener = ui(() -> TimelineMenus.setOpener(opened::add));
+        previousConfirmer = TimelineCanvas.setConfirmer(text -> true);
+        ui(() -> {
+            filters.clearAll();
+            return null;
+        });
+        SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
+        ui(() -> {
+            partService().showPart(PART_ID, PartState.ACTIVATE);
+            return null;
+        });
+        waitFor("the timeline part was not created", () -> ui(() -> {
+            MPart found = partService().findPart(PART_ID);
+            return found != null && found.getObject() instanceof TimelinePart;
+        }));
+        part = ui(() -> (TimelinePart) partService().findPart(PART_ID).getObject());
+        canvas = ui(part::canvas);
+        // a chart as just opened: the default scale over the whole extent, no filter
+        long installs = ui(canvas::installs);
+        ui(() -> {
+            state().clearFilters();
+            state().reset();
+            part.refreshChart();
+            return null;
+        });
+        waitInstall(installs);
+        settle();
+        zone = ui(() -> state().getZone());
+    }
+
+    @After
+    public void putBack() throws Exception {
+        try {
+            if (previousOpener != null) {
+                ui(() -> TimelineMenus.setOpener(previousOpener));
+            }
+            TimelineCanvas.setConfirmer(previousConfirmer);
+            closeDialogs();
+            if (part != null) {
+                ui(() -> {
+                    state().clearFilters();
+                    state().reset();
+                    state().setZone(ZoneId.systemDefault());
+                    filters.clearAll();
+                    return null;
+                });
+            }
+            if (files != null) {
+                files.restore();
+            }
+        } finally {
+            try {
+                bot.cTabItem(RESULTS_TAB).activate();
+            } catch (RuntimeException e) {
+                // the workbench is in a bad state: the test failed elsewhere
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // a_
+
+    @Test
+    public void a_theChartCountsTheListingInSwtAndWritesNothingToTheCase() throws Exception {
+        Path caseDir = sessions.getCasePaths().get(0);
+        Map<String, String> timecache = listing(caseDir.resolve("iped").resolve("data").resolve("timecache"));
+        Map<String, String> userCache = listing(Path.of(System.getProperty("user.home"), ".iped", "timecache"));
+
+        Composite host = (Composite) MainWindow.control(TimelinePart.HOST_WIDGET_ID);
+        assertNotNull("the host of the chart keeps its widget id", host);
+        assertFalse("no embedded AWT frame under the SWT chart", ui(() -> hasEmbedded(host)));
+        Counts shown = ui(canvas::counts);
+        assertNotNull("the chart shows counts", shown);
+        assertEquals(TimePeriodUnit.DAY, shown.request().unit());
+        assertFalse("the copy has items with time stamps", shown.isEmpty());
+        assertEquals("the legend lists the series", shown.events(), ui(() -> part.legend().getItems()));
+
+        // the counts are those of the core over the listing (the harness checks the core)
+        Counts direct = part.chart().aggregator().count(
+                TimelineAggregator.base(sessions, search, filters), shown.request(), null);
+        assertEquals(direct.byEvent(), shown.byEvent());
+
+        ui(canvas::render);
+        String label = ui(canvas::axisLabel);
+        assertTrue(label, label.contains(Messages.getString("TimeLineGraph.Day")));
+        assertFalse("bars are drawn", ui(canvas::bars).isEmpty());
+
+        // a count in another zone and back: nothing goes to the case nor to ~/.iped (DS-07(g))
+        long before = ui(canvas::installs);
+        ui(() -> {
+            state().setZone(ZoneId.of("UTC"));
+            part.refreshChart();
+            return null;
+        });
+        waitInstall(before);
+        assertEquals("the chart writes nothing to <case>/iped/data/timecache", timecache,
+                listing(caseDir.resolve("iped").resolve("data").resolve("timecache")));
+        assertEquals("nor to ~/.iped/timecache", userCache,
+                listing(Path.of(System.getProperty("user.home"), ".iped", "timecache")));
+        LOGGER.info("T141 chart: {} periods of {} events, {} items", shown.periodCount(), shown.events().size(),
+                shown.items());
+    }
+
+    // ------------------------------------------------------------------
+    // b_
+
+    @Test
+    public void b_shiftDragDefinesAnIntervalAndItsMenuFiltersTheTable() throws Exception {
+        long period = busiestDay();
+        showRange(period - 3 * DAY, period + 4 * DAY);
+        int size = ui(() -> search.getCurrent().size());
+        int x0 = ui(() -> canvas.xOf(period + 2 * HOUR));
+        int x1 = ui(() -> canvas.xOf(period + 20 * HOUR));
+        int y = ui(() -> canvas.plotArea().y + 5);
+        opened.clear();
+        drag(x0, y, x1, y, SWT.SHIFT);
+
+        long last = ui(() -> state().periodMath().lastMillisecond(period));
+        assertEquals("the interval is snapped to the period", List.of(Interval.of(period, last)),
+                ui(() -> state().getIntervals()));
+        Menu menu = lastMenu();
+        assertEquals("the menu of the interval opens (the chart does not filter yet)",
+                List.of("TimeLineGraph.filterAllDefinedIntervals", "TimeLineGraph.selectItensOnThisInterval",
+                        "TimeLineGraph.deleteInterval", "TimeLineGraph.continueIntervalSelection"),
+                keys(menu));
+
+        ResultSet listed = search.getCurrent();
+        click(menu, "TimeLineGraph.filterAllDefinedIntervals");
+        ResultSet filtered = waitListing(listed);
+        String text = TimelineQueries.formatBound(period) + " TO " + TimelineQueries.formatBound(last);
+        assertEquals("the slot of the chart has the legacy text of the interval", List.of(text), definedTexts());
+        assertEquals(TimelineActions.slotLabel(), filters.getActiveFilters().get(TimelineState.SLOT));
+        assertEquals("the table lists the items of the interval", engineCount("timeStamp:[" + text + "]"),
+                filtered.size());
+        assertTrue(filtered.size() < size);
+
+        // the menu of the button of the chart clears it
+        opened.clear();
+        clickButton();
+        click(lastMenu(), "TimeLineGraph.clearDefinedFilters");
+        ResultSet cleared = waitListing(filtered);
+        assertEquals(size, cleared.size());
+        assertFalse(filters.getActiveFilters().containsKey(TimelineState.SLOT));
+        assertTrue(ui(() -> state().getIntervals()).isEmpty());
+    }
+
+    // ------------------------------------------------------------------
+    // c_
+
+    @Test
+    public void c_anyClickWithoutADragOpensTheMenuOfWhatIsUnderIt() throws Exception {
+        long period = busiestDay();
+        showRange(period - 3 * DAY, period + 4 * DAY);
+        Bar bar = tallestBar();
+        int barX = bar.bounds().x + bar.bounds().width / 2;
+        int barY = bar.bounds().y + bar.bounds().height - 1;
+        List<String> barKeys = List.of("TimeLineGraph.highlightEventItensOnPeriod",
+                "TimeLineGraph.highlightItensOnPeriod", "TimeLineGraph.checkEventItensOnPeriod",
+                "TimeLineGraph.checkItensOnPeriod");
+        for (int button : new int[] { 1, 3 }) {
+            opened.clear();
+            clickAt(barX, barY, button, 0);
+            assertEquals("button " + button + " on a bar", barKeys, keys(lastMenu()));
+        }
+
+        int plotY = ui(() -> canvas.plotArea().y + 2);
+        opened.clear();
+        clickAt(barX, plotY, 1, 0);
+        Menu plot = lastMenu();
+        assertEquals(List.of("TimeLineGraph.openIntervalsDialogMenu", "TimeLineGraph.filterBefore",
+                "TimeLineGraph.selectBefore", "TimeLineGraph.filterAfter", "TimeLineGraph.selectAfter"), keys(plot));
+
+        Rectangle area = ui(canvas::plotArea);
+        opened.clear();
+        clickAt(area.x + area.width / 2, area.y + area.height + 6, 1, 0);
+        Menu axis = lastMenu();
+        assertEquals(List.of("TimeLineGraph.PeriodGranularity", "TimeLineGraph.Timezone"), keys(axis));
+        assertEquals("the scale of the chart is the chosen one", Messages.getString("TimeLineGraph.Day"),
+                ui(() -> chosen(axis.getItems()[0].getMenu())));
+
+        // inside an interval, over no bar
+        ui(() -> {
+            state().addInterval(Interval.of(period - 2 * DAY, period - DAY));
+            canvas.invalidate();
+            return null;
+        });
+        int inside = ui(() -> canvas.xOf(period - 2 * DAY + 12 * HOUR));
+        opened.clear();
+        clickAt(inside, plotY, 1, 0);
+        assertEquals("TimeLineGraph.filterAllDefinedIntervals", keys(lastMenu()).get(0));
+
+        // DV-101: the date of the plot menu at 31/12/2024 shows 2024 (the legacy week year shows 2025)
+        long eve = ZonedDateTime.of(2024, 12, 31, 12, 0, 0, 0, zone).toInstant().toEpochMilli();
+        ui(() -> {
+            state().clearFilters();
+            return null;
+        });
+        showRange(eve - 2 * DAY, eve + 2 * DAY);
+        opened.clear();
+        clickAt(ui(() -> canvas.xOf(eve)), plotY, 1, 0);
+        List<String> texts = ui(() -> texts(lastMenu()));
+        assertTrue(texts.toString(), texts.get(1).endsWith(" 31/12/2024"));
+        assertTrue(texts.toString(), texts.get(3).endsWith(" 31/12/2024"));
+    }
+
+    // ------------------------------------------------------------------
+    // d_
+
+    @Test
+    public void d_filterBeforeHasAnOpenStartAndListsTheItemsBefore1970() throws Exception {
+        Counts counts = ui(canvas::counts);
+        long middle = counts.periodStart(counts.periodCount() / 2);
+        showRange(middle - 10 * DAY, middle + 10 * DAY);
+        int size = ui(() -> search.getCurrent().size());
+        opened.clear();
+        clickAt(ui(() -> canvas.xOf(middle)), ui(() -> canvas.plotArea().y + 2), 1, 0);
+        long date = ui(() -> canvas.valueAt(canvas.xOf(middle)));
+        ResultSet listed = search.getCurrent();
+        click(lastMenu(), "TimeLineGraph.filterBefore");
+        ResultSet filtered = waitListing(listed);
+        String text = "* TO " + TimelineQueries.formatBound(date);
+        assertEquals("the open start of 'before' (DV-101)", List.of(text), definedTexts());
+        assertEquals(engineCount("timeStamp:[" + text + "]"), filtered.size());
+        assertTrue(filtered.size() < size);
+        long before1970 = engineCount("timeStamp:[* TO 1969-12-31T23:59:59Z]");
+        long epoch = engineCount("timeStamp:[1970-01-01T00:00:00Z TO " + TimelineQueries.formatBound(date) + "]");
+        assertTrue("the items before 1970 are listed with the others", filtered.size() >= Math.max(before1970, epoch));
+        LOGGER.info("T141 'before': {} items, {} before 1970 in the copy", filtered.size(), before1970);
+    }
+
+    // ------------------------------------------------------------------
+    // e_
+
+    @Test
+    public void e_theDialogKeepsTheTimeOfADateItEditsAndShowsTheOpenStartEmpty() throws Exception {
+        long start = ZonedDateTime.of(2021, 5, 10, 15, 30, 0, 0, zone).toInstant().toEpochMilli();
+        long end = ZonedDateTime.of(2021, 5, 12, 15, 30, 0, 0, zone).toInstant().toEpochMilli();
+        long cut = ZonedDateTime.of(2022, 1, 1, 0, 0, 0, 0, zone).toInstant().toEpochMilli();
+        ui(() -> {
+            state().setIntervals(List.of(Interval.of(start, end), Interval.before(cut), Interval.after(cut)));
+            return null;
+        });
+        opened.clear();
+        clickButton();
+        MenuItem open = item(lastMenu(), "TimeLineGraph.openIntervalsDialogMenu");
+        Display.getDefault().asyncExec(() -> open.notifyListeners(SWT.Selection, new Event()));
+        SWTBot dialog = dialog(Messages.getString("IntervalDefinitionDialog.Title"));
+
+        // the date of the start moves to the 9th: the time stays 15:30 (DV-102)
+        Calendar ninth = Calendar.getInstance();
+        ninth.clear();
+        ninth.set(2021, Calendar.MAY, 9, 12, 0, 0);
+        dialog.dateTimeWithId(IntervalDialog.ID_PREFIX + "0.startDate").setDate(ninth.getTime());
+        assertEquals("15:30:00", dialog.textWithId(IntervalDialog.ID_PREFIX + "0.startTime").getText());
+
+        // the open start of "before" is empty, with its tip; the end of "after" a text without a sign
+        Text openStart = (Text) dialog.textWithId(IntervalDialog.ID_PREFIX + "1.startDate").widget;
+        assertEquals("", ui(openStart::getText));
+        assertEquals(Messages.getString("IntervalDefinitionDialog.openStartTip"), ui(openStart::getMessage));
+        String farEnd = dialog.textWithId(IntervalDialog.ID_PREFIX + "2.endDate").getText();
+        assertTrue(farEnd, farEnd.contains("292278994") && !farEnd.contains("+"));
+
+        // an invalid time flashes, Esc puts the time back
+        Text endTime = (Text) dialog.textWithId(IntervalDialog.ID_PREFIX + "0.endTime").widget;
+        int alerts = IntervalDialog.alerts();
+        ui(() -> {
+            endTime.setText("25:99:00");
+            traverse(endTime, SWT.TRAVERSE_RETURN);
+            return null;
+        });
+        assertEquals("an invalid time flashes red", alerts + 1, IntervalDialog.alerts());
+        ui(() -> {
+            traverse(endTime, SWT.TRAVERSE_ESCAPE);
+            return null;
+        });
+        assertEquals("Esc puts the time back", "15:30:00", ui(endTime::getText));
+
+        // add and delete a line
+        dialog.buttonWithId(IntervalDialog.ADD_ID).click();
+        waitFor("the line of the new interval", () -> !dialog.widgets(
+                org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory.withId(IntervalDialog.ID_PREFIX + "3.delete"))
+                .isEmpty());
+        dialog.buttonWithId(IntervalDialog.ID_PREFIX + "3.delete").click();
+        waitFor("the line of the new interval goes", () -> dialog.widgets(
+                org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory.withId(IntervalDialog.ID_PREFIX + "3.delete"))
+                .isEmpty());
+        dialog.button(Messages.getString("IntervalDefinitionDialog.Exit")).click();
+        waitFor("the dialog closes", () -> ui(() -> findShell(Messages.getString("IntervalDefinitionDialog.Title"))) == null);
+
+        long ninthAt1530 = ZonedDateTime.of(2021, 5, 9, 15, 30, 0, 0, zone).toInstant().toEpochMilli();
+        assertEquals(List.of(Interval.of(ninthAt1530, end), Interval.before(cut), Interval.after(cut)),
+                ui(() -> state().getIntervals()));
+    }
+
+    // ------------------------------------------------------------------
+    // f_
+
+    @Test
+    public void f_theLegendWrapsSelectsSeveralAndTurnsWithShiftClickOnTheDivider() throws Exception {
+        LegendStrip legend = ui(part::legend);
+        List<String> items = ui(legend::getItems);
+        assumeTrue("the legend needs three series", items.size() >= 3);
+        assertEquals(SWT.VERTICAL, (int) ui(part::legendOrientation));
+
+        // Shift+click on the divider puts the legend beside the chart, narrow: its items wrap
+        shiftClickDivider();
+        waitFor("the legend turns beside the chart", () -> ui(part::legendOrientation) == SWT.HORIZONTAL);
+        waitFor("the narrow legend wraps its items", () -> ui(legend::rows) > 1);
+        assertTrue(ui(legend::columns) < items.size());
+
+        // a click, Ctrl+click and the right button select several
+        Rectangle first = ui(() -> legend.cell(0));
+        Rectangle second = ui(() -> legend.cell(1));
+        Rectangle third = ui(() -> legend.cell(2));
+        legendMouse(legend, SWT.MouseDown, 1, first, 0);
+        legendMouse(legend, SWT.MouseDown, 1, second, SWT.MOD1);
+        assertEquals(items.subList(0, 2), ui(legend::getSelection));
+        opened.clear();
+        legendMouse(legend, SWT.MouseDown, 3, third, 0);
+        legendMouse(legend, SWT.MouseUp, 3, third, 0);
+        assertEquals("the right button adds the item under the mouse", items.subList(0, 3), ui(legend::getSelection));
+        Menu menu = lastMenu();
+        assertEquals(List.of("TimeLineGraph.hideSeriesOnChart", "TimeLineGraph.showSeriesOnChart",
+                "TimeLineGraph.filterEventFromResultSet", "TimeLineGraph.unfilterEventFromResultSet",
+                "TimeLineGraph.selectAllEventTypes", "TimeLineGraph.unselectAllEventTypes",
+                "TimeLineGraph.checkEventItems", "TimeLineGraph.uncheckEventItems"), keys(menu));
+        assertFalse("nothing hidden to show", ui(() -> item(menu, "TimeLineGraph.showSeriesOnChart").isEnabled()));
+
+        // hide: the series leave the bars; show: they come back
+        click(menu, "TimeLineGraph.hideSeriesOnChart");
+        assertEquals(new HashSet<>(items.subList(0, 3)), ui(() -> state().getHiddenEvents()));
+        ui(canvas::render);
+        assertTrue(ui(canvas::bars).stream().noneMatch(bar -> items.subList(0, 3).contains(bar.event())));
+        opened.clear();
+        legendMouse(legend, SWT.MouseDown, 3, first, 0);
+        legendMouse(legend, SWT.MouseUp, 3, first, 0);
+        click(lastMenu(), "TimeLineGraph.showSeriesOnChart");
+        assertTrue(ui(() -> state().getHiddenEvents()).isEmpty());
+
+        // one event out of the result, struck through, and in again
+        String event = items.get(0);
+        legendMouse(legend, SWT.MouseDown, 1, first, 0);
+        opened.clear();
+        legendMouse(legend, SWT.MouseUp, 3, first, 0);
+        ResultSet listed = search.getCurrent();
+        click(lastMenu(), "TimeLineGraph.filterEventFromResultSet");
+        ResultSet filtered = waitListing(listed);
+        assertEquals(List.of("-eventType:" + event), definedTexts());
+        assertEquals(engineCount(filters.getQueryFilter(TimelineState.SLOT)), filtered.size());
+        opened.clear();
+        legendMouse(legend, SWT.MouseUp, 3, first, 0);
+        assertTrue(ui(() -> item(lastMenu(), "TimeLineGraph.unfilterEventFromResultSet").isEnabled()));
+        click(lastMenu(), "TimeLineGraph.unfilterEventFromResultSet");
+        waitListing(filtered);
+        assertFalse(filters.getActiveFilters().containsKey(TimelineState.SLOT));
+
+        // Shift+click again: the legend goes back below the chart
+        shiftClickDivider();
+        waitFor("the legend turns back below the chart", () -> ui(part::legendOrientation) == SWT.VERTICAL);
+    }
+
+    // ------------------------------------------------------------------
+    // g_
+
+    @Test
+    public void g_theWheelZoomsAtTheMouseCtrlDragPansAndADragZooms() throws Exception {
+        long period = busiestDay();
+        showRange(period - 30 * DAY, period + 30 * DAY);
+        Rectangle area = ui(canvas::plotArea);
+        int x = area.x + area.width / 2;
+        int y = area.y + area.height / 2;
+        long[] before = visible();
+        double top = ui(canvas::yTop);
+        long anchor = ui(() -> canvas.valueAt(x));
+
+        wheel(x, y, 3, 0);
+        long[] zoomed = visible();
+        assertTrue("the wheel up zooms in", zoomed[1] - zoomed[0] < before[1] - before[0]);
+        assertEquals("anchored at the mouse: the start", anchor - (anchor - before[0]) / 1.10, zoomed[0], 2.0);
+        assertEquals("anchored at the mouse: the end", anchor + (before[1] - anchor) / 1.10, zoomed[1], 2.0);
+        assertTrue("both axes", ui(canvas::yTop) < top);
+
+        double shiftTop = ui(canvas::yTop);
+        wheel(x, y, -3, SWT.SHIFT);
+        assertEquals("Shift zooms the dates only", shiftTop, ui(canvas::yTop), 1e-9);
+        long[] shifted = visible();
+        assertTrue(shifted[1] - shifted[0] > zoomed[1] - zoomed[0]);
+        wheel(x, y, 3, SWT.CTRL);
+        assertEquals("Ctrl zooms the counts only", shifted[0], visible()[0]);
+        assertTrue(ui(canvas::yTop) < shiftTop);
+
+        // Ctrl+drag pans the dates by the drag
+        long[] panFrom = visible();
+        drag(x, y, x + 100, y, SWT.CTRL);
+        long[] panned = visible();
+        assertEquals("a pan keeps the width", panFrom[1] - panFrom[0], panned[1] - panned[0], 2);
+        assertTrue("dragging right shows earlier dates", panned[0] < panFrom[0]);
+
+        // a drag to the left does nothing; to the right zooms to the dragged dates
+        long[] still = visible();
+        drag(x + 150, y, x - 150, y, 0);
+        assertEquals(still[0], visible()[0]);
+        long from = ui(() -> canvas.valueAt(x - 150));
+        long to = ui(() -> canvas.valueAt(x + 150));
+        drag(x - 150, y, x + 150, y, 0);
+        long[] dragged = visible();
+        assertEquals(from, dragged[0], 2 * HOUR);
+        assertEquals(to, dragged[1], 2 * HOUR);
+    }
+
+    // ------------------------------------------------------------------
+    // h_
+
+    @Test
+    public void h_theMenuOfTheDateAxisChangesTheScaleAndTheZone() throws Exception {
+        Rectangle area = ui(canvas::plotArea);
+        int axisX = area.x + area.width / 2;
+        int axisY = area.y + area.height + 6;
+        long installs = ui(canvas::installs);
+        opened.clear();
+        clickAt(axisX, axisY, 1, 0);
+        new SWTBotMenu(item(lastMenu(), "TimeLineGraph.PeriodGranularity"))
+                .menu(Messages.getString("TimeLineGraph.Month")).click();
+        waitInstall(installs);
+        assertEquals(TimePeriodUnit.MONTH, ui(() -> canvas.counts().request().unit()));
+
+        installs = ui(canvas::installs);
+        opened.clear();
+        clickAt(axisX, axisY, 1, 0);
+        new SWTBotMenu(item(lastMenu(), "TimeLineGraph.Timezone")).menu("UTC").menu("UTC(+00:00)").click();
+        waitInstall(installs);
+        assertEquals(ZoneId.of("UTC"), ui(() -> canvas.counts().request().zone()));
+        ui(canvas::render);
+        assertTrue(ui(canvas::axisLabel), ui(canvas::axisLabel).contains("+00:00"));
+
+        // Reset zoom of the button of the chart: the scale Day
+        installs = ui(canvas::installs);
+        opened.clear();
+        clickButton();
+        click(lastMenu(), "TimeLineGraph.resetZoom");
+        waitInstall(installs);
+        assertEquals(TimePeriodUnit.DAY, ui(() -> canvas.counts().request().unit()));
+    }
+
+    // ------------------------------------------------------------------
+    // i_
+
+    @Test
+    public void i_clearingAllTheFiltersClearsTheIntervalsAndTheEventsLeftOut() throws Exception {
+        Counts counts = ui(canvas::counts);
+        long period = busiestDay();
+        String event = counts.events().get(0);
+        ResultSet listed = search.getCurrent();
+        ui(() -> {
+            state().addInterval(Interval.of(period, period + DAY - 1));
+            state().setExcluded(event, true);
+            part.actions().filterIntervals();
+            return null;
+        });
+        ResultSet filtered = waitListing(listed);
+        assertEquals(List.of(TimelineQueries.formatBound(period) + " TO " + TimelineQueries.formatBound(period + DAY - 1),
+                "-eventType:" + event), definedTexts());
+        ui(() -> {
+            filters.clearAll();
+            return null;
+        });
+        waitFor("the state follows the clear of all the filters",
+                () -> ui(() -> state().getIntervals().isEmpty() && state().getExcludedEvents().isEmpty()));
+        assertFalse(ui(() -> state().isApplyFilters()));
+        assertNotNull(filtered);
+    }
+
+    // ------------------------------------------------------------------
+    // j_
+
+    @Test
+    public void j_highlightingTheRangeOfABarHighlightsTheItemsOfTheBarsDrawnInADay() throws Exception {
+        long period = busiestDay();
+        showRange(period - 3 * DAY, period + 4 * DAY);
+        Bar bar = tallestBar();
+        Counts counts = ui(canvas::counts);
+        String hidden = counts.events().stream().filter(e -> !e.equals(bar.event())).findFirst().orElse(null);
+        if (hidden != null) {
+            ui(() -> {
+                state().setHidden(hidden, true);
+                canvas.invalidate();
+                return null;
+            });
+        }
+        ui(canvas::render);
+        Bar shown = ui(() -> canvas.bars()).stream().filter(b -> b.periodStart() == bar.periodStart()
+                && b.event().equals(bar.event())).findFirst().orElseThrow();
+        opened.clear();
+        clickAt(shown.bounds().x + shown.bounds().width / 2, shown.bounds().y + shown.bounds().height - 1, 1, 0);
+        click(lastMenu(), "TimeLineGraph.highlightItensOnPeriod");
+
+        // the oracle: items of the listing with a stamp of a shown event in a period that starts in
+        // [bar, bar + 1 day] and meets the visible range (DS-07(c)/(d))
+        long[] range = visible();
+        long dayLater = Instant.ofEpochMilli(bar.periodStart()).atZone(zone).plusDays(1).toInstant().toEpochMilli();
+        Set<String> hiddenEvents = ui(() -> state().getHiddenEvents());
+        PeriodMath math = ui(() -> state().periodMath());
+        Set<ItemId> expected = listedItems((p, e) -> p >= bar.periodStart() && p <= dayLater
+                && !hiddenEvents.contains(e) && p <= range[1] && math.lastMillisecond(p) >= range[0]);
+        waitFor("the shared selection is the highlight of the chart", () -> {
+            Object selection = ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY));
+            return selection instanceof SelectionContext context
+                    && "iped.rcp.specialized.timeline".equals(context.originPartId());
+        });
+        SelectionContext context = (SelectionContext) ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY));
+        assertEquals(expected, new HashSet<>(context.selectedItems()));
+        LOGGER.info("T141 highlight of a day: {} items", expected.size());
+    }
+
+    // ------------------------------------------------------------------
+    // k_
+
+    @Test
+    public void k_checkingTheItemsOfAPeriodTogglesEachOneAndSaves() throws Exception {
+        files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        long period = quietDay();
+        showRange(period - 3 * DAY, period + 4 * DAY);
+        Bar bar = ui(canvas::bars).stream().filter(b -> b.periodStart() == period).findFirst().orElseThrow();
+        Set<ItemId> items = listedItems((p, e) -> p == period);
+        assumeTrue("a period with a few items", !items.isEmpty() && items.size() < 5_000);
+        BookmarkService bookmarks = service(BookmarkService.class);
+        Set<ItemId> checkedBefore = new HashSet<>();
+        for (ItemId item : items) {
+            if (bookmarks.isChecked(item)) {
+                checkedBefore.add(item);
+            }
+        }
+        for (int round = 1; round <= 2; round++) {
+            opened.clear();
+            clickAt(bar.bounds().x + bar.bounds().width / 2, bar.bounds().y + bar.bounds().height - 1, 1, 0);
+            click(lastMenu(), "TimeLineGraph.checkItensOnPeriod");
+            boolean toggled = round == 1;
+            waitFor("round " + round + ": each item of the period is toggled", () -> {
+                for (ItemId item : items) {
+                    boolean was = checkedBefore.contains(item);
+                    if (bookmarks.isChecked(item) != (toggled ? !was : was)) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // l_
+
+    @Test
+    public void l_theDarkThemeDrawsTheChartAndTheLegendInItsColors() throws Exception {
+        IThemeEngine engine = ui(() -> window.getContext().get(IThemeEngine.class));
+        assumeTrue("no theme engine in the workbench under test", engine != null);
+        ITheme before = ui(engine::getActiveTheme);
+        assumeTrue("no active theme to put back", before != null);
+        try {
+            ui(() -> {
+                engine.setTheme(ThemeManager.DARK_THEME_ID, false);
+                return null;
+            });
+            waitFor("the chart turns dark", () -> ui(() -> {
+                canvas.render();
+                RGB[] colors = canvas.themeColors();
+                return colors[0] != null && dark(colors[0]) && dark(colors[1]) && !dark(colors[2]);
+            }));
+            assertTrue("the legend is dark", ui(() -> dark(part.legend().getBackground().getRGB())));
+        } finally {
+            ui(() -> {
+                engine.setTheme(before, false);
+                return null;
+            });
+        }
+        waitFor("the chart follows the theme back", () -> ui(() -> {
+            canvas.render();
+            return canvas.themeColors()[0].equals(canvas.getBackground().getRGB());
+        }));
+    }
+
+    // ------------------------------------------------------------------
+    // m_
+
+    @Test
+    public void m_aNearLiveReloadAndACaseSwitchCountAgain() throws Exception {
+        files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        Counts before = ui(canvas::counts);
+        long installs = ui(canvas::installs);
+        assertTrue("the near-live reload swaps the source", ((CaseSessionService) sessions).reloadSources());
+        waitFor("the chart counts the new source", () -> ui(() -> {
+            Counts now = canvas.counts();
+            return canvas.installs() > installs && !canvas.isLoading() && now != null
+                    && now.basis().source() == sessions.getSession().getSource();
+        }));
+        assertEquals(before.byEvent(), ui(canvas::counts).byEvent());
+        files.restore();
+        files = null;
+
+        CaseSession previous = sessions.getSession();
+        // the close of the reopen saves the bookmarks of the session: the files go back after the test
+        files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS);
+        ui(() -> {
+            partService().showPart(PART_ID, PartState.ACTIVATE);
+            return null;
+        });
+        waitFor("the chart counts the case opened again", () -> ui(() -> {
+            Counts now = canvas.counts();
+            return now != null && !canvas.isLoading() && now.basis().session() == sessions.getSession()
+                    && sessions.getSession() != previous;
+        }));
+        assertEquals(before.byEvent(), ui(canvas::counts).byEvent());
+        assertTrue("a new session starts a new chart", ui(() -> state().getIntervals()).isEmpty());
+    }
+
+    // ------------------------------------------------------------------
+    // helpers: the chart
+
+    private TimelineState state() {
+        return part.chart().state();
+    }
+
+    /** The start of the period of the most items in the visible counts. */
+    private long busiestDay() {
+        return ui(() -> {
+            Counts counts = canvas.counts();
+            long best = counts.periodStart(0);
+            int most = -1;
+            for (int p = 0; p < counts.periodCount(); p++) {
+                int total = 0;
+                for (int e = 0; e < counts.events().size(); e++) {
+                    total += counts.count(p, e);
+                }
+                // the epoch holds the items without a real date: a busy day after it
+                if (total > most && counts.periodStart(p) > 30 * DAY) {
+                    most = total;
+                    best = counts.periodStart(p);
+                }
+            }
+            return best;
+        });
+    }
+
+    /** The start of a period of a few items (for the checks). */
+    private long quietDay() {
+        return ui(() -> {
+            Counts counts = canvas.counts();
+            for (int p = counts.periodCount() - 1; p >= 0; p--) {
+                int total = 0;
+                for (int e = 0; e < counts.events().size(); e++) {
+                    total += counts.count(p, e);
+                }
+                if (total >= 3 && total <= 200 && counts.periodStart(p) > 30 * DAY) {
+                    return counts.periodStart(p);
+                }
+            }
+            return counts.periodStart(counts.periodCount() - 1);
+        });
+    }
+
+    private Bar tallestBar() {
+        return ui(() -> {
+            canvas.render();
+            Bar tallest = null;
+            for (Bar bar : canvas.bars()) {
+                if (tallest == null || bar.bounds().height > tallest.bounds().height) {
+                    tallest = bar;
+                }
+            }
+            return tallest;
+        });
+    }
+
+    /** Shows {@code [from, to]} (the scale Day) and lays the chart out. */
+    private void showRange(long from, long to) {
+        ui(() -> {
+            state().setVisibleRange(from, to);
+            canvas.invalidate();
+            canvas.render();
+            return null;
+        });
+    }
+
+    private long[] visible() {
+        return ui(() -> state().getVisibleRange());
+    }
+
+    /** Waits until no count runs and the chart shows counts of the session. */
+    private void settle() {
+        waitFor("the chart did not count", () -> ui(() -> {
+            if (canvas.isDisposed()) {
+                return false;
+            }
+            if (!canvas.isVisible()) {
+                return false;
+            }
+            Counts counts = canvas.counts();
+            return counts != null && !canvas.isLoading() && !part.isDirty()
+                    && counts.basis().session() == sessions.getSession();
+        }));
+    }
+
+    private void waitInstall(long installs) {
+        waitFor("the chart did not count again", () -> ui(() -> canvas.installs() > installs && !canvas.isLoading()));
+    }
+
+    /** The listing after {@code before}, once the table shows it and the chart counted it. */
+    private ResultSet waitListing(ResultSet before) {
+        SWTBotTable table = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+        waitFor("the listing did not change", () -> {
+            ResultSet current = search.getCurrent();
+            return current != null && current != before && table.rowCount() == current.size()
+                    && SearchBarDriver.columnsSettled(table) >= current.generation();
+        });
+        settle();
+        return search.getCurrent();
+    }
+
+    private List<String> definedTexts() {
+        List<String> texts = new ArrayList<>();
+        for (DefinedFilter filter : filters.getDefinedFilters(TimelineState.SLOT)) {
+            texts.add(filter.label());
+        }
+        return texts;
+    }
+
+    private long engineCount(String queryText) throws Exception {
+        CaseSession session = sessions.getSession();
+        IPEDMultiSource source = session.getSource();
+        return new IPEDSearcher(source, queryText).multiSearch().getLength();
+    }
+
+    private long engineCount(Query query) throws Exception {
+        CaseSession session = sessions.getSession();
+        return new IPEDSearcher(session.getSource(), query).multiSearch().getLength();
+    }
+
+    /** The items the table lists with a stamp in a bar {@code bars} takes, independent of the chart. */
+    private Set<ItemId> listedItems(TimelineAggregator.Bars bars) {
+        CaseSession session = sessions.getSession();
+        ResultSet listing = search.getCurrent();
+        IPEDMultiSource source = session.getSource();
+        Request request = ui(() -> Request.of(state()));
+        BitSet docs = part.chart().aggregator().items(
+                new Base(new iped.rcp.core.session.SourceSnapshot(session, source), listing.result()), request, bars,
+                null);
+        Set<ItemId> items = new LinkedHashSet<>();
+        for (int i = 0; i < listing.size(); i++) {
+            IItemId item = listing.result().getItem(i);
+            if (docs.get(source.getLuceneId(item))) {
+                items.add(new ItemId(item.getSourceId(), item.getId()));
+            }
+        }
+        return items;
+    }
+
+    // ------------------------------------------------------------------
+    // helpers: events and menus
+
+    private void clickAt(int x, int y, int button, int stateMask) {
+        ui(() -> {
+            canvas.notifyListeners(SWT.MouseDown, mouse(button, x, y, stateMask));
+            canvas.notifyListeners(SWT.MouseUp, mouse(button, x, y, stateMask));
+            return null;
+        });
+    }
+
+    private void drag(int x0, int y0, int x1, int y1, int stateMask) {
+        ui(() -> {
+            canvas.notifyListeners(SWT.MouseDown, mouse(1, x0, y0, stateMask));
+            for (int step = 1; step <= 4; step++) {
+                canvas.notifyListeners(SWT.MouseMove,
+                        mouse(0, x0 + (x1 - x0) * step / 4, y0 + (y1 - y0) * step / 4, stateMask | SWT.BUTTON1));
+            }
+            canvas.notifyListeners(SWT.MouseUp, mouse(1, x1, y1, stateMask | SWT.BUTTON1));
+            return null;
+        });
+    }
+
+    private void wheel(int x, int y, int count, int stateMask) {
+        wheelTime += 5_000;
+        long time = wheelTime;
+        ui(() -> {
+            Event event = mouse(0, x, y, stateMask);
+            event.count = count;
+            event.time = (int) time;
+            canvas.notifyListeners(SWT.MouseVerticalWheel, event);
+            return null;
+        });
+    }
+
+    private static Event mouse(int button, int x, int y, int stateMask) {
+        Event event = new Event();
+        event.button = button;
+        event.x = x;
+        event.y = y;
+        event.stateMask = stateMask;
+        return event;
+    }
+
+    private static void legendMouse(LegendStrip legend, int type, int button, Rectangle cell, int stateMask) {
+        ui(() -> {
+            legend.notifyListeners(type, mouse(button, cell.x + cell.width / 2, cell.y + cell.height / 2, stateMask));
+            return null;
+        });
+    }
+
+    private void clickButton() {
+        bot.buttonWithId(TimelineCanvas.MENU_BUTTON_ID).click();
+    }
+
+    private void shiftClickDivider() {
+        Sash sash = (Sash) MainWindow.control(TimelinePart.DIVIDER_ID);
+        assertNotNull("the divider of the legend has its widget id", sash);
+        ui(() -> {
+            sash.notifyListeners(SWT.MouseDown, mouse(1, 2, 2, SWT.SHIFT));
+            sash.notifyListeners(SWT.MouseUp, mouse(1, 2, 2, SWT.SHIFT | SWT.BUTTON1));
+            return null;
+        });
+    }
+
+    private static void traverse(Control control, int detail) {
+        Event event = new Event();
+        event.detail = detail;
+        event.doit = true;
+        control.notifyListeners(SWT.Traverse, event);
+    }
+
+    private Menu lastMenu() {
+        waitFor("no menu opened", () -> !opened.isEmpty());
+        return opened.get(opened.size() - 1);
+    }
+
+    private static List<String> keys(Menu menu) {
+        return ui(() -> {
+            List<String> keys = new ArrayList<>();
+            for (MenuItem item : menu.getItems()) {
+                keys.add((String) item.getData(TimelineMenus.KEY));
+            }
+            return keys;
+        });
+    }
+
+    private static List<String> texts(Menu menu) {
+        List<String> texts = new ArrayList<>();
+        for (MenuItem item : menu.getItems()) {
+            texts.add(item.getText());
+        }
+        return texts;
+    }
+
+    private static MenuItem item(Menu menu, String key) {
+        return ui(() -> {
+            for (MenuItem item : menu.getItems()) {
+                if (key.equals(item.getData(TimelineMenus.KEY))) {
+                    return item;
+                }
+            }
+            throw new AssertionError("no item " + key + " in the menu " + texts(menu));
+        });
+    }
+
+    private static String chosen(Menu menu) {
+        for (MenuItem item : menu.getItems()) {
+            if (item.getSelection()) {
+                return item.getText();
+            }
+        }
+        return null;
+    }
+
+    /** Clicks the item of {@code key} through SWTBot (its action runs before the click returns). */
+    private static void click(Menu menu, String key) {
+        new SWTBotMenu(item(menu, key)).click();
+    }
+
+    private SWTBot dialog(String title) {
+        bot.waitUntil(Conditions.waitForShell(
+                org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory.withText(title)), TIMEOUT_MS);
+        return new SWTBotShell(ui(() -> findShell(title))).bot();
+    }
+
+    private static Shell findShell(String title) {
+        for (Shell shell : Display.getDefault().getShells()) {
+            if (!shell.isDisposed() && title.equals(shell.getText())) {
+                return shell;
+            }
+        }
+        return null;
+    }
+
+    private void closeDialogs() {
+        ui(() -> {
+            Shell shell = findShell(Messages.getString("IntervalDefinitionDialog.Title"));
+            if (shell != null) {
+                shell.close();
+            }
+            return null;
+        });
+    }
+
+    private static boolean hasEmbedded(Composite parent) {
+        for (Control child : parent.getChildren()) {
+            if ((child.getStyle() & SWT.EMBEDDED) != 0) {
+                return true;
+            }
+            if (child instanceof Composite composite && hasEmbedded(composite)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean dark(RGB rgb) {
+        return (rgb.red * 299 + rgb.green * 587 + rgb.blue * 114) / 1000 < 128;
+    }
+
+    // ------------------------------------------------------------------
+    // helpers: workbench
+
+    private EPartService partService() {
+        return window.getContext().get(EPartService.class);
+    }
+
+    private MApplication application() {
+        return window.getContext().get(MApplication.class);
+    }
+
+    /** Every file and folder under {@code root}, by path, with size and modification time. */
+    private static Map<String, String> listing(Path root) throws IOException {
+        Map<String, String> entries = new TreeMap<>();
+        if (!Files.exists(root)) {
+            entries.put(root.toString(), "absent");
+            return entries;
+        }
+        try (Stream<Path> paths = Files.walk(root)) {
+            for (Path path : (Iterable<Path>) paths::iterator) {
+                BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
+                entries.put(path.toString(), attributes.isDirectory() ? "dir"
+                        : attributes.size() + " " + attributes.lastModifiedTime().toMillis());
+            }
+        }
+        return entries;
+    }
+
+    private void waitFor(String failure, BooleanSupplier condition) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return condition.getAsBoolean();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return failure;
+            }
+        }, TIMEOUT_MS);
+    }
+
+    private static <T> T ui(Supplier<T> supplier) {
+        return UIThreadRunnable.syncExec((Result<T>) supplier::get);
+    }
+
+    private static <T> T service(Class<T> type) {
+        BundleContext context = FrameworkUtil.getBundle(TimelinePartTest.class).getBundleContext();
+        ServiceReference<T> reference = context.getServiceReference(type);
+        return reference == null ? null : context.getService(reference);
+    }
+
+}

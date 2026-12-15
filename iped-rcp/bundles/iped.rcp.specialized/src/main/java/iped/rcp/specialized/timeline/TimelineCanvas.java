@@ -748,6 +748,7 @@ public final class TimelineCanvas extends Canvas {
 
     private void mouseDown(Event e) {
         setFocus();
+        render();
         downX = e.x;
         downY = e.y;
         downButton = e.button;
@@ -859,6 +860,7 @@ public final class TimelineCanvas extends Canvas {
     }
 
     private void mouseUp(Event e) {
+        render();
         Gesture done = gesture;
         gesture = Gesture.NONE;
         boolean click = !moved && e.button == downButton && Math.abs(e.x - downX) <= CLICK_TOLERANCE
@@ -929,6 +931,7 @@ public final class TimelineCanvas extends Canvas {
 
     private void wheel(Event e, boolean horizontal) {
         e.doit = false;
+        render();
         long when = e.time & 0xFFFFFFFFL;
         boolean handle = lastWheel == Long.MIN_VALUE || lastWheel < when - WHEEL_DEDUP_MILLIS;
         if (handle && insidePlot(e.x, e.y) && state.getVisibleRange() != null && counts != null && e.count != 0) {
@@ -999,14 +1002,29 @@ public final class TimelineCanvas extends Canvas {
     // paint
 
     private void paint(Event e) {
+        if (render()) {
+            e.gc.drawImage(buffer, 0, 0);
+            e.gc.setFont(getFont());
+            drawOverlay(e.gc);
+        }
+    }
+
+    /**
+     * Draws the chart into its image when its data, range, size or colors
+     * changed, which also lays out the plot the gestures and the probes read;
+     * false when the canvas has no area. UI thread (the SWTBot harness calls
+     * it to read the geometry without waiting for a paint).
+     */
+    public boolean render() {
         Rectangle area = getClientArea();
         if (area.width <= 0 || area.height <= 0) {
-            return;
+            return false;
         }
         RGB background = getBackground().getRGB();
-        if (buffer == null || !bufferValid || !buffer.getBounds().equals(new Rectangle(0, 0, area.width, area.height))
+        Rectangle bounds = new Rectangle(0, 0, area.width, area.height);
+        if (buffer == null || !bufferValid || !buffer.getBounds().equals(bounds)
                 || !background.equals(renderedBackground)) {
-            if (buffer != null && !buffer.getBounds().equals(new Rectangle(0, 0, area.width, area.height))) {
+            if (buffer != null && !buffer.getBounds().equals(bounds)) {
                 buffer.dispose();
                 buffer = null;
             }
@@ -1024,9 +1042,7 @@ public final class TimelineCanvas extends Canvas {
             }
             bufferValid = true;
         }
-        e.gc.drawImage(buffer, 0, 0);
-        e.gc.setFont(getFont());
-        drawOverlay(e.gc);
+        return true;
     }
 
     private Color color(RGB rgb) {

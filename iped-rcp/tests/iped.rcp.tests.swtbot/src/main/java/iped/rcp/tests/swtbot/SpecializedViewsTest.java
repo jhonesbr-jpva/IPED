@@ -60,8 +60,8 @@ import iped.rcp.viewers.bridge.UiThreads;
  * legacy-bridge plumbing.
  *
  * <p>
- * What is automated here: part liveness (the two bridged parts create their
- * SWT_AWT hosts without breaking the workbench) and the selection-sync
+ * What is automated here: part liveness (the map creates its SWT_AWT host and
+ * the timeline its SWT chart without breaking the workbench) and the selection-sync
  * contract of the bridge (results table → mirror table used by the legacy
  * views; mirror table → results table, which is the exact path a map marker
  * click / timeline highlight worker takes — both end on
@@ -112,7 +112,8 @@ import iped.rcp.viewers.bridge.UiThreads;
  * <li>{@code iped.rcp.specialized.map.host} — SWT composite hosting the
  * bridged {@code iped-geo} map;</li>
  * <li>{@code iped.rcp.specialized.timeline.host} — SWT composite hosting the
- * bridged {@code IpedChartsPanel};</li>
+ * time chart, in SWT since task T141 ({@code TimelinePartTest}), which no longer
+ * goes through the bridge;</li>
  * <li>{@link LegacyUiBridge#probeSelectedRows()} /
  * {@link LegacyUiBridge#probeSelectRows(int[])} — EDT-safe test probes over
  * the shared mirror table.</li>

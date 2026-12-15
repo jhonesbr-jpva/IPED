@@ -260,7 +260,7 @@ public class TimelinePart {
      * {@code refreshChart}): while the part shows; else at its next show.
      * UI thread.
      */
-    void refreshChart() {
+    public void refreshChart() {
         if (canvas == null || canvas.isDisposed()) {
             return;
         }
