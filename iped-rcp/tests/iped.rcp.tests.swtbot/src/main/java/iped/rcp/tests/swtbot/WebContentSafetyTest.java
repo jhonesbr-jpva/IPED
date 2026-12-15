@@ -13,8 +13,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -26,7 +32,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -161,9 +170,10 @@ import iped.rcp.viewers.web.WebSurface;
  * nothing (the shim of the page). The navigations
  * the page starts by itself ({@code meta refresh}, a script) are vetoed and
  * the page of the item stays, but the engine still sends their request, and
- * it opens speculative connections without a request: both are recorded, for
- * spike S1 and the decision they need; a {@code sandbox} probe records what
- * that directive blocks;</li>
+ * it opens speculative connections without a request: to the loopback trap of
+ * this leg, an address of {@code 127.0.0.1}, they still go, direct (the bypass
+ * of the dead proxy keeps the local delivery direct), and are recorded; a
+ * {@code sandbox} probe records what that directive blocks;</li>
  * <li>the veto keeps the page of the shown item through a link and a script
  * to another item of the same origin and through Back/Forward
  * ({@code Browser.back()}/{@code forward()}, the path of the menu, Alt+Left/Right
@@ -180,6 +190,28 @@ import iped.rcp.viewers.web.WebSurface;
  * and {@code app}/{@code msgApp} reach Java from an event of the page;</li>
  * <li>parts with a browser render after being opened, hidden, closed,
  * reopened and moved to another stack in any order (VW-14).</li>
+ * </ul>
+ * The dead proxy (task T128 (c); user decision of 2026-12-14, option (c) of
+ * the row "T128 (rede do WebView2)"; research R15.11, spike S1, item (ii)):
+ * <ul>
+ * <li>the browser process of the harness runs with the fixed arguments of
+ * {@link BrowserDataFolder#EDGE_ARGS}, the dead proxy among them, and its
+ * profile has the preference that keeps WebRTC off UDP;</li>
+ * <li>a catalog of every way a page asks the network (subresources, scripts,
+ * workers, forms, pings, downloads, links, {@code window.open},
+ * {@code target=_blank}, {@code meta refresh}, {@code location},
+ * {@code history}, a redirect, preconnect and DNS prefetch, WebRTC), shown in
+ * each family of viewer pages (evidence HTML and the help of the case, under
+ * the policy without page scripts; the chats, e-mails and audio card, with
+ * page scripts; the policy of the pdf.js page; and a page that lets everything
+ * through, without the shim: the dead proxy alone) reaches nothing on traps
+ * that listen on a non-loopback address of this machine, and on a link-local
+ * one when the machine has it: no request, no speculative connection, no UDP;
+ * the vetoed navigations and the refused new windows were started;</li>
+ * <li>{@code file:} URLs of a share of a non-loopback address of this
+ * machine (image, style sheet, frame, link, {@code meta refresh},
+ * {@code location}) open no connection to its SMB ports (nor to the port of
+ * WebDAV), which a connection made by this JVM shows observable.</li>
  * </ul>
  * The class creates its own shells and parts, disposed or removed at the end
  * of each test, and changes the shared selection of the workbench in the
@@ -566,7 +598,8 @@ public class WebContentSafetyTest {
             List<String> served = deliveryRequests(delivery.text());
             LOGGER.info("T128 zero requests: requests of subresources and scripts that reached the trap {}; connections"
                     + " without a request before the navigations {}; after the links {}; all the trap saw (the vetoed"
-                    + " navigations the page starts by itself still send their request: spike S1) {}; policy violations"
+                    + " navigations the page starts by itself still send their request, spike S1; to 127.0.0.1, the"
+                    + " address of this trap, it goes direct: the bypass of the dead proxy, T128 (c)) {}; policy violations"
                     + " reported by the pages: {}; navigations vetoed: {}; requests of the local delivery: {}; new windows"
                     + " refused: {}; sandbox probe: {}", subresources, speculative, links, trapped,
                     lines(blocked, "Blocked by the policy of the page: "), lines(vetoed, "Navigation vetoed: "), served, //$NON-NLS-1$ //$NON-NLS-2$
@@ -633,6 +666,180 @@ public class WebContentSafetyTest {
         boolean refreshed = trap.paths().contains("/sandboxed-refresh"); //$NON-NLS-1$
         return "meta refresh reached the trap " + refreshed + ", script of the application " + injected //$NON-NLS-1$ //$NON-NLS-2$
                 + ", execute " + executed + ", URL " + ContentServer.redact(String.valueOf(ui(browser::getUrl))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    // ------------------------------------------------------------------
+    // the dead proxy (T128 (c))
+
+    @Test
+    public void nothingAPageAsksReachesTheNetwork() throws Exception {
+        assumeTrue("the dead proxy is a switch of the WebView2 (WebKitGTK: the Linux half of T128, T154)", WINDOWS);
+        InetAddress address = networkAddress(false);
+        assumeTrue("this machine has no non-loopback IPv4 address of an up interface to listen on", address != null);
+        assertEquals("the life cycle gave the browser process the fixed arguments, the dead proxy last",
+                BrowserDataFolder.EDGE_ARGS, System.getProperty(BrowserDataFolder.EDGE_ARGS_PROP));
+        InetAddress linkLocal = networkAddress(true);
+        long first = PAGE_STAMP + 60;
+        Shell shell = ui(() -> newShell("T128 dead proxy"));
+        try (NetworkTrap second = new NetworkTrap(address, null);
+                NetworkTrap trap = new NetworkTrap(address, second.base() + "/redirected"); //$NON-NLS-1$
+                NetworkTrap link = linkLocal == null ? null : new NetworkTrap(linkLocal, null);
+                UdpTrap udp = new UdpTrap(address);
+                UiLogCapture vetoes = UiLogCapture.start(WebSurface.class, "DEBUG"); //$NON-NLS-1$
+                UiLogCapture factory = UiLogCapture.start(BrowserFactory.class, "DEBUG"); //$NON-NLS-1$
+                UiLogCapture delivery = UiLogCapture.start(ContentServer.class, "DEBUG")) { //$NON-NLS-1$
+            trap.assertSeesThisMachine();
+            WebSurface surface = ui(() -> BrowserFactory.create(shell));
+            assumeTrue("no web engine here: the degraded leg covers it", !ui(surface::isDegraded));
+            Browser browser = surface.browser();
+            ui(() -> {
+                shell.open();
+                return null;
+            });
+            String commandLine = harnessBrowserProcessCommandLine();
+            if (commandLine != null) {
+                assertTrue("the browser process got the dead proxy: " + commandLine,
+                        commandLine.contains("--proxy-server=" + BrowserDataFolder.DEAD_PROXY_SERVER)); //$NON-NLS-1$
+                assertTrue("and the bypass of 127.0.0.1 only: " + commandLine,
+                        commandLine.contains("--proxy-bypass-list=" + BrowserDataFolder.PROXY_BYPASS_LIST)); //$NON-NLS-1$
+            }
+            Path preferences = BrowserDataFolder.folder().resolve(BrowserDataFolder.EDGE_PROFILE_FOLDER).resolve("Default") //$NON-NLS-1$
+                    .resolve("Preferences"); //$NON-NLS-1$
+            assertTrue("the profile keeps WebRTC off UDP", Files.readString(preferences, StandardCharsets.UTF_8)
+                    .contains("\"ip_handling_policy\":\"" + BrowserDataFolder.WEBRTC_IP_HANDLING_POLICY + "\"")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            Targets targets = new Targets(trap.base(), second.base(), link == null ? null : link.base(),
+                    address.getHostAddress() + ':' + udp.port());
+            String nonce = ContentServer.newNonce();
+            List<String> lines = new ArrayList<>();
+            // evidence HTML and the help of the case (HtmlContentViewer): the policy without page scripts
+            lines.add(showCatalog(surface, browser, first, "html", targets, //$NON-NLS-1$
+                    Page.of(nonce).withTheme(ViewerTheme.of(new RGB(255, 255, 255), new RGB(0, 0, 0))),
+                    ContentServer.cspWithoutPageScripts(nonce), udp));
+            // chats, e-mails and the audio card: page scripts
+            lines.add(showCatalog(surface, browser, first + 1, "chat", targets, Page.of(null).withApp().withMsgApp(), //$NON-NLS-1$
+                    ContentServer.CSP_WITH_PAGE_SCRIPTS, udp));
+            // the policy of the pdf.js page, which runs only the scripts of the dist (no shim)
+            lines.add(showCatalog(surface, browser, first + 2, "pdfjs", targets, null, ContentServer.CSP_PDFJS, udp)); //$NON-NLS-1$
+            // the second layer alone: a page that lets everything through, without the shim
+            lines.add(showCatalog(surface, browser, first + 3, "open", targets, null, PERMISSIVE_POLICY, udp)); //$NON-NLS-1$
+
+            String vetoed = vetoes.text();
+            List<String> refused = lines(factory.text(), "New window of a web page refused"); //$NON-NLS-1$
+            List<String> served = deliveryRequests(delivery.text());
+            LOGGER.info("T128 (c) dead proxy: families {}; the trap on a non-loopback address of this machine saw {}, the"
+                    + " second trap {}, the link-local trap {}, the UDP trap {} datagram(s); foreign peers {}; navigations"
+                    + " vetoed {}; new windows refused {}; requests of the local delivery {}; browser process {}", lines,
+                    trap.local(), second.local(), link == null ? "(none on this machine)" : link.local(), udp.count(), //$NON-NLS-1$
+                    trap.foreign(), lines(vetoed, "Navigation vetoed: ").size(), refused.size(), served, //$NON-NLS-1$
+                    commandLine == null ? "(command line not read)" : "with the dead proxy"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("nothing a page asks reaches the network: not a request, not a vetoed navigation, not a"
+                    + " speculative connection", List.of(), trap.local());
+            assertEquals("nor the host of a preconnect or of a redirect", List.of(), second.local());
+            if (link != null) {
+                assertEquals("nor a link-local address", List.of(), link.local());
+            }
+            assertEquals("no UDP of WebRTC", 0, udp.count());
+            for (String key : List.of("html", "chat", "pdfjs", "open")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                assertTrue("the meta refresh of the " + key + " page was started (and vetoed): " + vetoed,
+                        vetoed.contains(targets.t() + '/' + key + "/refresh")); //$NON-NLS-1$
+                assertTrue("the navigation of a script of the " + key + " page was started (and vetoed): " + vetoed,
+                        vetoed.contains(targets.t() + '/' + key + "-x/location")); //$NON-NLS-1$
+            }
+            assertFalse("a new window of a page without the shim was asked for, and refused", refused.isEmpty());
+            for (String line : lines) {
+                if (line.startsWith("html:") || line.startsWith("chat:")) { //$NON-NLS-1$ //$NON-NLS-2$
+                    assertTrue("the shim takes the peer connection away: " + line, line.contains("rtc refused")); //$NON-NLS-1$
+                }
+            }
+            for (String request : served) {
+                boolean document = false;
+                for (long stamp = first; stamp < first + 4; stamp++) {
+                    document |= request.startsWith("doc/" + stamp + "/ "); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                boolean refusedRequest = request.startsWith("<no token> ") && request.endsWith(" 403"); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue("the delivery served only the documents (and refused what has no token): " + served,
+                        document || refusedRequest);
+            }
+        } finally {
+            for (long stamp = first; stamp < first + 4; stamp++) {
+                ContentServer.get().retireStamp(stamp);
+            }
+            dispose(shell);
+        }
+    }
+
+    @Test
+    public void fileUrlsOfAShareOfThisMachineOpenNoConnectionToIt() throws Exception {
+        assumeTrue("the SMB connections are read from netstat (Windows)", WINDOWS);
+        InetAddress address = networkAddress(false);
+        assumeTrue("this machine has no non-loopback IPv4 address of an up interface", address != null);
+        String ip = address.getHostAddress();
+        Set<String> before = shareConnections(ip);
+        assumeTrue("a connection to the SMB or WebDAV ports of " + ip + " is open already (" + before
+                + "): a new one could not be told apart", before.isEmpty());
+        long first = PAGE_STAMP + 70;
+        Shell shell = ui(() -> newShell("T128 file URLs"));
+        try (UiLogCapture vetoes = UiLogCapture.start(WebSurface.class, "DEBUG")) { //$NON-NLS-1$
+            WebSurface surface = ui(() -> BrowserFactory.create(shell));
+            assumeTrue("no web engine here: the degraded leg covers it", !ui(surface::isDegraded));
+            Browser browser = surface.browser();
+            ui(() -> {
+                shell.open();
+                return null;
+            });
+            String share = "file://" + ip + "/t128share"; //$NON-NLS-1$ //$NON-NLS-2$
+            String nonce = ContentServer.newNonce();
+            Set<String> seen = new LinkedHashSet<>();
+            for (int family = 0; family < 2; family++) {
+                String title = "T128 file " + family; //$NON-NLS-1$
+                String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>" + title + "</title>" //$NON-NLS-1$ //$NON-NLS-2$
+                        + "<meta http-equiv=\"refresh\" content=\"1;url=" + share + "/refresh.html\">" //$NON-NLS-1$ //$NON-NLS-2$
+                        + "<link rel=\"stylesheet\" href=\"" + share + "/sheet.css\"></head><body>" //$NON-NLS-1$ //$NON-NLS-2$
+                        + "<img src=\"" + share + "/image.png\" alt=\"\"><iframe src=\"" + share + "/frame.html\"></iframe>" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        + "<a id=\"share\" href=\"" + share + "/link.html\">share</a></body></html>"; //$NON-NLS-1$ //$NON-NLS-2$
+                // the policy of the evidence HTML with the shim, then a page that lets everything through without it
+                URI uri = family == 0
+                        ? serve(first + family, html, Page.of(nonce), ContentServer.cspWithoutPageScripts(nonce))
+                        : serveAsIs(first + family, html, PERMISSIVE_POLICY);
+                ui(() -> surface.setUrl(uri.toString()));
+                waitTitle(browser, title);
+                ui(() -> browser.execute("document.getElementById('share').click();" //$NON-NLS-1$
+                        + "setTimeout(function () { location.href = '" + share + "/location.html'; }, 1500);")); //$NON-NLS-1$ //$NON-NLS-2$
+                long until = System.nanoTime() + 6_000_000_000L;
+                while (System.nanoTime() < until) {
+                    seen.addAll(shareConnections(ip));
+                    Thread.sleep(250);
+                }
+            }
+            assertEquals("a file: URL of a share of this machine opens no connection to its SMB or WebDAV ports",
+                    Set.of(), seen);
+            // the control: a connection to a share of this machine, made by this JVM, is seen (on another address
+            // when there is one: the SMB connection stays open a while and would hide the next run of the leg)
+            InetAddress other = otherNetworkAddress(address);
+            String controlIp = (other != null ? other : address).getHostAddress();
+            Set<String> controlBefore = shareConnections(controlIp);
+            Thread control = new Thread(() -> Files.exists(Path.of("\\\\" + controlIp + "\\t128-" + System.nanoTime() //$NON-NLS-1$ //$NON-NLS-2$
+                    + "\\probe")), "T128 share control"); //$NON-NLS-1$ //$NON-NLS-2$
+            control.setDaemon(true);
+            control.start();
+            Set<String> observed = new LinkedHashSet<>();
+            long until = System.nanoTime() + 10_000_000_000L;
+            while (System.nanoTime() < until && observed.isEmpty()) {
+                observed.addAll(shareConnections(controlIp));
+                observed.removeAll(controlBefore);
+                Thread.sleep(250);
+            }
+            LOGGER.info("T128 (c) file URLs of a share of {}: connections to its SMB and WebDAV ports during the leg {};"
+                    + " navigations vetoed {}; the control on {} saw {}", ip, seen,
+                    lines(vetoes.text(), "Navigation vetoed: "), controlIp, observed); //$NON-NLS-1$
+            assumeTrue("a connection to the SMB ports of this machine cannot be observed here (the control saw none)",
+                    !observed.isEmpty());
+        } finally {
+            ContentServer.get().retireStamp(first);
+            ContentServer.get().retireStamp(first + 1);
+            dispose(shell);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1485,6 +1692,393 @@ public class WebContentSafetyTest {
             throw new AssertionError("PrintWindow of SWT not reachable: " + e, e);
         } finally {
             image.dispose();
+        }
+    }
+
+    /** A policy that lets everything through (test only): the dead proxy alone holds such a page. */
+    private static final String PERMISSIVE_POLICY = "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'"; //$NON-NLS-1$
+
+    /** What the catalog of the dead proxy leg asks: two traps, a link-local trap (or none) and a STUN server. */
+    private record Targets(String t, String t2, String linkLocal, String stun) {
+    }
+
+    /**
+     * Shows the catalog page of family {@code key} under {@code policy} (with
+     * the head injection of {@code page}; {@code null}: the page as it is),
+     * runs the script of the catalog in it, waits for what comes late and
+     * gives a line of the family: its load time, what WebRTC did and the
+     * datagrams the UDP trap got meanwhile.
+     */
+    private static String showCatalog(WebSurface surface, Browser browser, long stamp, String key, Targets targets,
+            Page page, String policy, UdpTrap udp) throws Exception {
+        int udpBefore = udp.count();
+        String title = "T128 net " + key; //$NON-NLS-1$
+        String html = catalogPage(key, title, targets);
+        URI uri = page == null ? serveAsIs(stamp, html, policy) : serve(stamp, html, page, policy);
+        long start = System.nanoTime();
+        ui(() -> surface.setUrl(uri.toString()));
+        waitTitle(browser, title);
+        long loadMs = (System.nanoTime() - start) / 1_000_000;
+        // what a script of the page or of the application asks, under the policy of the page; no evaluate until the
+        // new windows it asks for were answered (popUpsOpenNoWindow)
+        ui(() -> browser.execute(catalogScript(key + "-x", targets, true))); //$NON-NLS-1$
+        Thread.sleep(7_000); // the meta refresh (1 s), the navigations of the scripts (1.5 s, 2 s), lazy media and fonts
+        assertEquals("the page of the item stays", uri.toString(), ui(browser::getUrl));
+        Object rtc = eval(browser, "return String(window.__ipedRtc) + ', frame ' + String(window.__ipedFrameRtc);"); //$NON-NLS-1$
+        return key + ": loaded in " + loadMs + " ms, rtc " + rtc + ", UDP " + (udp.count() - udpBefore); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** The catalog page of family {@code key}: every way a page asks for something of {@code targets}. */
+    private static String catalogPage(String key, String title, Targets targets) {
+        String t = targets.t() + '/' + key;
+        StringBuilder html = new StringBuilder("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>") //$NON-NLS-1$
+                .append(title).append("</title>") //$NON-NLS-1$
+                .append("<meta http-equiv=\"refresh\" content=\"1;url=").append(t).append("/refresh\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<link rel=\"stylesheet\" href=\"").append(t).append("/sheet.css\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<link rel=\"prefetch\" href=\"").append(t).append("/prefetch\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<link rel=\"preload\" as=\"image\" href=\"").append(t).append("/preload.png\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<link rel=\"modulepreload\" href=\"").append(t).append("/modulepreload.js\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<link rel=\"preconnect\" href=\"").append(targets.t2()).append("/\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<link rel=\"dns-prefetch\" href=\"//t128-dns-prefetch.invalid\">") //$NON-NLS-1$
+                .append("<link rel=\"icon\" href=\"").append(t).append("/icon.png\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<style>@import url(\"").append(t) //$NON-NLS-1$
+                .append("/import.css\"); @font-face { font-family: t128n; src: url(\"").append(t) //$NON-NLS-1$
+                .append("/font.woff\") } body { background: url(\"").append(t) //$NON-NLS-1$
+                .append("/background.png\") } p { font-family: t128n }</style>") //$NON-NLS-1$
+                .append("<script src=\"").append(t).append("/script.js\"></script>") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<script>").append(catalogScript(key, targets, false)).append("</script>") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("</head><body><p>catalog</p>") //$NON-NLS-1$
+                .append("<img src=\"").append(t).append("/image.png\" alt=\"\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<img srcset=\"").append(t).append("/srcset.png 2x\" alt=\"\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<picture><source srcset=\"").append(t).append("/picture.png\"><img alt=\"\"></picture>") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<div style=\"background-image:url(").append(t).append("/inline-style.png)\">x</div>") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<svg width=\"10\" height=\"10\"><image href=\"").append(t) //$NON-NLS-1$
+                .append("/svg.png\" width=\"10\" height=\"10\"/></svg>") //$NON-NLS-1$
+                .append("<iframe src=\"").append(t).append("/redirect\"></iframe>") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<object data=\"").append(t).append("/object\"></object>") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<embed src=\"").append(t).append("/embed\">") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<video poster=\"").append(t).append("/poster.png\" src=\"").append(t) //$NON-NLS-1$ //$NON-NLS-2$
+                .append("/video.mp4\" preload=\"auto\"><track kind=\"subtitles\" src=\"").append(t) //$NON-NLS-1$
+                .append("/track.vtt\" default></video>") //$NON-NLS-1$
+                .append("<audio src=\"").append(t).append("/audio.mp3\" preload=\"auto\"></audio>") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<form id=\"get\" action=\"").append(t) //$NON-NLS-1$
+                .append("/form-get\" method=\"get\"><input name=\"x\" value=\"1\"></form>") //$NON-NLS-1$
+                .append("<form id=\"post\" action=\"").append(t) //$NON-NLS-1$
+                .append("/form-post\" method=\"post\"><input name=\"x\" value=\"1\"></form>") //$NON-NLS-1$
+                .append("<a id=\"ping\" href=\"#here\" ping=\"").append(t).append("/ping\">ping</a> ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<a id=\"link\" href=\"").append(t).append("/link\">link</a> ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<a id=\"blank\" href=\"").append(t).append("/blank\" target=\"_blank\">blank</a> ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("<a id=\"download\" href=\"").append(t).append("/download\" download=\"t128.bin\">download</a>"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (targets.linkLocal() != null) {
+            html.append("<img src=\"").append(targets.linkLocal()).append('/').append(key) //$NON-NLS-1$
+                    .append("/link-local.png\" alt=\"\">"); //$NON-NLS-1$
+        }
+        return html.append("<p id=\"here\">here</p></body></html>").toString(); //$NON-NLS-1$
+    }
+
+    /**
+     * The script of the catalog (paths under {@code key}): the requests a
+     * script can make, a peer connection to the STUN server of the UDP trap
+     * and, a second and a half later, a navigation; with {@code fromOutside}
+     * (run by {@code execute} after the load) also the forms, the clicks on the
+     * links of the page, a frame of its own with a peer connection,
+     * {@code window.open}, {@code history} and a second navigation. A script of
+     * the page itself asks no window: an {@code evaluate} in progress when a
+     * page asks for a window never returns (spike S1).
+     */
+    private static String catalogScript(String key, Targets targets, boolean fromOutside) {
+        String t = targets.t() + '/' + key;
+        String ws = targets.t().replace("http://", "ws://") + '/' + key; //$NON-NLS-1$ //$NON-NLS-2$
+        StringBuilder script = new StringBuilder()
+                .append("try { fetch('").append(t).append("/fetch', {mode: 'no-cors'}).catch(function () {}); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("try { var x = new XMLHttpRequest(); x.open('GET', '").append(t) //$NON-NLS-1$
+                .append("/xhr'); x.send(); } catch (e) {}") //$NON-NLS-1$
+                .append("try { navigator.sendBeacon('").append(t).append("/beacon', 'x'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("try { new WebSocket('").append(ws).append("/socket'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("try { new EventSource('").append(t).append("/events'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("try { var i = new Image(); i.src = '").append(t).append("/new-image.png'; } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("try { import('").append(t).append("/module.js').catch(function () {}); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("try { new Worker('").append(t).append("/worker.js'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                .append("try { navigator.serviceWorker.register('").append(t) //$NON-NLS-1$
+                .append("/sw.js').catch(function () {}); } catch (e) {}") //$NON-NLS-1$
+                .append("try { var pc = new RTCPeerConnection({iceServers: [{urls: 'stun:").append(targets.stun()) //$NON-NLS-1$
+                .append("'}]}); pc.createDataChannel('t128'); pc.createOffer().then(function (o) {") //$NON-NLS-1$
+                .append(" return pc.setLocalDescription(o); }).catch(function () {}); window.__ipedRtc = 'created'; }") //$NON-NLS-1$
+                .append(" catch (e) { window.__ipedRtc = 'refused'; }"); //$NON-NLS-1$
+        if (targets.linkLocal() != null) {
+            script.append("try { fetch('").append(targets.linkLocal()).append('/').append(key) //$NON-NLS-1$
+                    .append("/link-local', {mode: 'no-cors'}).catch(function () {}); } catch (e) {}"); //$NON-NLS-1$
+        }
+        if (fromOutside) {
+            script.append("try { document.getElementById('ping').click(); } catch (e) {}") //$NON-NLS-1$
+                    .append("try { document.getElementById('link').click(); } catch (e) {}") //$NON-NLS-1$
+                    .append("try { document.getElementById('blank').click(); } catch (e) {}") //$NON-NLS-1$
+                    .append("try { document.getElementById('download').click(); } catch (e) {}") //$NON-NLS-1$
+                    .append("try { window.open('").append(t).append("/popup'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                    .append("try { history.pushState(null, '', '").append(t).append("/push'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+                    .append("try { var f = document.createElement('iframe'); document.body.appendChild(f);") //$NON-NLS-1$
+                    .append(" new f.contentWindow.RTCPeerConnection({iceServers: [{urls: 'stun:").append(targets.stun()) //$NON-NLS-1$
+                    .append("'}]}).createDataChannel('t128'); window.__ipedFrameRtc = 'created'; }") //$NON-NLS-1$
+                    .append(" catch (e) { window.__ipedFrameRtc = 'refused'; }") //$NON-NLS-1$
+                    .append("setTimeout(function () { try { document.getElementById('get').submit(); } catch (e) {} }, 500);") //$NON-NLS-1$
+                    .append("setTimeout(function () { try { document.getElementById('post').submit(); } catch (e) {} }, 700);") //$NON-NLS-1$
+                    .append("setTimeout(function () { try { location.assign('").append(t) //$NON-NLS-1$
+                    .append("/assign'); } catch (e) {} }, 2000);"); //$NON-NLS-1$
+        }
+        return script.append("setTimeout(function () { try { location.href = '").append(t) //$NON-NLS-1$
+                .append("/location'; } catch (e) {} }, 1500);").toString(); //$NON-NLS-1$
+    }
+
+    /** Publishes {@code html} as it is (no head injection) under {@code stamp} and {@code policy}, and gives its URL. */
+    private static URI serveAsIs(long stamp, String html, String policy) throws IOException {
+        ContentServer server = ContentServer.get();
+        server.openStamp(stamp);
+        assertTrue("the stamp of the page is open", server.publishDocument(stamp,
+                Content.ofBytes(html.getBytes(StandardCharsets.UTF_8), "text/html"), policy)); //$NON-NLS-1$
+        return server.documentUri(stamp);
+    }
+
+    /**
+     * The first IPv4 address of an up, non-loopback interface: link-local
+     * ({@code 169.254.0.0/16}) or not, as asked; {@code null} when there is
+     * none. IPv6 is left out: a link-local IPv6 address needs a zone, which a
+     * URL of Chromium cannot carry.
+     */
+    private static InetAddress networkAddress(boolean linkLocal) throws IOException {
+        for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            if (!network.isUp() || network.isLoopback()) {
+                continue;
+            }
+            for (InetAddress address : Collections.list(network.getInetAddresses())) {
+                if (address instanceof Inet4Address && !address.isLoopbackAddress() && !address.isAnyLocalAddress()
+                        && address.isLinkLocalAddress() == linkLocal) {
+                    return address;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Another IPv4 address of this machine than {@code address}, not link-local, or {@code null}. */
+    private static InetAddress otherNetworkAddress(InetAddress address) throws IOException {
+        for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            if (!network.isUp() || network.isLoopback()) {
+                continue;
+            }
+            for (InetAddress candidate : Collections.list(network.getInetAddresses())) {
+                if (candidate instanceof Inet4Address && !candidate.isLoopbackAddress()
+                        && !candidate.isLinkLocalAddress() && !candidate.isAnyLocalAddress()
+                        && !candidate.equals(address)) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The addresses of this machine: a connection from one of them was made here. */
+    private static Set<InetAddress> localAddresses() throws IOException {
+        Set<InetAddress> local = new HashSet<>();
+        for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            for (InetAddress address : Collections.list(network.getInetAddresses())) {
+                local.add(address instanceof Inet6Address six && six.getScopeId() != 0
+                        ? InetAddress.getByAddress(six.getAddress())
+                        : address);
+            }
+        }
+        return local;
+    }
+
+    /**
+     * The TCP connections of this machine to the SMB ports (445, 139) and the
+     * port of WebDAV (80) of {@code ip}, from {@code netstat -ano}: local
+     * endpoint, remote endpoint and owning process.
+     */
+    private static Set<String> shareConnections(String ip) throws IOException, InterruptedException {
+        Set<String> found = new LinkedHashSet<>();
+        Process process = new ProcessBuilder("netstat", "-ano", "-p", "TCP").redirectErrorStream(true).start(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        try (BufferedReader in = new BufferedReader(
+                new InputStreamReader(process.getInputStream(), java.nio.charset.Charset.defaultCharset()))) {
+            for (String line = in.readLine(); line != null; line = in.readLine()) {
+                String[] parts = line.trim().split("\\s+"); //$NON-NLS-1$
+                if (parts.length >= 5 && parts[0].startsWith("TCP") && (parts[2].equals(ip + ":445") //$NON-NLS-1$ //$NON-NLS-2$
+                        || parts[2].equals(ip + ":139") || parts[2].equals(ip + ":80"))) { //$NON-NLS-1$ //$NON-NLS-2$
+                    found.add(parts[1] + " -> " + parts[2] + " pid " + parts[parts.length - 1]); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
+        }
+        process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+        return found;
+    }
+
+    /**
+     * The command line of the browser process of the WebView2 of this JVM (the
+     * process of the runtime with the data folder of the harness and no
+     * {@code --type}), read with PowerShell, or {@code null} when it cannot be
+     * read.
+     */
+    private static String harnessBrowserProcessCommandLine() {
+        String profile = BrowserDataFolder.folder().resolve(BrowserDataFolder.EDGE_PROFILE_FOLDER).toString()
+                .toLowerCase(Locale.ROOT);
+        try {
+            Process process = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object { $_.CommandLine }") //$NON-NLS-1$
+                    .redirectErrorStream(true).start();
+            process.getOutputStream().close();
+            List<String> lines = new ArrayList<>();
+            try (BufferedReader in = new BufferedReader(
+                    new InputStreamReader(process.getInputStream(), java.nio.charset.Charset.defaultCharset()))) {
+                for (String line = in.readLine(); line != null; line = in.readLine()) {
+                    lines.add(line);
+                }
+            }
+            process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
+            for (String line : lines) {
+                String lower = line.toLowerCase(Locale.ROOT);
+                if (lower.contains(profile) && !lower.contains("--type=")) { //$NON-NLS-1$
+                    return line;
+                }
+            }
+            LOGGER.info("T128 (c): no browser process of the harness among {} command lines of the runtime", //$NON-NLS-1$
+                    lines.size());
+        } catch (IOException e) {
+            LOGGER.info("T128 (c): the command lines of the runtime could not be read: {}", e.toString()); //$NON-NLS-1$
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return null;
+    }
+
+    /**
+     * A server on an address of this machine that records every connection
+     * this machine makes to it (the request line and headers, or a mark when
+     * none came) and answers 204, or a redirect to {@code redirect} for a path
+     * that ends in {@code /redirect}; a connection from another machine is
+     * kept apart ({@link #foreign()}).
+     */
+    private static final class NetworkTrap implements AutoCloseable {
+
+        private final List<String> local = Collections.synchronizedList(new ArrayList<>());
+        private final List<String> foreign = Collections.synchronizedList(new ArrayList<>());
+        private final ServerSocket socket;
+        private final Set<InetAddress> machine;
+        private final String redirect;
+
+        NetworkTrap(InetAddress address, String redirect) throws IOException {
+            this.machine = localAddresses();
+            this.redirect = redirect;
+            socket = new ServerSocket(0, 50, address);
+            Thread acceptor = new Thread(this::accept, "T128 network trap " + socket.getLocalPort()); //$NON-NLS-1$
+            acceptor.setDaemon(true);
+            acceptor.start();
+        }
+
+        String base() {
+            return "http://" + socket.getInetAddress().getHostAddress() + ':' + socket.getLocalPort(); //$NON-NLS-1$
+        }
+
+        List<String> local() {
+            synchronized (local) {
+                return new ArrayList<>(local);
+            }
+        }
+
+        List<String> foreign() {
+            synchronized (foreign) {
+                return new ArrayList<>(foreign);
+            }
+        }
+
+        /** A connection of this JVM to the trap is recorded as one of this machine; then it is forgotten. */
+        void assertSeesThisMachine() throws IOException {
+            try (Socket client = new Socket(socket.getInetAddress(), socket.getLocalPort())) {
+                client.getOutputStream()
+                        .write("GET /self HTTP/1.1\r\nHost: t128\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1)); //$NON-NLS-1$
+                client.getInputStream().read();
+            }
+            waitFor("the trap records a connection of this machine", () -> !local().isEmpty(), 10_000); //$NON-NLS-1$
+            local.clear();
+        }
+
+        private void accept() {
+            while (!socket.isClosed()) {
+                try (Socket client = socket.accept()) {
+                    client.setSoTimeout(2_000);
+                    StringBuilder request = new StringBuilder();
+                    try {
+                        BufferedReader in = new BufferedReader(
+                                new InputStreamReader(client.getInputStream(), StandardCharsets.ISO_8859_1));
+                        for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine()) {
+                            request.append(request.length() == 0 ? "" : " | ").append(line); //$NON-NLS-1$ //$NON-NLS-2$
+                        }
+                        String[] parts = request.toString().split(" ", 3); //$NON-NLS-1$
+                        String path = parts.length > 1 ? parts[1] : ""; //$NON-NLS-1$
+                        String answer = redirect != null && path.endsWith("/redirect") //$NON-NLS-1$
+                                ? "HTTP/1.1 302 Found\r\nLocation: " + redirect //$NON-NLS-1$
+                                        + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" //$NON-NLS-1$
+                                : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; //$NON-NLS-1$
+                        client.getOutputStream().write(answer.getBytes(StandardCharsets.ISO_8859_1));
+                    } catch (IOException e) {
+                        // a connection that sent nothing (a preconnect)
+                    }
+                    String record = request.length() == 0 ? "(a connection without a request)" : request.toString(); //$NON-NLS-1$
+                    if (machine.contains(client.getInetAddress())) {
+                        local.add(record);
+                    } else {
+                        foreign.add(client.getInetAddress().getHostAddress() + ": " + record); //$NON-NLS-1$
+                    }
+                } catch (IOException e) {
+                    if (socket.isClosed()) {
+                        return;
+                    }
+                }
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
+        }
+    }
+
+    /** A UDP socket on an address of this machine that counts the datagrams this machine sends to it. */
+    private static final class UdpTrap implements AutoCloseable {
+
+        private final DatagramSocket socket;
+        private final AtomicInteger count = new AtomicInteger();
+
+        UdpTrap(InetAddress address) throws IOException {
+            Set<InetAddress> machine = localAddresses();
+            socket = new DatagramSocket(new InetSocketAddress(address, 0));
+            Thread receiver = new Thread(() -> {
+                byte[] buffer = new byte[2048];
+                while (!socket.isClosed()) {
+                    try {
+                        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                        socket.receive(packet);
+                        if (machine.contains(packet.getAddress())) {
+                            count.incrementAndGet();
+                        }
+                    } catch (IOException e) {
+                        return;
+                    }
+                }
+            }, "T128 UDP trap " + socket.getLocalPort()); //$NON-NLS-1$
+            receiver.setDaemon(true);
+            receiver.start();
+        }
+
+        int port() {
+            return socket.getLocalPort();
+        }
+
+        int count() {
+            return count.get();
+        }
+
+        @Override
+        public void close() {
+            socket.close();
         }
     }
 

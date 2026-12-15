@@ -6,9 +6,11 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +21,12 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Data folder of the web engine of the SWT {@code Browser} (task T128; user
@@ -41,8 +49,52 @@ import org.slf4j.LoggerFactory;
  * shares the folder, so they are fixed, never per case: {@link #configure()}
  * also sets {@code org.eclipse.swt.browser.EdgeArgs} to {@link #EDGE_ARGS}
  * (task T128 2/2, spike S1: the background traffic of the runtime that browser
- * arguments turn off), and leaves {@code EdgeLanguage} to the runtime (the
- * language of the system, the same in every UI of a user).
+ * arguments turn off; task T128 (c): the dead proxy), and leaves
+ * {@code EdgeLanguage} to the runtime (the language of the system, the same in
+ * every UI of a user).
+ *
+ * <p>
+ * The dead proxy (task T128 (c); user decision of 2026-12-14, option (c) of
+ * the row "T128 (rede do WebView2)"; research R15.11, spike S1, item (ii)):
+ * the navigation veto of the viewers stops a navigation only after the
+ * WebView2 sent its request, and the engine opens speculative connections, so
+ * every request of the browser process of WebView2 goes to an HTTP proxy on a
+ * loopback port nothing can listen on ({@link #DEAD_PROXY_SERVER}, port 0),
+ * where it fails at once ({@code ERR_PROXY_CONNECTION_FAILED}: a manual proxy
+ * list without {@code direct://} has no direct fallback), except the requests
+ * to {@code 127.0.0.1}, the local delivery of the viewers, which stay direct
+ * ({@link #PROXY_BYPASS_LIST}). Chromium bypasses the proxy implicitly for
+ * {@code localhost}, {@code *.localhost}, {@code 127.0.0.0/8}, {@code [::1]},
+ * the link-local {@code 169.254.0.0/16} and {@code [fe80::]/10} and the
+ * unspecified addresses; {@code <-loopback>} takes those implicit rules away,
+ * so a link-local destination (the metadata endpoint of a cloud, for one) goes
+ * to the dead proxy too, and the explicit {@code 127.0.0.1} after it keeps the
+ * literal of the delivery direct (the later bypass rules of Chromium override
+ * the earlier ones). With an HTTP proxy Chromium leaves the name resolution to
+ * the proxy: no destination host is resolved here, and the preconnects and the
+ * DNS prefetch go to the proxy as well. The switches give the proxy of the
+ * whole runtime, so the downloads, the "Save as" of the default menu and the
+ * requests of an open DevTools lose the network too. WebRTC sends its UDP
+ * outside the proxy, and the switch {@code --force-webrtc-ip-handling-policy},
+ * which would keep it off UDP, is read by the content shell of Chromium only
+ * (the WebView2 ignores it): the profile preference
+ * {@code webrtc.ip_handling_policy} = {@value #WEBRTC_IP_HANDLING_POLICY} does
+ * it, written into the profile of the data folder before the first
+ * {@code Browser} of a process ({@link #keepWebRtcOffUdp}), and the page shim
+ * of the viewers takes the peer connection away from the pages as a second
+ * layer. Not covered: the navigations a page starts by itself to another port
+ * of {@code 127.0.0.1} (a service of this machine, never the network), whose
+ * request goes out before the veto stops them. Residual risk: a process of
+ * this machine listening on the port of the dead proxy would receive the
+ * proxied requests (never the network); nothing can listen on port 0, which is
+ * why it is the port. The
+ * runtime appends the arguments of the environment variable
+ * {@value #ENV_ADDITIONAL_ARGS} and of the policy
+ * {@code Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments}
+ * after the ones of the application, and the last instance of a switch wins:
+ * {@link #configure()} logs a WARN when that variable or the command line
+ * changes the proxy; the policy of the registry is the choice of an
+ * administrator and is not read.
  *
  * <p>
  * On Linux the engine is WebKitGTK, whose default {@code WebKitWebContext}
@@ -87,18 +139,75 @@ public final class BrowserDataFolder {
     public static final String EDGE_ARGS_PROP = "org.eclipse.swt.browser.EdgeArgs"; //$NON-NLS-1$
 
     /**
+     * The dead proxy of the WebView2 browser process (task T128 (c)): an HTTP
+     * proxy on port 0 of the loopback address, where no process can listen, so
+     * a proxied request fails at once, before any byte leaves this machine.
+     */
+    public static final String DEAD_PROXY_SERVER = "http://127.0.0.1:0"; //$NON-NLS-1$
+
+    /**
+     * The proxy bypass rules of the WebView2 browser process (task T128 (c)):
+     * {@code <-loopback>} takes away the implicit bypass of the loopback,
+     * link-local and unspecified addresses, and the {@code 127.0.0.1} after it
+     * keeps the local delivery of the viewers direct. The order matters: the
+     * later rules of Chromium override the earlier ones, and with the two the
+     * other way around the delivery itself would go to the dead proxy.
+     */
+    public static final String PROXY_BYPASS_LIST = "<-loopback>;127.0.0.1"; //$NON-NLS-1$
+
+    /** The switches of the dead proxy (task T128 (c)), last in {@link #EDGE_ARGS}. */
+    public static final String DEAD_PROXY_ARGS = "--proxy-server=" + DEAD_PROXY_SERVER //$NON-NLS-1$
+            + " --proxy-bypass-list=" + PROXY_BYPASS_LIST; //$NON-NLS-1$
+
+    /**
      * The fixed arguments of the WebView2 browser process (task T128 2/2;
      * research R15.3 and R15.11): no SmartScreen check of the URLs of the
      * pages ({@code msSmartScreenProtection}), no background requests of the
      * runtime (component updates, domain reliability uploads and the other
-     * background networking of Chromium) and no hyperlink auditing pings. They
-     * change nothing a page loads: the map page still loads its tiles (task
-     * T137). The same in every UI, since WebView2 shares a data folder only
-     * between processes with the same environment options.
+     * background networking of Chromium) and no hyperlink auditing pings; and,
+     * since task T128 (c), the dead proxy ({@link #DEAD_PROXY_ARGS}): no page
+     * shown in a {@code Browser} reaches the network, and the map of task T137
+     * gets its exception there. The same in every UI, since WebView2 shares a
+     * data folder only between processes with the same environment options
+     * (with other ones the {@code Browser} constructor throws an
+     * {@code SWTError} 0x8007139F and the viewer degrades).
      */
     public static final String EDGE_ARGS = "--disable-features=msSmartScreenProtection" //$NON-NLS-1$
             + " --disable-background-networking --disable-component-update --disable-domain-reliability" //$NON-NLS-1$
-            + " --no-pings"; //$NON-NLS-1$
+            + " --no-pings " + DEAD_PROXY_ARGS; //$NON-NLS-1$
+
+    /**
+     * Environment variable whose browser arguments the WebView2 runtime
+     * appends after the ones of the application (documentation of
+     * {@code CreateCoreWebView2EnvironmentWithOptions}).
+     */
+    static final String ENV_ADDITIONAL_ARGS = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"; //$NON-NLS-1$
+
+    /**
+     * Switches of Chromium that change the proxy of the browser process. The
+     * first three take precedence over {@code --proxy-server} wherever they
+     * are ({@code ChromeCommandLinePrefStore::ApplyProxyMode}); the last two are
+     * overridden by a later instance of the same switch.
+     */
+    static final List<String> PROXY_SWITCHES = List.of("no-proxy-server", "proxy-pac-url", "proxy-auto-detect", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "proxy-server", "proxy-bypass-list"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** The switches of {@link #PROXY_SWITCHES} that win over a later {@code --proxy-server}. */
+    private static final List<String> WINNING_PROXY_SWITCHES = PROXY_SWITCHES.subList(0, 3);
+
+    /**
+     * The value of the profile preference {@code webrtc.ip_handling_policy}
+     * that keeps WebRTC off UDP (task T128 (c)): its TCP then goes through the
+     * proxy, the dead one.
+     */
+    public static final String WEBRTC_IP_HANDLING_POLICY = "disable_non_proxied_udp"; //$NON-NLS-1$
+
+    /** The profile of the WebView2 of SWT 3.126 in {@link #EDGE_PROFILE_FOLDER}, and its preference file. */
+    private static final String PROFILE = "Default"; //$NON-NLS-1$
+    private static final String PREFERENCES = "Preferences"; //$NON-NLS-1$
+    private static final String WEBRTC_KEY = "webrtc"; //$NON-NLS-1$
+    private static final String IP_HANDLING_POLICY_KEY = "ip_handling_policy"; //$NON-NLS-1$
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     /** Subfolder where WebView2 keeps its data inside the data folder. */
     public static final String EDGE_PROFILE_FOLDER = "EBWebView"; //$NON-NLS-1$
@@ -289,11 +398,18 @@ public final class BrowserDataFolder {
      * Points the WebView2 environment of this process at the data folder and
      * gives it the fixed browser arguments, before the first {@code Browser}
      * (task T128): on Windows, sets {@code org.eclipse.swt.browser.EdgeDataDir}
-     * to {@link #defaultFolder()} and {@code org.eclipse.swt.browser.EdgeArgs}
-     * to {@link #EDGE_ARGS}, each unless the command line already set it (a
-     * value given there is kept as it is); on other systems, nothing. No I/O:
-     * the folder is made by {@link #ensureExists()} when the first
-     * {@code Browser} is created. Any thread; idempotent.
+     * to {@link #defaultFolder()} unless the command line already set it (a
+     * value given there is kept as it is), and
+     * {@code org.eclipse.swt.browser.EdgeArgs} to {@link #EDGE_ARGS}. Arguments
+     * given on the command line are kept, with the dead proxy
+     * ({@link #DEAD_PROXY_ARGS}) after them (task T128 (c): the last instance
+     * of a switch wins in WebView2), so the browser process of a UI never goes
+     * without it; a WARN tells when the command line or the environment
+     * variable {@value #ENV_ADDITIONAL_ARGS} changes the proxy in a way the dead
+     * proxy does not override ({@link #proxyOverrides}). On other systems,
+     * nothing (WebKitGTK ignores those arguments; the Linux half of task T128
+     * is task T154). No I/O: the folder is made by {@link #ensureExists()} when
+     * the first {@code Browser} is created. Any thread; idempotent.
      */
     public static void configure() {
         if (!isWindows()) {
@@ -309,12 +425,100 @@ public final class BrowserDataFolder {
             LOGGER.info("Web engine data folder: {}", folder); //$NON-NLS-1$
         }
         String arguments = System.getProperty(EDGE_ARGS_PROP);
+        String given = null;
         if (arguments != null && !arguments.isBlank()) {
-            LOGGER.info("Web engine arguments given on the command line: {}", arguments); //$NON-NLS-1$
+            given = withoutDeadProxy(arguments);
+            String effective = withDeadProxy(arguments);
+            if (!effective.equals(arguments)) {
+                System.setProperty(EDGE_ARGS_PROP, effective);
+            }
+            if (!given.isBlank() && !given.equals(withoutDeadProxy(EDGE_ARGS))) {
+                LOGGER.info("Web engine arguments given on the command line: {}; the dead proxy goes after them: {}", //$NON-NLS-1$
+                        given, effective);
+            } else {
+                LOGGER.info("Web engine arguments: {}", effective); //$NON-NLS-1$
+            }
         } else {
             System.setProperty(EDGE_ARGS_PROP, EDGE_ARGS);
             LOGGER.info("Web engine arguments: {}", EDGE_ARGS); //$NON-NLS-1$
         }
+        for (String override : proxyOverrides(given, System.getenv(ENV_ADDITIONAL_ARGS))) {
+            LOGGER.warn("{}: the pages of the web viewers may reach the network (the dead proxy, {}, does not hold)", //$NON-NLS-1$
+                    override, DEAD_PROXY_ARGS);
+        }
+    }
+
+    /**
+     * {@code arguments} with the dead proxy ({@link #DEAD_PROXY_ARGS}) at their
+     * end: as they are when they already end with it, else with it appended.
+     */
+    static String withDeadProxy(String arguments) {
+        String trimmed = arguments == null ? "" : arguments.strip(); //$NON-NLS-1$
+        if (trimmed.endsWith(DEAD_PROXY_ARGS)) {
+            return trimmed;
+        }
+        return trimmed.isEmpty() ? DEAD_PROXY_ARGS : trimmed + ' ' + DEAD_PROXY_ARGS;
+    }
+
+    /** {@code arguments} without the dead proxy at their end ({@link #withDeadProxy} undone). */
+    static String withoutDeadProxy(String arguments) {
+        String trimmed = arguments == null ? "" : arguments.strip(); //$NON-NLS-1$
+        while (trimmed.endsWith(DEAD_PROXY_ARGS)) {
+            trimmed = trimmed.substring(0, trimmed.length() - DEAD_PROXY_ARGS.length()).strip();
+        }
+        return trimmed;
+    }
+
+    /**
+     * What undoes the dead proxy (task T128 (c)), one line each: a switch of
+     * {@code commandLine} (the arguments given with
+     * {@code -Dorg.eclipse.swt.browser.EdgeArgs}, before the dead proxy) that
+     * takes precedence over {@code --proxy-server} wherever it is
+     * ({@code --no-proxy-server}, {@code --proxy-pac-url},
+     * {@code --proxy-auto-detect}), and any proxy switch of {@code environment}
+     * (the value of {@value #ENV_ADDITIONAL_ARGS}, which the runtime appends
+     * after the arguments of the application). Either may be {@code null}.
+     */
+    static List<String> proxyOverrides(String commandLine, String environment) {
+        List<String> overrides = new ArrayList<>();
+        for (String name : proxySwitches(commandLine)) {
+            if (WINNING_PROXY_SWITCHES.contains(name)) {
+                overrides.add("The web engine arguments given on the command line have --" + name); //$NON-NLS-1$
+            }
+        }
+        for (String name : proxySwitches(environment)) {
+            overrides.add("The environment variable " + ENV_ADDITIONAL_ARGS + " has --" + name); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return overrides;
+    }
+
+    /**
+     * The names of the switches of {@link #PROXY_SWITCHES} in
+     * {@code arguments}, in order, as Chromium reads a command line on Windows:
+     * the prefix {@code --}, {@code -} or {@code /}, the name up to {@code =},
+     * in any case.
+     */
+    static List<String> proxySwitches(String arguments) {
+        List<String> found = new ArrayList<>();
+        if (arguments == null || arguments.isBlank()) {
+            return found;
+        }
+        for (String token : arguments.strip().split("\\s+")) { //$NON-NLS-1$
+            String name = token.replace("\"", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            if (name.startsWith("--")) { //$NON-NLS-1$
+                name = name.substring(2);
+            } else if (name.startsWith("-") || name.startsWith("/")) { //$NON-NLS-1$ //$NON-NLS-2$
+                name = name.substring(1);
+            } else {
+                continue;
+            }
+            int equals = name.indexOf('=');
+            name = (equals < 0 ? name : name.substring(0, equals)).toLowerCase(Locale.ROOT);
+            if (PROXY_SWITCHES.contains(name)) {
+                found.add(name);
+            }
+        }
+        return found;
     }
 
     /**
@@ -325,12 +529,16 @@ public final class BrowserDataFolder {
      * and left to the engine, which creates the folder itself or fails the
      * creation (the viewer then degrades). The folder is made on Windows only:
      * on Linux the engine keeps its own folders, and only the folder of the
-     * lock file is made. UI thread (the first call may wait for the cleanup of
-     * another process, {@link #LOCK_WAIT_MILLIS} at most).
+     * lock file is made. On Windows, with the lock taken (no cleanup deletes
+     * the profile meanwhile), the profile preference that keeps WebRTC off UDP
+     * is written before the first browser process of the folder starts
+     * ({@link #keepWebRtcOffUdp}, task T128 (c)). UI thread (the first call
+     * may wait for the cleanup of another process, {@link #LOCK_WAIT_MILLIS}
+     * at most).
      */
     public static void ensureExists() {
+        Path folder = folder();
         if (isWindows()) {
-            Path folder = folder();
             try {
                 Files.createDirectories(folder);
             } catch (IOException | SecurityException e) {
@@ -338,6 +546,66 @@ public final class BrowserDataFolder {
             }
         }
         holdSharedLock();
+        if (isWindows()) {
+            keepWebRtcOffUdp(folder);
+        }
+    }
+
+    /**
+     * Writes the profile preference {@code webrtc.ip_handling_policy} =
+     * {@value #WEBRTC_IP_HANDLING_POLICY} into the preference file of the
+     * profile of WebView2 in {@code dataFolder}
+     * ({@code EBWebView/Default/Preferences}), unless it is there already (task
+     * T128 (c)): the browser process reads it when it starts, and WebRTC then
+     * sends no UDP and its TCP goes to the dead proxy. The other preferences of
+     * the file stay as they are (JSON, numbers kept as written); the new file
+     * replaces the old one at once (a temporary file moved over it). When a
+     * browser process already runs on the folder (another UI) the preference is
+     * in it, written by the UI that started it, and nothing is written. An
+     * unreadable file is left alone and logged at WARN (the page shim of the
+     * viewers still takes the peer connection away). Any thread.
+     *
+     * @return whether the preference is in the file
+     */
+    public static boolean keepWebRtcOffUdp(Path dataFolder) {
+        Path preferences = dataFolder.resolve(EDGE_PROFILE_FOLDER).resolve(PROFILE).resolve(PREFERENCES);
+        try {
+            JsonObject root;
+            if (Files.exists(preferences)) {
+                JsonElement parsed = JsonParser.parseString(Files.readString(preferences, StandardCharsets.UTF_8));
+                if (!parsed.isJsonObject()) {
+                    LOGGER.warn("WebRTC stays on UDP: the web engine preferences {} are not a JSON object", preferences); //$NON-NLS-1$
+                    return false;
+                }
+                root = parsed.getAsJsonObject();
+            } else {
+                root = new JsonObject();
+            }
+            JsonElement webrtc = root.get(WEBRTC_KEY);
+            JsonObject settings = webrtc != null && webrtc.isJsonObject() ? webrtc.getAsJsonObject() : new JsonObject();
+            JsonElement policy = settings.get(IP_HANDLING_POLICY_KEY);
+            if (policy != null && policy.isJsonPrimitive() && WEBRTC_IP_HANDLING_POLICY.equals(policy.getAsString())) {
+                LOGGER.debug("WebRTC is kept off UDP by the web engine preferences {}", preferences); //$NON-NLS-1$
+                return true;
+            }
+            settings.addProperty(IP_HANDLING_POLICY_KEY, WEBRTC_IP_HANDLING_POLICY);
+            root.add(WEBRTC_KEY, settings);
+            Files.createDirectories(preferences.getParent());
+            Path written = Files.createTempFile(preferences.getParent(), PREFERENCES, ".iped-tmp"); //$NON-NLS-1$
+            try {
+                Files.writeString(written, GSON.toJson(root), StandardCharsets.UTF_8);
+                Files.move(written, preferences, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(written);
+            }
+            LOGGER.info("WebRTC kept off UDP by the web engine preferences {} ({} = {})", preferences, //$NON-NLS-1$
+                    WEBRTC_KEY + '.' + IP_HANDLING_POLICY_KEY, WEBRTC_IP_HANDLING_POLICY);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("WebRTC stays on UDP: could not write the web engine preferences {}: {}", preferences, //$NON-NLS-1$
+                    e.toString());
+            return false;
+        }
     }
 
     /** Whether this process holds the shared lock of the data folder (task T208). Any thread. */

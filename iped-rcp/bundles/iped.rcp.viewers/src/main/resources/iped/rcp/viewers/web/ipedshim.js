@@ -21,7 +21,14 @@
  *    only after the inline scripts of the page ran (spike S1): the objects exist at once and
  *    call the functions when a method runs, which is an event of the page (a click);
  *  - the violations of the Content-Security-Policy go to the application
- *    (__ipedViolation), queued until that function exists.
+ *    (__ipedViolation), queued until that function exists;
+ *  - no WebRTC (task T128 (c)): a peer connection sends its STUN and its media over UDP
+ *    outside the proxy of the browser process, which the dead proxy of the application does
+ *    not hold, and the WebView2 ignores the switch that would keep WebRTC off UDP
+ *    (--force-webrtc-ip-handling-policy, read by the content shell of Chromium only). The
+ *    profile preference that does it is set by the application (BrowserDataFolder); here, as a
+ *    second layer, the peer connection constructors of this window and of the frames found
+ *    after each change of the document throw (the legacy JavaFX WebView had no WebRTC).
  *
  * ASCII only, and no closing script tag: the text goes inline into a script element.
  */
@@ -52,6 +59,48 @@
         };
     } catch (e) {
         // read-only in this engine
+    }
+
+    var RTC_NAMES = ['RTCPeerConnection', 'webkitRTCPeerConnection'];
+
+    function refuseWebRtc() {
+        throw new TypeError('WebRTC is not available in the IPED viewers');
+    }
+
+    // the peer connection constructors of a window throw; a window of another origin is left
+    function withoutWebRtc(view) {
+        try {
+            for (var i = 0; i < RTC_NAMES.length; i++) {
+                var name = RTC_NAMES[i];
+                if (view && name in view && view[name] !== refuseWebRtc) {
+                    Object.defineProperty(view, name, {
+                        configurable: false,
+                        enumerable: false,
+                        writable: false,
+                        value: refuseWebRtc
+                    });
+                }
+            }
+        } catch (e) {
+            // a frame of another origin, or a property this engine does not let change
+        }
+    }
+
+    function withoutFrameWebRtc() {
+        try {
+            for (var i = 0; i < window.length; i++) {
+                withoutWebRtc(window[i]);
+            }
+        } catch (e) {
+            // a frame went away
+        }
+    }
+
+    withoutWebRtc(window);
+    try {
+        new MutationObserver(withoutFrameWebRtc).observe(document, { childList: true, subtree: true });
+    } catch (e) {
+        // no observer in this engine
     }
 
     var XLINK = 'http://www.w3.org/1999/xlink';

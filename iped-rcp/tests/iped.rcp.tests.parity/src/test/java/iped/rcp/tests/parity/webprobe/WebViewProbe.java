@@ -7,11 +7,15 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
+import org.eclipse.swt.browser.LocationAdapter;
+import org.eclipse.swt.browser.LocationEvent;
 import org.eclipse.swt.browser.ProgressAdapter;
 import org.eclipse.swt.browser.ProgressEvent;
 import org.eclipse.swt.layout.FillLayout;
@@ -30,6 +34,10 @@ import com.sun.net.httpserver.HttpServer;
  * <li>{@code PROBE OK <engine> <ms> <runtime version>} once every browser
  * showed its page, or {@code PROBE FAIL <exception>} when the environment or a
  * browser could not be made;</li>
+ * <li>with {@code --report <seconds>}: after the pages loaded it keeps
+ * them that long, then prints {@code PROBE REPORT <value>}, the value the
+ * function {@code window.__probe} of the page of the first browser gives (the
+ * dead proxy of task T128 (c): what the page measured);</li>
  * <li>with {@code --hold}: {@code PROBE READY}, then it keeps the browsers
  * until a line comes on its standard input, or {@code --seconds} elapse, and
  * ends with {@code PROBE END}.</li>
@@ -40,8 +48,14 @@ import com.sun.net.httpserver.HttpServer;
  * libraries, out of the home of the user), {@code --browsers <n>},
  * {@code --hold}, {@code --seconds <n>}, {@code --serve} (the pages come from
  * an HTTP server of the probe on {@code 127.0.0.1}, under opaque paths as the
- * local delivery of the viewers gives them, instead of {@code setText}). The
- * system properties are set before any SWT class is loaded.
+ * local delivery of the viewers gives them, instead of {@code setText}),
+ * {@code --page <file>} (with {@code --serve}: the page served, the bytes of
+ * that HTML file, instead of the green page), {@code --veto} (every navigation
+ * but the one to the page of a browser is vetoed in
+ * {@code LocationListener.changing}, as the navigation veto of the viewers
+ * does: the engine still sends the request of a vetoed navigation, spike S1),
+ * {@code --report <seconds>}. The system properties are set before any SWT
+ * class is loaded.
  */
 public final class WebViewProbe {
 
@@ -57,7 +71,10 @@ public final class WebViewProbe {
         int browsers = 1;
         boolean hold = false;
         boolean serve = false;
+        boolean veto = false;
         int seconds = 600;
+        int report = -1;
+        String page = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--data" -> data = args[++i]; //$NON-NLS-1$
@@ -67,6 +84,9 @@ public final class WebViewProbe {
                 case "--hold" -> hold = true; //$NON-NLS-1$
                 case "--seconds" -> seconds = Integer.parseInt(args[++i]); //$NON-NLS-1$
                 case "--serve" -> serve = true; //$NON-NLS-1$
+                case "--page" -> page = args[++i]; //$NON-NLS-1$
+                case "--veto" -> veto = true; //$NON-NLS-1$
+                case "--report" -> report = Integer.parseInt(args[++i]); //$NON-NLS-1$
                 default -> throw new IllegalArgumentException(args[i]);
             }
         }
@@ -79,11 +99,12 @@ public final class WebViewProbe {
         if (swtLibrary != null) {
             System.setProperty("swt.library.path", swtLibrary); //$NON-NLS-1$
         }
-        HttpServer server = serve ? pages() : null;
+        HttpServer server = serve ? pages(page == null ? null : Files.readAllBytes(Path.of(page))) : null;
         try {
             Run.run(browsers, hold, seconds,
                     server == null ? null : "http://127.0.0.1:" + server.getAddress().getPort() //$NON-NLS-1$
-                            + "/0123456789abcdef0123456789abcdef/doc/"); //$NON-NLS-1$
+                            + "/0123456789abcdef0123456789abcdef/doc/", //$NON-NLS-1$
+                    veto, report);
         } finally {
             if (server != null) {
                 server.stop(0);
@@ -91,12 +112,13 @@ public final class WebViewProbe {
         }
     }
 
-    /** A loopback server that answers every path with a green page. */
-    private static HttpServer pages() throws IOException {
+    /** A loopback server that answers every path with {@code page}, or a green page when it is {@code null}. */
+    private static HttpServer pages(byte[] page) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), 0),
                 0);
         server.createContext("/", exchange -> { //$NON-NLS-1$
-            byte[] body = "<html><body style=\"background:#00b400\">probe</body></html>".getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
+            byte[] body = page != null ? page
+                    : "<html><body style=\"background:#00b400\">probe</body></html>".getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
             exchange.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8"); //$NON-NLS-1$ //$NON-NLS-2$
             exchange.sendResponseHeaders(200, body.length);
             try (OutputStream out = exchange.getResponseBody()) {
@@ -110,7 +132,7 @@ public final class WebViewProbe {
     /** The SWT part, loaded only after the system properties are set. */
     private static final class Run {
 
-        static void run(int count, boolean hold, int seconds, String base) throws IOException {
+        static void run(int count, boolean hold, int seconds, String base, boolean veto, int report) throws IOException {
             Display display = new Display();
             try {
                 Shell shell = new Shell(display);
@@ -119,10 +141,24 @@ public final class WebViewProbe {
                 long started = System.nanoTime();
                 AtomicInteger loaded = new AtomicInteger();
                 String engine = null;
+                Browser first = null;
                 try {
                     for (int i = 0; i < count; i++) {
                         Browser browser = new Browser(shell, SWT.EDGE);
                         engine = browser.getBrowserType();
+                        if (first == null) {
+                            first = browser;
+                        }
+                        if (veto && base != null) {
+                            String own = base + (i + 1) + '/';
+                            browser.addLocationListener(new LocationAdapter() {
+                                @Override
+                                public void changing(LocationEvent event) {
+                                    event.doit = own.equals(event.location);
+                                }
+                            });
+                            browser.addOpenWindowListener(event -> event.required = true);
+                        }
                         browser.addProgressListener(new ProgressAdapter() {
                             @Override
                             public void completed(ProgressEvent event) {
@@ -157,6 +193,24 @@ public final class WebViewProbe {
                 System.out.println("PROBE OK " + engine + ' ' + (System.nanoTime() - started) / 1_000_000 + ' ' //$NON-NLS-1$
                         + System.getProperty("org.eclipse.swt.browser.EdgeVersion", "-")); //$NON-NLS-1$ //$NON-NLS-2$
                 System.out.flush();
+                if (report >= 0) {
+                    long until = System.nanoTime() + report * 1_000_000_000L;
+                    while (System.nanoTime() < until) {
+                        if (!display.readAndDispatch()) {
+                            display.timerExec(100, () -> {
+                            });
+                            display.sleep();
+                        }
+                    }
+                    Object value;
+                    try {
+                        value = first.evaluate("return typeof window.__probe === 'function' ? String(window.__probe()) : null;"); //$NON-NLS-1$
+                    } catch (RuntimeException e) {
+                        value = "evaluate failed: " + e; //$NON-NLS-1$
+                    }
+                    System.out.println("PROBE REPORT " + value); //$NON-NLS-1$
+                    System.out.flush();
+                }
                 if (hold) {
                     System.out.println("PROBE READY"); //$NON-NLS-1$
                     System.out.flush();
