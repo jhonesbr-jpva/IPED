@@ -22,11 +22,13 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -93,7 +95,13 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.SessionReloadListener;
+import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.core.session.SourceLoan;
+import iped.rcp.core.timeline.TimePeriodUnit;
+import iped.rcp.core.timeline.TimelineAggregator;
+import iped.rcp.core.timeline.TimelineAggregator.Base;
+import iped.rcp.core.timeline.TimelineAggregator.Counts;
+import iped.rcp.core.timeline.TimelineAggregator.Request;
 import iped.rcp.tests.parity.CaseCreationEquivalenceTest.IpedRootFileGuard;
 import iped.rcp.tests.parity.CaseCreationEquivalenceTest.PycacheGuard;
 import iped.rcp.views.SelectionCarry;
@@ -152,6 +160,14 @@ import iped.search.IMultiSearchResult;
  * list. (d) The rows of the timeline view highlighted before a reload stay
  * highlighted in its refresh, matched by item, time stamp and event through the
  * readers of both listings.
+ *
+ * <p>
+ * T140 (inventory TL-13): the counts of the time chart follow a reload and a
+ * switch of case. The values the counts read from a source are dropped when a
+ * reload replaces it and when the session closes; the counts over the listing
+ * the search service refreshed on the new source, and over the listing of the
+ * case opened again, equal those of before (the same index), and a count over
+ * the listing of the closed session ends as a cancellation.
  */
 class NearLiveReloadTest {
 
@@ -1061,6 +1077,54 @@ class NearLiveReloadTest {
                     + " rows highlighted stay highlighted across a reload, the lead too");
         } finally {
             search.setTimelineView(false);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // T140: the counts of the time chart across a reload and a switch of case
+
+    /**
+     * T140 (TL-13): counts of the time chart, a reload (the values of the
+     * replaced source dropped, the counts over the refreshed listing equal),
+     * then a switch of case (the values dropped on the close, the counts of
+     * the case opened again equal, and a count over the listing of the closed
+     * session a cancellation).
+     */
+    @Test
+    void timelineCountsFollowAReloadAndASwitchOfCase() throws Exception {
+        TimelineAggregator aggregator = new TimelineAggregator(sessions);
+        try {
+            search.runSearch("");
+            Request request = Request.of(TimePeriodUnit.MONTH, ZoneId.of("UTC"), Locale.ROOT, null);
+            Base before = TimelineAggregator.base(sessions, search, filters);
+            Counts counted = aggregator.count(before, request, null);
+            assumeTrue(!counted.isEmpty(), "the case has items with time stamps");
+            IPEDMultiSource first = sessions.getSession().getSource();
+            assertSame(first, aggregator.cachedSource());
+
+            assertTrue(sessions.reloadSources(), "reload must succeed");
+            assertNull(aggregator.cachedSource(), "the values of the replaced source are dropped");
+            Base reloaded = TimelineAggregator.base(sessions, search, filters);
+            assertNotSame(first, reloaded.basis().source(), "the listing was refreshed on the new source");
+            Counts recounted = aggregator.count(reloaded, request, null);
+            assertSame(reloaded.basis().source(), aggregator.cachedSource());
+            assertEquals(counted.byEvent(), recounted.byEvent(), "the same index, the same counts");
+
+            List<Path> paths = sessions.getCasePaths();
+            sessions.close();
+            assertNull(aggregator.cachedSource(), "the values are dropped when the session closes");
+            assertThrows(SessionClosedException.class, () -> aggregator.count(reloaded, request, null),
+                    "a count over the listing of the closed session is a cancellation");
+            sessions.open(paths);
+            search.runSearch("");
+            Base reopened = TimelineAggregator.base(sessions, search, filters);
+            assertNotSame(before.basis().session(), reopened.basis().session());
+            Counts afterSwitch = aggregator.count(reopened, request, null);
+            assertEquals(counted.byEvent(), afterSwitch.byEvent(), "the case opened again, the same counts");
+            System.out.println("T140 time chart: " + counted.periodCount() + " months of " + counted.items()
+                    + " items counted again after a reload and after a switch of case");
+        } finally {
+            aggregator.dispose();
         }
     }
 

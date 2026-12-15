@@ -114,6 +114,18 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- T140: the legacy period math of the time chart
+             (iped.app.timelinegraph.DateUtil and the JFreeChart periods it
+             maps to) is the Swing oracle of TimelineAggregatorParityTest, run
+             in child JVMs in a time zone of fixed offset. The iped-app classes
+             jar above comes without transitives; these bring JFreeChart 1.5.3
+             and the Minute of the IPED extensions, as iped-app declares them. -->
+        <dependency>
+            <groupId>com.github.sepinf-inc</groupId>
+            <artifactId>jfreechartextensions</artifactId>
+            <version>5d6b903557dac49a925a7a62d5c6592bd07482c5</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

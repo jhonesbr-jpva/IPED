@@ -63,6 +63,22 @@ final class ChildJvm {
      */
     static List<String> run(Class<?> mainClass, Duration timeout, Map<String, String> environment, String... args)
             throws IOException, InterruptedException {
+        return run(mainClass, timeout, environment, List.of(), args);
+    }
+
+    /**
+     * Runs {@code mainClass} with {@code args}, the variables of
+     * {@code environment} added to the environment of this JVM and
+     * {@code jvmOptions} after the launch flags (a {@code -Duser.timezone} of
+     * the legacy time chart oracle, task T140), and returns its output lines
+     * (standard output and standard error).
+     *
+     * @throws AssertionError when the child does not end within
+     *                        {@code timeout} (it is killed, with its
+     *                        descendants) or ends with a status other than 0
+     */
+    static List<String> run(Class<?> mainClass, Duration timeout, Map<String, String> environment,
+            List<String> jvmOptions, String... args) throws IOException, InterruptedException {
         String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java";
         List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", exe).toString(),
                 "-Xmx2g",
@@ -82,8 +98,9 @@ final class ChildJvm {
                 // icons of the legacy Swing panels of FacetPanelParityTest, task
                 // T109; the PNG references of the similarity searches, task T107)
                 "--add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED",
-                "--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED",
-                mainClass.getName()));
+                "--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED"));
+        command.addAll(jvmOptions);
+        command.add(mainClass.getName());
         command.addAll(List.of(args));
 
         ProcessBuilder builder = new ProcessBuilder(command);
