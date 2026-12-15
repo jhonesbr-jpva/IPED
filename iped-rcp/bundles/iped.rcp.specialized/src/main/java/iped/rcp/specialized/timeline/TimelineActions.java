@@ -1,0 +1,468 @@
+package iped.rcp.specialized.timeline;
+
+import java.lang.reflect.InvocationTargetException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.e4.core.contexts.IEclipseContext;
+import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
+import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.jface.dialogs.ProgressMonitorDialog;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Shell;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.data.IItemId;
+import iped.engine.data.IPEDMultiSource;
+import iped.engine.search.MultiSearchResult;
+import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
+import iped.rcp.core.session.SourceSnapshot;
+import iped.rcp.core.timeline.PeriodMath;
+import iped.rcp.core.timeline.TimelineAggregator;
+import iped.rcp.core.timeline.TimelineAggregator.Bars;
+import iped.rcp.core.timeline.TimelineAggregator.Base;
+import iped.rcp.core.timeline.TimelineAggregator.Request;
+import iped.rcp.core.timeline.TimelineState;
+import iped.rcp.core.timeline.TimelineState.Interval;
+
+/**
+ * What the menus and the gestures of the time chart do (task T141;
+ * inventories TL-02, TL-05, TL-06, TL-08, TL-10 and TL-12): the filter of the
+ * chart put in its slot and the listing done again, as the legacy
+ * {@code filterSelection} and {@code updateFileListing}
+ * ({@code IpedChartPanel.java:925-932}); the items of the bars highlighted in
+ * the table — a {@link SelectionContext} published with the origin
+ * {@link #ORIGIN}, which the results table follows (legacy
+ * {@code BitSetHighlightWorker}, {@code HighlightWorker.java:42-76}) — or
+ * checked through {@link BookmarkService#setCheckedEngine} (legacy
+ * {@code CheckWorker} and {@code EventPeriodCheckWorker}); and the range of the
+ * highlights of the table (legacy {@code showSelection}).
+ *
+ * <p>
+ * The items of the bars are read from the doc values of the fields of the
+ * events over the items the table lists ({@link TimelineAggregator#items}): the
+ * legacy reads the items of each bar from the base of the chart and acts on
+ * the rows of the table that hold one, which are those items. The work runs
+ * behind a {@link ProgressMonitorDialog}, cancelable, as the legacy modal
+ * progress dialog; the listing in a Job. UI thread, unless a method says
+ * otherwise.
+ */
+public final class TimelineActions {
+
+    /** The origin of the selections the chart publishes ({@code iped.rcp.specialized.*}, followed by the table). */
+    public static final String ORIGIN = TimelineState.SLOT;
+
+    /** What a check does to each item. */
+    public enum CheckMode {
+        /** every item checked (legacy {@code EventPeriodCheckWorker} of a bar, the legend "check") */
+        CHECK,
+        /** every item unchecked (the legend "uncheck") */
+        UNCHECK,
+        /** each item the opposite of what it was (legacy {@code CheckWorker}, DS-07(e)) */
+        TOGGLE
+    }
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(TimelineActions.class);
+
+    private static final long DAY_MILLIS = 86_400_000L;
+
+    private final TimelineSession chart;
+    private final ICaseSessionManager sessions;
+    private final SearchService search;
+    private final FilterStateService filters;
+    private final BookmarkService bookmarks;
+    private final ESelectionService selection;
+    private final IEclipseContext applicationContext;
+    private final Supplier<Shell> shell;
+
+    /**
+     * @param filters the filter service, {@code null} when the workbench has
+     *                none (the chart then cannot filter)
+     */
+    public TimelineActions(TimelineSession chart, ICaseSessionManager sessions, SearchService search,
+            FilterStateService filters, BookmarkService bookmarks, ESelectionService selection,
+            IEclipseContext applicationContext, Supplier<Shell> shell) {
+        this.chart = chart;
+        this.sessions = sessions;
+        this.search = search;
+        this.filters = filters;
+        this.bookmarks = bookmarks;
+        this.selection = selection;
+        this.applicationContext = applicationContext;
+        this.shell = shell;
+    }
+
+    private TimelineState state() {
+        return chart.state();
+    }
+
+    /** The label of the slot of the chart (inventory DV-16: the legacy title "Timeline" from the catalogs). */
+    public static String slotLabel() {
+        return Messages.getString("TimeLineGraph.filterLabel");
+    }
+
+    // ------------------------------------------------------------------
+    // the filter of the chart
+
+    /**
+     * Puts the filter of the chart in its slot, or clears the slot, and lists
+     * the results again, in a Job (legacy {@code filterSelection}).
+     */
+    public void listAgain() {
+        if (filters == null) {
+            LOGGER.warn("No filter service: the filter of the time chart is not applied to the listing");
+            return;
+        }
+        Job job = Job.create("timeline-filter", monitor -> {
+            CaseSession session = sessions.getSession();
+            if (session == null) {
+                return Status.CANCEL_STATUS;
+            }
+            try {
+                state().publish(filters, session.getSource(), slotLabel());
+                search.refresh();
+                return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                LOGGER.debug("Time chart filter not applied: {}", e.getMessage());
+                return Status.CANCEL_STATUS;
+            } catch (IllegalArgumentException e) {
+                LOGGER.error("The filter of the time chart does not parse", e);
+                error(e.getMessage());
+                return Status.error(e.getMessage(), e);
+            } catch (RuntimeException e) {
+                LOGGER.error("Error applying the filter of the time chart", e);
+                return Status.error(String.valueOf(e.getMessage()), e);
+            }
+        });
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    /** "Filter before/after a date" (legacy {@code PlotPopupMenu}): the interval, applied. */
+    public void filter(Interval interval) {
+        state().addInterval(interval);
+        state().setApplyFilters(true);
+        listAgain();
+    }
+
+    /**
+     * "Highlight before/after a date": the interval is added, as the legacy
+     * {@code addFilter}, and the items of the bars drawn in it are added to
+     * the highlighted ones; the slot changes at the next listing of the chart.
+     */
+    public void highlightNew(Interval interval) {
+        state().addInterval(interval);
+        highlight(drawnBars(interval.start(), interval.end()), false);
+    }
+
+    /** "Filter defined ranges" and the Shift+drag of a chart that filters: apply and list. */
+    public void filterIntervals() {
+        state().setApplyFilters(true);
+        listAgain();
+    }
+
+    /** "Delete range": the interval goes, the filter is off without filters, and the listing follows. */
+    public void deleteInterval(Interval interval) {
+        state().removeInterval(interval);
+        if (!state().hasFilters()) {
+            state().setApplyFilters(false);
+        }
+        listAgain();
+    }
+
+    /** "Apply defined filters" of the menu of the chart: only with something to filter (legacy). */
+    public void applyDefinedFilters(boolean apply) {
+        if (!state().hasFilters()) {
+            return;
+        }
+        state().setApplyFilters(apply);
+        listAgain();
+    }
+
+    /** "Clear defined filters" (legacy {@code removeAllFilters}): intervals and events left out go. */
+    public void clearDefinedFilters() {
+        state().clearFilters();
+        listAgain();
+    }
+
+    /** "Remove from / Reinclude in result set" of the legend: the events, and the filter follows. */
+    public void exclude(Collection<String> events, boolean exclude) {
+        for (String event : events) {
+            state().setExcluded(event, exclude);
+        }
+        state().setApplyFilters(state().hasFilters());
+        listAgain();
+    }
+
+    /** "Hide on chart"/"Show" of the legend. */
+    public void hide(Collection<String> events, boolean hide) {
+        for (String event : events) {
+            state().setHidden(event, hide);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // the bars an action takes
+
+    /**
+     * The bars drawn in {@code [first, last]} (DS-07(c), as the entities of
+     * the legacy rendering the {@code HighlightWorker} walks,
+     * {@code HighlightWorker.java:52-63}): the periods that start in it and
+     * meet the visible range, of the series not hidden.
+     *
+     * @param first the first instant, or {@code null} for an open start
+     * @param last  the last instant
+     */
+    public Bars drawnBars(Long first, long last) {
+        PeriodMath math = state().periodMath();
+        long[] visible = state().getVisibleRange();
+        Set<String> hidden = state().getHiddenEvents();
+        long from = first == null ? Long.MIN_VALUE : first;
+        Map<Long, Long> ends = new HashMap<>();
+        return (periodStart, event) -> {
+            if (periodStart < from || periodStart > last || hidden.contains(event)) {
+                return false;
+            }
+            if (visible == null) {
+                return true;
+            }
+            if (periodStart > visible[1]) {
+                return false;
+            }
+            long end = ends.computeIfAbsent(periodStart, math::lastMillisecond);
+            return end >= visible[0];
+        };
+    }
+
+    /**
+     * The bars of "highlight items in range" of a bar: those drawn from its
+     * period start to one day later in the zone of the chart, both included
+     * (DS-07(d), legacy {@code DataItemPopupMenu.java:89-94}).
+     */
+    public Bars dayOfBars(long periodStart) {
+        long dayLater = Instant.ofEpochMilli(periodStart).atZone(state().getZone()).plusDays(1).toInstant()
+                .toEpochMilli();
+        return drawnBars(periodStart, dayLater);
+    }
+
+    /** The bars of the period of a bar, of every series drawn (legacy "check items in range"). */
+    public Bars periodBars(long periodStart) {
+        return drawnBars(periodStart, state().periodMath().lastMillisecond(periodStart));
+    }
+
+    /** One bar. */
+    public static Bars bar(long periodStart, String event) {
+        return (start, name) -> start == periodStart && name.equals(event);
+    }
+
+    /** Every bar of {@code events}, any period (legacy {@code bitSetItems} of the legend). */
+    public static Bars ofEvents(Collection<String> events) {
+        Set<String> names = Set.copyOf(events);
+        return (start, name) -> names.contains(name);
+    }
+
+    // ------------------------------------------------------------------
+    // highlight and check
+
+    /**
+     * Highlights in the table the items of {@code bars} it lists, after the
+     * ones highlighted when {@code clearPrevious} is false (legacy
+     * {@code BitSetHighlightWorker}).
+     */
+    public void highlight(Bars bars, boolean clearPrevious) {
+        List<IItemId> items = listedItems(bars, Messages.getString("TimeLineGraph.highlightingItemsProgressLabel"));
+        if (items == null) {
+            return;
+        }
+        List<ItemId> found = new ArrayList<>(items.size());
+        for (IItemId item : items) {
+            found.add(new ItemId(item.getSourceId(), item.getId()));
+        }
+        LinkedHashSet<ItemId> selected = new LinkedHashSet<>();
+        ItemId active = null;
+        if (!clearPrevious && applicationContext.get(UiEventTopics.SELECTION_KEY) instanceof SelectionContext current) {
+            selected.addAll(current.selectedItems());
+            active = current.activeItem();
+        }
+        selected.addAll(found);
+        if (!found.isEmpty()) {
+            // the legacy lead row is the last one the worker added
+            active = found.get(found.size() - 1);
+        }
+        SelectionContext context = new SelectionContext(active, new ArrayList<>(selected), ORIGIN);
+        selection.setSelection(context);
+        // the table follows the shared selection of the application (as the bridge publishes it)
+        applicationContext.set(UiEventTopics.SELECTION_KEY, context);
+        LOGGER.info("Time chart highlighted {} items ({} selected)", found.size(), selected.size());
+    }
+
+    /** Checks, unchecks or toggles the items of {@code bars} the table lists, and saves the bookmarks. */
+    public void check(Bars bars, CheckMode mode) {
+        List<IItemId> items = listedItems(bars, Messages.getString("TimeLineGraph.checkingItemsProgressLabel"));
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        Job job = Job.create("timeline-check", monitor -> {
+            try {
+                if (mode == CheckMode.TOGGLE) {
+                    List<IItemId> on = new ArrayList<>();
+                    List<IItemId> off = new ArrayList<>();
+                    for (IItemId item : items) {
+                        (bookmarks.isChecked(new ItemId(item.getSourceId(), item.getId())) ? off : on).add(item);
+                    }
+                    bookmarks.setCheckedEngine(on, true);
+                    bookmarks.setCheckedEngine(off, false);
+                } else {
+                    bookmarks.setCheckedEngine(items, mode == CheckMode.CHECK);
+                }
+                LOGGER.info("Time chart {} {} items", mode, items.size());
+                return Status.OK_STATUS;
+            } catch (IllegalStateException e) {
+                // SessionClosedException included: the case closed
+                LOGGER.debug("Time chart check canceled: {}", e.getMessage());
+                return Status.CANCEL_STATUS;
+            }
+        });
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    /**
+     * The items the table lists with a time stamp in {@code bars}, in the
+     * order of the rows, each once, read behind a cancelable progress dialog;
+     * {@code null} when canceled or failed.
+     */
+    private List<IItemId> listedItems(Bars bars, String task) {
+        AtomicReference<List<IItemId>> found = new AtomicReference<>();
+        Request request = Request.of(state());
+        try {
+            new ProgressMonitorDialog(shell.get()).run(true, true, monitor -> {
+                monitor.beginTask(task, IProgressMonitor.UNKNOWN);
+                try {
+                    found.set(listedItems(bars, request, monitor));
+                } catch (CancellationException | SessionClosedException e) {
+                    throw new InterruptedException(e.getMessage());
+                } finally {
+                    monitor.done();
+                }
+            });
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            LOGGER.error("Error reading the items of the time chart", cause);
+            error(String.valueOf(cause.getMessage()));
+            return null;
+        } catch (InterruptedException e) {
+            LOGGER.debug("Time chart action canceled: {}", e.getMessage());
+            return null;
+        }
+        return found.get();
+    }
+
+    /** The listed items of {@code bars}. Any thread. */
+    List<IItemId> listedItems(Bars bars, Request request, IProgressMonitor monitor) {
+        CaseSession session = sessions.getSession();
+        ResultSet listing = search.getCurrent();
+        if (session == null || listing == null) {
+            return List.of();
+        }
+        MultiSearchResult rows = listing.result();
+        IPEDMultiSource source = rows.getIPEDSource() instanceof IPEDMultiSource multi ? multi : session.getSource();
+        Base base = new Base(new SourceSnapshot(session, source), rows);
+        BitSet docs = chart.aggregator().items(base, request, bars, monitor::isCanceled);
+        BitSet emitted = new BitSet(docs.size());
+        List<IItemId> items = new ArrayList<>();
+        for (int i = 0; i < rows.getLength(); i++) {
+            if ((i & 4095) == 0 && monitor.isCanceled()) {
+                throw new CancellationException("The action of the time chart was canceled");
+            }
+            IItemId item = rows.getItem(i);
+            int doc = source.getLuceneId(item);
+            if (doc >= 0 && docs.get(doc) && !emitted.get(doc)) {
+                emitted.set(doc);
+                items.add(item);
+            }
+        }
+        return items;
+    }
+
+    // ------------------------------------------------------------------
+    // the highlights of the table
+
+    /**
+     * The range of the time stamps of the items of {@code shown}, given to
+     * {@code then} on the UI thread (legacy {@code showSelection}), in a Job.
+     */
+    public void rangeOf(SelectionContext shown, Display display, Consumer<long[]> then) {
+        List<ItemId> items = shown.selectedItems();
+        if (items.isEmpty()) {
+            return;
+        }
+        Job job = Job.create("timeline-highlights", monitor -> {
+            CaseSession session = sessions.getSession();
+            if (session == null) {
+                return Status.CANCEL_STATUS;
+            }
+            try {
+                IPEDMultiSource source = session.getSource();
+                int[] docs = new int[items.size()];
+                for (int i = 0; i < docs.length; i++) {
+                    ItemId item = items.get(i);
+                    docs[i] = source.getLuceneId(new iped.engine.data.ItemId(item.sourceId(), item.id()));
+                }
+                long[] range = TimelineAggregator.timeStampRange(source.getLeafReader(), docs);
+                if (range != null && !display.isDisposed()) {
+                    display.asyncExec(() -> then.accept(range));
+                }
+                return Status.OK_STATUS;
+            } catch (RuntimeException e) {
+                if (sessions.getSession() != session) {
+                    return Status.CANCEL_STATUS;
+                }
+                LOGGER.warn("Could not read the time stamps of the highlighted items", e);
+                return Status.CANCEL_STATUS;
+            }
+        });
+        job.setSystem(true);
+        job.schedule();
+    }
+
+    // ------------------------------------------------------------------
+
+    /** An error dialog with the title of the chart, on the UI thread. Any thread. */
+    void error(String message) {
+        Shell parent = shell.get();
+        if (parent == null || parent.isDisposed()) {
+            return;
+        }
+        parent.getDisplay().asyncExec(() -> {
+            if (!parent.isDisposed()) {
+                MessageDialog.openError(parent, Messages.getString("TimeLineGraph.errorTitle"), message);
+            }
+        });
+    }
+}

@@ -518,6 +518,177 @@ public final class TimelineAggregator {
         return false;
     }
 
+    // ------------------------------------------------------------------
+    // the items of bars (task T141)
+
+    /**
+     * The bars an action of the chart takes (task T141): a period, by its
+     * start, and an event.
+     */
+    @FunctionalInterface
+    public interface Bars {
+
+        /** Whether the bar of the period that starts at {@code periodStart} and of {@code event} is taken. */
+        boolean takes(long periodStart, String event);
+    }
+
+    /**
+     * The items of {@code base} with a time stamp of an event in a period that
+     * {@code bars} takes, as lucene ids of the source of the base (task T141):
+     * the items the actions of the chart highlight or check, the union of the
+     * items of each bar taken, as the legacy {@code IpedTimelineDataset.getItems}
+     * gives the items of a bar — those whose value of the field of the event
+     * falls in the period ({@code IpedTimelineDataset.java:1030-1110}) — and
+     * {@code bitSetItems} those of an event ({@code :1005-1028}). The periods
+     * are those of {@code request}; its window, for a windowed scale, does not
+     * apply: {@code bars} names the periods.
+     *
+     * @param canceled checked as the pass goes; once it says true, the pass
+     *                 stops with a {@link CancellationException}
+     * @throws SessionClosedException when the session of the base closed or
+     *                                was replaced during the pass
+     * @throws CancellationException  when {@code canceled} stopped it
+     */
+    public BitSet items(Base base, Request request, Bars bars, BooleanSupplier canceled) {
+        Objects.requireNonNull(base, "base");
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(bars, "bars");
+        BooleanSupplier cancel = canceled == null ? () -> false : canceled;
+        SourceSnapshot basis = base.basis();
+        BitSet taken;
+        try {
+            taken = itemsOf(basis, base.result(), request, bars, cancel);
+        } catch (CancellationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            if (sessions.getSession() != basis.session()) {
+                throw new SessionClosedException("The case session closed while the items of the time chart were read",
+                        e);
+            }
+            throw e;
+        }
+        if (sessions.getSession() != basis.session()) {
+            throw new SessionClosedException("The case session closed while the items of the time chart were read");
+        }
+        return taken;
+    }
+
+    private BitSet itemsOf(SourceSnapshot basis, MultiSearchResult base, Request request, Bars bars,
+            BooleanSupplier cancel) {
+        IPEDMultiSource source = basis.source();
+        LeafReader reader = source.getLeafReader();
+        SourceValues kept = valuesOf(source, reader);
+        BitSet docs = docsOf(source, base, reader.maxDoc(), cancel);
+        PeriodOf periodOf = new PeriodOf(request);
+        BitSet taken = new BitSet(reader.maxDoc());
+        for (EventField event : kept.events) {
+            long[] stamps = kept.stamps(event, reader, cancel);
+            String name = event.event();
+            try {
+                if (event.type() == DocValuesType.SORTED) {
+                    SortedDocValues dv = reader.getSortedDocValues(event.field());
+                    if (dv == null) {
+                        continue;
+                    }
+                    int checked = 0;
+                    for (int doc = docs.nextSetBit(0); doc >= 0; doc = docs.nextSetBit(doc + 1)) {
+                        if ((++checked & (CHECK_EVERY - 1)) == 0) {
+                            checkCanceled(cancel);
+                        }
+                        if (taken.get(doc) || !dv.advanceExact(doc)) {
+                            continue;
+                        }
+                        long stamp = stamps[dv.ordValue()];
+                        if (stamp != PeriodMath.NOT_A_STAMP && bars.takes(periodOf.of(stamp), name)) {
+                            taken.set(doc);
+                        }
+                    }
+                } else {
+                    SortedSetDocValues dv = reader.getSortedSetDocValues(event.field());
+                    if (dv == null) {
+                        continue;
+                    }
+                    int checked = 0;
+                    for (int doc = docs.nextSetBit(0); doc >= 0; doc = docs.nextSetBit(doc + 1)) {
+                        if ((++checked & (CHECK_EVERY - 1)) == 0) {
+                            checkCanceled(cancel);
+                        }
+                        if (taken.get(doc) || !dv.advanceExact(doc)) {
+                            continue;
+                        }
+                        for (long ord = dv.nextOrd(); ord != SortedSetDocValues.NO_MORE_ORDS; ord = dv.nextOrd()) {
+                            long stamp = stamps[(int) ord];
+                            if (stamp != PeriodMath.NOT_A_STAMP && bars.takes(periodOf.of(stamp), name)) {
+                                taken.set(doc);
+                                break;
+                            }
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException("Error reading the values of " + event.field(), e);
+            }
+        }
+        checkCanceled(cancel);
+        return taken;
+    }
+
+    /** The lucene ids of the items of {@code base}, once each (rows of the timeline view count once). */
+    private static BitSet docsOf(IPEDMultiSource source, MultiSearchResult base, int maxDoc, BooleanSupplier cancel) {
+        BitSet docs = new BitSet(maxDoc);
+        for (int i = 0; i < base.getLength(); i++) {
+            if ((i & (CHECK_EVERY - 1)) == 0) {
+                checkCanceled(cancel);
+            }
+            int doc = source.getLuceneId(base.getItem(i));
+            if (doc >= 0) {
+                docs.set(doc);
+            }
+        }
+        return docs;
+    }
+
+    /**
+     * The first and the last instant of the time stamps ({@link BasicProps#TIMESTAMP})
+     * of the items {@code docs} of {@code reader}, or {@code null} when none
+     * has one (task T141): the range the chart widens its visible range to
+     * when it shows the highlights of the table (inventory TL-08; legacy
+     * {@code IpedChartsPanel.showSelection}, {@code IpedChartsPanel.java:646-695}).
+     */
+    public static long[] timeStampRange(LeafReader reader, int[] docs) {
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        int[] sorted = docs.clone();
+        Arrays.sort(sorted);
+        try {
+            SortedSetDocValues values = reader.getSortedSetDocValues(BasicProps.TIMESTAMP);
+            if (values == null) {
+                return null;
+            }
+            int last = -1;
+            for (int doc : sorted) {
+                if (doc < 0 || doc == last || doc >= reader.maxDoc()) {
+                    continue;
+                }
+                last = doc;
+                if (!values.advanceExact(doc)) {
+                    continue;
+                }
+                for (long ord = values.nextOrd(); ord != SortedSetDocValues.NO_MORE_ORDS; ord = values.nextOrd()) {
+                    BytesRef term = values.lookupOrd(ord);
+                    long stamp = PeriodMath.parseIndexStamp(term.bytes, term.offset, term.length);
+                    if (stamp != PeriodMath.NOT_A_STAMP) {
+                        min = Math.min(min, stamp);
+                        max = Math.max(max, stamp);
+                    }
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Error reading the time stamps of the selected items", e);
+        }
+        return min > max ? null : new long[] { min, max };
+    }
+
     /** The counts in time order, with the events that have items only. */
     private static Counts counts(SourceSnapshot basis, Request request, List<EventField> events,
             Map<Long, int[]> byPeriod, int items) {

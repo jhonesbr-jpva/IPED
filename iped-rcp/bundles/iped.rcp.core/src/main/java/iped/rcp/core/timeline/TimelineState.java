@@ -363,6 +363,17 @@ public final class TimelineState {
      * @param source the source the query is built for (its analyzer)
      */
     public void publish(FilterStateService filters, IIPEDSource source) {
+        publish(filters, source, SLOT_LABEL);
+    }
+
+    /**
+     * {@link #publish(FilterStateService, IIPEDSource)} with the label the
+     * slot shows (the SWT view of task T141 passes the label of its catalog).
+     *
+     * @param label the label of the slot, {@link #SLOT_LABEL} by default
+     */
+    public void publish(FilterStateService filters, IIPEDSource source, String label) {
+        Objects.requireNonNull(label, "label");
         synchronized (lock) {
             Query query = filteringLocked() ? TimelineQueries.filterQuery(source, intervals, excludedEvents) : null;
             published = query != null;
@@ -372,8 +383,7 @@ public final class TimelineState {
             if (query == null) {
                 filters.clear(SLOT);
             } else {
-                filters.setQueryFilter(SLOT, query, SLOT_LABEL,
-                        TimelineQueries.definedFilters(intervals, excludedEvents));
+                filters.setQueryFilter(SLOT, query, label, TimelineQueries.definedFilters(intervals, excludedEvents));
             }
         }
     }

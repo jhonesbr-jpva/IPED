@@ -11,7 +11,9 @@ Require-Bundle: iped.rcp.api,
  iped.rcp.core,
  iped.rcp.libs,
  iped.rcp.viewers,
+ iped.rcp.views,
  org.eclipse.swt,
+ org.eclipse.jface,
  org.eclipse.core.runtime,
  org.eclipse.core.jobs,
  org.eclipse.e4.ui.model.workbench,
@@ -24,4 +26,5 @@ Require-Bundle: iped.rcp.api,
 Import-Package: jakarta.annotation,
  jakarta.inject
 Export-Package: iped.rcp.specialized.bridge;x-internal:=true,
- iped.rcp.specialized.parts;x-internal:=true
+ iped.rcp.specialized.parts;x-internal:=true,
+ iped.rcp.specialized.timeline;x-internal:=true

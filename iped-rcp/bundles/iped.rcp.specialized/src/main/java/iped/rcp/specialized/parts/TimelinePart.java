@@ -1,160 +1,424 @@
 package iped.rcp.specialized.parts;
 
-import java.awt.event.HierarchyEvent;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.List;
+import java.util.concurrent.CancellationException;
 
-import javax.swing.SwingUtilities;
-
-import org.apache.lucene.search.Query;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.e4.core.di.annotations.Optional;
+import org.eclipse.e4.core.services.events.IEventBroker;
+import org.eclipse.e4.ui.model.application.MApplication;
+import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
+import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.SashForm;
+import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.layout.FillLayout;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Sash;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import bibliothek.gui.dock.common.DefaultSingleCDockable;
-import iped.app.timelinegraph.IpedChartsPanel;
-import iped.engine.search.LoadIndexFields;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkService;
+import iped.rcp.core.events.UiEventSubscriptions;
+import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
+import iped.rcp.core.timeline.TimePeriodUnit;
+import iped.rcp.core.timeline.TimelineAggregator;
+import iped.rcp.core.timeline.TimelineAggregator.Base;
+import iped.rcp.core.timeline.TimelineAggregator.Counts;
+import iped.rcp.core.timeline.TimelineAggregator.Request;
+import iped.rcp.core.timeline.TimelineState;
+import iped.rcp.specialized.timeline.LegendStrip;
+import iped.rcp.specialized.timeline.TimelineActions;
+import iped.rcp.specialized.timeline.TimelineCanvas;
+import iped.rcp.specialized.timeline.TimelineMenus;
+import iped.rcp.specialized.timeline.TimelineSession;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import jakarta.inject.Inject;
+import jakarta.inject.Named;
 
 /**
- * Timeline part (task T036, FR-012): hosts the EXISTING
- * {@link IpedChartsPanel} (JFreeChart stacked time histogram with its own
- * toolbar, legend and popup menus) through the part's SWT_AWT bridge,
- * initialized like the legacy App did against the shared mirror table.
+ * The timeline part (task T036; since task T141 in SWT, FR-031): the time
+ * chart ({@link TimelineCanvas}) over the legend ({@link LegendStrip}) in a
+ * divided panel of weights 85/15 whose divider, Shift+clicked, puts the
+ * legend beside the chart and back (legacy {@code IpedSplitPane},
+ * {@code IpedSplitPane.java:16-44}; user decision DS-07(j)). The counts come
+ * from the core of task T140 ({@link TimelineAggregator}) in a cancelable
+ * Job, only while the part shows — a listing that changes while it is hidden
+ * is counted when it shows again, as the legacy chart loads only with its tab
+ * visible ({@code IpedChartsPanel.java:579-606,764-787}) — and nothing is
+ * written to the case nor to the user's folder (DS-07(g), DV-103).
  *
  * <p>
- * Zoom/interval selection filtering the listing (FR-012) flows through the
- * {@code IpedChartsPanel.GUIHost} seam: when the chart defines/clears its
- * interval and event filters, this part materializes
- * {@code IpedChartsPanel.getQuery()} into a workbench query-filter slot and
- * refreshes the active search - the RCP equivalent of the legacy
- * {@code AppListener.updateFileListing()}. Highlight/check workers keep
- * working against the mirror table (selection lands on the workbench via the
- * bridge; checked state goes through the bookmarks service).
+ * Same class and part id as the bridged chart it replaces
+ * ({@code iped.rcp.specialized.part.timeline}), and the same widget id of the
+ * host ({@value #HOST_WIDGET_ID}). What the chart keeps for the session lives
+ * in the application ({@link TimelineSession}), so a part made again keeps it.
+ * The events of the workbench come through the broker
+ * ({@link UiEventSubscriptions}, task T195); the shared selection through the
+ * context, for the highlights of the table (inventory TL-08).
  */
-public class TimelinePart extends AbstractBridgedPart {
+public class TimelinePart {
 
     public static final String HOST_WIDGET_ID = "iped.rcp.specialized.timeline.host";
 
-    /** Query-filter slot of the timeline interval/event filters. */
-    public static final String TIMELINE_FILTER_SLOT = "iped.rcp.specialized.timeline";
+    /** The slot of the filter of the chart (the core's {@link TimelineState#SLOT}). */
+    public static final String TIMELINE_FILTER_SLOT = TimelineState.SLOT;
+
+    /** The SWTBot id of the divider between the chart and the legend. */
+    public static final String DIVIDER_ID = "iped.rcp.specialized.timeline.divider";
+
+    private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
+
+    /** The legend below the chart: 60 points tall when the legacy divider turns (IpedSplitPane). */
+    private static final int LEGEND_HEIGHT = 60;
+
+    /** The legend beside the chart: 160 points wide when the legacy divider turns. */
+    private static final int LEGEND_WIDTH = 160;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TimelinePart.class);
 
-    @Override
-    protected String hostWidgetId() {
-        return HOST_WIDGET_ID;
+    @Inject
+    private SearchService searchService;
+
+    @Inject
+    private BookmarkService bookmarkService;
+
+    @Inject
+    private ICaseSessionManager sessionManager;
+
+    @Inject
+    private ESelectionService selectionService;
+
+    @Inject
+    private MApplication application;
+
+    @Inject
+    @Optional
+    private FilterStateService filterState;
+
+    @Inject
+    private IEventBroker eventBroker;
+
+    private UiEventSubscriptions subscriptions;
+    private Runnable stateUnsubscriber;
+    private TimelineSession chart;
+    private TimelineCanvas canvas;
+    private LegendStrip legend;
+    private SashForm divided;
+    private TimelineActions actions;
+    private Job countJob;
+    private long requests;
+    private boolean dirty = true;
+    private SelectionContext lastSelection;
+    private Point sashDown;
+
+    @PostConstruct
+    public void createComposite(Composite parent) {
+        parent.setLayout(new FillLayout());
+        Composite host = new Composite(parent, SWT.NONE);
+        host.setLayout(new FillLayout());
+        host.setData(SWTBOT_KEY, HOST_WIDGET_ID);
+
+        chart = TimelineSession.of(application.getContext(), sessionManager, filterState);
+        divided = new SashForm(host, SWT.VERTICAL);
+        canvas = new TimelineCanvas(divided, chart);
+        legend = new LegendStrip(divided, chart);
+        divided.setWeights(new int[] { 85, 15 });
+        actions = new TimelineActions(chart, sessionManager, searchService, filterState, bookmarkService,
+                selectionService, application.getContext(), parent::getShell);
+        TimelineMenus menus = new TimelineMenus(canvas, actions, chart.state());
+        canvas.wire(actions, menus, this::refreshChart, this::showTableHighlights);
+        legend.setMenus(menus);
+        divided.addListener(SWT.Resize, event -> watchDividers());
+        watchDividers();
+
+        Display display = parent.getDisplay();
+        stateUnsubscriber = chart.state().addListener(() -> display.asyncExec(() -> {
+            if (!canvas.isDisposed()) {
+                canvas.invalidate();
+                legend.redraw();
+            }
+        }));
+        // the chart loads only while it shows (legacy): when it shows again, the counts it missed
+        parent.addListener(SWT.Show, event -> display.asyncExec(this::refreshIfDirty));
+        canvas.addListener(SWT.Paint, event -> {
+            if (dirty) {
+                display.asyncExec(this::refreshIfDirty);
+            }
+        });
+
+        // T195: the topics through the broker first, then the session of the moment
+        subscriptions = new UiEventSubscriptions(eventBroker)
+                .on(UiEventTopics.RESULTS_CHANGED, Long.class, generation -> refreshChart())
+                .on(UiEventTopics.CASE_OPENED, Object.class, payload -> caseOpened())
+                .on(UiEventTopics.CASE_CLOSED, Object.class, payload -> caseClosed());
+        if (sessionManager.getSession() != null) {
+            caseOpened();
+        }
     }
 
-    @Override
-    protected void createLegacyContent() {
-        IpedChartsPanel chart = new IpedChartsPanel();
-        chart.setGUIHost(new RcpTimelineHost(chart));
-        chart.init(bridge.getMirrorTable(), bridge.getProviders(), bridge.getProviders());
-        chart.setDockableContainer(new DefaultSingleCDockable(chart.getID()) {
-            @Override
-            public boolean isShowing() {
-                return chart.isShowing();
-            }
-        });
-
-        // legacy CDockableLocationListener discipline: first show starts the
-        // time cache creation and renders the chart; later shows re-render
-        // only when results changed while the tab was hidden
-        AtomicBoolean cacheStarted = new AtomicBoolean();
-        AtomicBoolean dirty = new AtomicBoolean();
-        bridge.getMirrorTable().getModel().addTableModelListener(event -> {
-            if (!chart.isShowing()) {
-                dirty.set(true);
-            }
-        });
-
-        // First render: build the chart and kick off the time-cache creation
-        // (guarded so it happens once); later invocations only re-render when
-        // results changed while the tab was hidden.
-        Runnable firstRender = () -> {
-            if (cacheStarted.compareAndSet(false, true)) {
-                chart.refreshChart();
-                new Thread(() -> chart.getIpedTimelineDatasetManager().startCacheCreation(), "timeline-cache-init")
-                        .start();
-                dirty.set(false);
-            } else if (dirty.getAndSet(false)) {
-                chart.refreshChart();
-            }
-        };
-        chart.addHierarchyListener(event -> {
-            if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0 || !chart.isShowing()) {
-                return;
-            }
-            firstRender.run();
-        });
-
-        bridgeHost.setContent(chart);
-        // the part renders lazily: replay the active result so the chart's
-        // fresh listeners see it (covers results that predate this part)
-        bridge.refreshMirror();
-
-        // Trigger the first render explicitly instead of trusting the AWT
-        // SHOWING_CHANGED hierarchy event above: chart.isShowing() is
-        // unreliable for an SWT_AWT-embedded frame (it can stay false even
-        // when the e4 part is visible), so on a fresh workbench model the
-        // hierarchy event never fires with isShowing()==true and the chart
-        // stays blank (the map view hides the same problem because its
-        // JavaFX WebView paints eagerly). e4 creates this part lazily on tab
-        // selection, so it is already being shown here. Queue on the EDT so it
-        // runs after setContent attached the chart and refreshMirror populated
-        // the mirror model; the hierarchy listener remains for re-shows.
-        SwingUtilities.invokeLater(firstRender);
+    /** The part goes: no event reaches it any more (task T195); the chart stays in the application. */
+    @PreDestroy
+    public void dispose() {
+        if (subscriptions != null) {
+            subscriptions.close();
+        }
+        if (stateUnsubscriber != null) {
+            stateUnsubscriber.run();
+        }
+        if (countJob != null) {
+            countJob.cancel();
+        }
     }
 
     /**
-     * RCP side of the {@code IpedChartsPanel.GUIHost} seam. Methods are
-     * called on the EDT by the legacy chart code; listing updates hop to a
-     * workbench Job (search off the UI threads, constitution principle V).
+     * The shared selection: kept for the highlights of the table, which widen
+     * the visible range while the chart shows them (inventory TL-08); the
+     * chart's own highlights do not move it.
      */
-    private class RcpTimelineHost implements IpedChartsPanel.GUIHost {
-
-        private final IpedChartsPanel chart;
-
-        RcpTimelineHost(IpedChartsPanel chart) {
-            this.chart = chart;
+    @Inject
+    @Optional
+    public void onSelection(@Named(UiEventTopics.SELECTION_KEY) @Optional SelectionContext selection) {
+        lastSelection = selection;
+        if (canvas == null || canvas.isDisposed()) {
+            return;
         }
+        Display display = canvas.getDisplay();
+        if (display.getThread() != Thread.currentThread()) {
+            display.asyncExec(this::showTableHighlights);
+        } else {
+            showTableHighlights();
+        }
+    }
 
-        @Override
-        public void updateFileListing() {
-            if (filterState == null) {
-                LOGGER.warn("No filter service available; timeline filters are not applied to the listing");
-                return;
+    private void showTableHighlights() {
+        SelectionContext selection = lastSelection;
+        if (canvas == null || canvas.isDisposed() || selection == null || !chart.isShowTableHighlights()
+                || TimelineActions.ORIGIN.equals(selection.originPartId()) || selection.selectedItems().isEmpty()) {
+            return;
+        }
+        actions.rangeOf(selection, canvas.getDisplay(), range -> {
+            if (!canvas.isDisposed()) {
+                canvas.guaranteeShowRange(range[0], range[1]);
             }
-            // composed on the EDT (cheap query building); null = no filter
-            Query query = chart.getQuery();
-            String label = chart.getTitle();
-            Job job = Job.create("timeline-filter", monitor -> {
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // the case session
+
+    private void caseOpened() {
+        CaseSession session = sessionManager.getSession();
+        if (session == null || canvas == null || canvas.isDisposed()) {
+            return;
+        }
+        if (chart.follow(session)) {
+            canvas.clearCounts();
+            legend.setItems(List.of());
+        }
+        refreshChart();
+    }
+
+    private void caseClosed() {
+        if (canvas == null || canvas.isDisposed()) {
+            return;
+        }
+        requests++;
+        if (countJob != null) {
+            countJob.cancel();
+        }
+        canvas.clearCounts();
+        legend.setItems(List.of());
+        dirty = true;
+    }
+
+    // ------------------------------------------------------------------
+    // the counts
+
+    private void refreshIfDirty() {
+        if (dirty && canvas != null && !canvas.isDisposed() && canvas.isVisible()) {
+            refreshChart();
+        }
+    }
+
+    /**
+     * Counts the chart again in a Job, the previous count canceled (legacy
+     * {@code refreshChart}): while the part shows; else at its next show.
+     * UI thread.
+     */
+    void refreshChart() {
+        if (canvas == null || canvas.isDisposed()) {
+            return;
+        }
+        CaseSession session = sessionManager.getSession();
+        if (session == null) {
+            caseClosed();
+            return;
+        }
+        if (chart.follow(session)) {
+            canvas.clearCounts();
+            legend.setItems(List.of());
+        }
+        if (!canvas.isVisible()) {
+            dirty = true;
+            return;
+        }
+        dirty = false;
+        long request = ++requests;
+        if (countJob != null) {
+            countJob.cancel();
+        }
+        TimelineState state = chart.state();
+        Request counted;
+        try {
+            counted = Request.of(state);
+        } catch (IllegalStateException e) {
+            // a windowed scale without a visible range: the default scale
+            state.setUnit(TimePeriodUnit.DEFAULT);
+            counted = Request.of(state);
+        }
+        Request asked = counted;
+        canvas.setLoading(true);
+        Display display = canvas.getDisplay();
+        Job job = new Job("Time chart") {
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
                 try {
-                    if (query == null) {
-                        filterState.clear(TIMELINE_FILTER_SLOT);
-                    } else {
-                        filterState.setQueryFilter(TIMELINE_FILTER_SLOT, query, label);
-                    }
-                    searchService.refresh();
+                    Base base = TimelineAggregator.base(sessionManager, searchService, filterState);
+                    Counts counts = chart.aggregator().count(base, asked, monitor::isCanceled);
+                    display.asyncExec(() -> install(request, counts));
                     return Status.OK_STATUS;
+                } catch (CancellationException | SessionClosedException e) {
+                    LOGGER.debug("Time chart count canceled: {}", e.getMessage());
+                    display.asyncExec(() -> {
+                        if (request == requests && !canvas.isDisposed()) {
+                            canvas.setLoading(false);
+                        }
+                    });
+                    return Status.CANCEL_STATUS;
+                } catch (OutOfMemoryError e) {
+                    LOGGER.error("Insufficient memory to count the time chart", e);
+                    display.asyncExec(() -> failed(request, Messages.getString("TimeLineGraph.insufficientMemory"),
+                            true));
+                    return Status.CANCEL_STATUS;
                 } catch (RuntimeException e) {
-                    LOGGER.error("Error applying the timeline filter", e);
-                    return Status.error(e.getMessage(), e);
+                    LOGGER.error("Error counting the time chart", e);
+                    display.asyncExec(() -> failed(request, String.valueOf(e.getMessage()), false));
+                    return Status.CANCEL_STATUS;
                 }
-            });
-            job.setSystem(true);
-            job.schedule();
-        }
+            }
+        };
+        job.setSystem(true);
+        countJob = job;
+        job.schedule();
+    }
 
-        @Override
-        public void updateFilterColors() {
-            // legacy App tinted the dock chrome; the RCP filters panel shows
-            // the active-filters label instead - nothing to do here
+    private void install(long request, Counts counts) {
+        if (canvas.isDisposed() || request != requests) {
+            return;
         }
+        if (!counts.basis().isCurrent(sessionManager)) {
+            // a near-live reload replaced the source meanwhile: its listing counts again
+            dirty = true;
+            refreshIfDirty();
+            return;
+        }
+        canvas.showCounts(counts);
+        legend.setItems(counts.events());
+    }
 
-        @Override
-        public String[] getIndexedFieldNames() {
-            return LoadIndexFields.getFields(sessionManager.getSession().getSource().getAtomicSources());
+    private void failed(long request, String message, boolean dialog) {
+        if (canvas.isDisposed() || request != requests) {
+            return;
         }
+        canvas.setMessage(message);
+        if (dialog) {
+            MessageDialog.openError(canvas.getShell(), Messages.getString("TimeLineGraph.errorTitle"), message);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // the divider of the legend
+
+    /** The dividers of the panel (made again by each layout of a new orientation) toggle with Shift+click. */
+    private void watchDividers() {
+        for (Control child : divided.getChildren()) {
+            if (child instanceof Sash sash && sash.getData(SWTBOT_KEY) == null) {
+                sash.setData(SWTBOT_KEY, DIVIDER_ID);
+                sash.addListener(SWT.MouseDown, event -> sashDown = new Point(event.x, event.y));
+                sash.addListener(SWT.MouseUp, event -> {
+                    Point down = sashDown;
+                    sashDown = null;
+                    if ((event.stateMask & SWT.SHIFT) != 0 && down != null && Math.abs(event.x - down.x) <= 2
+                            && Math.abs(event.y - down.y) <= 2) {
+                        toggleLegend();
+                    }
+                });
+            }
+        }
+    }
+
+    /**
+     * Puts the legend beside the chart, or back below it (legacy
+     * {@code IpedSplitPane}: 160 points wide beside, 60 points tall below).
+     */
+    public void toggleLegend() {
+        Rectangle size = divided.getClientArea();
+        if (divided.getOrientation() == SWT.VERTICAL) {
+            divided.setOrientation(SWT.HORIZONTAL);
+            divided.setWeights(new int[] { Math.max(1, size.width - LEGEND_WIDTH), LEGEND_WIDTH });
+        } else {
+            divided.setOrientation(SWT.VERTICAL);
+            divided.setWeights(new int[] { Math.max(1, size.height - LEGEND_HEIGHT), LEGEND_HEIGHT });
+        }
+        divided.layout(true);
+        divided.getDisplay().asyncExec(() -> {
+            if (!divided.isDisposed()) {
+                watchDividers();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // probes of the SWTBot harness
+
+    public TimelineCanvas canvas() {
+        return canvas;
+    }
+
+    public LegendStrip legend() {
+        return legend;
+    }
+
+    public TimelineSession chart() {
+        return chart;
+    }
+
+    public TimelineActions actions() {
+        return actions;
+    }
+
+    /** {@link SWT#VERTICAL} with the legend below the chart, {@link SWT#HORIZONTAL} beside it. */
+    public int legendOrientation() {
+        return divided.getOrientation();
+    }
+
+    /** Whether a change waits for the part to show to be counted. */
+    public boolean isDirty() {
+        return dirty;
     }
 }

@@ -385,6 +385,53 @@ class TimelineAggregatorParityTest {
         }
     }
 
+    /**
+     * The items of the bars the actions of the SWT chart take (task T141):
+     * those of one bar are as many as its count; an event takes its items of
+     * any period; the window of a windowed scale does not limit them; the
+     * range of the time stamps of some items is their first and last stamp.
+     */
+    @Test
+    void theItemsOfTheBarsAreTheOnesTheyCount() throws IOException {
+        try (Memory memory = new Memory(handMade())) {
+            Request days = Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null);
+            Counts counts = memory.aggregator.count(memory.all(), days, null);
+            for (int p = 0; p < counts.periodCount(); p++) {
+                for (int e = 0; e < counts.events().size(); e++) {
+                    long start = counts.periodStart(p);
+                    String event = counts.events().get(e);
+                    BitSet items = memory.aggregator.items(memory.all(), days,
+                            (period, name) -> period == start && name.equals(event), null);
+                    assertEquals(counts.count(p, e), items.cardinality(), event + " " + Instant.ofEpochMilli(start));
+                }
+            }
+            long day27 = at("2021-03-27T00:00:00Z");
+            assertEquals(bits(0, 1), memory.aggregator.items(memory.all(), days, (period, name) -> period == day27, null),
+                    "the bars of a day, every event");
+            assertEquals(bits(0, 1, 3), memory.aggregator.items(memory.all(), days,
+                    (period, name) -> name.equals("created"), null), "an event, any period");
+            Request minutes = Request.of(TimePeriodUnit.MINUTE, UTC, PT_BR,
+                    Window.around(at("2000-01-01T00:00:00Z"), at("2000-01-01T01:00:00Z")));
+            assertEquals(bits(0), memory.aggregator.items(memory.all(), minutes,
+                    (period, name) -> period == at("2021-03-27T10:00:00Z"), null), "the window does not apply");
+            assertThrows(CancellationException.class,
+                    () -> memory.aggregator.items(memory.all(), days, (period, name) -> true, () -> true));
+
+            long[] range = TimelineAggregator.timeStampRange(memory.source.getLeafReader(), new int[] { 2, 0, 2 });
+            assertEquals(at("2021-03-27T10:00:00Z"), range[0], "the first stamp of the items");
+            assertEquals(at("2021-03-28T09:00:00Z"), range[1], "the last one ('not a date' is no stamp)");
+            assertNull(TimelineAggregator.timeStampRange(memory.source.getLeafReader(), new int[0]));
+        }
+    }
+
+    private static BitSet bits(int... docs) {
+        BitSet set = new BitSet();
+        for (int doc : docs) {
+            set.set(doc);
+        }
+        return set;
+    }
+
     /** A canceled count stops; a count of a session that closed meanwhile is a cancellation too. */
     @Test
     void aCountStopsWhenCanceledOrWhenItsSessionCloses() throws IOException {
