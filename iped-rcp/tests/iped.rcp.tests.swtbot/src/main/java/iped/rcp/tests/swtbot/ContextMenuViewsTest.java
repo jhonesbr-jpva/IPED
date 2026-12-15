@@ -27,6 +27,7 @@ import org.apache.lucene.index.SortedDocValues;
 import org.apache.lucene.index.TermsEnum;
 import org.apache.lucene.util.BytesRef;
 import org.apache.tika.mime.MediaType;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -709,9 +710,10 @@ public class ContextMenuViewsTest {
      */
     @Test
     public void findSimilarDocumentsFollowsTheTermVectorsOfTheIndexAndTheCase() throws Exception {
+        // the legacy enablement does not depend on the highlighted item: no row is selected, so no
+        // refresh of the related items runs into the close of the case below
         SWTBotTable table = SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
         assumeTrue("the case needs an item", table.rowCount() > 0);
-        table.select(0);
         IndexTaskConfig index = ConfigurationManager.get().findObject(IndexTaskConfig.class);
         assertNotNull("the index configuration of the case", index);
         boolean stored = index.isStoreTermVectors();
@@ -727,6 +729,7 @@ public class ContextMenuViewsTest {
         }
 
         Boolean[] withoutCase = new Boolean[1];
+        waitUntil("the refresh of the related items of an earlier selection must end", () -> !auxRefreshRunning());
         SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS, () -> {
             try {
                 withoutCase[0] = menuItemEnabledById(table, ResultMenu.SIMILAR_DOCS_WIDGET_ID);
@@ -819,6 +822,21 @@ public class ContextMenuViewsTest {
         } finally {
             menu.hide();
         }
+    }
+
+    /**
+     * Whether a refresh of the related items tables ({@code AuxTablesPart}, a
+     * job named {@code aux-tables-refresh}) is waiting or running: one that
+     * runs into the close of the case fails on the closed index reader (finding
+     * of wave 5, lane D, step 4).
+     */
+    private static boolean auxRefreshRunning() {
+        for (Job job : Job.getJobManager().find(null)) {
+            if ("aux-tables-refresh".equals(job.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
