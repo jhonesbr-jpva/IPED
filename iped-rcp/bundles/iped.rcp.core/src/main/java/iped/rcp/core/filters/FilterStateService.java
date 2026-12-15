@@ -119,22 +119,35 @@ public class FilterStateService {
     public static final String COLUMNS = "columns";
 
     /**
+     * The place of the expansion of the timeline view of the results table in
+     * {@link #RESULT_SET_ORDER} (task T224): a step of the pipeline, not a
+     * slot. {@link #postProcess(IPEDMultiSource, MultiSearchResult, UnaryOperator)}
+     * runs the expansion it is given there.
+     */
+    private static final String TIMELINE_VIEW = "timelineView";
+
+    /**
      * Deterministic application order of the result-set pipeline. The combo
      * slot comes first, as the legacy combo filterer, registered before every
      * other filterer ({@code FilterManager} constructor, task T112). The
-     * similar-images re-scorer comes after the duplicates, bookmarks,
-     * metadata and faces slots, so it scores the result they narrowed. The
-     * column filters (task T187) come last, as the legacy filterer of the
-     * table header comes after those of the duplicates and of the similar
-     * images and faces ({@code App.java:849-853}): the re-scorer spreads the
-     * scores of the best images over the result it gets, which the value
-     * filters of the columns do not narrow, as in the legacy UI. The legacy
-     * applies the metadata filter after the header, which changes nothing:
-     * both keep or drop each item by its own values (inventory divergence
-     * DV-04).
+     * similar-images re-scorer comes after the duplicates, bookmarks and faces
+     * slots, so it scores the result they narrowed. Then the expansion of the
+     * timeline view of the table, when the listing asks for it (task T224),
+     * the column filters (task T187) and the facet filter of the metadata
+     * panel, last, as the legacy filterers of the timeline view, of the table
+     * header and of the metadata panel come after those of the duplicates and
+     * of the similar images and faces, in that order ({@code App.java:847-854}):
+     * the re-scorer spreads the scores of the best images over the result it
+     * gets, which the column and facet filters do not narrow; the column and
+     * facet filters keep or drop each row of the timeline view, one per time
+     * stamp and event, a row of the time events by its own event
+     * ({@code MetadataSearch.java:275-284}); and the facet filter of a number
+     * without ranges finds its values among those of the result it gets, which
+     * is the listing its panel counted, without its own filter (inventory
+     * divergence DV-04).
      */
-    private static final String[] RESULT_SET_ORDER = { COMBO, DUPLICATES, BOOKMARKS, METADATA, SIMILAR_FACES,
-            SIMILAR_IMAGES, COLUMNS };
+    private static final String[] RESULT_SET_ORDER = { COMBO, DUPLICATES, BOOKMARKS, SIMILAR_FACES, SIMILAR_IMAGES,
+            TIMELINE_VIEW, COLUMNS, METADATA };
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FilterStateService.class);
 
@@ -606,53 +619,114 @@ public class FilterStateService {
      * result, engine-side (legacy {@code CaseSearcherFilter.doInBackground} +
      * {@code CombinedFilterer.getSearchResult}). A {@link SourceBoundFilter}
      * built on another source than {@code source} is applied rebuilt over
-     * {@code source} (task T156).
+     * {@code source} (task T156). The rows are not expanded into the rows of
+     * the timeline view: the count and the search of the extension API
+     * ({@code ISearchService}) never are (task T224).
      */
     public MultiSearchResult postProcess(IPEDMultiSource source, MultiSearchResult result) {
-        List<Map.Entry<String, IResultSetFilter>> pipeline = orderedResultSetFilters();
+        return postProcess(source, result, null);
+    }
+
+    /**
+     * {@link #postProcess(IPEDMultiSource, MultiSearchResult)} with the
+     * expansion of the timeline view of the results table (task T224,
+     * inventories TB-08, TB-18 and MD-03): {@code timelineView} turns the rows
+     * into the rows of the view, one per time stamp and event of an item, at
+     * the place of the legacy filterer of the view in the pipeline
+     * ({@link #RESULT_SET_ORDER}; {@code App.java:847-854}) — after the
+     * duplicates, bookmarks and similarity filters, before the column filters
+     * and the facet filter, which then keep or drop each row of the view, a row
+     * of the time events by its own event, as the legacy
+     * {@code TableHeaderFilterManager} and {@code MetadataPanel} do. Only the
+     * listings of the active result set pass an expansion
+     * ({@code SearchService}). A runtime exception of the expansion reaches
+     * the caller as it is; the failures of the filters are wrapped, as in the
+     * method above.
+     *
+     * @param timelineView the expansion of the timeline view, or {@code null}
+     *                     for none
+     */
+    public MultiSearchResult postProcess(IPEDMultiSource source, MultiSearchResult result,
+            UnaryOperator<MultiSearchResult> timelineView) {
+        List<Step> pipeline = orderedResultSetFilters();
         FilterTreeNode tree;
         synchronized (lock) {
             tree = combinedRoot != null ? combinedRoot.snapshot() : null;
         }
 
         MultiSearchResult current = result;
-        try {
-            for (Map.Entry<String, IResultSetFilter> entry : pipeline) {
-                if (current.getLength() == 0) {
-                    break;
-                }
-                IResultSetFilter filter = entry.getValue();
-                if (filter instanceof SourceBoundFilter bound) {
-                    filter = rebuilt(entry.getKey(), bound, source);
-                }
-                current = toMulti(filter.filterResult(current));
-                current.setIPEDSource(source);
+        for (Step step : pipeline) {
+            if (current.getLength() == 0) {
+                break;
             }
-            if (tree != null && current.getLength() > 0) {
+            if (step.filter() == null) {
+                if (timelineView != null) {
+                    // the rows of the timeline view, at the place of its legacy filterer (task T224)
+                    current = timelineView.apply(current);
+                    current.setIPEDSource(source);
+                }
+                continue;
+            }
+            current = applied(source, step, current);
+        }
+        if (tree != null && current.getLength() > 0) {
+            try {
                 BitSet[] bits = evaluate(source, tree, null);
                 current = applyBits(source, current, bits);
                 current.setIPEDSource(source);
+            } catch (Exception e) {
+                throw new IllegalStateException("Error applying UI filters: " + e.getMessage(), e);
             }
-            return current;
+        }
+        return current;
+    }
+
+    /** The filter of {@code step} applied to {@code current}, rebuilt over {@code source} when bound to another. */
+    private MultiSearchResult applied(IPEDMultiSource source, Step step, MultiSearchResult current) {
+        try {
+            IResultSetFilter filter = step.filter();
+            if (filter instanceof SourceBoundFilter bound) {
+                filter = rebuilt(step.key(), bound, source);
+            }
+            MultiSearchResult next = toMulti(filter.filterResult(current));
+            next.setIPEDSource(source);
+            return next;
         } catch (Exception e) {
             throw new IllegalStateException("Error applying UI filters: " + e.getMessage(), e);
         }
     }
 
-    private List<Map.Entry<String, IResultSetFilter>> orderedResultSetFilters() {
+    /**
+     * A step of the result-set pipeline: a slot and its filter, or the place
+     * of the expansion of the timeline view ({@link #TIMELINE_VIEW}, a
+     * {@code null} filter; task T224).
+     */
+    private record Step(String key, IResultSetFilter filter) {
+    }
+
+    /**
+     * The steps of the pipeline in {@link #RESULT_SET_ORDER}, the place of the
+     * timeline view among them, then the slots of third parties, in the order
+     * they were set.
+     */
+    private List<Step> orderedResultSetFilters() {
         Map<String, Entry<IResultSetFilter>> snapshot;
         synchronized (lock) {
             snapshot = new LinkedHashMap<>(resultSetFilters);
         }
-        List<Map.Entry<String, IResultSetFilter>> ordered = new ArrayList<>();
+        List<Step> ordered = new ArrayList<>();
         for (String key : RESULT_SET_ORDER) {
+            if (TIMELINE_VIEW.equals(key)) {
+                ordered.add(new Step(key, null));
+                continue;
+            }
             Entry<IResultSetFilter> entry = snapshot.remove(key);
             if (entry != null) {
-                ordered.add(Map.entry(key, entry.value()));
+                ordered.add(new Step(key, entry.value()));
             }
         }
         // unknown slots (third-party) keep their insertion order at the end
-        snapshot.forEach((key, entry) -> ordered.add(Map.entry(key, entry.value())));
+        snapshot.forEach((key, entry) -> ordered.add(new Step(key, entry.value())));
         return ordered;
     }
 

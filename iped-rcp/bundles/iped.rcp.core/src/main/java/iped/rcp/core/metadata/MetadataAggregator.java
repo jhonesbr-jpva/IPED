@@ -67,6 +67,21 @@ import iped.search.IMultiSearchResult;
  * aggregator keeps in memory, and a number is the value of its
  * {@link SingleValueCount}. The count itself is the port, unchanged
  * ({@link #countValues} runs it, then reads what it keeps).
+ *
+ * <p>
+ * One aggregator may run several calls at once (task T223, inventory MD-03):
+ * since the listings of the RCP may overlap (task T194), two listings apply
+ * the same facet filter, and so the same aggregator, at the same time, which
+ * the legacy UI, one listing at a time behind its modal window, never did.
+ * Lucene doc values are iterators read forward, not thread-safe, so each call
+ * of {@link #getIdsWithOrd} and each count reads the doc values of its field
+ * in variables of its own ({@link FieldValues}), with its own cache of the
+ * ords of the event groups, and reads the scale and the bins of the count
+ * once, when it starts. A count publishes what it computed when it ends: the
+ * bins ({@link Bins}, one value) and the doc values it read, which
+ * {@link #getDocValuesSet} and {@link #isSingleValuedField} give. The ported
+ * loops are the legacy ones, over those variables: every call returns what
+ * the legacy code returns.
  */
 public class MetadataAggregator {
 
@@ -86,19 +101,40 @@ public class MetadataAggregator {
 
     private final IPEDMultiSource source;
 
-    private volatile NumericDocValues numValues;
-    private volatile SortedNumericDocValues numValuesSet;
-    private volatile SortedDocValues docValues;
-    private volatile SortedSetDocValues docValuesSet;
-    private volatile SortedSetDocValues eventDocValuesSet;
-    private final HashMap<String, long[]> eventSetToOrdsCache = new HashMap<>();
+    /**
+     * The doc values of a field as one call reads them (legacy fields
+     * {@code numValues}, {@code numValuesSet}, {@code docValues},
+     * {@code docValuesSet} and {@code eventDocValuesSet} of
+     * {@code MetadataSearchable} and {@code MetadataSearch}), new iterators
+     * at each load (task T223): a call never reads the iterators of another.
+     */
+    private record FieldValues(NumericDocValues numValues, SortedNumericDocValues numValuesSet,
+            SortedDocValues docValues, SortedSetDocValues docValuesSet, SortedSetDocValues eventDocValuesSet) {
+    }
+
+    /**
+     * The bin bounds of the last count in the linear scale (legacy fields
+     * {@code min}, {@code max}, {@code interval}, {@code actualMin} and
+     * {@code actualMax}), which {@link #getIdsWithOrd} reads to resolve the
+     * ords of the ranges. A count computes them in variables of its own and
+     * publishes them as one value when it ends (task T223); the arrays are
+     * never changed once published.
+     */
+    private record Bins(double min, double max, double interval, long[] actualMin, long[] actualMax) {
+
+        /** The bins before the first count: the defaults of the legacy fields. */
+        static final Bins NONE = new Bins(0, 0, 0, null, null);
+    }
+
+    /** The doc values the last count read; {@code null} before the first count (task T223). */
+    private volatile FieldValues lastCounted;
 
     private volatile boolean logScale = false;
     private volatile boolean noRanges = false;
     private volatile boolean isCategory = false;
 
-    private volatile double min, max, interval;
-    private volatile long[] actualMin, actualMax;
+    /** The bins of the last count (task T223). */
+    private volatile Bins bins = Bins.NONE;
 
     /** Whether a count reads the terms of the values it counts (task T196). */
     private volatile boolean keepTerms;
@@ -152,19 +188,23 @@ public class MetadataAggregator {
     }
 
     /**
-     * The sorted set doc values of the field loaded last, or {@code null}
-     * (legacy {@code MetadataSearch.getDocValuesSet}): the alphanumeric sort of
-     * the categories reads the category names from it ({@link FacetValues},
-     * task T109). Lucene doc values are not thread-safe: read it in the thread
-     * that counted, before the aggregator is shared with a filter.
+     * The sorted set doc values of the field the last count read, or
+     * {@code null} (legacy {@code MetadataSearch.getDocValuesSet}): the
+     * alphanumeric sort of the categories reads the category names from it
+     * ({@link FacetValues}, task T109). Lucene doc values are not thread-safe:
+     * read it in the thread that counted, before the aggregator is shared with
+     * a filter. The filters of the aggregator read doc values of their own
+     * (task T223) and leave it as it is.
      */
     public SortedSetDocValues getDocValuesSet() {
-        return docValuesSet;
+        FieldValues last = lastCounted;
+        return last == null ? null : last.docValuesSet();
     }
 
-    /** Single-valued field probe, after the last load (legacy surface). */
+    /** Single-valued field probe, after the last count (legacy surface). */
     public boolean isSingleValuedField() {
-        return numValues != null || docValues != null;
+        FieldValues last = lastCounted;
+        return last != null && (last.numValues() != null || last.docValues() != null);
     }
 
     /** The case source this aggregator reads (task T156). */
@@ -182,13 +222,11 @@ public class MetadataAggregator {
         MetadataAggregator copy = new MetadataAggregator(target);
         copy.logScale = logScale;
         copy.noRanges = noRanges;
-        copy.min = min;
-        copy.max = max;
-        copy.interval = interval;
-        long[] mins = actualMin;
-        long[] maxs = actualMax;
-        copy.actualMin = mins != null ? mins.clone() : null;
-        copy.actualMax = maxs != null ? maxs.clone() : null;
+        Bins kept = bins;
+        long[] mins = kept.actualMin();
+        long[] maxs = kept.actualMax();
+        copy.bins = new Bins(kept.min(), kept.max(), kept.interval(), mins != null ? mins.clone() : null,
+                maxs != null ? maxs.clone() : null);
         return copy;
     }
 
@@ -364,24 +402,33 @@ public class MetadataAggregator {
         return val;
     }
 
-    private void loadDocValues(String field) throws IOException {
+    /**
+     * New doc values of {@code field} (legacy {@code loadDocValues}), for the
+     * call that loads them only (task T223). The event groups are read for
+     * the time events only, as the legacy code reads them; the legacy cache of
+     * the ords of the event groups, which each load cleared, is a variable of
+     * each call too.
+     */
+    private FieldValues loadDocValues(String field) throws IOException {
         LeafReader reader = source.getLeafReader();
-        numValues = reader.getNumericDocValues(field);
-        numValuesSet = reader.getSortedNumericDocValues(field);
-        docValues = reader.getSortedDocValues(field);
         String prefix = ExtraProperties.LOCATIONS.equals(field) ? IndexItem.GEO_SSDV_PREFIX : "";
-        docValuesSet = reader.getSortedSetDocValues(prefix + field);
-        if (BasicProps.TIME_EVENT.equals(field)) {
-            eventDocValuesSet = reader.getSortedSetDocValues(ExtraProperties.TIME_EVENT_GROUPS);
-        }
-        isCategory = BasicProps.CATEGORY.equals(field);
-        eventSetToOrdsCache.clear();
+        return new FieldValues(reader.getNumericDocValues(field), reader.getSortedNumericDocValues(field),
+                reader.getSortedDocValues(field), reader.getSortedSetDocValues(prefix + field),
+                BasicProps.TIME_EVENT.equals(field) ? reader.getSortedSetDocValues(ExtraProperties.TIME_EVENT_GROUPS)
+                        : null);
     }
 
     /**
      * Filters the result keeping items whose field value falls in the given
      * ords (port of {@code MetadataSearch.getIdsWithOrd}; range ords resolve
      * through the bin bounds computed by the last {@link #countValues} run).
+     * A row of the timeline view of the table ({@link TimeItemId}) of the
+     * time events is kept by its own event, as in the legacy code.
+     *
+     * <p>
+     * Safe to call from several threads at once (task T223): the doc values,
+     * the cache of the ords of the event groups, the scale and the bins are
+     * variables of the call, read when it starts.
      */
     public MultiSearchResult getIdsWithOrd(MultiSearchResult result, String field, Set<Integer> ordsToGet)
             throws IOException {
@@ -393,8 +440,24 @@ public class MetadataAggregator {
         boolean isDouble = IndexItem.isDouble(field);
         boolean isTimeEvent = BasicProps.TIME_EVENT.equals(field);
 
-        // must reset docValues to call advance again
-        loadDocValues(field);
+        // the scale and the bins of the count, read once (task T223)
+        boolean logScale = this.logScale;
+        boolean noRanges = this.noRanges;
+        Bins countBins = bins;
+        double min = countBins.min();
+        double max = countBins.max();
+        double interval = countBins.interval();
+        long[] actualMin = countBins.actualMin();
+        long[] actualMax = countBins.actualMax();
+
+        // must reset docValues to call advance again: new iterators, of this call only (task T223)
+        FieldValues loaded = loadDocValues(field);
+        NumericDocValues numValues = loaded.numValues();
+        SortedNumericDocValues numValuesSet = loaded.numValuesSet();
+        SortedDocValues docValues = loaded.docValues();
+        SortedSetDocValues docValuesSet = loaded.docValuesSet();
+        SortedSetDocValues eventDocValuesSet = loaded.eventDocValuesSet();
+        HashMap<String, long[]> eventSetToOrdsCache = new HashMap<>();
 
         ArrayList<IItemId> items = new ArrayList<>();
         ArrayList<Float> scores = new ArrayList<>();
@@ -531,7 +594,7 @@ public class MetadataAggregator {
             }
             if (!set.isEmpty()) {
                 // must reset docValues to call advance again
-                loadDocValues(field);
+                numValuesSet = loadDocValues(field).numValuesSet();
                 for (IItemId item : result.getIterator()) {
                     int doc = source.getLuceneId(item);
                     boolean adv = numValuesSet.advanceExact(doc);
@@ -573,7 +636,7 @@ public class MetadataAggregator {
             }
             if (!set.isEmpty()) {
                 // must reset docValues to call advance again
-                loadDocValues(field);
+                numValues = loadDocValues(field).numValues();
                 for (IItemId item : result.getIterator()) {
                     int doc = source.getLuceneId(item);
                     boolean adv = numValues.advanceExact(doc);
@@ -606,7 +669,7 @@ public class MetadataAggregator {
                 if (isTimeEvent && item instanceof TimeItemId) {
                     TimeItemId timeId = (TimeItemId) item;
                     String eventSet = timeId.getTimeEventValue(eventDocValuesSet);
-                    long[] ords = getEventOrdsFromEventSet(docValuesSet, eventSet);
+                    long[] ords = getEventOrdsFromEventSet(docValuesSet, eventSet, eventSetToOrdsCache);
                     for (long ord : ords) {
                         if (ordsToGet.contains((int) ord)) {
                             items.add(item);
@@ -637,7 +700,12 @@ public class MetadataAggregator {
         return new MultiSearchResult(items.toArray(new IItemId[0]), primitiveScores);
     }
 
-    private long[] getEventOrdsFromEventSet(SortedSetDocValues eventDocValues, String eventSet) throws IOException {
+    /**
+     * The ords of the events of the group {@code eventSet} in the doc values
+     * of the time events, through the cache of the call (task T223).
+     */
+    private static long[] getEventOrdsFromEventSet(SortedSetDocValues eventDocValues, String eventSet,
+            HashMap<String, long[]> eventSetToOrdsCache) throws IOException {
         long[] ords = eventSetToOrdsCache.get(eventSet);
         if (ords != null) {
             return ords;
@@ -658,12 +726,22 @@ public class MetadataAggregator {
      * of the count (task T196 (c)): the kind of the values and, when the
      * aggregator keeps the terms ({@link #setKeepTerms}), the term of every
      * value of a facet of terms. Reads the doc values of the field: call it
-     * off the UI thread, before the aggregator is shared with a filter.
+     * off the UI thread, before the aggregator is shared with a filter. The
+     * count reads doc values of its own (task T223): a filter of the
+     * aggregator running meanwhile reads its own ones, and the bins of the
+     * count it started with.
      */
     public ArrayList<ValueCount> countValues(String field, IMultiSearchResult ipedResult) throws IOException {
-        ArrayList<ValueCount> counted = count(field, ipedResult);
-        keep(LocalizedProperties.getNonLocalizedField(field.trim()), counted);
-        return counted;
+        Counted counted = count(field, ipedResult);
+        keep(LocalizedProperties.getNonLocalizedField(field.trim()), counted.list(), counted.values());
+        return counted.list();
+    }
+
+    /**
+     * What a count found (task T223): the values counted and the doc values
+     * the count read last, which tell the kind of the values ({@link #keep}).
+     */
+    private record Counted(ArrayList<ValueCount> list, FieldValues values) {
     }
 
     /**
@@ -673,14 +751,16 @@ public class MetadataAggregator {
      * {@link #selection} the source would choose. The terms are read with doc
      * values of their own, forward in the terms dictionary, and also give the
      * texts of the values ({@link LookupOrd#countedText}).
+     *
+     * @param values the doc values the count read (task T223)
      */
-    private void keep(String field, List<ValueCount> counted) throws IOException {
+    private void keep(String field, List<ValueCount> counted, FieldValues values) throws IOException {
         FacetSelection.Kind kind;
-        if (IndexItem.isNumeric(field) && (numValues != null || numValuesSet != null)) {
+        if (IndexItem.isNumeric(field) && (values.numValues() != null || values.numValuesSet() != null)) {
             kind = noRanges ? FacetSelection.Kind.VALUES : FacetSelection.Kind.BINS;
-        } else if (docValues != null) {
+        } else if (values.docValues() != null) {
             kind = FacetSelection.Kind.SORTED_TERMS;
-        } else if (docValuesSet != null) {
+        } else if (values.docValuesSet() != null) {
             kind = FacetSelection.Kind.SORTED_SET_TERMS;
         } else {
             kind = FacetSelection.Kind.NONE;
@@ -706,11 +786,26 @@ public class MetadataAggregator {
         countKeys = new CountKeys(field, kind, terms);
     }
 
-    /** The count itself: the port of {@code MetadataSearch.countValues}, as it is. */
-    private ArrayList<ValueCount> count(String field, IMultiSearchResult ipedResult) throws IOException {
+    /**
+     * The count itself: the port of {@code MetadataSearch.countValues}, as it
+     * is, over variables of its own (task T223): the doc values, the cache of
+     * the ords of the event groups, the scale and the bins. When it ends, it
+     * publishes the bins, the doc values it read last and whether the field is
+     * the categories, as the legacy fields hold them after a count.
+     */
+    private Counted count(String field, IMultiSearchResult ipedResult) throws IOException {
         field = LocalizedProperties.getNonLocalizedField(field.trim());
 
-        loadDocValues(field);
+        // new iterators, of this count only (task T223)
+        FieldValues loaded = loadDocValues(field);
+        NumericDocValues numValues = loaded.numValues();
+        SortedNumericDocValues numValuesSet = loaded.numValuesSet();
+        SortedDocValues docValues = loaded.docValues();
+        SortedSetDocValues docValuesSet = loaded.docValuesSet();
+        SortedSetDocValues eventDocValuesSet = loaded.eventDocValuesSet();
+        HashMap<String, long[]> eventSetToOrdsCache = new HashMap<>();
+        boolean logScale = this.logScale;
+        boolean noRanges = this.noRanges;
 
         boolean isNumeric = IndexItem.isNumeric(field);
         boolean isFloat = IndexItem.isFloat(field);
@@ -718,12 +813,13 @@ public class MetadataAggregator {
         boolean isTimeEvent = BasicProps.TIME_EVENT.equals(field);
 
         int[] valueCount = null;
-        min = Double.MAX_VALUE;
-        max = Double.MIN_VALUE;
-        interval = 0;
+        // the bins of this count, published when it ends (task T223)
+        double min = Double.MAX_VALUE;
+        double max = Double.MIN_VALUE;
+        double interval = 0;
 
-        actualMin = null;
-        actualMax = null;
+        long[] actualMin = null;
+        long[] actualMax = null;
         ArrayList<ValueCount> list = new ArrayList<>();
 
         // Used for linearScale
@@ -800,7 +896,8 @@ public class MetadataAggregator {
                     Arrays.fill(actualMax, Long.MIN_VALUE);
                 }
                 // must reset docValues to call advance again
-                loadDocValues(field);
+                loaded = loadDocValues(field);
+                numValues = loaded.numValues();
                 for (IItemId item : ipedResult.getIterator()) {
                     int doc = source.getLuceneId(item);
                     boolean adv = numValues.advanceExact(doc);
@@ -915,7 +1012,8 @@ public class MetadataAggregator {
                     Arrays.fill(actualMax, Long.MIN_VALUE);
                 }
                 // must reset docValues to call advance again
-                loadDocValues(field);
+                loaded = loadDocValues(field);
+                numValuesSet = loaded.numValuesSet();
                 for (IItemId item : ipedResult.getIterator()) {
                     int doc = source.getLuceneId(item);
                     boolean adv = numValuesSet.advanceExact(doc);
@@ -1022,7 +1120,7 @@ public class MetadataAggregator {
                 if (isTimeEvent && item instanceof TimeItemId) {
                     TimeItemId timeId = (TimeItemId) item;
                     String eventSet = timeId.getTimeEventValue(eventDocValuesSet);
-                    long[] ords = getEventOrdsFromEventSet(docValuesSet, eventSet);
+                    long[] ords = getEventOrdsFromEventSet(docValuesSet, eventSet, eventSetToOrdsCache);
                     for (long ord : ords) {
                         valueCount[(int) ord]++;
                     }
@@ -1099,7 +1197,11 @@ public class MetadataAggregator {
                         list.add(new MoneyCount(lo, ord, valueCount[ord]));
         }
 
-        return list;
+        // what the legacy fields hold after the count, published as it ends (task T223)
+        bins = new Bins(min, max, interval, actualMin, actualMax);
+        isCategory = BasicProps.CATEGORY.equals(field);
+        lastCounted = loaded;
+        return new Counted(list, loaded);
     }
 
     private static class LookupOrdSDV extends LookupOrd {

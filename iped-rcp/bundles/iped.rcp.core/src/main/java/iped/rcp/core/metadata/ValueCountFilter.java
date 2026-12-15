@@ -34,6 +34,13 @@ import iped.search.IMultiSearchResult;
  * source with {@link #on}, which selects the same terms, ranges and values
  * there. Until it is rebuilt, the filter applies its ords as the legacy panel
  * does.
+ *
+ * <p>
+ * Two listings may apply the same filter at once (task T223, inventory MD-03:
+ * the listings of the RCP overlap since task T194, and only the newer one
+ * stays listed): {@link #filterResult} needs no lock, because each call of the
+ * aggregator reads doc values of its own, and gives each listing the rows it
+ * gives alone.
  */
 public class ValueCountFilter implements SourceBoundFilter {
 

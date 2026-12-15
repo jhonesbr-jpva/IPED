@@ -379,13 +379,12 @@ public sealed interface ColumnFilter permits ColumnFilter.Expression, ColumnFilt
 
         /**
          * Keeps the items of {@code src} whose value falls in the chosen ords,
-         * in their order, with their scores. The aggregator loads its doc
-         * values again for each run, so two runs of this filter never overlap.
+         * in their order, with their scores; a row of the timeline view of
+         * the time events by its own event. Two listings may run it at once:
+         * each run of the aggregator reads doc values of its own (task T223).
          */
         IMultiSearchResult filterResult(IMultiSearchResult src) throws IOException {
-            synchronized (filter) {
-                return filter.filterResult(src);
-            }
+            return filter.filterResult(src);
         }
 
         /** The source of the count the ords come from. */

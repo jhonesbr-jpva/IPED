@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
@@ -130,7 +131,13 @@ import iped.rcp.core.session.SourceSnapshot;
  * sorted by the time stamp, and forgets them either way. "Clear all filters"
  * turns the view off ({@link #clearTimelineView()}) before its own listing,
  * as the legacy {@code TimelineListener} is a filterer of the clear-all
- * ({@code TimelineListener.java:41-44}, {@code App.java:852-859}).
+ * ({@code TimelineListener.java:41-44}, {@code App.java:852-859}). The view
+ * expands the rows at the place of that legacy filterer in the result-set
+ * pipeline (task T224, {@code App.java:847-854}): after the duplicates,
+ * bookmarks and similarity filters, before the column filters and the facet
+ * filter, which keep or drop each row of the view, a row of the time events
+ * by its own event. The count and the search of the extension API
+ * ({@link ISearchService}) never expand.
  *
  * <p>
  * The refreshes run the query of the newest search (task T222, inventory
@@ -357,6 +364,25 @@ public class SearchService implements ISearchService {
             return search(source, queryText);
         }
 
+        /**
+         * {@link #search(IPEDMultiSource, String, String)} with the expansion
+         * of the timeline view of the results table, {@code timelineView}
+         * (task T224), run at its legacy place in the result-set pipeline:
+         * after the duplicates, bookmarks and similarity filters, before the
+         * column filters and the facet filter
+         * ({@link FilterStateService#postProcess(IPEDMultiSource, MultiSearchResult, UnaryOperator)}).
+         * {@code null} expands nothing. Only the listings of the active result
+         * set pass an expansion, never the count and the search of the
+         * extension API. The test doubles that ignore the UI filters keep this
+         * default, which expands the rows of their search.
+         */
+        default MultiSearchResult search(IPEDMultiSource source, String queryText, String excludedSlot,
+                UnaryOperator<MultiSearchResult> timelineView) {
+            MultiSearchResult rows = excludedSlot == null ? search(source, queryText)
+                    : search(source, queryText, excludedSlot);
+            return timelineView == null ? rows : timelineView.apply(rows);
+        }
+
         MultiSearchResult sort(IPEDMultiSource source, MultiSearchResult result, String field, boolean ascending)
                 throws IOException;
     }
@@ -417,8 +443,12 @@ public class SearchService implements ISearchService {
      * Timeline table view (legacy {@code TimelineListener}): when on, the
      * active result set is expanded to one row per timestamp/event of each item
      * ({@link TimelineResults#expandTimestamps}). It is a view mode of the
-     * active result only, so it is applied in {@link #runSearch} (not in the
-     * {@link ISearchService} count/search API used by third parties). Changed
+     * active result only, so it is applied in the listings of the active
+     * result set ({@link #queryOn}: the searches, the initial listing, the
+     * refreshes, the listing without a slot, the similarity refresh and the
+     * near-live refresh), at the place of the legacy filterer of the view in
+     * the result-set pipeline (task T224), and never in the
+     * {@link ISearchService} count/search API used by third parties. Changed
      * under {@link #installLock}, with the sort keys that follow it (task
      * T153); read without it.
      */
@@ -562,11 +592,21 @@ public class SearchService implements ISearchService {
         }
     }
 
+    /**
+     * The items of {@code query} through the UI filters (extension API): the
+     * items, never the rows of the timeline view of the table, also while it
+     * is on (task T224).
+     */
     @Override
     public long count(String query) {
         return engine.search(activeSource(), query).getLength();
     }
 
+    /**
+     * A page of the items of {@code query} through the UI filters (extension
+     * API): the items, never the rows of the timeline view of the table, also
+     * while it is on (task T224).
+     */
     @Override
     public List<ItemId> search(String query, int offset, int limit) {
         MultiSearchResult result = engine.search(activeSource(), query);
@@ -845,12 +885,19 @@ public class SearchService implements ISearchService {
 
     /**
      * {@link #queryOn(SourceSnapshot, String)} without the UI filter of slot
-     * {@code excludedSlot} (task T175); a null slot leaves out nothing.
+     * {@code excludedSlot} (task T175); a null slot leaves out nothing. With
+     * the timeline view on, the engine expands the rows at the place of the
+     * legacy filterer of the view in the result-set pipeline (task T224,
+     * inventories TB-08, TB-18 and MD-03; {@code App.java:847-854}): the
+     * column filters and the facet filter keep or drop each row of the view,
+     * a row of the time events by its own event, as the legacy header and
+     * metadata panel filter the rows the legacy view expanded. The listings of
+     * the active result set are the only callers: the count and the search of
+     * the extension API never expand.
      */
     private MultiSearchResult queryOn(SourceSnapshot basis, String text, String excludedSlot) {
-        MultiSearchResult result = excludedSlot == null ? engine.search(basis.source(), text)
-                : engine.search(basis.source(), text, excludedSlot);
-        return timelineView ? expandTimeline(basis, result) : result;
+        UnaryOperator<MultiSearchResult> timeline = timelineView ? rows -> expandTimeline(basis, rows) : null;
+        return engine.search(basis.source(), text, excludedSlot, timeline);
     }
 
     /** Whether the timeline table view is active. */
@@ -977,9 +1024,11 @@ public class SearchService implements ISearchService {
 
     /**
      * Expands each item of the result into one row per timestamp/event
-     * (legacy {@code TimelineResults}). Cases without indexed time events have
-     * no expansion data — fall back to the original result (logged) instead of
-     * failing the listing.
+     * (legacy {@code TimelineResults}): the step of the timeline view in the
+     * result-set pipeline (task T224), which gets the rows the duplicates,
+     * bookmarks and similarity filters kept. Cases without indexed time events
+     * have no expansion data — fall back to the original result (logged)
+     * instead of failing the listing.
      */
     private MultiSearchResult expandTimeline(SourceSnapshot basis, MultiSearchResult result) {
         try {
@@ -1617,15 +1666,18 @@ public class SearchService implements ISearchService {
     }
 
     private MultiSearchResult doSearch(IPEDMultiSource source, String queryText) {
-        return doSearch(source, queryText, null);
+        return doSearch(source, queryText, null, null);
     }
 
     /**
      * The engine result of {@code queryText} through the UI filters, without
      * the filter of slot {@code excludedSlot} (task T175; null leaves out
-     * nothing).
+     * nothing), with the rows of the timeline view expanded by
+     * {@code timelineView} at its place in the result-set pipeline (task
+     * T224; null expands nothing).
      */
-    private MultiSearchResult doSearch(IPEDMultiSource source, String queryText, String excludedSlot) {
+    private MultiSearchResult doSearch(IPEDMultiSource source, String queryText, String excludedSlot,
+            UnaryOperator<MultiSearchResult> timelineView) {
         String text = queryText == null ? "" : queryText;
         long start = System.currentTimeMillis();
         FilterStateService filters = excludedSlot == null || filterState == null ? filterState
@@ -1649,8 +1701,13 @@ public class SearchService implements ISearchService {
             MultiSearchResult result = searcher.multiSearch();
             result.setIpedSearcher(searcher);
             result.setIPEDSource(source);
-            if (filters != null && filters.hasResultSetFilters()) {
-                result = filters.postProcess(source, result);
+            if (filters != null && (filters.hasResultSetFilters() || timelineView != null)) {
+                result = filters.postProcess(source, result, timelineView);
+                result.setIpedSearcher(searcher);
+                result.setIPEDSource(source);
+            } else if (timelineView != null) {
+                // no filter composition (the plain search path of US1): the view alone
+                result = timelineView.apply(result);
                 result.setIpedSearcher(searcher);
                 result.setIPEDSource(source);
             }
@@ -1741,7 +1798,13 @@ public class SearchService implements ISearchService {
 
         @Override
         public MultiSearchResult search(IPEDMultiSource source, String queryText, String excludedSlot) {
-            return doSearch(source, queryText, excludedSlot);
+            return doSearch(source, queryText, excludedSlot, null);
+        }
+
+        @Override
+        public MultiSearchResult search(IPEDMultiSource source, String queryText, String excludedSlot,
+                UnaryOperator<MultiSearchResult> timelineView) {
+            return doSearch(source, queryText, excludedSlot, timelineView);
         }
 
         @Override
