@@ -143,7 +143,9 @@ import iped.rcp.specialized.timeline.TimelineMenus;
  * (DS-07(e));</li>
  * <li>{@code l_}: the dark theme draws the chart and the legend in its colors
  * (AN-06);</li>
- * <li>{@code m_}: a near-live reload and a case switch count again (TL-13).</li>
+ * <li>{@code m_}: a near-live reload and a case switch count again (TL-13);</li>
+ * <li>{@code n_}: with the highlights of the table shown, a selection of the
+ * table widens the visible range to the time stamps of its items (TL-08).</li>
  * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -464,14 +466,14 @@ public class TimelinePartTest {
         assertEquals("Esc puts the time back", "15:30:00", ui(endTime::getText));
 
         // add and delete a line
+        Shell dialogShell = ui(() -> findShell(Messages.getString("IntervalDefinitionDialog.Title")));
         dialog.buttonWithId(IntervalDialog.ADD_ID).click();
-        waitFor("the line of the new interval", () -> !dialog.widgets(
-                org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory.withId(IntervalDialog.ID_PREFIX + "3.delete"))
-                .isEmpty());
+        // SWTBot.widgets waits for a match and fails without one: the lines are looked up directly
+        waitFor("the line of the new interval",
+                () -> ui(() -> findById(dialogShell, IntervalDialog.ID_PREFIX + "3.delete")) != null);
         dialog.buttonWithId(IntervalDialog.ID_PREFIX + "3.delete").click();
-        waitFor("the line of the new interval goes", () -> dialog.widgets(
-                org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory.withId(IntervalDialog.ID_PREFIX + "3.delete"))
-                .isEmpty());
+        waitFor("the line of the new interval goes",
+                () -> ui(() -> findById(dialogShell, IntervalDialog.ID_PREFIX + "3.delete")) == null);
         dialog.button(Messages.getString("IntervalDefinitionDialog.Exit")).click();
         waitFor("the dialog closes", () -> ui(() -> findShell(Messages.getString("IntervalDefinitionDialog.Title"))) == null);
 
@@ -805,6 +807,69 @@ public class TimelinePartTest {
     }
 
     // ------------------------------------------------------------------
+    // n_
+
+    /**
+     * TL-08: with "show table highlights in time chart" on, a selection of
+     * the table widens the visible range to the time stamps of its items, with
+     * the margin of two percent; off, it leaves the range as it is.
+     */
+    @Test
+    public void n_theHighlightsOfTheTableWidenTheVisibleRange() throws Exception {
+        long period = busiestDay();
+        showRange(period - DAY, period + 2 * DAY);
+        long[] narrow = visible();
+        // an item of the listing with time stamps only long before the visible range
+        CaseSession session = sessions.getSession();
+        IPEDMultiSource source = session.getSource();
+        Set<ItemId> early = listedItems((p, e) -> p < narrow[0] - 60 * DAY);
+        ItemId item = null;
+        long[] stamps = null;
+        for (ItemId candidate : early) {
+            int doc = source.getLuceneId(new iped.engine.data.ItemId(candidate.sourceId(), candidate.id()));
+            long[] range = TimelineAggregator.timeStampRange(source.getLeafReader(), new int[] { doc });
+            if (range != null && range[1] < narrow[0]) {
+                item = candidate;
+                stamps = range;
+                break;
+            }
+        }
+        assumeTrue("an item with time stamps before the visible range", item != null);
+
+        opened.clear();
+        clickButton();
+        click(lastMenu(), "TimeLineGraph.syncTableSelectionInChartView");
+        assertTrue(ui(() -> part.chart().isShowTableHighlights()));
+        ItemId selected = item;
+        ui(() -> {
+            application().getContext().set(UiEventTopics.SELECTION_KEY,
+                    new SelectionContext(selected, List.of(selected), "iped.rcp.views.results.table"));
+            return null;
+        });
+        long first = stamps[0];
+        waitFor("the visible range widens to the time stamps of the highlighted item", () -> {
+            long[] now = visible();
+            return now[0] <= first && now[1] >= narrow[1];
+        });
+        long[] widened = visible();
+        long width = narrow[1] - first;
+        assertEquals("the margin of two percent", first - width * 2 / 100, widened[0], 2.0 + width / 1000.0);
+
+        // off: a new selection leaves the range
+        opened.clear();
+        clickButton();
+        click(lastMenu(), "TimeLineGraph.syncTableSelectionInChartView");
+        assertFalse(ui(() -> part.chart().isShowTableHighlights()));
+        showRange(period - DAY, period + 2 * DAY);
+        ui(() -> {
+            application().getContext().set(UiEventTopics.SELECTION_KEY,
+                    new SelectionContext(selected, List.of(selected), "iped.rcp.views.results.table"));
+            return null;
+        });
+        assertEquals(narrow[0], visible()[0]);
+    }
+
+    // ------------------------------------------------------------------
     // helpers: the chart
 
     private TimelineState state() {
@@ -1081,6 +1146,25 @@ public class TimelinePartTest {
         for (Shell shell : Display.getDefault().getShells()) {
             if (!shell.isDisposed() && title.equals(shell.getText())) {
                 return shell;
+            }
+        }
+        return null;
+    }
+
+    /** UI thread: the live control with the SWTBot id {@code id} under {@code parent}, or {@code null}. */
+    private static Control findById(Composite parent, String id) {
+        if (parent.isDisposed()) {
+            return null;
+        }
+        for (Control child : parent.getChildren()) {
+            if (!child.isDisposed() && id.equals(child.getData("org.eclipse.swtbot.widget.key"))) {
+                return child;
+            }
+            if (child instanceof Composite composite) {
+                Control found = findById(composite, id);
+                if (found != null) {
+                    return found;
+                }
             }
         }
         return null;
