@@ -95,12 +95,20 @@ public final class MapTileSettings {
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$?\\{[^{}]*\\}"); //$NON-NLS-1$
 
     /**
-     * What a placeholder may stand for in a URL: part of one segment, without
-     * {@code /}, {@code ?}, {@code #}, {@code @} nor {@code :}, so that it never
-     * adds a user, a port or another path to the URL (the rule of the
+     * What a placeholder of the host may stand for: part of one label run,
+     * without {@code /}, {@code ?}, {@code #}, {@code @} nor {@code :}, so that
+     * it never adds a user, a port or a path to the URL (the rule of the
      * allow-list of the upstream map, PR #3036).
      */
-    static final String PLACEHOLDER_VALUE = "[^/?#@:]*"; //$NON-NLS-1$
+    static final String HOST_PLACEHOLDER_VALUE = "[^/?#@:]*"; //$NON-NLS-1$
+
+    /**
+     * What a placeholder of the path may stand for: part of one segment,
+     * without {@code /}, {@code ?} nor {@code #}; an {@code @} stays possible
+     * there, where it names no user (the {@code {r}} of Leaflet is {@code @2x}
+     * on a high-density screen).
+     */
+    static final String PATH_PLACEHOLDER_VALUE = "[^/?#]*"; //$NON-NLS-1$
 
     private MapTileSettings() {
     }
@@ -328,16 +336,28 @@ public final class MapTileSettings {
         /**
          * The pattern of the URLs of the tiles of the template: the literal
          * text of the template, each placeholder standing for part of one
-         * segment ({@value MapTileSettings#PLACEHOLDER_VALUE}), so that no
-         * value adds a user, a port or a path; the whole URL must match.
+         * label run in the host ({@value MapTileSettings#HOST_PLACEHOLDER_VALUE})
+         * or of one segment in the path
+         * ({@value MapTileSettings#PATH_PLACEHOLDER_VALUE}), so that no value
+         * adds a user, a port or a path; the whole URL must match.
          */
         public Pattern urlPattern() {
+            int scheme = url.indexOf("://"); //$NON-NLS-1$
+            int pathStart = url.length();
+            if (scheme >= 0) {
+                for (int i = scheme + 3; i < url.length(); i++) {
+                    if ("/?#".indexOf(url.charAt(i)) >= 0) { //$NON-NLS-1$
+                        pathStart = i;
+                        break;
+                    }
+                }
+            }
             StringBuilder regex = new StringBuilder();
             Matcher placeholder = PLACEHOLDER.matcher(url);
             int last = 0;
             while (placeholder.find()) {
                 regex.append(Pattern.quote(url.substring(last, placeholder.start())));
-                regex.append(PLACEHOLDER_VALUE);
+                regex.append(placeholder.start() < pathStart ? HOST_PLACEHOLDER_VALUE : PATH_PLACEHOLDER_VALUE);
                 last = placeholder.end();
             }
             regex.append(Pattern.quote(url.substring(last)));

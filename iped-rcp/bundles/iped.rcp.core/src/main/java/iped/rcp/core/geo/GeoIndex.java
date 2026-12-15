@@ -306,6 +306,18 @@ public final class GeoIndex {
         return new GeoItem(candidate.getSourceId(), candidate.getId(), doc.get(BasicProps.NAME), locations);
     }
 
+    /**
+     * An index of {@code items}, in their order, without reading a source (the
+     * test seam of the rules over the index).
+     */
+    static GeoIndex of(SourceSnapshot snapshot, Collection<GeoItem> items) {
+        Map<Long, GeoItem> byKey = new LinkedHashMap<>();
+        for (GeoItem item : items) {
+            byKey.putIfAbsent(item.key(), item);
+        }
+        return new GeoIndex(snapshot, byKey);
+    }
+
     static long key(int sourceId, int id) {
         return (((long) sourceId) << 32) | (id & 0xFFFFFFFFL);
     }

@@ -158,7 +158,7 @@ public record GeoLeadInfo(ItemId item, String leadPageId, List<String> trailIds,
         if (feature.startsWith("[") && feature.endsWith("]")) { //$NON-NLS-1$ //$NON-NLS-2$
             String body = feature.substring(0, feature.length() - 1).stripTrailing();
             if (body.endsWith(",")) { //$NON-NLS-1$
-                feature = body.substring(0, body.length() - 1) + "]"; //$NON-NLS-1$
+                feature = body.substring(0, body.length() - 1).stripTrailing() + "]"; //$NON-NLS-1$
             }
         }
         return feature;
