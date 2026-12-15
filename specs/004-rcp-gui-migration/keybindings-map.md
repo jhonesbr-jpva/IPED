@@ -114,6 +114,7 @@
 
 | Atalho/menu | Função | Observação |
 |---|---|---|
+| `Espaço` e tecla de menu (`Shift+F10`) na lista dos filtros aplicados do painel de filtros | Espaço: tira os filtros do filterer destacado, como o clique na caixa dele; a tecla de menu abre o menu do nó destacado (T235) | A árvore legada dos filtros aplicados não tem seleção nem teclas (`FiltersPanel.java:103`, `setSelectionModel(null)`): só o mouse age nela (DV-130) |
 | Menu `View → Theme` | Tema claro/escuro/sistema (FR-018, T044) | A UI atual não tem menu bar; divergência DV-14 no §18 do inventário |
 | Menu `View → UI Scale...` | Diálogo de escala (paridade do item do menu Options legado, mesma `~/.iped/UiScale.txt`) | Aplica no próximo start (igual ao legado) |
 | Menu `View → Clear browser data on exit` ("Limpar dados do navegador ao sair") | Item checável: ligado, a saída da UI entrega os dados e o cache do `Browser` (cookies, tiles do mapa) a um processo auxiliar que os apaga depois que o processo termina, se nenhuma outra UI os usa; o que sobra sai na próxima subida (T208, decisão DS-06(d)) | Sem atalho; escolha por usuário em `~/.iped/UiBrowserData.txt`, desligada por padrão; DV-91 do inventário |
