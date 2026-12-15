@@ -7,10 +7,14 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -61,6 +65,7 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
+import iped.engine.task.ExportFileTask;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
@@ -213,7 +218,8 @@ public class GoToChatTest {
         } finally {
             if (keepWork) {
                 LOGGER.warn("T153 TA-06: the folder of the case with chats is kept for diagnostics: {}", work); //$NON-NLS-1$
-            } else {
+            } else if (work != null) {
+                closeStorageConnections(work);
                 deleteTree(work);
             }
             work = null;
@@ -463,20 +469,59 @@ public class GoToChatTest {
         }
     }
 
+    /**
+     * Closes the connections to the storage databases ({@code storage-<n>.db})
+     * of the cases under {@code folder} that the engine keeps for the whole
+     * process: {@code ExportFileTask.storageCon}, a static cache filled when the
+     * content of an item in the storage is read (the page of a chat), which the
+     * close of a case does not empty (finding of wave 5, lane D, step 4). On
+     * Windows the open databases keep the folder of the case from being deleted
+     * until this JVM ends. Test code: the field is read by reflection, and only
+     * the entries of the closed case with chats are taken out.
+     */
+    private static void closeStorageConnections(Path folder) {
+        try {
+            Field field = ExportFileTask.class.getDeclaredField("storageCon"); //$NON-NLS-1$
+            field.setAccessible(true);
+            Map<?, ?> storage = (Map<?, ?>) field.get(null);
+            List<Object> connections = new ArrayList<>();
+            synchronized (ExportFileTask.class) {
+                storage.entrySet().removeIf(entry -> {
+                    boolean ours = entry.getKey() instanceof File output
+                            && output.toPath().toAbsolutePath().normalize().startsWith(folder);
+                    if (ours && entry.getValue() instanceof Map<?, ?> byIndex) {
+                        connections.addAll(byIndex.values());
+                    }
+                    return ours;
+                });
+            }
+            for (Object connection : connections) {
+                ((Connection) connection).close();
+            }
+        } catch (ReflectiveOperationException | SQLException | RuntimeException e) {
+            LOGGER.warn("Could not close the storage connections of the case with chats under {}", folder, e); //$NON-NLS-1$
+        }
+    }
+
     private static void deleteTree(Path root) {
         if (root == null || !Files.exists(root)) {
             return;
         }
+        List<Path> left = new ArrayList<>();
         try (Stream<Path> paths = Files.walk(root)) {
             paths.sorted(Comparator.reverseOrder()).forEach(path -> {
                 try {
                     Files.deleteIfExists(path);
                 } catch (IOException e) {
-                    // best effort: a leftover temporary folder is harmless
+                    left.add(path);
                 }
             });
         } catch (IOException e) {
-            LOGGER.warn("Could not delete the folder of the case with chats {}", root, e);
+            LOGGER.warn("Could not delete the folder of the case with chats {}", root, e); //$NON-NLS-1$
+        }
+        if (!left.isEmpty()) {
+            LOGGER.warn("T153 TA-06: {} files of the folder of the case with chats were not deleted: {}", //$NON-NLS-1$
+                    left.size(), left);
         }
     }
 
