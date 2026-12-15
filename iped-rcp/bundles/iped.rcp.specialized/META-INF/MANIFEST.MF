@@ -24,7 +24,8 @@ Require-Bundle: iped.rcp.api,
  org.eclipse.e4.core.contexts,
  org.eclipse.e4.core.services
 Import-Package: jakarta.annotation,
- jakarta.inject
+ jakarta.inject,
+ org.osgi.service.event
 Export-Package: iped.rcp.specialized.bridge;x-internal:=true,
  iped.rcp.specialized.parts;x-internal:=true,
  iped.rcp.specialized.timeline;x-internal:=true
