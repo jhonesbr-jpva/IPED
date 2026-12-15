@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -216,8 +217,8 @@ class ValueCountFilterConcurrencyTest {
             CyclicBarrier start = new CyclicBarrier(2);
             Future<IMultiSearchResult> first = threads.submit(atBarrier(start, () -> leg.filter().filterResult(older)));
             Future<IMultiSearchResult> second = threads.submit(atBarrier(start, () -> leg.filter().filterResult(newer)));
-            older.awaitReached();
-            newer.awaitReached();
+            older.awaitReached(first);
+            newer.awaitReached(second);
             String order = branch + (olderEndsFirst ? ", the older listing ending first" : ", the newer listing ending first");
             if (olderEndsFirst) {
                 older.release();
@@ -251,8 +252,8 @@ class ValueCountFilterConcurrencyTest {
             Future<IMultiSearchResult> listing = threads.submit(atBarrier(start, () -> leg.filter().filterResult(listed)));
             Future<List<ValueCount>> count = threads
                     .submit(atBarrier(start, () -> leg.aggregator().countValues(branch.field, counted)));
-            listed.awaitReached();
-            counted.awaitReached();
+            listed.awaitReached(listing);
+            counted.awaitReached(count);
             String order = branch + (listingEndsFirst ? ", the listing ending first" : ", the count ending first");
             if (listingEndsFirst) {
                 listed.release();
@@ -433,8 +434,27 @@ class ValueCountFilterConcurrencyTest {
             };
         }
 
-        void awaitReached() {
-            ValueCountFilterConcurrencyTest.await(reached, "the reader halfway");
+        /**
+         * Waits until the reader is held halfway; fails at once, with its
+         * failure, when {@code task}, the call that reads the rows, ended
+         * before (as the calls of an aggregator that shares its doc values
+         * between calls fail: the other call replaced the iterators it reads).
+         */
+        void awaitReached(Future<?> task) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+            while (!reached.await(50, TimeUnit.MILLISECONDS)) {
+                if (task.isDone()) {
+                    try {
+                        task.get();
+                    } catch (ExecutionException e) {
+                        throw new AssertionError("the call ended before it was held halfway", e.getCause());
+                    }
+                    throw new AssertionError("the call ended before it was held halfway");
+                }
+                if (System.nanoTime() > deadline) {
+                    throw new AssertionError("the reader was not held halfway in " + TIMEOUT_SECONDS + " s");
+                }
+            }
         }
 
         void release() {
