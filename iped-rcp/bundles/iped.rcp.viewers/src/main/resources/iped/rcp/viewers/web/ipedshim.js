@@ -28,8 +28,7 @@
  *    (--force-webrtc-ip-handling-policy, read by the content shell of Chromium only). The
  *    profile preference that does it is set by the application (BrowserDataFolder); here, as a
  *    second layer, the peer connection constructors of this window throw (the legacy JavaFX
- *    WebView had no WebRTC). A frame of the page keeps its own, held by the preference: watching
- *    the document for new frames made the highlight of a page with thousands of hits slower.
+ *    WebView had no WebRTC). A frame of the page keeps its own, whose UDP the preference holds.
  *
  * ASCII only, and no closing script tag: the text goes inline into a script element.
  */
