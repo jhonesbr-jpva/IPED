@@ -225,7 +225,8 @@ base.
   processamento; pela variante A, o Out of Scope ganha só o item da análise de vínculos. A variante A+ (o engine pular,
   com aviso no log, uma task que não carrega, para tirar o jar dormente já na 004) era a linha "DS-08 (jar da API)" do
   [tasks.md](tasks.md); o usuário ficou com o padrão na mesma data (último item desta sessão): o jar fica dormente até
-  a 010, sem mudança no engine.
+  a 010, sem mudança no engine. Ressalva de 2026-12-14: o envio de estatísticas de uso do Neo4j no `iped-graph-server`
+  é desligado na 004 (T247; Session 2026-12-14).
 - Q: O registro destas decisões deixou pendentes seis propostas, perguntadas juntas
   ("Aprova as propostas (a) a (f) do item 6?"): (a) mapa escuro sem inverter as imagens de satélite; (b) no Linux,
   dados e cache do `Browser` nas pastas XDG padrão; (c) 110% do tempo da UI Swing como limite da primeira abertura da
@@ -369,6 +370,45 @@ base.
   host, a distribuição dele e o acesso a ele ainda não estão decididos. Esse host é a plataforma Linux das evidências
   do SC-010 e da verificação. O plano do orquestrador para as pernas Linux já feitas no WSL (ficam registradas, e a
   fase Linux as reconfirma; não é decisão do usuário) está na nota de mesma data no T154 do [tasks.md](tasks.md).
+
+### Session 2026-12-14
+
+- Q: O spike S1 do T128 (lane B da onda 5, 2026-12-13/14) achou que, no WebView2, o veto de navegação para a
+  navegação, mas não a requisição dela, e que o motor abre conexões especulativas: seguem saindo a requisição de um
+  `meta refresh` (em todo viewer), a do `location`/`history` de um script da página (nos viewers com scripts de
+  página), as conexões especulativas e a do "Abrir link em nova janela" do menu do motor — a linha "T128 (rede do
+  WebView2)" de "Decisões pendentes do usuário" do [tasks.md](tasks.md), com as opções (a)–(d) e a (c) como proposta.
+  A pergunta: "Aprova a opção (c) para o T128, cortando toda a rede do navegador embutido com um proxy morto e
+  deixando para o T137 a exceção de rede do mapa?" → A (decisão do usuário, literal:
+  `Sim, aprovo a opção c "proxy morto".`): (1) opção (c): um proxy morto nos `EdgeArgs` fixos do WebView2
+  (`BrowserDataFolder.EDGE_ARGS`), com a entrega local por loopback (`127.0.0.1`) direta; o processo do navegador
+  perde a rede, e essas requisições deixam de chegar a ela; (2) o mapa do T137 ganha a rede por uma exceção que o T137
+  desenha e confere — um PAC fixo que só deixa passar os hosts do mapa, ou os tiles pela entrega local —, e o T137
+  volta ao usuário se nenhuma das duas mantiver o mapa em paridade; (3) o FR-011 não é emendado, e nenhuma divergência
+  entra no §18 do [inventário](parity-inventory.md): a opção (d), limitação conhecida com emenda do FR-011, não foi
+  escolhida, nem a (a), o `sandbox` na CSP dos viewers sem script de página, nem a (b), o filtro
+  `WebResourceRequested` do WebView2; a DS-05 (b) e a opção (i) da linha "DS-05 (rede)" (Session 2026-12-08) ficam
+  como decididas, e onde o proxy morto mudar os fatos por trás delas o passo que o implementa confere e anota. A linha
+  saiu de "Decisões pendentes do usuário"; a implementação, num passo próprio do T128, e a metade Linux (o WebKitGTK
+  ignora os `EdgeArgs`) seguem o plano do orquestrador registrado no T128 do [tasks.md](tasks.md), que não é decisão
+  do usuário.
+- Q: mais tarde na mesma data, o usuário perguntou se o orquestrador tinha visto como o upstream bloqueou a rede do
+  navegador embutido depois da migração para o Java 25, para reaproveitar a ideia; a resposta trouxe o precedente do
+  PR #3036 do upstream (research R15.11) e, do mesmo PR, o envio de estatísticas de uso do Neo4j, que o upstream
+  desligou e o `iped-graph-server` deste fork deixa ligado (o `neo4j-udc` 5.26.0 no `lib/neo4j/` e o
+  `dbms.usage_report.enabled` no padrão, `true`; lido no código e nos jars, sem o tráfego observado), com a proposta
+  de uma tarefa nova. A pergunta: "Aprova fazer a T247 na própria 004, desligando o envio de estatísticas de uso do
+  Neo4j no `iped-graph-server` como exceção (na integração da onda 5, se aprovada antes dela; senão, na onda 6)? Ou
+  prefere deixar para a feature 010?" → A (decisão do usuário, literal: `Sim, aprovo.`): (1) a correção é feita na 004
+  (T247 do [tasks.md](tasks.md)), como exceção ao FR-028 (emendado) e ao alcance da DS-08 — pela variante A, o
+  processamento (`GraphTask`, `lib/neo4j/`, `iped-graph-server`) e os jars do Neo4j que o release distribui para ele
+  ficam como estão, com a feature 010 —, como as exceções T210–T214 da Session 2026-12-09: o `GraphServer` e o
+  `GraphPostImport` desligam o `GraphDatabaseSettings.udc_enabled`, e o `pom.xml` do `iped-graph-server` exclui o
+  `org.neo4j:neo4j-udc`; (2) aprovada antes da integração da onda 5, a T247 é feita nela (release `rel-5`), e não na
+  onda 6; (3) a outra opção, deixar a correção para a feature 010, não foi escolhida, e a DS-08 fica, no resto, como
+  decidida: o grafo ainda sai da RCP no T206, e nada mais do Neo4j do processamento muda na 004. O item do Out of
+  Scope da análise de vínculos e o das mudanças no pipeline de processamento ganham a ressalva; a T247 é pré-requisito
+  do cut-over T059, não do gate T058, e não tem linha no [inventário](parity-inventory.md): não muda a UI de análise.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -720,6 +760,11 @@ bancada sem alteração no produto base.
   JVM sem país — o país do `locale` do IPED e, sem ele, a região desconhecida `ZZ`
   com um aviso no log —, no `GraphConfiguration.decodePhoneRegion` do `iped-engine`
   (e no `LocaleConfig`, se o país do `locale` configurado sair de lá), T242.
+  Exceção aprovada pelo usuário em 2026-12-14 (Clarifications 2026-12-14), justificada
+  no PR: o envio de estatísticas de uso do Neo4j desligado no `iped-graph-server` — o
+  `GraphDatabaseSettings.udc_enabled` em `false` no `GraphServer` e no
+  `GraphPostImport` e o `neo4j-udc` fora do `pom.xml` do módulo —, T247, também
+  exceção ao alcance da DS-08 (variante A, Clarifications 2026-12-08).
   **Nota (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o
   T213 mudou são compartilhados com as UIs de análise — o
   `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
@@ -914,9 +959,11 @@ bancada sem alteração no produto base.
 - Suporte a macOS (a aparência nativa aplica-se às plataformas já suportadas:
   Windows e Linux). Proposta pendente (I9): alvo de build macOS aarch64 sem meta de paridade.
 - Mudanças no pipeline de processamento, no formato do caso ou no índice, salvo as
-  correções do processamento aprovadas pelo usuário em 2026-12-09 (FR-028; T210–T213)
-  e a da carga da configuração do engine num `locale` da JVM sem país, aprovada em
-  2026-12-13 (FR-028; T242), que não mudam o formato do caso nem o índice.
+  correções do processamento aprovadas pelo usuário em 2026-12-09 (FR-028; T210–T213),
+  a da carga da configuração do engine num `locale` da JVM sem país, aprovada em
+  2026-12-13 (FR-028; T242), e a do envio de estatísticas de uso do Neo4j no
+  `iped-graph-server`, aprovada em 2026-12-14 (FR-028; T247), que não mudam o formato
+  do caso nem o índice.
 - Interface Web ou remota (a Web API existente não é afetada).
 - Tradução para novos idiomas.
 - Importação de layouts de workspace salvos pela UI atual (o usuário recomeça do
@@ -944,6 +991,9 @@ bancada sem alteração no produto base.
   distribui para ele ficam como estão, com a feature 010; na UI, só o
   `neo4j-graphdb-api` fica, dormente, no `iped.rcp.libs` até a 010 (alcance da DS-08,
   variante A; Clarifications 2026-12-08).
+  Exceção aprovada pelo usuário em 2026-12-14 (Clarifications 2026-12-14): o envio de
+  estatísticas de uso do Neo4j é desligado no `iped-graph-server` na própria 004, com
+  o `neo4j-udc` fora do `lib/neo4j/` (T247).
 - Funcionalidades novas nos viewers e views reescritos (ex.: player de áudio/vídeo
   embutido, filtro por área no mapa, exportação de imagem da timeline).
 - Janelas AWT/Swing de JVMs lançadas pela UI de análise (processamento, relatório,
