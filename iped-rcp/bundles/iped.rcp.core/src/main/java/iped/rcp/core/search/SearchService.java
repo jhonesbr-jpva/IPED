@@ -157,6 +157,11 @@ import iped.rcp.core.session.SourceSnapshot;
  * installs nothing, so the order of the newer request stays (the legacy runs
  * one sort at a time behind its modal progress window,
  * {@code ResultTableRowSorter.java:98-108}).
+ *
+ * <p>
+ * The time chart counts over the listing without its own filter (task T140):
+ * {@link #searchExcluding} runs the query of the listings through every UI
+ * filter but one slot, without installing nor publishing the result.
  */
 @Component(service = { ISearchService.class, SearchService.class })
 public class SearchService implements ISearchService {
@@ -1113,6 +1118,67 @@ public class SearchService implements ISearchService {
         ListingRequest listing = refreshRequest(session);
         return computeAndInstall(session, Mode.REPLACE, "search",
                 basis -> searchOn(basis, listing.queryText(), slot), null, listing.ticket());
+    }
+
+    /**
+     * The items of the query of the listings (the query of the newest search,
+     * task T222; match-all before any) through every UI filter but the one of
+     * slot {@code slot} (task T140): what {@link #refreshWithout} lists, but
+     * neither installed nor published — the active result set stays, and no
+     * {@code results/CHANGED} is posted. The time chart counts over it while
+     * its own filter narrows the listing, as the legacy dataset searches the
+     * case with the filters of every other filterer
+     * ({@code IpedTimelineDataset.java:333-345}). The items, never the rows of
+     * the timeline view of the table. A run that a near-live reload overtook
+     * runs again on the new source, at most {@link #MAX_RUNS} times, so the
+     * result is of the source the session reads when it ends
+     * ({@link MultiSearchResult#getIPEDSource()}). Blocking: never on the UI
+     * thread.
+     *
+     * @throws SessionClosedException when no session is open, or when the
+     *                                session was closed or replaced during the
+     *                                search
+     * @throws IllegalStateException  when near-live reloads replaced the
+     *                                source during each of {@link #MAX_RUNS}
+     *                                runs
+     */
+    public MultiSearchResult searchExcluding(String slot) {
+        CaseSession session = requireSession();
+        String text;
+        synchronized (installLock) {
+            if (!isCurrentSession(session)) {
+                throw new SessionClosedException("The case session was closed before the search started");
+            }
+            text = lastQueryText == null ? "" : lastQueryText;
+        }
+        for (int run = 1;; run++) {
+            SourceSnapshot basis = new SourceSnapshot(session, session.getSource());
+            MultiSearchResult rows;
+            try {
+                rows = engine.search(basis.source(), text, slot);
+            } catch (RuntimeException e) {
+                RuntimeException failure = failureOf(basis, e, "search without a filter");
+                if (!(failure instanceof SourceReplacedException) || run >= MAX_RUNS) {
+                    throw failure instanceof SourceReplacedException
+                            ? new IllegalStateException("Near-live reloads replaced the case source during each of the "
+                                    + MAX_RUNS + " runs of the search without a filter", failure)
+                            : failure;
+                }
+                continue;
+            }
+            if (!isCurrentSession(session)) {
+                throw new SessionClosedException("The case session was closed during the search without a filter");
+            }
+            if (session.getSource() == basis.source()) {
+                return rows;
+            }
+            if (run >= MAX_RUNS) {
+                throw new IllegalStateException("Near-live reloads replaced the case source during each of the "
+                        + MAX_RUNS + " runs of the search without a filter");
+            }
+            LOGGER.debug("A near-live reload replaced the case source during the search without a filter, running it"
+                    + " again");
+        }
     }
 
     /**

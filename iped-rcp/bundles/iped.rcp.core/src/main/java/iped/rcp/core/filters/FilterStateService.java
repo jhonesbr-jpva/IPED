@@ -723,9 +723,22 @@ public class FilterStateService {
      * of the legacy {@code CaseSearcherFilter.getQueryWithUIFilter}.
      */
     public Query composeQuery(Query base) {
+        return composeQueryExcept(base, null);
+    }
+
+    /**
+     * {@link #composeQuery} without the query filter of slot {@code slot}
+     * (task T140): the legacy {@code CaseSearcherFilter.applyUIQueryFilters}
+     * with the filterer of the time chart as its exception
+     * ({@code IpedTimelineDataset.java:333-336}, {@code exceptThis}), for the
+     * searches of the chart that leave its own filter out. A {@code null}
+     * slot leaves out nothing.
+     */
+    public Query composeQueryExcept(Query base, String slot) {
         List<Query> snapshot;
         synchronized (lock) {
-            snapshot = queryFilters.values().stream().map(Entry::value).toList();
+            snapshot = queryFilters.entrySet().stream().filter(entry -> !entry.getKey().equals(slot))
+                    .map(entry -> entry.getValue().value()).toList();
         }
         Query result = base;
         for (Query filterQuery : snapshot) {
