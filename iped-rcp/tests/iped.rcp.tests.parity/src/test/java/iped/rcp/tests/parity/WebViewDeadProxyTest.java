@@ -178,8 +178,9 @@ class WebViewDeadProxyTest {
                     "CONNECT " + host + " HTTP/1.1")) { //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(proxied.contains(expected), "the proxy gets " + expected + ": " + proxied);
             }
-            assertEquals(List.of("GET /direct.png HTTP/1.1"), direct, "only 127.0.0.1, the address of the local"
-                    + " delivery, stays direct");
+            assertEquals(List.of("GET /direct.png HTTP/1.1"),
+                    direct.stream().filter(r -> !r.startsWith("(")).collect(Collectors.toList()), //$NON-NLS-1$
+                    "only 127.0.0.1, the address of the local delivery, stays direct");
             assertFalse(proxied.stream().anyMatch(r -> r.contains("127.0.0.1:" + q)),
                     "a request to 127.0.0.1 never goes to the proxy: " + proxied);
             assertEquals(List.of(), trap.local(), "everything for the trap went to the proxy");

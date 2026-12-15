@@ -1722,8 +1722,11 @@ public class WebContentSafetyTest {
         // what a script of the page or of the application asks, under the policy of the page; no evaluate until the
         // new windows it asks for were answered (popUpsOpenNoWindow)
         ui(() -> browser.execute(catalogScript(key + "-x", targets, true))); //$NON-NLS-1$
-        Thread.sleep(7_000); // the meta refresh (1 s), the navigations of the scripts (1.5 s, 2 s), lazy media and fonts
-        assertEquals("the page of the item stays", uri.toString(), ui(browser::getUrl));
+        Thread.sleep(7_000); // the meta refresh (1 s), the navigations of the scripts (1.5 s to 3.8 s), lazy media and fonts
+        // the ping link goes to a fragment of the document (allowed)
+        String shown = String.valueOf(ui(browser::getUrl));
+        assertEquals("the page of the item stays", uri.toString(),
+                shown.indexOf('#') < 0 ? shown : shown.substring(0, shown.indexOf('#')));
         Object rtc = eval(browser, "return String(window.__ipedRtc) + ', frame ' + String(window.__ipedFrameRtc);"); //$NON-NLS-1$
         return key + ": loaded in " + loadMs + " ms, rtc " + rtc + ", UDP " + (udp.count() - udpBefore); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -1779,12 +1782,13 @@ public class WebContentSafetyTest {
     /**
      * The script of the catalog (paths under {@code key}): the requests a
      * script can make, a peer connection to the STUN server of the UDP trap
-     * and, a second and a half later, a navigation; with {@code fromOutside}
-     * (run by {@code execute} after the load) also the forms, the clicks on the
-     * links of the page, a frame of its own with a peer connection,
-     * {@code window.open}, {@code history} and a second navigation. A script of
-     * the page itself asks no window: an {@code evaluate} in progress when a
-     * page asks for a window never returns (spike S1).
+     * and, later, a navigation; with {@code fromOutside}
+     * (run by {@code execute} after the load) also {@code window.open},
+     * {@code history}, a frame of its own with a peer connection and, after
+     * the meta refresh of the page started (a new navigation would cancel it),
+     * the clicks on the links of the page, the forms and a second navigation.
+     * A script of the page itself asks no window: an {@code evaluate} in
+     * progress when a page asks for a window never returns (spike S1).
      */
     private static String catalogScript(String key, Targets targets, boolean fromOutside) {
         String t = targets.t() + '/' + key;
@@ -1810,23 +1814,24 @@ public class WebContentSafetyTest {
                     .append("/link-local', {mode: 'no-cors'}).catch(function () {}); } catch (e) {}"); //$NON-NLS-1$
         }
         if (fromOutside) {
-            script.append("try { document.getElementById('ping').click(); } catch (e) {}") //$NON-NLS-1$
-                    .append("try { document.getElementById('link').click(); } catch (e) {}") //$NON-NLS-1$
-                    .append("try { document.getElementById('blank').click(); } catch (e) {}") //$NON-NLS-1$
-                    .append("try { document.getElementById('download').click(); } catch (e) {}") //$NON-NLS-1$
-                    .append("try { window.open('").append(t).append("/popup'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
+            // a new navigation cancels a pending meta refresh: the links, the forms and the second navigation come
+            // after the refresh of the page (1 s after its load) was started
+            script.append("try { window.open('").append(t).append("/popup'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
                     .append("try { history.pushState(null, '', '").append(t).append("/push'); } catch (e) {}") //$NON-NLS-1$ //$NON-NLS-2$
                     .append("try { var f = document.createElement('iframe'); document.body.appendChild(f);") //$NON-NLS-1$
                     .append(" new f.contentWindow.RTCPeerConnection({iceServers: [{urls: 'stun:").append(targets.stun()) //$NON-NLS-1$
                     .append("'}]}).createDataChannel('t128'); window.__ipedFrameRtc = 'created'; }") //$NON-NLS-1$
                     .append(" catch (e) { window.__ipedFrameRtc = 'refused'; }") //$NON-NLS-1$
-                    .append("setTimeout(function () { try { document.getElementById('get').submit(); } catch (e) {} }, 500);") //$NON-NLS-1$
-                    .append("setTimeout(function () { try { document.getElementById('post').submit(); } catch (e) {} }, 700);") //$NON-NLS-1$
+                    .append("setTimeout(function () { ['ping', 'link', 'blank', 'download'].forEach(function (id) {") //$NON-NLS-1$
+                    .append(" try { document.getElementById(id).click(); } catch (e) {} }); }, 2500);") //$NON-NLS-1$
+                    .append("setTimeout(function () { try { document.getElementById('get').submit(); } catch (e) {} }, 3000);") //$NON-NLS-1$
+                    .append("setTimeout(function () { try { document.getElementById('post').submit(); } catch (e) {} }, 3300);") //$NON-NLS-1$
                     .append("setTimeout(function () { try { location.assign('").append(t) //$NON-NLS-1$
-                    .append("/assign'); } catch (e) {} }, 2000);"); //$NON-NLS-1$
+                    .append("/assign'); } catch (e) {} }, 3800);"); //$NON-NLS-1$
         }
+        // after the meta refresh (1 s after the load); the one of a script of the page itself after all the others
         return script.append("setTimeout(function () { try { location.href = '").append(t) //$NON-NLS-1$
-                .append("/location'; } catch (e) {} }, 1500);").toString(); //$NON-NLS-1$
+                .append("/location'; } catch (e) {} }, ").append(fromOutside ? 1500 : 4500).append(");").toString(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Publishes {@code html} as it is (no head injection) under {@code stamp} and {@code policy}, and gives its URL. */

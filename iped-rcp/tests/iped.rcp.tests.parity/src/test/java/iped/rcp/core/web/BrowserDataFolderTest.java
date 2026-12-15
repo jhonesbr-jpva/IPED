@@ -228,7 +228,7 @@ class BrowserDataFolderTest {
     }
 
     @Test
-    void theFolderAndItsLockAreTakenBeforeTheFirstBrowser() {
+    void theFolderAndItsLockAreTakenBeforeTheFirstBrowser() throws Exception {
         Path moved = folder.resolve("a").resolve("webview");
         System.setProperty(BrowserDataFolder.FOLDER_PROP, moved.toString());
         BrowserDataFolder.configure();
@@ -245,7 +245,8 @@ class BrowserDataFolderTest {
         assertTrue(BrowserDataFolder.EDGE_PROFILE_FOLDER.equals("EBWebView"));
         Path preferences = moved.resolve("EBWebView").resolve("Default").resolve("Preferences");
         if (WINDOWS) {
-            assertTrue(Files.readString(preferences, StandardCharsets.UTF_8).contains("\"ip_handling_policy\":\"disable_non_proxied_udp\""),
+            assertTrue(Files.readString(preferences, StandardCharsets.UTF_8)
+                    .contains("\"ip_handling_policy\":\"disable_non_proxied_udp\""),
                     "the first Browser has the profile preference that keeps WebRTC off UDP (T128 (c))");
         } else {
             assertFalse(Files.exists(preferences), "WebKitGTK keeps its own folders");
