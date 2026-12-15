@@ -119,6 +119,15 @@ filtros salvos serializados no formato atual (FR-005). A consulta de busca
 corrente é a da busca mais nova, gravada no começo dela e rodada por todo
 refresh pedido depois, também com a busca em curso e depois de uma busca
 cancelada ou que falha, como o `searchText` legado (T222).
+Os filtros de result set aplicam-se numa ordem fixa (DV-04): combo,
+duplicatas, bookmarks, faces e imagens similares, a expansão da visão de
+timeline da tabela (só nas listagens do resultado ativo; T224), os filtros
+de coluna e, por último, o de facetas, como os filterers legados
+(`App.java:847-854`): com a visão ligada, os filtros de coluna e o de
+facetas mantêm ou tiram cada linha da visão, a de eventos pelo próprio
+evento; a contagem e a busca da API de extensão contam e listam itens.
+Um mesmo filtro de facetas pode ser aplicado por duas listagens ao mesmo
+tempo (T194): o agregador lê doc values próprios a cada chamada (T223).
 
 ### ViewerInput (`iped.rcp.viewers.spi` — interno, T126)
 
