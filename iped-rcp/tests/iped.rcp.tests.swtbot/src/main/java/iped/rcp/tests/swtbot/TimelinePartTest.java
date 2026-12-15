@@ -665,7 +665,8 @@ public class TimelinePartTest {
 
     @Test
     public void j_highlightingTheRangeOfABarHighlightsTheItemsOfTheBarsDrawnInADay() throws Exception {
-        long period = busiestDay();
+        // a day of some hundreds of items: the table highlights each row of the selection
+        long period = dayOf(200, 5_000);
         showRange(period - 3 * DAY, period + 4 * DAY);
         Bar bar = tallestBar();
         Counts counts = ui(canvas::counts);
@@ -895,6 +896,24 @@ public class TimelinePartTest {
             }
             return best;
         });
+    }
+
+    /** The start of the last period with {@code min} to {@code max} items, else the busiest one. */
+    private long dayOf(int min, int max) {
+        Long found = ui(() -> {
+            Counts counts = canvas.counts();
+            for (int p = counts.periodCount() - 1; p >= 0; p--) {
+                int total = 0;
+                for (int e = 0; e < counts.events().size(); e++) {
+                    total += counts.count(p, e);
+                }
+                if (total >= min && total <= max && counts.periodStart(p) > 30 * DAY) {
+                    return counts.periodStart(p);
+                }
+            }
+            return null;
+        });
+        return found != null ? found : busiestDay();
     }
 
     /** The start of a period of a few items (for the checks). */
