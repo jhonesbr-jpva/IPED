@@ -1,5 +1,6 @@
 package iped.rcp.views;
 
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -76,8 +77,15 @@ public final class ResultSelectionLink {
     /** The last selection a view made, or {@code null} before the first one (task T233). */
     private static volatile Selection last;
 
-    /** A selection a view made: the view and its rows. */
-    private record Selection(Listener source, LinkedRows rows) {
+    /**
+     * A selection a view made: the view, the rows of the result set of
+     * {@code generation}, the lead row and the item selection. The item
+     * selection is held weakly: the views and the application context drop it
+     * when the case closes, and the selection of a closed case, which may hold
+     * every item of it, is not kept here.
+     */
+    private record Selection(Listener source, long generation, int[] rows, int lead,
+            WeakReference<SelectionContext> selection) {
     }
 
     private ResultSelectionLink() {
@@ -124,7 +132,8 @@ public final class ResultSelectionLink {
      * registered view follows.
      */
     public static void selected(Listener source, long generation, int[] rows, int lead, SelectionContext selection) {
-        last = new Selection(source, new LinkedRows(generation, rows.clone(), lead, selection));
+        last = new Selection(source, generation, rows.clone(), lead,
+                selection == null ? null : new WeakReference<>(selection));
         for (Listener listener : LISTENERS) {
             if (listener != source) {
                 try {
@@ -145,13 +154,20 @@ public final class ResultSelectionLink {
      * made by a view since disposed counts: the other views followed it.
      *
      * @return the rows, or {@code null} when no other view has selected rows
+     *         or their item selection is gone (the case closed)
      */
     public static LinkedRows lastSelected(Listener listener) {
         Selection selection = last;
         if (selection == null || selection.source() == listener) {
             return null;
         }
-        LinkedRows rows = selection.rows();
-        return new LinkedRows(rows.generation(), rows.rows().clone(), rows.lead(), rows.selection());
+        SelectionContext items = null;
+        if (selection.selection() != null) {
+            items = selection.selection().get();
+            if (items == null) {
+                return null;
+            }
+        }
+        return new LinkedRows(selection.generation(), selection.rows().clone(), selection.lead(), items);
     }
 }
