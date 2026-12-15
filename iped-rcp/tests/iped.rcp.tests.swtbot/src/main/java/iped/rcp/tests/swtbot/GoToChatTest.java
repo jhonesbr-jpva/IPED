@@ -299,7 +299,8 @@ public class GoToChatTest {
             }
         }
         LOGGER.info("T153 TA-06: chat {} with {} messages and {} lines, view of {} px; target message {} at {} px",
-                chatId, byChat.get(chat).size(), tops.size(), viewHeight, target, farthest);
+                chatId, byChat.get(chat).size(), tops.size(), viewHeight,
+                target == null ? null : target.getSourceId() + "/" + target.getId(), farthest); //$NON-NLS-1$
         assumeTrue("the chat needs a message below the view of the preview", target != null);
         String targetLine = position;
 
