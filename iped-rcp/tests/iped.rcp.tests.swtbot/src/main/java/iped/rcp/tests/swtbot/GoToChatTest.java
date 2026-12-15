@@ -24,8 +24,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
+import org.apache.lucene.index.MultiTerms;
 import org.apache.lucene.index.Term;
+import org.apache.lucene.index.Terms;
+import org.apache.lucene.index.TermsEnum;
 import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.util.BytesRef;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
@@ -145,6 +149,8 @@ public class GoToChatTest {
     private static CaseBookmarkFiles referenceFiles;
     /** Whether this class closed the reference case, which it then opens again. */
     private static boolean referenceClosed;
+    /** Whether a failure keeps the folder of the case with chats, for its processing log (diagnostics). */
+    private static boolean keepWork;
 
     private final SWTBot bot = MainWindow.bot();
     private MWindow window;
@@ -206,7 +212,11 @@ public class GoToChatTest {
                 attempt(failures, () -> SearchBarDriver.openCase(MainWindow.bot(), referenceCase, OPEN_TIMEOUT_MS));
             }
         } finally {
-            deleteTree(work);
+            if (keepWork) {
+                LOGGER.warn("T153 TA-06: the folder of the case with chats is kept for diagnostics: {}", work); //$NON-NLS-1$
+            } else {
+                deleteTree(work);
+            }
             work = null;
         }
         if (!failures.isEmpty()) {
@@ -251,8 +261,11 @@ public class GoToChatTest {
     public void goToChatShowsTheChatScrolledToTheMessage() throws Exception {
         IPEDMultiSource source = sessionManager().getSession().getSource();
         Map<IItemId, List<IItemId>> byChat = messagesByChat(source);
-        assertFalse("the processing must extract WhatsApp messages with their chats (see " + work + ")",
-                byChat.isEmpty());
+        if (byChat.isEmpty()) {
+            keepWork = true;
+        }
+        assertFalse("the processing must extract WhatsApp messages with their chats (see " + work + "): "
+                + describe(source), byChat.isEmpty());
         IItemId chat = byChat.entrySet().stream().max(Comparator.comparingInt(e -> e.getValue().size())).get()
                 .getKey();
         ItemId chatId = new ItemId(chat.getSourceId(), chat.getId());
@@ -331,6 +344,44 @@ public class GoToChatTest {
             }
         }
         return byChat;
+    }
+
+    /**
+     * What the case has, for a failure message: the number of items, the
+     * content types with "whatsapp" or "chat" and their counts, and the type,
+     * chat rule and parent of the first WhatsApp messages.
+     */
+    private static String describe(IPEDMultiSource source) {
+        StringBuilder text = new StringBuilder("items=" + source.getTotalItems()); //$NON-NLS-1$
+        try {
+            Terms terms = MultiTerms.getTerms(source.getReader(), BasicProps.CONTENTTYPE);
+            if (terms != null) {
+                TermsEnum each = terms.iterator();
+                for (BytesRef term = each.next(); term != null; term = each.next()) {
+                    String type = term.utf8ToString();
+                    if (type.contains("whatsapp") || type.contains("chat")) { //$NON-NLS-1$ //$NON-NLS-2$
+                        text.append(", ").append(type).append('=').append(each.docFreq()); //$NON-NLS-1$
+                    }
+                }
+            }
+            IPEDSearcher searcher = new IPEDSearcher(source,
+                    new TermQuery(new Term(BasicProps.CONTENTTYPE, WHATSAPP_MESSAGE)));
+            searcher.setRewritequery(false);
+            MultiSearchResult messages = searcher.multiSearch();
+            text.append("; messages=").append(messages.getLength()); //$NON-NLS-1$
+            for (int i = 0; i < Math.min(3, messages.getLength()); i++) {
+                IItemId message = messages.getItem(i);
+                var item = source.getItemByItemId(message);
+                text.append("; ").append(message).append(" type=").append(item.getMediaType()) //$NON-NLS-1$ //$NON-NLS-2$
+                        .append(" enabled=").append(ParentChat.isEnabledFor(item)) //$NON-NLS-1$
+                        .append(" parent=").append(source.getAtomicSourceBySourceId(message.getSourceId()) //$NON-NLS-1$
+                                .getParentId(message.getId()))
+                        .append(" position=").append(ParentChat.positionIn(item)); //$NON-NLS-1$
+            }
+        } catch (IOException | RuntimeException e) {
+            text.append("; ").append(e); //$NON-NLS-1$
+        }
+        return text.toString();
     }
 
     /** A file of the parser fixtures of the source tree, or {@code null} when the tree is not there. */
