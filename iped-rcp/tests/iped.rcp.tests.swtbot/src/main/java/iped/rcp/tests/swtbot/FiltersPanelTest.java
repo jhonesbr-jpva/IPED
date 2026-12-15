@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -16,16 +17,28 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.apache.lucene.index.FieldInfos;
+import org.eclipse.e4.ui.model.application.ui.MElementContainer;
+import org.eclipse.e4.ui.model.application.ui.MUIElement;
+import org.eclipse.e4.ui.model.application.ui.basic.MPart;
+import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
+import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.custom.CTabItem;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.matchers.WidgetMatcherFactory;
 import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
@@ -34,6 +47,8 @@ import org.eclipse.swtbot.swt.finder.widgets.SWTBotList;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotText;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotTree;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotTreeItem;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -65,7 +80,9 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.filters.FiltersPanelPart;
+import iped.rcp.views.trees.CategoryTreePart;
 import iped.search.IMultiSearchResult;
 import iped.utils.UTF8Properties;
 
@@ -105,6 +122,13 @@ import iped.utils.UTF8Properties;
  * face features the case lacks, as the legacy combo does; the test turns the
  * face recognition on in the configuration of the engine of the process and
  * reopens the case, then puts it back and reopens the case again.
+ *
+ * <p>
+ * Task T233 (inventory FI-13): the part of the panel made after a filter was
+ * applied shows the active filters in its label from its creation on. The
+ * workbench is one for every UI test class and the part may exist already, so
+ * the test takes it out of the rendering (e4 disposes it), applies the filter
+ * and puts it back; the stacks it touched show the parts they showed before.
  */
 public class FiltersPanelTest {
 
@@ -127,6 +151,14 @@ public class FiltersPanelTest {
     /** The default filters of the face features (legacy names in {@code conf/DefaultFilters.txt}; task T192). */
     private static final String FILES_WITH_FACES = "Files with Faces";
     private static final String FILES_WITH_CHILD_FACES = "Files with Child Faces";
+
+    /** The parts of the right stack and the part of the category tree ({@code Application.e4xmi}; task T233). */
+    private static final String FILTERS_PART_ID = "iped.rcp.views.part.filterspanel";
+    private static final String METADATA_PART_ID = "iped.rcp.views.part.metadata";
+    private static final String CATEGORY_PART_ID = "iped.rcp.views.part.categorytree";
+
+    /** A node of the category tree: the name of the category and the count of its items. */
+    private static final Pattern CATEGORY_LABEL = Pattern.compile("^(.*) \\(([\\d.,\\u00A0\\u202F]+)\\)$");
 
     /**
      * The widgets of the main window, looked up under its shell
@@ -552,6 +584,196 @@ public class FiltersPanelTest {
                 Files.write(userFilters, userFiltersBefore);
             }
         }
+    }
+
+    /**
+     * FI-13 (task T233; legacy {@code FiltersPanel}, built with the window,
+     * {@code App.java:728,863-864}, whose tree reads the filterers at each
+     * paint, {@code FiltersTreeModel.java:43-58}): with the metadata tab in
+     * front, a category applied through the category tree while the part of
+     * the filters panel does not exist (taken out of the rendering, as
+     * {@code TriageExportTest.createTheSearchBarAnew} does) is in the label of
+     * the active filters as soon as the part is back and its tab comes to the
+     * front, before any other change of the filters. Without the fill at the
+     * creation of the part the label stays empty until the next change (smoke
+     * C of the release {@code rel-4}). The right stack then shows the part it
+     * showed before.
+     */
+    @Test
+    public void thePartMadeAfterAFilterShowsTheActiveFilters() throws Exception {
+        MPart rightBefore = shownInTheStackOf(FILTERS_PART_ID);
+        MPart leftBefore = shownInTheStackOf(CATEGORY_PART_ID);
+        SWTBotTreeItem root = null;
+        try {
+            showPart(METADATA_PART_ID);
+            renderFiltersPart(false);
+            assertNull("the part of the filters panel is out of the rendering", filtersPartObject());
+            root = categoryRoot();
+            String category = applyACategory(root);
+
+            AtomicInteger changes = new AtomicInteger();
+            Runnable stopCounting = filterState.addChangeListener(changes::incrementAndGet);
+            String label;
+            Map<String, String> active;
+            try {
+                renderFiltersPart(true);
+                bot.cTabItem(FILTERS_TAB).activate();
+                assertNotNull("the tab of the filters panel made the part", filtersPartObject());
+                label = bot.labelWithId(FiltersPanelPart.ACTIVE_FILTERS_WIDGET_ID).getText();
+                active = filterState.getActiveFilters();
+                assertEquals("no other change of the filters while the part was made", 0, changes.get());
+            } finally {
+                stopCounting.run();
+            }
+            assertTrue("the category is an active filter: " + active,
+                    active.containsKey(FilterStateService.CATEGORIES));
+            assertEquals("the label of the part made after the filter shows the active filters", active.toString(),
+                    label);
+            LOGGER.info("T233 FI-13: the part made after the category '{}' shows '{}'", category, label);
+        } finally {
+            renderFiltersPart(true);
+            if (root != null) {
+                takeTheCategoryOut(root);
+            }
+            showPart(rightBefore);
+            showPart(leftBefore);
+        }
+        assertSame("the right stack shows the part it showed before", rightBefore,
+                shownInTheStackOf(FILTERS_PART_ID));
+    }
+
+    // ------------------------------------------------------------------
+    // the part of the filters panel and the category tree (task T233)
+
+    /** UI thread: the part service of the main window. */
+    private static EPartService partService() {
+        return ((MWindow) MainWindow.find().getData("modelElement")).getContext().get(EPartService.class); //$NON-NLS-1$
+    }
+
+    /** The part the stack of the part {@code partId} shows, or {@code null}. */
+    private static MPart shownInTheStackOf(String partId) {
+        return UIThreadRunnable.syncExec((Result<MPart>) () -> {
+            MElementContainer<MUIElement> stack = partService().findPart(partId).getParent();
+            return stack != null && stack.getSelectedElement() instanceof MPart shown ? shown : null;
+        });
+    }
+
+    /** Shows the part {@code id} in its stack, without activating it. */
+    private static void showPart(String id) {
+        UIThreadRunnable.syncExec((VoidResult) () -> partService().showPart(id, PartState.VISIBLE));
+    }
+
+    /** Shows {@code part} in its stack, without activating it; nothing for {@code null}. */
+    private static void showPart(MPart part) {
+        if (part != null) {
+            UIThreadRunnable.syncExec((VoidResult) () -> partService().showPart(part, PartState.VISIBLE));
+        }
+    }
+
+    /** Takes the part of the filters panel out of the rendering (e4 disposes it), or puts it back. */
+    private static void renderFiltersPart(boolean rendered) {
+        UIThreadRunnable
+                .syncExec((VoidResult) () -> partService().findPart(FILTERS_PART_ID).setToBeRendered(rendered));
+    }
+
+    /** The object e4 made for the part of the filters panel, or {@code null} while it has none. */
+    private static Object filtersPartObject() {
+        return UIThreadRunnable.syncExec((Result<Object>) () -> partService().findPart(FILTERS_PART_ID).getObject());
+    }
+
+    /** The root of the category tree, shown and expanded once it lists the categories. */
+    private SWTBotTreeItem categoryRoot() {
+        showPart(CATEGORY_PART_ID);
+        SWTBotTree tree = bot.treeWithId(CategoryTreePart.TREE_WIDGET_ID);
+        SWTBotTreeItem root = tree.getAllItems()[0];
+        root.expand();
+        waitUntil("the category tree must list the categories", () -> root.getItems().length > 0,
+                SEARCH_TIMEOUT_MS);
+        return root;
+    }
+
+    /**
+     * Selects in the category tree a category with items and fewer than the
+     * case, and waits until the table lists its items.
+     *
+     * @return the text of the node of the category
+     */
+    private String applyACategory(SWTBotTreeItem root) {
+        int total = searchService.getCurrent().size();
+        SWTBotTreeItem node = filterableCategory(root, total, 2);
+        assumeTrue("the case needs a category with items and fewer than the case", node != null);
+        String text = node.getText();
+        int count = categoryCount(text);
+        long before = searchService.getCurrent().generation();
+        node.select();
+        waitUntil("the category '" + text + "' must list its " + count + " items", () -> {
+            ResultSet current = searchService.getCurrent();
+            return current != null && current.generation() > before && current.size() == count
+                    && filterState.getActiveFilters().containsKey(FilterStateService.CATEGORIES);
+        }, SEARCH_TIMEOUT_MS);
+        return text;
+    }
+
+    /** Selects the root of the category tree, which takes the category filter out, and waits for the listing. */
+    private void takeTheCategoryOut(SWTBotTreeItem root) {
+        boolean filtered = filterState.getActiveFilters().containsKey(FilterStateService.CATEGORIES);
+        long before = searchService.getCurrent().generation();
+        showPart(CATEGORY_PART_ID);
+        root.select();
+        if (filtered) {
+            waitUntil("the root of the category tree must take the category out", () -> {
+                ResultSet current = searchService.getCurrent();
+                return current != null && current.generation() > before
+                        && !filterState.getActiveFilters().containsKey(FilterStateService.CATEGORIES);
+            }, SEARCH_TIMEOUT_MS);
+        }
+    }
+
+    /** A node of the category tree, at most {@code depth} levels down, with items and fewer than {@code total}. */
+    private static SWTBotTreeItem filterableCategory(SWTBotTreeItem node, int total, int depth) {
+        for (SWTBotTreeItem item : node.getItems()) {
+            int count = categoryCount(item.getText());
+            if (count > 0 && count < total) {
+                return item;
+            }
+            if (depth > 1 && !item.getText().isBlank()) {
+                item.expand();
+                SWTBotTreeItem nested = filterableCategory(item, total, depth - 1);
+                if (nested != null) {
+                    return nested;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The count of items of a node of the category tree, or -1. */
+    private static int categoryCount(String label) {
+        Matcher matcher = CATEGORY_LABEL.matcher(label);
+        if (!matcher.matches()) {
+            return -1;
+        }
+        String digits = matcher.group(2).replaceAll("\\D", "");
+        return digits.isEmpty() ? -1 : Integer.parseInt(digits);
+    }
+
+    /**
+     * UI thread: the control with the SWTBot id {@code id} under {@code control},
+     * shown or not, or {@code null}.
+     */
+    private static Control find(Control control, String id) {
+        if (id.equals(control.getData(SearchBarPart.SWTBOT_KEY))) {
+            return control;
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                Control found = find(child, id);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------

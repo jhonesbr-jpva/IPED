@@ -95,7 +95,10 @@ import jakarta.inject.Inject;
  * against the active result set of the service, which may be a newer one the
  * gallery has not listed yet. When a new result set is listed, the results
  * table decides what stays highlighted and the gallery follows it; without
- * the table, the gallery decides by the same rules.
+ * the table, the gallery decides by the same rules. A gallery created after
+ * the table selected rows (e4 creates it the first time its tab shows) selects
+ * them when it lists their result set (task T233,
+ * {@link ResultSelectionLink#lastSelected}).
  *
  * <p>
  * Task T170 (GA-06): the right click opens the context menu of the results
@@ -450,6 +453,10 @@ public class GalleryPart {
         display.addFilter(SWT.MouseUp, mouseUpFilter);
         display.addFilter(SWT.MouseDown, mouseDownFilter);
         ResultSelectionLink.register(selectionLink);
+        // T233: the rows the table selected before e4 created the gallery (the
+        // first time its tab shows), selected once the gallery lists their
+        // result set, as the rows of a result set it has not listed yet (T168)
+        pendingLink = ResultSelectionLink.lastSelected(selectionLink);
         gallery.addListener(SWT.Dispose, event -> {
             ResultSelectionLink.unregister(selectionLink);
             event.display.removeFilter(SWT.KeyDown, navigationFilter);

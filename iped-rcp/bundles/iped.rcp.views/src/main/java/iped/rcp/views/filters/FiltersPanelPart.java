@@ -93,6 +93,13 @@ import jakarta.inject.Inject;
  * legacy top bar has the panels of those filters after its clear-all button:
  * a click takes out only that filter and lists again, and the control goes as
  * soon as the filter is cleared, whatever clears it.
+ *
+ * <p>
+ * The label of the active filters shows the filters of the moment from the
+ * creation of the part on (task T233, inventory FI-13), not only after the
+ * next change: e4 creates the part the first time its tab shows, behind the
+ * metadata tab, while the legacy "Filters" panel, built with the window,
+ * showed the filters of the last listing whenever it came to the front.
  */
 public class FiltersPanelPart {
 
@@ -107,6 +114,8 @@ public class FiltersPanelPart {
     public static final String DUPLICATES_WIDGET_ID = "iped.rcp.views.filters.duplicates";
     public static final String CLEAR_ALL_WIDGET_ID = "iped.rcp.views.filters.clearall";
     public static final String COMBINED_TREE_WIDGET_ID = "iped.rcp.views.filters.combined";
+    /** SWTBot id of the label of the active filters (task T233). */
+    public static final String ACTIVE_FILTERS_WIDGET_ID = "iped.rcp.views.filters.active";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FiltersPanelPart.class);
 
@@ -285,11 +294,19 @@ public class FiltersPanelPart {
 
         activeFiltersLabel = new Label(area, SWT.WRAP);
         activeFiltersLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        activeFiltersLabel.setData(SearchBarPart.SWTBOT_KEY, ACTIVE_FILTERS_WIDGET_ID);
 
         unsubscribe = filterState.addChangeListener(this::updateActiveFiltersLabel);
         // the controls of the similarity filters follow their slots, from the filters of the moment on
         unsubscribeSimilarity = filterState.addChangeListener(this::followSimilarityFilters);
         followSimilarityFilters();
+        // T233: the filters of the moment, read here on the UI thread once the
+        // listener is in. e4 creates the part the first time its tab shows
+        // (behind the metadata tab), so a filter applied before would leave the
+        // label empty until the next change; a change made after the
+        // subscription reaches the label through the listener, which reads the
+        // filters again when it runs
+        showActiveFilters();
 
         // T195: the topics through the broker (never @UIEventTopic, whose e4
         // supplier could fail the creation of the part while one of them was
@@ -594,15 +611,23 @@ public class FiltersPanelPart {
         SearchJobs.refresh(searchService);
     }
 
+    /** A change of the filters, on the thread that made it: the label follows on the UI thread. */
     private void updateActiveFiltersLabel() {
-        uiSync.asyncExec(() -> {
-            if (activeFiltersLabel == null || activeFiltersLabel.isDisposed()) {
-                return;
-            }
-            Map<String, String> active = filterState.getActiveFilters();
-            activeFiltersLabel.setText(active.isEmpty() ? "" : active.toString());
-            activeFiltersLabel.getParent().layout();
-        });
+        uiSync.asyncExec(this::showActiveFilters);
+    }
+
+    /**
+     * The label shows the active filters of the moment (task T031), read when
+     * this runs: at the creation of the part (task T233) and after each change
+     * of the filters. UI thread.
+     */
+    private void showActiveFilters() {
+        if (activeFiltersLabel == null || activeFiltersLabel.isDisposed()) {
+            return;
+        }
+        Map<String, String> active = filterState.getActiveFilters();
+        activeFiltersLabel.setText(active.isEmpty() ? "" : active.toString());
+        activeFiltersLabel.getParent().layout();
     }
 
     /**

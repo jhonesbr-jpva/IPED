@@ -36,6 +36,13 @@ import iped.rcp.api.SelectionContext;
  * on the UI thread, so a view can get the rows of a result set it has not
  * listed yet: it holds them ({@link LinkedRows}) and selects them once it lists
  * that result set.
+ *
+ * <p>
+ * The link keeps the last selection a view made (task T233): e4 creates the
+ * gallery the first time its tab shows, after the table may have selected
+ * rows, and the legacy gallery, built with the window, always followed the
+ * table. A view created later takes those rows ({@link #lastSelected}) as the
+ * rows of a result set it has not listed yet.
  */
 public final class ResultSelectionLink {
 
@@ -65,6 +72,13 @@ public final class ResultSelectionLink {
 
     /** The views that decide what stays highlighted in a new result set (task T168). */
     private static final List<Listener> LEADERS = new CopyOnWriteArrayList<>();
+
+    /** The last selection a view made, or {@code null} before the first one (task T233). */
+    private static volatile Selection last;
+
+    /** A selection a view made: the view and its rows. */
+    private record Selection(Listener source, LinkedRows rows) {
+    }
 
     private ResultSelectionLink() {
     }
@@ -110,6 +124,7 @@ public final class ResultSelectionLink {
      * registered view follows.
      */
     public static void selected(Listener source, long generation, int[] rows, int lead, SelectionContext selection) {
+        last = new Selection(source, new LinkedRows(generation, rows.clone(), lead, selection));
         for (Listener listener : LISTENERS) {
             if (listener != source) {
                 try {
@@ -120,5 +135,23 @@ public final class ResultSelectionLink {
                 }
             }
         }
+    }
+
+    /**
+     * The rows of the last selection a view other than {@code listener} made
+     * (task T233), for a view created after it: the view selects them once it
+     * lists their result set, and drops them when it lists another one, as
+     * the rows of a result set it has not listed yet (task T168). A selection
+     * made by a view since disposed counts: the other views followed it.
+     *
+     * @return the rows, or {@code null} when no other view has selected rows
+     */
+    public static LinkedRows lastSelected(Listener listener) {
+        Selection selection = last;
+        if (selection == null || selection.source() == listener) {
+            return null;
+        }
+        LinkedRows rows = selection.rows();
+        return new LinkedRows(rows.generation(), rows.rows().clone(), rows.lead(), rows.selection());
     }
 }
