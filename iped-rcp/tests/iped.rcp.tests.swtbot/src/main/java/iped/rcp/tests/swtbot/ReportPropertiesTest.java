@@ -8,10 +8,14 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Hashtable;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +33,7 @@ import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
@@ -40,6 +45,7 @@ import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotRootMenu;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
@@ -48,15 +54,24 @@ import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
+import org.osgi.framework.ServiceRegistration;
+import org.osgi.service.event.EventConstants;
+import org.osgi.service.event.EventHandler;
 
+import iped.data.IBookmarks;
+import iped.engine.data.BitmapBookmarks;
+import iped.engine.data.IPEDSource;
 import iped.engine.task.index.IndexItem;
 import iped.engine.util.Util;
 import iped.properties.BasicProps;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.export.ReportPropertySelection;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FieldGroups;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.ResultMenu;
 import iped.rcp.views.export.ExportPropertiesDialog;
 import iped.rcp.views.report.ReportWizard;
 
@@ -86,10 +101,27 @@ import iped.rcp.views.report.ReportWizard;
  * {@code ~/.iped/reportProps.dat} of the user, and puts the file back as it
  * found it. The report itself, with the chosen properties, is the parity
  * harness ({@code ExportParityTest}).
+ *
+ * <p>
+ * Task T226 (inventory EX-03): the bookmark table of the wizard opens with the
+ * report mark of each bookmark of the case and writes each click to the case,
+ * which the wizard opened again shows; without a case the menu item that opens
+ * the wizard is disabled, and "Finish" of a wizard without a case runs nothing.
+ * The bookmarks of the test are deleted and the bookmark files of the case
+ * copy put back ({@link CaseBookmarkFiles}). The engine of the Swing UI
+ * reading the marks the RCP wrote is the parity harness
+ * {@code BookmarkReportMarkRoundTripTest}.
  */
 public class ReportPropertiesTest {
 
     private static final long TIMEOUT_MS = 120_000;
+    private static final long OPEN_TIMEOUT_MS = 300_000;
+    private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
+    private static final String EVENT_DATA = "org.eclipse.e4.data";
+
+    /** The bookmarks of the T226 test: one marked for the report, one not. */
+    private static final String IN_REPORT = "T226 no relatório";
+    private static final String OUT_OF_REPORT = "T226 fora do relatório";
 
     /** The results part ({@code ResultsTablePart}; contract of the tests with the views bundle). */
     private static final String RESULTS_PART_ID = TextHitsViewerTest.RESULTS_PART_ID;
@@ -226,9 +258,131 @@ public class ReportPropertiesTest {
         SWTBotShell wizard = waitForShell(legacy("ReportDialog.Title"));
         SWTBotButton properties = wizard.bot().buttonWithId(ReportWizard.PROPERTIES_BUTTON_WIDGET_ID);
         assertFalse("without a case the button is disabled", properties.isEnabled());
+        // T226: without a case no bookmark is listed and "Finish" runs nothing
+        assertEquals("without a case no bookmark is listed", 0,
+                wizard.bot().tableWithId(ReportWizard.BOOKMARKS_TABLE_WIDGET_ID).rowCount());
+        assertFalse("without a case \"Finish\" is disabled",
+                wizard.bot().button(IDialogConstants.FINISH_LABEL).isEnabled());
         wizard.bot().button(IDialogConstants.CANCEL_LABEL).click();
         waitUntil("the wizard must close", () -> !wizard.isOpen());
         assertArrayEquals("the saved choice stays as it was", saved, Files.readAllBytes(file));
+    }
+
+    /**
+     * Task T226 (inventory EX-03): the bookmark table opens with the report
+     * mark of each bookmark of the case ({@code isInReport}, legacy
+     * {@code ReportDialog.java:147-158}), and a click on a check box writes the
+     * mark to the case at once, with one {@code bookmarks/CHANGED} (legacy
+     * {@code setInReport} + {@code saveState()}, {@code :384-393}): the
+     * bookmark file of the case has it, and the wizard cancelled and opened
+     * again shows it. The bookmarks of the test are deleted and the bookmark
+     * files put back.
+     */
+    @Test
+    public void theBookmarkTableShowsAndWritesTheReportMarkOfTheCase() throws Exception {
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        BookmarkService bookmarks = service(BookmarkService.class);
+        CaseSession session = sessions.getSession();
+        for (String name : List.of(IN_REPORT, OUT_OF_REPORT)) {
+            assumeTrue("the case already has the bookmark " + name, !bookmarks.getBookmarkNames().contains(name));
+        }
+        Path caseDir = session.getCasePaths().get(0);
+        CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(session.getCasePaths());
+        List<String> changes = Collections.synchronizedList(new ArrayList<>());
+        ServiceRegistration<EventHandler> counter = null;
+        try {
+            bookmarks.createBookmark(IN_REPORT);
+            bookmarks.createBookmark(OUT_OF_REPORT);
+            bookmarks.setInReport(session, IN_REPORT, true);
+            assertTrue(bookmarks.isInReport(IN_REPORT));
+            assertFalse("a new bookmark is out of the report", bookmarks.isInReport(OUT_OF_REPORT));
+
+            // the table lists every bookmark of the case with its mark
+            SWTBotShell wizard = openTheWizard();
+            SWTBotTable table = wizard.bot().tableWithId(ReportWizard.BOOKMARKS_TABLE_WIDGET_ID);
+            Map<String, Boolean> shown = rowChecks(table);
+            assertEquals("every bookmark of the case is listed", new TreeSet<>(bookmarks.getBookmarkNames()),
+                    new TreeSet<>(shown.keySet()));
+            for (Map.Entry<String, Boolean> row : shown.entrySet()) {
+                assertEquals("the report mark of " + row.getKey(), bookmarks.isInReport(row.getKey()), row.getValue());
+            }
+            assertEquals(Boolean.TRUE, shown.get(IN_REPORT));
+            assertEquals(Boolean.FALSE, shown.get(OUT_OF_REPORT));
+
+            // each click goes to the case: the mark, the change, the bookmark file
+            counter = countBookmarkChanges(changes);
+            table.getTableItem(OUT_OF_REPORT).check();
+            waitUntil("the click marks the bookmark for the report", () -> bookmarks.isInReport(OUT_OF_REPORT));
+            waitUntil("the change of the bookmark is posted", () -> changes.contains(OUT_OF_REPORT));
+            waitUntil("the bookmark file of the case has the mark",
+                    () -> Boolean.TRUE.equals(savedInReport(caseDir, OUT_OF_REPORT)));
+            table.getTableItem(IN_REPORT).uncheck();
+            waitUntil("the click takes the bookmark out of the report", () -> !bookmarks.isInReport(IN_REPORT));
+            waitUntil("the change of the bookmark is posted", () -> changes.contains(IN_REPORT));
+            waitUntil("the bookmark file of the case has the mark taken off",
+                    () -> Boolean.FALSE.equals(savedInReport(caseDir, IN_REPORT)));
+            assertEquals("one change per click: " + changes, 2, changes.size());
+
+            // cancelled and opened again, the wizard shows the marks of the case
+            wizard.bot().button(IDialogConstants.CANCEL_LABEL).click();
+            waitUntil("the wizard must close", () -> !wizard.isOpen());
+            assertTrue("cancelling keeps the mark", bookmarks.isInReport(OUT_OF_REPORT));
+            SWTBotShell again = openTheWizard();
+            Map<String, Boolean> reopened = rowChecks(again.bot().tableWithId(ReportWizard.BOOKMARKS_TABLE_WIDGET_ID));
+            assertEquals("the mark written before", Boolean.TRUE, reopened.get(OUT_OF_REPORT));
+            assertEquals("the mark taken off before", Boolean.FALSE, reopened.get(IN_REPORT));
+            again.bot().button(IDialogConstants.CANCEL_LABEL).click();
+            waitUntil("the wizard must close", () -> !again.isOpen());
+        } finally {
+            if (counter != null) {
+                counter.unregister();
+            }
+            closeOpenDialogs();
+            try {
+                for (String name : List.of(IN_REPORT, OUT_OF_REPORT)) {
+                    if (bookmarks.getBookmarkNames().contains(name)) {
+                        bookmarks.deleteBookmark(name);
+                    }
+                }
+                bookmarks.flush();
+            } finally {
+                files.restore();
+            }
+        }
+    }
+
+    /**
+     * Task T226: without a case "Generate indexed report" of the menu of the
+     * results is disabled (the legacy menu exists only with a case), and it is
+     * enabled with one. The case is closed and opened again; the bookmark files
+     * the close saves are put back before it opens.
+     */
+    @Test
+    public void withoutACaseTheMenuItemIsDisabled() throws Exception {
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        SWTBotTable table = bot.tableWithId(TABLE_ID);
+        assertEquals("with a case the item is enabled", Boolean.TRUE,
+                menuItemEnabled(table, ResultMenu.GENERATE_REPORT_WIDGET_ID));
+        CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        Boolean[] withoutCase = new Boolean[1];
+        boolean[] restored = { false };
+        try {
+            SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS, () -> {
+                try {
+                    withoutCase[0] = menuItemEnabled(table, ResultMenu.GENERATE_REPORT_WIDGET_ID);
+                } finally {
+                    files.restore();
+                    restored[0] = true;
+                }
+            });
+        } finally {
+            if (!restored[0]) {
+                files.restore();
+            }
+        }
+        assertEquals("without a case the item is disabled", Boolean.FALSE, withoutCase[0]);
+        assertEquals("with the case opened again the item is enabled", Boolean.TRUE,
+                menuItemEnabled(table, ResultMenu.GENERATE_REPORT_WIDGET_ID));
     }
 
     /** What the session manager without a case answers: no session, and the defaults of the other calls. */
@@ -263,6 +417,72 @@ public class ReportPropertiesTest {
         SWTBotTable table = bot.tableWithId(TABLE_ID);
         table.contextMenu(legacy("MenuClass.GenerateReport")).click();
         return waitForShell(legacy("ReportDialog.Title"));
+    }
+
+    /** The check state of the rows of the bookmark table of the wizard, by bookmark name. */
+    private static Map<String, Boolean> rowChecks(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<Map<String, Boolean>>) () -> {
+            Map<String, Boolean> rows = new LinkedHashMap<>();
+            for (TableItem item : table.widget.getItems()) {
+                rows.put(item.getText(0), item.getChecked());
+            }
+            return rows;
+        });
+    }
+
+    /**
+     * Whether the item {@code widgetId} of the context menu of the results
+     * table is enabled, as the menu shows it (its {@code SWT.Show} ran), or
+     * {@code null} when the menu has no such item.
+     */
+    private static Boolean menuItemEnabled(SWTBotTable table, String widgetId) {
+        SWTBotRootMenu menu = table.contextMenu();
+        try {
+            return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+                for (MenuItem item : menu.widget.getItems()) {
+                    if (widgetId.equals(item.getData(SWTBOT_KEY))) {
+                        return item.getEnabled();
+                    }
+                }
+                return null;
+            });
+        } finally {
+            menu.hide();
+        }
+    }
+
+    /**
+     * The report mark of bookmark {@code name} in the bookmark file of the
+     * case, read by the engine ({@code Util.readObject} of the state the
+     * {@code SaveStateThread} writes; the engine's cookie in the temporary
+     * folder when it is the newer file, as the engine loads it), or
+     * {@code null} while the file cannot be read (the saver replaces it) or
+     * has no such bookmark.
+     */
+    private static Boolean savedInReport(Path caseDir, String name) {
+        Path state = caseDir.resolve(IPEDSource.MODULE_DIR).resolve(BitmapBookmarks.STATEFILENAME);
+        Path cookie = CaseBookmarkFiles.cookieOf(caseDir);
+        try {
+            Path file = state;
+            if (Files.isRegularFile(cookie) && (!Files.isRegularFile(state)
+                    || Files.getLastModifiedTime(cookie).compareTo(Files.getLastModifiedTime(state)) > 0)) {
+                file = cookie;
+            }
+            IBookmarks saved = (IBookmarks) Util.readObject(file.toString());
+            int id = saved.getBookmarkId(name);
+            return id == -1 ? null : saved.isInReport(id);
+        } catch (IOException | ClassNotFoundException | RuntimeException e) {
+            return null; // replaced while read: read again
+        }
+    }
+
+    /** Records the payload of every {@code bookmarks/CHANGED} published while registered (as {@code SearchBarTest}). */
+    private static ServiceRegistration<EventHandler> countBookmarkChanges(List<String> changes) {
+        BundleContext context = FrameworkUtil.getBundle(ReportPropertiesTest.class).getBundleContext();
+        Hashtable<String, Object> properties = new Hashtable<>();
+        properties.put(EventConstants.EVENT_TOPIC, UiEventTopics.BOOKMARKS_CHANGED);
+        return context.registerService(EventHandler.class,
+                event -> changes.add(String.valueOf(event.getProperty(EVENT_DATA))), properties);
     }
 
     /** Shows the fields of the "All" group in the dialog and returns its list. */

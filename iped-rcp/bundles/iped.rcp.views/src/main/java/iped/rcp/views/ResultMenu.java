@@ -87,6 +87,13 @@ import iped.rcp.views.similarity.SimilarityActions;
  * Task T183 (inventory GA-09): the gallery gives as its highlighted rows every
  * row of a selection larger than the cells it holds, so the items act on all
  * of them.
+ *
+ * <p>
+ * Without a case "Generate indexed report" is disabled (task T226), and "Find
+ * similar documents" is disabled without a case or when the index of the case
+ * does not store the term vectors the search needs (task T153, legacy
+ * {@code MenuClass.java:288-291}), in the {@code SWT.Show} of the menu as the
+ * other items.
  */
 public final class ResultMenu {
 
@@ -129,6 +136,9 @@ public final class ResultMenu {
 
     /** SWTBot id of the "find similar documents" item (task T153). */
     public static final String SIMILAR_DOCS_WIDGET_ID = "iped.rcp.views.results.similarDocs";
+
+    /** SWTBot id of the "generate indexed report" item (task T226). */
+    public static final String GENERATE_REPORT_WIDGET_ID = "iped.rcp.views.results.generateReport";
 
     /** SWTBot ids of the exports (task T152). */
     public static final String EXPORT_ITEMS_WIDGET_ID = "iped.rcp.views.results.exportItems";
@@ -559,6 +569,7 @@ public final class ResultMenu {
 
         MenuItem report = new MenuItem(menu, SWT.PUSH);
         report.setText(Messages.getString("MenuClass.GenerateReport"));
+        report.setData(SearchBarPart.SWTBOT_KEY, GENERATE_REPORT_WIDGET_ID);
         report.addListener(SWT.Selection, event -> new WizardDialog(control.getShell(),
                 new ReportWizard(sessionManager, bookmarkService)).open());
 
@@ -589,11 +600,18 @@ public final class ResultMenu {
             // a viewer whose image is on the screen: the preview shown beside
             // the view of the menu (the legacy viewer dock is always shown)
             copyViewerImage.setEnabled(viewerImageCopier() != null);
+            // the similar documents need the term vectors of the index (legacy
+            // MenuClass.java:288-291, IndexTaskConfig.isStoreTermVectors) and a
+            // case (T153)
+            similarDocs.setEnabled(open && SimilarityFilters.isSimilarDocumentsEnabled());
             similarImages.setEnabled(open && SimilarityFilters.isImageSimilarityEnabled());
             similarImagesCurrent.setEnabled(highlighted);
             similarFaces.setEnabled(open && SimilarityFilters.isFaceRecognitionEnabled());
             similarFacesCurrent.setEnabled(highlighted);
             openViewFile.setEnabled(ExternalOpenUi.hasViewFile(firstItem(source.shown(), rows), sessionManager));
+            // the report of the bookmarks of a case: the legacy menu exists only
+            // with a case (T226)
+            report.setEnabled(open);
         });
 
         control.setMenu(menu);

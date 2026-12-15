@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -89,6 +90,8 @@ import org.osgi.framework.ServiceReference;
 
 import iped.data.IItem;
 import iped.data.IItemId;
+import iped.engine.config.ConfigurationManager;
+import iped.engine.config.IndexTaskConfig;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
@@ -108,6 +111,7 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 import iped.rcp.core.trees.EvidenceTreeModel;
 import iped.rcp.views.ResultColumns;
+import iped.rcp.views.ResultMenu;
 import iped.rcp.views.SearchHistory;
 import iped.rcp.views.common.IconSizes;
 import iped.rcp.views.filters.FiltersPanelPart;
@@ -134,7 +138,10 @@ import iped.rcp.views.trees.EvidenceTreePart;
  * results, on the clipboard;</li>
  * <li>"Go to parent" and "Go to chat" (TA-06): the folder of the item selected
  * in the evidence tree, and the chat of a message in the viewers (the scroll
- * of the chat viewer to the message waits for task T134).</li>
+ * of the chat viewer to the message, over a case with chats, is
+ * {@code GoToChatTest});</li>
+ * <li>"Find similar documents" (SI-03, task T153 of wave 5): disabled without
+ * the term vectors of the index and without a case.</li>
  * </ul>
  * The keyword import against the legacy importer is the parity harness
  * {@code KeywordImportParityTest}, the file of the icon sizes against the
@@ -150,6 +157,7 @@ public class ContextMenuViewsTest {
     private static final String RESULTS_TAB = Messages.getString("App.Table");
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
     private static final long TIMEOUT_MS = 120_000;
+    private static final long OPEN_TIMEOUT_MS = 300_000;
 
     /** Parts and stacks of {@code Application.e4xmi}. */
     private static final String RESULTS_PART = "iped.rcp.views.part.results";
@@ -691,9 +699,51 @@ public class ContextMenuViewsTest {
     }
 
     /**
+     * SI-03 (task T153): "Find similar documents" is enabled only with a case
+     * whose index stores the term vectors the search needs (legacy
+     * {@code MenuClass.java:288-291}, {@code IndexTaskConfig.isStoreTermVectors}):
+     * enabled with the setting on, disabled with the setting turned off in the
+     * engine configuration in memory (as {@code ExternalSimilarityTest} turns
+     * the similarity tasks on and off), and disabled without a case. The
+     * setting is put back; the case is closed and opened again, with the
+     * bookmark files the close saves put back before it opens.
+     */
+    @Test
+    public void findSimilarDocumentsFollowsTheTermVectorsOfTheIndexAndTheCase() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
+        assumeTrue("the case needs an item", table.rowCount() > 0);
+        table.select(0);
+        IndexTaskConfig index = ConfigurationManager.get().findObject(IndexTaskConfig.class);
+        assertNotNull("the index configuration of the case", index);
+        boolean stored = index.isStoreTermVectors();
+        try {
+            setStoreTermVectors(index, true);
+            assertEquals("with the term vectors the item is enabled", Boolean.TRUE,
+                    menuItemEnabledById(table, ResultMenu.SIMILAR_DOCS_WIDGET_ID));
+            setStoreTermVectors(index, false);
+            assertEquals("without the term vectors the item is disabled", Boolean.FALSE,
+                    menuItemEnabledById(table, ResultMenu.SIMILAR_DOCS_WIDGET_ID));
+        } finally {
+            setStoreTermVectors(index, stored);
+        }
+
+        Boolean[] withoutCase = new Boolean[1];
+        SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS, () -> {
+            try {
+                withoutCase[0] = menuItemEnabledById(table, ResultMenu.SIMILAR_DOCS_WIDGET_ID);
+            } finally {
+                files.restore();
+            }
+        });
+        assertEquals("without a case the item is disabled", Boolean.FALSE, withoutCase[0]);
+        assertEquals("the case copy stores the term vectors: enabled again with the case", stored,
+                menuItemEnabledById(table, ResultMenu.SIMILAR_DOCS_WIDGET_ID));
+    }
+
+    /**
      * TA-06: "Go to chat" shows the chat of a message in the viewers and
-     * leaves the rows of the results; the scroll of the chat viewer to the
-     * message waits for task T134.
+     * leaves the rows of the results (the scroll of the chat viewer to the
+     * message, task T134, over a case with chats: {@code GoToChatTest}).
      */
     @Test
     public void goToChatShowsTheChatOfAMessageInTheViewers() throws Exception {
@@ -749,6 +799,37 @@ public class ContextMenuViewsTest {
         boolean enabled = item.isEnabled();
         item.hide();
         return enabled;
+    }
+
+    /**
+     * Whether the item {@code widgetId} of the context menu of the results
+     * table is enabled, as the menu shows it (its {@code SWT.Show} ran), or
+     * {@code null} when the menu has no such item.
+     */
+    private static Boolean menuItemEnabledById(SWTBotTable table, String widgetId) {
+        SWTBotRootMenu menu = table.contextMenu();
+        try {
+            return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+                for (MenuItem item : menu.widget.getItems()) {
+                    if (widgetId.equals(item.getData(SWTBOT_KEY))) {
+                        return item.getEnabled();
+                    }
+                }
+                return null;
+            });
+        } finally {
+            menu.hide();
+        }
+    }
+
+    /**
+     * Turns the term vectors setting of the index configuration of the case on
+     * or off in memory ({@code IndexTaskConfig} has no setter).
+     */
+    private static void setStoreTermVectors(IndexTaskConfig index, boolean value) throws ReflectiveOperationException {
+        Field field = IndexTaskConfig.class.getDeclaredField("storeTermVectors");
+        field.setAccessible(true);
+        field.setBoolean(index, value);
     }
 
     // ------------------------------------------------------------------

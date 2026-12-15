@@ -13,6 +13,7 @@ import java.util.Set;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.Dialog;
 import org.eclipse.jface.dialogs.MessageDialog;
@@ -47,6 +48,7 @@ import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.export.ExportPropertiesDialog;
 import iped.utils.LocalizedFormat;
@@ -71,6 +73,14 @@ import iped.utils.LocalizedFormat;
  * OK in the legacy format.
  *
  * <p>
+ * The bookmark table opens with the report mark of each bookmark in the case
+ * and writes each click to the case (task T226, inventory EX-03; legacy
+ * {@code ReportDialog}, {@code isInReport} when it lists and
+ * {@code setInReport} + {@code saveState()} at each click), so the choice
+ * stays for the next report and for the other UI. Without a case, "Finish"
+ * runs nothing (and the menu item that opens the wizard is disabled).
+ *
+ * <p>
  * Rule (task T123, FR-026/FR-031): the report command never carries
  * {@code -Djava.awt.headless}. The {@code Bootstrap} it runs forwards its JVM
  * arguments and system properties to the report JVM, whose progress window
@@ -82,7 +92,29 @@ public class ReportWizard extends Wizard {
     /** SWTBot id of the "Properties" button of the options page (task T190). */
     public static final String PROPERTIES_BUTTON_WIDGET_ID = "iped.rcp.views.report.properties";
 
+    /** SWTBot id of the bookmark table of the options page (task T226). */
+    public static final String BOOKMARKS_TABLE_WIDGET_ID = "iped.rcp.views.report.bookmarks";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(ReportWizard.class);
+
+    /**
+     * The report marks the bookmark table writes run one at a time, in the
+     * order of the clicks (task T226): the last click on a bookmark is the
+     * mark the case keeps, as in the legacy dialog, which writes each click on
+     * the event thread.
+     */
+    private static final ISchedulingRule IN_REPORT_WRITES = new ISchedulingRule() {
+
+        @Override
+        public boolean contains(ISchedulingRule rule) {
+            return rule == this;
+        }
+
+        @Override
+        public boolean isConflicting(ISchedulingRule rule) {
+            return rule == this;
+        }
+    };
 
     private final ICaseSessionManager sessionManager;
     private final BookmarkService bookmarkService;
@@ -105,8 +137,25 @@ public class ReportWizard extends Wizard {
         addPage(caseInfoPage);
     }
 
+    /**
+     * Without a case there is no report to generate (task T226): "Finish" is
+     * disabled, as the menu item that opens the wizard is.
+     */
+    @Override
+    public boolean canFinish() {
+        return sessionManager.getSession() != null && super.canFinish();
+    }
+
     @Override
     public boolean performFinish() {
+        CaseSession session = sessionManager.getSession();
+        if (session == null) {
+            // the case was closed while the wizard was open: nothing runs, and
+            // "Finish" shows it cannot (task T226)
+            LOGGER.info("No case is open: the report is not generated"); //$NON-NLS-1$
+            getContainer().updateButtons();
+            return false;
+        }
         String output = optionsPage.outputText.getText().trim();
         if (output.isEmpty()) {
             MessageDialog.openError(getShell(), Messages.getString("ReportDialog.ErrorTitle"),
@@ -114,7 +163,7 @@ public class ReportWizard extends Wizard {
             return false;
         }
         try {
-            launchReport(new File(output));
+            launchReport(session, new File(output));
             return true;
         } catch (IOException e) {
             LOGGER.error("Error launching report generation", e);
@@ -124,8 +173,8 @@ public class ReportWizard extends Wizard {
         }
     }
 
-    private void launchReport(File output) throws IOException {
-        IPEDMultiSource source = sessionManager.getSession().getSource();
+    private void launchReport(CaseSession session, File output) throws IOException {
+        IPEDMultiSource source = session.getSource();
         IMultiBookmarks bookmarks = source.getMultiBookmarks();
 
         // bookmark selection travels inside the state snapshot (legacy flow)
@@ -209,6 +258,7 @@ public class ReportWizard extends Wizard {
             content.setLayout(new GridLayout(3, false));
 
             bookmarksTable = new Table(content, SWT.CHECK | SWT.BORDER | SWT.FULL_SELECTION);
+            bookmarksTable.setData(SearchBarPart.SWTBOT_KEY, BOOKMARKS_TABLE_WIDGET_ID);
             bookmarksTable.setHeaderVisible(true);
             GridData tableData = new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1);
             tableData.heightHint = 240;
@@ -224,13 +274,25 @@ public class ReportWizard extends Wizard {
             thumbsColumn.setText(Messages.getString("ReportDialog.TableHeader2"));
             thumbsColumn.setWidth(110);
 
-            for (String name : bookmarkService.getBookmarkNames()) {
-                TableItem item = new TableItem(bookmarksTable, SWT.NONE);
-                item.setText(0, name);
-                item.setText(1, LocalizedFormat.format(bookmarkService.getBookmarkCount(name)));
-                item.setText(2, "");
-                item.setData("nocontent", Boolean.FALSE);
+            // each bookmark checked by its report mark in the case (task T226,
+            // legacy ReportDialog.java:147-158); without a case, no bookmark
+            if (sessionManager.getSession() != null) {
+                for (String name : bookmarkService.getBookmarkNames()) {
+                    TableItem item = new TableItem(bookmarksTable, SWT.NONE);
+                    item.setText(0, name);
+                    item.setText(1, LocalizedFormat.format(bookmarkService.getBookmarkCount(name)));
+                    item.setText(2, "");
+                    item.setData("nocontent", Boolean.FALSE);
+                    item.setChecked(bookmarkService.isInReport(name));
+                }
             }
+            // each click on a check box goes to the case, as the legacy
+            // tableChanged writes it (ReportDialog.java:384-393; task T226)
+            bookmarksTable.addListener(SWT.Selection, event -> {
+                if (event.detail == SWT.CHECK && event.item instanceof TableItem item) {
+                    writeInReport(item.getText(0), item.getChecked());
+                }
+            });
             // toggle the per-bookmark no-content flag by clicking its cell
             bookmarksTable.addMouseListener(new MouseAdapter() {
                 @Override
@@ -301,6 +363,39 @@ public class ReportWizard extends Wizard {
             properties.setEnabled(sessionManager.getSession() != null);
 
             setControl(content);
+        }
+
+        /**
+         * Writes the report mark of a bookmark to the case (task T226, inventory
+         * EX-03; legacy {@code ReportDialog.tableChanged},
+         * {@code ReportDialog.java:384-393}): one save of the bookmarks of the
+         * case and one {@code bookmarks/CHANGED}, in a job, one click after the
+         * other ({@link #IN_REPORT_WRITES}). The mark stays when the wizard is
+         * cancelled, as in the legacy dialog. A case closed or switched before
+         * the job runs cancels it, and nothing is written. UI thread.
+         */
+        private void writeInReport(String name, boolean inReport) {
+            CaseSession session = sessionManager.getSession();
+            if (session == null) {
+                LOGGER.debug("No case open: the report mark of bookmark {} is not written", name); //$NON-NLS-1$
+                return;
+            }
+            Job job = Job.create(Messages.getString("ReportDialog.Title"), (IProgressMonitor monitor) -> { //$NON-NLS-1$
+                try {
+                    bookmarkService.setInReport(session, name, inReport);
+                    return Status.OK_STATUS;
+                } catch (SessionClosedException e) {
+                    // the case was closed or switched before the mark was written
+                    LOGGER.debug("The report mark of bookmark {} was not written: {}", name, e.getMessage()); //$NON-NLS-1$
+                    return Status.CANCEL_STATUS;
+                } catch (RuntimeException e) {
+                    LOGGER.error("Could not write the report mark of bookmark {}", name, e); //$NON-NLS-1$
+                    return Status.error(e.getMessage(), e);
+                }
+            });
+            job.setRule(IN_REPORT_WRITES);
+            job.setSystem(true);
+            job.schedule();
         }
 
         /**

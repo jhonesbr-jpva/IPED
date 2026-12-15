@@ -65,6 +65,11 @@ import iped.search.IMultiSearchResult;
  * The "check/uncheck all" box of the search bar (task T185) counts through
  * {@link #checkedCount()} and acts through {@link #checkAll(CaseSession)} and
  * {@link #clearChecked(CaseSession)}.
+ *
+ * <p>
+ * The bookmark table of the report wizard (task T226) reads the report mark
+ * of each bookmark through {@link #isInReport(String)} and writes it to the
+ * case at each click through {@link #setInReport(CaseSession, String, boolean)}.
  */
 @Component(service = { IBookmarkService.class, BookmarkService.class })
 public class BookmarkService implements IBookmarkService {
@@ -338,6 +343,66 @@ public class BookmarkService implements IBookmarkService {
                     + (checked ? "checked" : "unchecked"));
         }
         publish(null);
+    }
+
+    // ------------------------------------------------------------------
+    // The bookmarks of the report (task T226)
+    // ------------------------------------------------------------------
+
+    /**
+     * Whether bookmark {@code name} is marked to go into the report (task
+     * T226, inventory EX-03; legacy {@code ReportDialog.updateList},
+     * {@code ReportDialog.java:147-158}, {@code multiBookmarks.isInReport}):
+     * the mark the bookmark table of the report wizard opens with. In a
+     * multicase, whether some case marks it, as the engine answers.
+     */
+    public boolean isInReport(String name) {
+        return bookmarks().isInReport(name);
+    }
+
+    /**
+     * Marks bookmark {@code name} to go into the report or not, saves the
+     * bookmarks of the case and publishes the change (task T226, inventory
+     * EX-03; legacy {@code ReportDialog.tableChanged},
+     * {@code ReportDialog.java:384-393}: {@code setInReport} and
+     * {@code saveState()} at each click), so the mark stays for the next report
+     * and for the other UI, in the bookmark file of the case and its format
+     * (FR-005). The mark is set on the source the session reads between two
+     * near-live reloads ({@link ICaseSessionManager#runBetweenReloads}), as
+     * {@link #checkAll} does: a reload saves the bookmarks of the source it
+     * replaces before it opens the new one. A bookmark deleted meanwhile is
+     * left out, not marked. Never on the UI thread.
+     *
+     * @throws SessionClosedException when {@code session} is not the open
+     *                                session, or stops being it before the
+     *                                mark is set: nothing is written
+     */
+    public void setInReport(CaseSession session, String name, boolean inReport) {
+        Objects.requireNonNull(session, "session");
+        Objects.requireNonNull(name, "name");
+        if (sessionManager == null || sessionManager.getSession() != session) {
+            throw new SessionClosedException("The case session of the report is no longer open");
+        }
+        // null: the session was closed; false: the bookmark is gone; true: marked and saved
+        Boolean[] written = new Boolean[1];
+        sessionManager.runBetweenReloads(() -> {
+            if (sessionManager.getSession() != session) {
+                return;
+            }
+            IMultiBookmarks marks = session.getSource().getMultiBookmarks();
+            written[0] = marks.getBookmarkSet().contains(name);
+            if (written[0]) {
+                marks.setInReport(name, inReport);
+                marks.saveState();
+            }
+        });
+        if (written[0] == null) {
+            throw new SessionClosedException("The case session was closed before the bookmark " + name
+                    + " was marked for the report");
+        }
+        if (written[0]) {
+            publish(name);
+        }
     }
 
     // ------------------------------------------------------------------

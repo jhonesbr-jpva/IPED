@@ -19,6 +19,7 @@ import iped.data.IItem;
 import iped.data.IItemId;
 import iped.engine.config.ConfigurationManager;
 import iped.engine.config.FaceRecognitionConfig;
+import iped.engine.config.IndexTaskConfig;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.lucene.DocValuesUtil;
 import iped.engine.search.ImageSimilarityLowScoreFilter;
@@ -86,6 +87,20 @@ public final class SimilarityFilters {
      */
     public static boolean isFaceRecognitionEnabled() {
         return isTaskEnabled(FaceRecognitionConfig.enableParam);
+    }
+
+    /**
+     * Whether the index of the case stores the term vectors that the similar
+     * documents search needs, which enables "Find similar documents" of the
+     * menu (task T153, inventory SI-03; legacy {@code MenuClass.java:288-291},
+     * {@code IndexTaskConfig.isStoreTermVectors}). The configuration is the
+     * engine one of the JVM, the one of the (first) case opened; false before
+     * any case was opened.
+     */
+    public static boolean isSimilarDocumentsEnabled() {
+        ConfigurationManager configuration = ConfigurationManager.get();
+        IndexTaskConfig index = configuration == null ? null : configuration.findObject(IndexTaskConfig.class);
+        return index != null && index.isStoreTermVectors();
     }
 
     private static boolean isTaskEnabled(String enableProperty) {
