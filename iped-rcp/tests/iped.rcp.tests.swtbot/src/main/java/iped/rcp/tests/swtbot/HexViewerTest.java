@@ -8,10 +8,17 @@ import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Reader;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -27,11 +34,13 @@ import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
+import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.SWTException;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
@@ -75,10 +84,16 @@ import iped.rcp.viewers.hex.HexDataSource;
 import iped.rcp.viewers.hex.HexSearchJob;
 import iped.rcp.viewers.hex.HexSearchJob.Match;
 import iped.rcp.viewers.hex.HexSettings;
+import iped.rcp.viewers.hex.HexSettings.ColorKey;
+import iped.rcp.viewers.hex.HexSettingsDialog;
+import iped.rcp.viewers.hex.HexSettingsStore;
+import iped.rcp.viewers.hex.HexSettingsStore.Loaded;
+import iped.rcp.viewers.hex.HexSettingsStore.Status;
 import iped.rcp.viewers.hex.HexViewer;
 import iped.rcp.viewers.part.AbstractViewerPart;
 import iped.rcp.viewers.part.HexViewerPart;
 import iped.rcp.viewers.spi.ContentViewer;
+import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
 
 /**
@@ -97,6 +112,18 @@ import iped.rcp.viewers.spi.ViewerInput;
  * text area;</li>
  * <li>the settings dialog applies a change at once and "load default"
  * restores the default;</li>
+ * <li>the settings files (user decision DS-09 (a)), on new viewers in shells
+ * of their own (no case needed): "save default" writes the default file of
+ * the harness ({@code -Diped.rcp.hexviewer.file}, in {@code target/}) without
+ * colors when none was picked, and a new start (the default read again) applies
+ * it; "load default" restores it; "save file" adds the extension, asks before
+ * replacing a file ("no" keeps it, "yes" replaces it) and shows the legacy
+ * error when it cannot write; "load file" applies a file, its colors too, and
+ * shows the legacy error for a file that is not a settings file; a missing,
+ * corrupted or out of range default file opens with the legacy defaults,
+ * without an error, and a font the system does not have gives the platform
+ * text font (the file dialog is replaced by
+ * {@link HexSettingsDialog#FILE_CHOICE_PROP});</li>
  * <li>a virtual 5 GiB content (no case needed) is browsed with Ctrl+End,
  * Page Up, Ctrl+Home, the scroll bar and thousands of jumps, at one byte per
  * line too (more lines than an {@code int} scroll bar holds), keeping at most
@@ -120,17 +147,57 @@ public class HexViewerTest {
     private static final long HUGE = 5L << 30;
     private static final String SENTINEL = "T130 clipboard sentinel"; //$NON-NLS-1$
 
+    /** A viewer host without a part: the hex viewer only keeps it. */
+    private static final ViewerHost PROBE_HOST = new ViewerHost() {
+        @Override
+        public Display getDisplay() {
+            return Display.getDefault();
+        }
+
+        @Override
+        public <T> T getService(Class<T> type) {
+            return null;
+        }
+
+        @Override
+        public void chromeChanged(ContentViewer viewer) {
+            // no chrome
+        }
+    };
+
     private final SWTBot bot = MainWindow.bot();
     private MWindow window;
     private HexViewerPart part;
     private Shell hugeShell;
+    /** Shells and viewers of the settings file legs; UI thread. */
+    private final List<Shell> probeShells = new ArrayList<>();
+    private final List<HexViewer> probeViewers = new ArrayList<>();
+    /** Whether a test changed the default settings file of the harness, and its bytes before ({@code null}: none). */
+    private boolean defaultFileTouched;
+    private byte[] defaultFileBefore;
 
     @After
-    public void restoreTheWorkbench() {
+    public void restoreTheWorkbench() throws IOException {
+        System.clearProperty(HexSettingsDialog.FILE_CHOICE_PROP);
         UIThreadRunnable.syncExec((VoidResult) () -> {
             closeViewerDialogs();
+            boolean disposed = false;
+            for (HexViewer viewer : probeViewers) {
+                viewer.dispose();
+            }
+            probeViewers.clear();
+            for (Shell shell : probeShells) {
+                if (!shell.isDisposed()) {
+                    shell.dispose();
+                    disposed = true;
+                }
+            }
+            probeShells.clear();
             if (hugeShell != null && !hugeShell.isDisposed()) {
                 hugeShell.dispose();
+                disposed = true;
+            }
+            if (disposed) {
                 for (Shell shell : Display.getDefault().getShells()) {
                     if (shell.getData("modelElement") instanceof MWindow) { //$NON-NLS-1$
                         shell.setActive();
@@ -138,6 +205,17 @@ public class HexViewerTest {
                 }
             }
         });
+        if (defaultFileTouched) {
+            // the next viewers of the suite start as before this test
+            Path file = HexSettingsStore.defaultFile();
+            if (defaultFileBefore == null) {
+                Files.deleteIfExists(file);
+            } else {
+                Files.write(file, defaultFileBefore);
+            }
+            UIThreadRunnable.syncExec((VoidResult) HexViewer::dropDefaultSettings);
+            defaultFileTouched = false;
+        }
         if (window != null) {
             showPart(RELATED_PART_ID);
             showPart(RESULTS_PART_ID);
@@ -390,6 +468,212 @@ public class HexViewerTest {
     }
 
     // ------------------------------------------------------------------
+    // settings files (user decision DS-09 (a))
+
+    /**
+     * "Save default" writes the default settings file, without colors when
+     * none was picked (they keep following the theme, DV-106); a new start,
+     * whose first viewer reads the file again, applies it; "load default"
+     * restores it after a change. Does not use the case.
+     */
+    @Test
+    public void saveDefaultWritesTheFileAndANewStartAppliesIt() throws Exception {
+        Path file = startWithoutDefaultFile();
+        HexViewer first = probeViewer();
+        assertEquals("without a file a new viewer takes the legacy defaults", snapshot(HexSettings.defaults()),
+                snapshot(ui(first::settings)));
+
+        SWTBot settingsDialog = openSettings(first);
+        if (settingsDialog.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").isChecked()) { //$NON-NLS-1$
+            settingsDialog.checkBoxWithId(HexViewer.ID_PREFIX + "settings.line.break").click(); //$NON-NLS-1$
+        }
+        settingsDialog.spinnerWithId(HexViewer.ID_PREFIX + "settings.bytes.per.line").setSelection(8); //$NON-NLS-1$
+        settingsDialog.comboBoxWithId(HexViewer.ID_PREFIX + "settings.code.type").setSelection("OCTAL"); //$NON-NLS-1$ //$NON-NLS-2$
+        settingsDialog.checkBoxWithId(HexViewer.ID_PREFIX + "settings.selection.bar").click(); //$NON-NLS-1$
+        waitFor("the changes were not applied", () -> {
+            HexSettings applied = ui(first::settings);
+            return !applied.lineBreak && applied.bytesPerLine == 8 && applied.codeType == HexSettings.CodeType.OCTAL
+                    && !applied.showSelectionBar;
+        });
+        assertFalse("nothing is written before save default", Files.exists(file));
+        settingsDialog.buttonWithId(HexViewer.ID_PREFIX + "settings.save.default").click(); //$NON-NLS-1$
+        waitFor("save default wrote no file " + file, () -> Files.isRegularFile(file));
+
+        Loaded saved = HexSettingsStore.read(file);
+        assertEquals(Status.READ, saved.status());
+        assertEquals(List.of(), saved.invalidKeys());
+        HexSettings applied = ui(first::settings);
+        assertEquals("the file holds the settings of the viewer", snapshot(applied), snapshot(saved.settings()));
+        Properties written = properties(file);
+        assertEquals("1", written.getProperty("version")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("false", written.getProperty("colors.custom")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("no color unless picked: " + written,
+                written.stringPropertyNames().stream().noneMatch(key -> key.startsWith("color."))); //$NON-NLS-1$
+        settingsDialog.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+
+        // a new start: the first viewer reads the file again
+        UIThreadRunnable.syncExec((VoidResult) HexViewer::dropDefaultSettings);
+        HexViewer restarted = probeViewer();
+        HexSettings started = ui(restarted::settings);
+        assertEquals("a new start applies the saved default", snapshot(applied), snapshot(started));
+        assertFalse("no color was picked: they follow the theme after the save too", started.hasCustomColors());
+        assertEquals(8, (int) ui(() -> restarted.canvas().bytesPerLine()));
+
+        // load default restores the saved default after a change
+        SWTBot again = openSettings(restarted);
+        again.spinnerWithId(HexViewer.ID_PREFIX + "settings.bytes.per.line").setSelection(12); //$NON-NLS-1$
+        waitFor("12 bytes per line were not applied", () -> ui(restarted::settings).bytesPerLine == 12);
+        again.buttonWithId(HexViewer.ID_PREFIX + "settings.load.default").click(); //$NON-NLS-1$
+        assertEquals("load default restores the saved default", snapshot(applied), snapshot(ui(restarted::settings)));
+        assertEquals(8, again.spinnerWithId(HexViewer.ID_PREFIX + "settings.bytes.per.line").getSelection()); //$NON-NLS-1$
+        again.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+        LOGGER.info("T130 save default: {} applied at a new start", file);
+    }
+
+    /**
+     * "Save file" and "load file" of the settings dialog, with the file
+     * dialog replaced by {@link HexSettingsDialog#FILE_CHOICE_PROP}: the
+     * extension added to a name without it, the question before replacing a
+     * file, a file applied with its colors (and saved again as the default
+     * with them), and the legacy errors of a file that is not a settings file
+     * and of one that cannot be written. Does not use the case.
+     */
+    @Test
+    public void settingsFilesAreSavedAndLoadedThroughTheDialog() throws Exception {
+        Path defaultFile = startWithoutDefaultFile();
+        Path folder = Files.createDirectories(defaultFile.getParent().resolve("t130-hex-settings")); //$NON-NLS-1$
+        for (String name : List.of("chosen.properties", "chosen", "other.properties", "iped.hvp", "blocked")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            Files.deleteIfExists(folder.resolve(name));
+        }
+        HexViewer viewer = probeViewer();
+        SWTBot dialog = openSettings(viewer);
+        dialog.comboBoxWithId(HexViewer.ID_PREFIX + "settings.code.type").setSelection("DECIMAL"); //$NON-NLS-1$ //$NON-NLS-2$
+        dialog.spinnerWithId(HexViewer.ID_PREFIX + "settings.font.size").setSelection(20); //$NON-NLS-1$
+        waitFor("the changes were not applied", () -> {
+            HexSettings applied = ui(viewer::settings);
+            return applied.codeType == HexSettings.CodeType.DECIMAL && applied.fontSize == 20;
+        });
+        HexSettings chosen = ui(viewer::settings);
+
+        // save file: a name without the extension gets it
+        Path saved = folder.resolve("chosen.properties"); //$NON-NLS-1$
+        System.setProperty(HexSettingsDialog.FILE_CHOICE_PROP, folder.resolve("chosen").toString()); //$NON-NLS-1$
+        dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.save.file").click(); //$NON-NLS-1$
+        waitFor("save file wrote no " + saved, () -> Files.isRegularFile(saved));
+        assertFalse("the file gets the extension", Files.exists(folder.resolve("chosen"))); //$NON-NLS-1$
+        assertEquals(snapshot(chosen), snapshot(HexSettingsStore.read(saved).settings()));
+
+        // saving over it asks first: "no" keeps the file, "yes" replaces it
+        dialog.spinnerWithId(HexViewer.ID_PREFIX + "settings.font.size").setSelection(30); //$NON-NLS-1$
+        waitFor("font size 30 was not applied", () -> ui(viewer::settings).fontSize == 30);
+        System.setProperty(HexSettingsDialog.FILE_CHOICE_PROP, saved.toString());
+        dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.save.file").click(); //$NON-NLS-1$
+        SWTBotShell question = messageBox();
+        question.bot().label("'" + saved + "' " + viewerText("HexViewerPlus.overWriteFile")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        question.bot().button(viewerText("HexViewerPlus.no")).click(); //$NON-NLS-1$
+        bot.waitUntil(Conditions.shellCloses(question), LOAD_TIMEOUT_MS);
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            // barrier: the save handler returned
+        });
+        assertEquals("no keeps the file", 20, HexSettingsStore.read(saved).settings().fontSize);
+        dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.save.file").click(); //$NON-NLS-1$
+        question = messageBox();
+        question.bot().button(viewerText("HexViewerPlus.yes")).click(); //$NON-NLS-1$
+        bot.waitUntil(Conditions.shellCloses(question), LOAD_TIMEOUT_MS);
+        waitFor("yes did not replace the file", () -> HexSettingsStore.read(saved).settings().fontSize == 30);
+
+        // load file: the settings of another file, its colors too
+        HexSettings other = HexSettings.defaults();
+        other.codeType = HexSettings.CodeType.BINARY;
+        other.bytesPerLine = 4;
+        // without the line break the canvas takes the bytes per line of the settings
+        other.lineBreak = false;
+        other.showHeader = false;
+        other.setColor(ColorKey.FOUND_MATCH_BACKGROUND, new RGB(255, 0, 255));
+        Path otherFile = folder.resolve("other.properties"); //$NON-NLS-1$
+        HexSettingsStore.write(otherFile, other);
+        System.setProperty(HexSettingsDialog.FILE_CHOICE_PROP, otherFile.toString());
+        dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.load.file").click(); //$NON-NLS-1$
+        waitFor("load file did not apply " + otherFile, () -> ui(viewer::settings).bytesPerLine == 4);
+        assertEquals("load file applies every value, the colors too", snapshot(other), snapshot(ui(viewer::settings)));
+        assertEquals("the dialog shows the values loaded", "BINARY", //$NON-NLS-1$
+                dialog.comboBoxWithId(HexViewer.ID_PREFIX + "settings.code.type").getText()); //$NON-NLS-1$
+        assertEquals(4, dialog.spinnerWithId(HexViewer.ID_PREFIX + "settings.bytes.per.line").getSelection()); //$NON-NLS-1$
+        assertEquals(4, (int) ui(() -> viewer.canvas().bytesPerLine()));
+
+        // picked colors go to the default file
+        dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.save.default").click(); //$NON-NLS-1$
+        waitFor("save default wrote no file", () -> Files.isRegularFile(defaultFile));
+        Properties written = properties(defaultFile);
+        assertEquals("true", written.getProperty("colors.custom")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("#ff00ff", written.getProperty("color.foundMatchBackground")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(15, written.stringPropertyNames().stream().filter(key -> key.startsWith("color.")).count()); //$NON-NLS-1$
+
+        // a legacy .hvp is not a settings file: failOpenFile, the settings stay
+        Path legacy = folder.resolve("iped.hvp"); //$NON-NLS-1$
+        Files.write(legacy, new byte[] { (byte) 0xAC, (byte) 0xED, 0x00, 0x05, 0x73, 0x72 });
+        System.setProperty(HexSettingsDialog.FILE_CHOICE_PROP, legacy.toString());
+        dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.load.file").click(); //$NON-NLS-1$
+        SWTBotShell error = messageBox();
+        error.bot().label(viewerText("HexViewerPlus.failOpenFile")); //$NON-NLS-1$
+        error.bot().button(IDialogConstants.OK_LABEL).click();
+        bot.waitUntil(Conditions.shellCloses(error), LOAD_TIMEOUT_MS);
+        assertEquals("a file that cannot be loaded changes nothing", snapshot(other), snapshot(ui(viewer::settings)));
+
+        // a file that cannot be written: failSaveFile
+        Path blocked = folder.resolve("blocked"); //$NON-NLS-1$
+        Files.writeString(blocked, "a file, not a folder", StandardCharsets.UTF_8); //$NON-NLS-1$
+        System.setProperty(HexSettingsDialog.FILE_CHOICE_PROP, blocked.resolve("settings").toString()); //$NON-NLS-1$
+        dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.save.file").click(); //$NON-NLS-1$
+        error = messageBox();
+        error.bot().label(viewerText("HexViewerPlus.failSaveFile")); //$NON-NLS-1$
+        error.bot().button(IDialogConstants.OK_LABEL).click();
+        bot.waitUntil(Conditions.shellCloses(error), LOAD_TIMEOUT_MS);
+        System.clearProperty(HexSettingsDialog.FILE_CHOICE_PROP);
+        dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+        LOGGER.info("T130 settings files saved and loaded in {}", folder);
+    }
+
+    /**
+     * A default settings file that is missing, corrupted (a legacy
+     * {@code .hvp} copied over it) or out of range opens with the legacy
+     * defaults, without an error, keeping its valid values; a font the
+     * system does not have gives the platform text font. Does not use the
+     * case.
+     */
+    @Test
+    public void aDefaultFileThatCannotBeUsedOpensWithTheDefaultsWithoutError() throws Exception {
+        Path file = startWithoutDefaultFile();
+        Map<String, Object> defaults = snapshot(HexSettings.defaults());
+        assertEquals("a missing file", defaults, snapshot(ui(probeViewer()::settings)));
+
+        Files.write(file, new byte[] { (byte) 0xAC, (byte) 0xED, 0x00, 0x05, 0x73, 0x72, 0x00, 0x16 });
+        UIThreadRunnable.syncExec((VoidResult) HexViewer::dropDefaultSettings);
+        assertEquals("a corrupted file", defaults, snapshot(ui(probeViewer()::settings)));
+
+        Files.writeString(file, String.join("\n", "version=1", "bytesPerLine=0", "fontSize=51", "cursorBlink=10", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                "codeType=HEXA", "showHeader=false", "fontName=No Such Font T130 7f3a"), StandardCharsets.UTF_8); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        UIThreadRunnable.syncExec((VoidResult) HexViewer::dropDefaultSettings);
+        HexSettings started = ui(probeViewer()::settings);
+        HexSettings legacy = HexSettings.defaults();
+        assertEquals(legacy.bytesPerLine, started.bytesPerLine);
+        assertEquals(legacy.fontSize, started.fontSize);
+        assertEquals(legacy.cursorBlink, started.cursorBlink);
+        assertEquals(legacy.codeType, started.codeType);
+        assertFalse("the valid values of the file apply", started.showHeader);
+        assertEquals("a font the system does not have: the platform text font", null, started.fontName);
+        String name = viewerText("HexViewerPlus.appName"); //$NON-NLS-1$
+        assertFalse("no error is shown", ui(() -> {
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && shell.getText().equals(name)) {
+                    return true;
+                }
+            }
+            return false;
+        }));
+    }
+
+    // ------------------------------------------------------------------
     // a read error
 
     /**
@@ -614,6 +898,96 @@ public class HexViewerTest {
             }
         }
         return null;
+    }
+
+    // ------------------------------------------------------------------
+    // helpers: settings files
+
+    /**
+     * The default settings file of the harness ({@code -Diped.rcp.hexviewer.file},
+     * in {@code target/}, never the file of the user), backed up for the end of
+     * the test, deleted, and the default of the process dropped: the next
+     * viewer starts as on a machine without the file.
+     */
+    private Path startWithoutDefaultFile() throws IOException {
+        String property = System.getProperty(HexSettingsStore.FILE_PROP);
+        assertNotNull("the harness must point -D" + HexSettingsStore.FILE_PROP + " into target/", property); //$NON-NLS-1$ //$NON-NLS-2$
+        Path file = HexSettingsStore.defaultFile();
+        assertFalse("never the file of the user: " + file,
+                file.startsWith(Path.of(System.getProperty("user.home"), ".iped"))); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!defaultFileTouched) {
+            defaultFileBefore = Files.exists(file) ? Files.readAllBytes(file) : null;
+            defaultFileTouched = true;
+        }
+        Files.deleteIfExists(file);
+        UIThreadRunnable.syncExec((VoidResult) HexViewer::dropDefaultSettings);
+        return file;
+    }
+
+    /** A new hex viewer in a shell of its own, as a new part creates one: it takes the default settings. */
+    private HexViewer probeViewer() {
+        return ui(() -> {
+            Shell shell = new Shell(Display.getDefault());
+            shell.setText("T130 hex settings"); //$NON-NLS-1$
+            shell.setLayout(new FillLayout());
+            probeShells.add(shell);
+            HexViewer viewer = new HexViewer();
+            probeViewers.add(viewer);
+            viewer.createControl(shell, PROBE_HOST);
+            shell.setSize(700, 400);
+            shell.open();
+            return viewer;
+        });
+    }
+
+    /** Opens the settings dialog of {@code viewer} from its menu. */
+    private SWTBot openSettings(HexViewer viewer) {
+        selectMenu(ui(viewer::canvas), "HexViewerPlus.settings"); //$NON-NLS-1$
+        return dialog("HexViewerPlus.settings"); //$NON-NLS-1$
+    }
+
+    /** The message box of the viewer (titled {@code HexViewerPlus.appName}), once it is open. */
+    private SWTBotShell messageBox() {
+        WaitForObjectCondition<Shell> opened = Conditions
+                .waitForShell(WidgetMatcherFactory.withText(viewerText("HexViewerPlus.appName"))); //$NON-NLS-1$
+        bot.waitUntil(opened, LOAD_TIMEOUT_MS);
+        return new SWTBotShell(opened.get(0));
+    }
+
+    private static Properties properties(Path file) throws IOException {
+        Properties properties = new Properties();
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            properties.load(reader);
+        }
+        return properties;
+    }
+
+    /** Every value of the settings, the 15 colors and whether they were picked included. */
+    private static Map<String, Object> snapshot(HexSettings settings) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("mode", settings.mode); //$NON-NLS-1$
+        values.put("codeType", settings.codeType); //$NON-NLS-1$
+        values.put("positionCodeType", settings.positionCodeType); //$NON-NLS-1$
+        values.put("background", settings.background); //$NON-NLS-1$
+        values.put("fontName", settings.fontName); //$NON-NLS-1$
+        values.put("fontSize", settings.fontSize); //$NON-NLS-1$
+        values.put("positionFormat", settings.positionFormat); //$NON-NLS-1$
+        values.put("cursorShape", settings.cursorShape); //$NON-NLS-1$
+        values.put("hexLowerCase", settings.hexLowerCase); //$NON-NLS-1$
+        values.put("showHeader", settings.showHeader); //$NON-NLS-1$
+        values.put("showLineNumbers", settings.showLineNumbers); //$NON-NLS-1$
+        values.put("lineBreak", settings.lineBreak); //$NON-NLS-1$
+        values.put("showUnprintables", settings.showUnprintables); //$NON-NLS-1$
+        values.put("lineNumberBackground", settings.lineNumberBackground); //$NON-NLS-1$
+        values.put("showPositionBar", settings.showPositionBar); //$NON-NLS-1$
+        values.put("showSelectionBar", settings.showSelectionBar); //$NON-NLS-1$
+        values.put("cursorBlink", settings.cursorBlink); //$NON-NLS-1$
+        values.put("bytesPerLine", settings.bytesPerLine); //$NON-NLS-1$
+        values.put("customColors", settings.hasCustomColors()); //$NON-NLS-1$
+        for (ColorKey key : ColorKey.values()) {
+            values.put(key.name(), settings.color(key));
+        }
+        return values;
     }
 
     // ------------------------------------------------------------------
