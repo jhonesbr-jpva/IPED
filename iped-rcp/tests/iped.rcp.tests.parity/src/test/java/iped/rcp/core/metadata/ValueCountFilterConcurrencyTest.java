@@ -163,15 +163,19 @@ class ValueCountFilterConcurrencyTest {
     }
 
     /**
-     * Item {@code doc}: a text, two texts, a number and two numbers (but every
-     * tenth item, which has none), and one to three time stamps of the
-     * events created, modified and accessed, some sharing a time stamp.
+     * Item {@code doc}: a text and two texts (but every ninth item, which has
+     * none), a number and two numbers (but every tenth item), and one to three
+     * time stamps of the events created, modified and accessed, some sharing a
+     * time stamp. The items without a field make its doc values sparse, read
+     * forward only, as the doc values of a case are.
      */
     private static Document document(int doc) {
         Document document = new Document();
-        document.add(new SortedDocValuesField(SORTED, new BytesRef("value " + (doc % 7))));
-        document.add(new SortedSetDocValuesField(SORTED_SET, new BytesRef("a" + (doc % 5))));
-        document.add(new SortedSetDocValuesField(SORTED_SET, new BytesRef("b" + (doc % 3))));
+        if (doc % 9 != 0) {
+            document.add(new SortedDocValuesField(SORTED, new BytesRef("value " + (doc % 7))));
+            document.add(new SortedSetDocValuesField(SORTED_SET, new BytesRef("a" + (doc % 5))));
+            document.add(new SortedSetDocValuesField(SORTED_SET, new BytesRef("b" + (doc % 3))));
+        }
         if (doc % 10 != 0) {
             document.add(new NumericDocValuesField(NUMBER, (doc * 37L) % 1000 - 100));
             document.add(new SortedNumericDocValuesField(NUMBERS, doc % 50));
