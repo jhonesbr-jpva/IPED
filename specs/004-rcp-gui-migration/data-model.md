@@ -88,7 +88,7 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 | Campo | Tipo | Regras |
 |---|---|---|
 | `result` | `MultiSearchResult` | Substituído atomicamente a cada busca/filtro (nunca mutado in-place na UI thread). |
-| `sortKey` | coluna + direção | Ordenação executada fora da UI thread (engine/parallelsorter). Pertence à sessão (T164): a da última ordenação instalada é reaplicada, antes da instalação, a todo resultado novo de consulta (busca, listagem, filtro, timeline, recarregamento near-live), abaixo de `1 << 24` linhas, como o legado; o indicador do cabeçalho segue o resultado instalado, e o fechamento do caso descarta as chaves. |
+| `sortKey` | coluna + direção | Ordenação executada fora da UI thread (engine/parallelsorter). Pertence à sessão (T164): a da última ordenação instalada é reaplicada, antes da instalação, a todo resultado novo de consulta (busca, listagem, filtro, timeline, recarregamento near-live), abaixo de `1 << 24` linhas, como o legado; o indicador do cabeçalho segue o resultado instalado, e o fechamento do caso descarta as chaves. Desde o T222 cada ordenação toma um ticket no começo: de duas ordenações da mesma listagem fica a pedida por último, e uma ordenação que termina depois de um pedido mais novo que pôs as chaves (a visão de timeline, as similares pelo score, as chaves devolvidas) não instala. |
 | `visibleColumns` | lista ordenada | Persistida em preferências do usuário (paridade `ColumnsManager`). |
 | `checkedItems` | conjunto de `ItemId` | Estado de marcação (checkbox) — semântica atual. |
 | `highlighted` | linhas destacadas + linha líder | Lidas pelo índice contra o result set que a view lista, nunca pelos dados das linhas da tabela virtual nem pelo resultado ativo (T168); as ações sobre os destacados (teclas, menu, gerenciador de bookmarks, exportações, similares) agem sobre todas elas, pintadas ou não. Num resultado novo, pela linhagem do `ResultSet` (`listing`/`lastSort`): outra consulta (busca, filtro, `refresh`) limpa o destaque e esvazia os viewers, como o legado; a ordenação destaca de novo só o item líder, na linha nova; o refresh near-live mantém os itens destacados pelo id, sem recarregar os viewers. |
@@ -115,7 +115,10 @@ Composição corrente de filtros (FR-016) — árvore AND/OR/NOT de
 `IResultSetFilter` + consulta de busca corrente + histórico.
 
 Regras: aplicar = nova consulta ao engine (nunca filtragem na UI thread);
-filtros salvos serializados no formato atual (FR-005).
+filtros salvos serializados no formato atual (FR-005). A consulta de busca
+corrente é a da busca mais nova, gravada no começo dela e rodada por todo
+refresh pedido depois, também com a busca em curso e depois de uma busca
+cancelada ou que falha, como o `searchText` legado (T222).
 
 ### ViewerInput (`iped.rcp.viewers.spi` — interno, T126)
 
