@@ -711,7 +711,7 @@ public class TimelinePartTest {
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
         long period = quietDay();
         showRange(period - 3 * DAY, period + 4 * DAY);
-        Bar bar = ui(canvas::bars).stream().filter(b -> b.periodStart() == period).findFirst().orElseThrow();
+        assertTrue("the period has a bar", ui(canvas::bars).stream().anyMatch(b -> b.periodStart() == period));
         Set<ItemId> items = listedItems((p, e) -> p == period);
         assumeTrue("a period with a few items", !items.isEmpty() && items.size() < 5_000);
         BookmarkService bookmarks = service(BookmarkService.class);
@@ -722,8 +722,15 @@ public class TimelinePartTest {
             }
         }
         for (int round = 1; round <= 2; round++) {
+            // the bar where it is drawn now: a count of the chart between the rounds (the check saves
+            // the bookmarks) puts the counts back to their own range, which moves a short bar
+            settle();
+            Bar now = ui(() -> {
+                canvas.render();
+                return canvas.bars().stream().filter(b -> b.periodStart() == period).findFirst().orElseThrow();
+            });
             opened.clear();
-            clickAt(bar.bounds().x + bar.bounds().width / 2, bar.bounds().y + bar.bounds().height - 1, 1, 0);
+            clickAt(now.bounds().x + now.bounds().width / 2, now.bounds().y + now.bounds().height / 2, 1, 0);
             click(lastMenu(), "TimeLineGraph.checkItensOnPeriod");
             boolean toggled = round == 1;
             waitFor("round " + round + ": each item of the period is toggled", () -> {
