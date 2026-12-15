@@ -27,8 +27,9 @@
  *    not hold, and the WebView2 ignores the switch that would keep WebRTC off UDP
  *    (--force-webrtc-ip-handling-policy, read by the content shell of Chromium only). The
  *    profile preference that does it is set by the application (BrowserDataFolder); here, as a
- *    second layer, the peer connection constructors of this window and of the frames found
- *    after each change of the document throw (the legacy JavaFX WebView had no WebRTC).
+ *    second layer, the peer connection constructors of this window throw (the legacy JavaFX
+ *    WebView had no WebRTC). A frame of the page keeps its own, held by the preference: watching
+ *    the document for new frames made the highlight of a page with thousands of hits slower.
  *
  * ASCII only, and no closing script tag: the text goes inline into a script element.
  */
@@ -67,40 +68,19 @@
         throw new TypeError('WebRTC is not available in the IPED viewers');
     }
 
-    // the peer connection constructors of a window throw; a window of another origin is left
-    function withoutWebRtc(view) {
+    for (var r = 0; r < RTC_NAMES.length; r++) {
         try {
-            for (var i = 0; i < RTC_NAMES.length; i++) {
-                var name = RTC_NAMES[i];
-                if (view && name in view && view[name] !== refuseWebRtc) {
-                    Object.defineProperty(view, name, {
-                        configurable: false,
-                        enumerable: false,
-                        writable: false,
-                        value: refuseWebRtc
-                    });
-                }
+            if (RTC_NAMES[r] in window) {
+                Object.defineProperty(window, RTC_NAMES[r], {
+                    configurable: false,
+                    enumerable: false,
+                    writable: false,
+                    value: refuseWebRtc
+                });
             }
         } catch (e) {
-            // a frame of another origin, or a property this engine does not let change
+            // a property this engine does not let change
         }
-    }
-
-    function withoutFrameWebRtc() {
-        try {
-            for (var i = 0; i < window.length; i++) {
-                withoutWebRtc(window[i]);
-            }
-        } catch (e) {
-            // a frame went away
-        }
-    }
-
-    withoutWebRtc(window);
-    try {
-        new MutationObserver(withoutFrameWebRtc).observe(document, { childList: true, subtree: true });
-    } catch (e) {
-        // no observer in this engine
     }
 
     var XLINK = 'http://www.w3.org/1999/xlink';
