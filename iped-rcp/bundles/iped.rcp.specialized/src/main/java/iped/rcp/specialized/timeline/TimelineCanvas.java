@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -1412,10 +1411,5 @@ public final class TimelineCanvas extends Canvas {
     /** The bars drawn now (period, event, count and bounds). */
     public List<Bar> bars() {
         return drawnBars();
-    }
-
-    /** The locale of the labels. */
-    static Locale locale() {
-        return Messages.getLocale();
     }
 }

@@ -110,10 +110,23 @@
 > legado, em que o `KeyEventDispatcher` do AWT (`App.java:899-929`) não via a janela
 > nativa do NOA.
 
+## Linha do tempo (gráfico e legenda)
+
+| Atalho | UI atual | UI RCP | Status |
+|---|---|---|---|
+| Roda do mouse no gráfico (sem modificador, `Shift`, `Ctrl`) | Zoom na posição do mouse: sem modificador as datas e a contagem, Shift as datas, Ctrl a contagem; 10% por entalhe, até ×4 com entalhes a menos de 1 s, e um entalhe a menos de 25 ms do anterior descartado (`IpedTimelineMouseWheelHandler.java:67-136`) | `TimelineCanvas.wheel` (T141): as mesmas regras; uma roda horizontal (o Shift+roda do GTK) vale como Shift | preservado (SWTBot `TimelinePartTest.g_`) |
+| `Shift` + arrastar no gráfico | Define um intervalo encaixado nos períodos, com o cursor de redimensionar; começar dentro de um intervalo o estende (`IpedChartPanel.java:324-488`) | `TimelineCanvas.startInterval`/`finishInterval` (T141): o mesmo; o modo do gesto é o do botão pressionado | preservado (SWTBot `TimelinePartTest.b_`) |
+| `Ctrl` + arrastar no gráfico | Desloca as datas (o pan do JFreeChart, `panMask`) | `TimelineCanvas.pan` (T141), a largura mantida | preservado (SWTBot `TimelinePartTest.g_`) |
+| Arrastar no gráfico (sem modificador) | Zoom nas datas arrastadas e na contagem da base até o mouse; para a esquerda nada | `TimelineCanvas.finishZoom` (T141) | preservado (SWTBot `TimelinePartTest.g_`) |
+| Clique sem arrasto no gráfico (qualquer botão) | Abre o menu do que está sob o mouse: barra, intervalo, plano ou eixo de datas (`IpedChartPanel.java:229-287`) | `TimelineCanvas.openMenuAt` (T141; DS-07(i)) | preservado (SWTBot `TimelinePartTest.c_`) |
+| Setas, `Home`/`End`, `Shift`+setas, `Ctrl+A`, `Ctrl`+clique e `Shift`+clique na legenda | As teclas e os cliques padrão da `JList` em `HORIZONTAL_WRAP` de seleção múltipla (`IpedChartsPanel.java:291-298`) | `LegendStrip` (T141): os mesmos, sobre a grade de itens, mais Espaço e Ctrl+Espaço | preservado (SWTBot `TimelinePartTest.f_`, os cliques) |
+| `Shift`+clique no divisor do gráfico e da legenda | Alterna a legenda entre embaixo e ao lado (`IpedSplitPane.java:16-44`) | `TimelinePart.toggleLegend` (T141) | preservado (SWTBot `TimelinePartTest.f_`) |
+
 ## Novos na UI RCP (sem equivalente legado)
 
 | Atalho/menu | Função | Observação |
 |---|---|---|
+| Tecla de menu (`Shift+F10`) no gráfico e na legenda da timeline | No gráfico, o menu do plano no ponto do mouse; na legenda, o menu dela sobre o item líder (T141) | O legado abre esses menus só pelo mouse (DV-132 (j)) |
 | `Espaço` e tecla de menu (`Shift+F10`) na lista dos filtros aplicados do painel de filtros | Espaço: tira os filtros do filterer destacado, como o clique na caixa dele; a tecla de menu abre o menu do nó destacado (T235) | A árvore legada dos filtros aplicados não tem seleção nem teclas (`FiltersPanel.java:103`, `setSelectionModel(null)`): só o mouse age nela (DV-130) |
 | Menu `View → Theme` | Tema claro/escuro/sistema (FR-018, T044) | A UI atual não tem menu bar; divergência DV-14 no §18 do inventário |
 | Menu `View → UI Scale...` | Diálogo de escala (paridade do item do menu Options legado, mesma `~/.iped/UiScale.txt`) | Aplica no próximo start (igual ao legado) |

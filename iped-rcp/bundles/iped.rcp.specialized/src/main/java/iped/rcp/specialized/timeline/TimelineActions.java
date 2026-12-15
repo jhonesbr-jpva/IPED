@@ -89,8 +89,6 @@ public final class TimelineActions {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TimelineActions.class);
 
-    private static final long DAY_MILLIS = 86_400_000L;
-
     private final TimelineSession chart;
     private final ICaseSessionManager sessions;
     private final SearchService search;
