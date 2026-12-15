@@ -12,6 +12,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.apache.lucene.search.BooleanClause.Occur;
@@ -130,6 +131,25 @@ import iped.rcp.core.session.SourceSnapshot;
  * turns the view off ({@link #clearTimelineView()}) before its own listing,
  * as the legacy {@code TimelineListener} is a filterer of the clear-all
  * ({@code TimelineListener.java:41-44}, {@code App.java:852-859}).
+ *
+ * <p>
+ * The refreshes run the query of the newest search (task T222, inventory
+ * BU-03; legacy {@code AppListener.searchText}, {@code AppListener.java:91,122-134}):
+ * a search sets the query of the listings when it starts, with its ticket,
+ * and every refresh requested after it (a filter, a recount, a similarity
+ * search, the timeline view) runs that query, also while the search still
+ * runs, so the table never lists the query of before with the filter of a
+ * refresh requested after the search. A canceled or failed search leaves its
+ * query as the query of the listings, the one the search bar shows, as the
+ * legacy {@code searchText}, which no cancel gives back
+ * ({@code UICaseSearchFilterListener.onCancel}). The sorts follow their
+ * tickets too: of two sorts of the same listing, the newer one stays, in
+ * whatever order the two end, and a sort that ends after a newer request set
+ * the sort keys (the timeline view, a similarity search by score, the keys
+ * given back when the view goes off or a similarity filter is cleared)
+ * installs nothing, so the order of the newer request stays (the legacy runs
+ * one sort at a time behind its modal progress window,
+ * {@code ResultTableRowSorter.java:98-108}).
  */
 @Component(service = { ISearchService.class, SearchService.class })
 public class SearchService implements ISearchService {
@@ -161,20 +181,33 @@ public class SearchService implements ISearchService {
      * Request tickets, in start order: every search, initial listing, filter
      * refresh, timeline toggle, listing without a slot, similarity refresh and
      * sort takes one. A listing request installs nothing once a newer one has
-     * installed its result set (task T194). The refresh of a near-live reload
-     * keeps the ticket of the result set it refreshes.
+     * installed its result set (task T194), and a sort installs nothing once a
+     * newer request has set the sort keys (task T222). The refresh of a
+     * near-live reload keeps the ticket of the result set it refreshes.
      */
     private final AtomicLong requests = new AtomicLong();
 
     /**
      * Guards {@link #active}, {@link #lastQueryText}, {@link #sortKeys},
-     * {@link #keysBeforeScore}, {@link #keysBeforeTimeline} and the changes of
-     * {@link #timelineView} against a concurrent session close, and the reads
-     * of the near-live refresh against a concurrent install.
+     * {@link #keysRequest}, {@link #keysBeforeScore}, {@link #keysBeforeTimeline}
+     * and the changes of {@link #timelineView} against a concurrent session
+     * close, the reads of the near-live refresh against a concurrent install,
+     * and the query of the listings with the ticket of the request that sets
+     * or reads it (task T222).
      */
     private final Object installLock = new Object();
     private volatile Active active;
-    private volatile String lastQueryText;
+
+    /**
+     * The query of the listings (task T222, inventory BU-03; legacy
+     * {@code AppListener.searchText}): the query of the newest search, set
+     * when the search starts, with its ticket, and run by every refresh
+     * requested after it, also while the search runs. A canceled or failed
+     * search leaves it, as no legacy cancel gives {@code searchText} back.
+     * Null before the first search of the session: the empty query. Guarded
+     * by {@link #installLock}.
+     */
+    private String lastQueryText;
 
     /**
      * The sort keys of the session (task T164): those of the last result set
@@ -183,6 +216,18 @@ public class SearchService implements ISearchService {
      * gives back (task T173). Written under {@link #installLock}.
      */
     private volatile SortKeys sortKeys;
+
+    /**
+     * The ticket of the request that set the sort keys of the session (task
+     * T222): a sort installed; the timeline view turned on (also over a sort
+     * by the time stamp chosen before), or turned off when it gives back the
+     * keys it kept; a similarity search listed by score (also over a sort by
+     * score chosen before); the keys given back when the filter of a
+     * similarity search is cleared. A sort with an older ticket that ends
+     * later installs nothing: the order of the newer request stays. Zero
+     * before any. Guarded by {@link #installLock}.
+     */
+    private long keysRequest;
 
     /** The sort key of a similarity search: the score, best first (task T173). */
     private static final SortKeys BY_SCORE = new SortKeys(ResultSorter.FIELD_SCORE, false);
@@ -246,6 +291,14 @@ public class SearchService implements ISearchService {
     private record KeptKeys(SortKeys keys) {
     }
 
+    /**
+     * The query a refresh runs and the ticket of its request, taken together
+     * under {@link #installLock} (task T222): a refresh that takes its ticket
+     * after a search started runs the query of that search.
+     */
+    private record ListingRequest(String queryText, long ticket) {
+    }
+
     /** How {@link #install} treats the result set the session already lists. */
     private enum Mode {
         /** a search, filter refresh, timeline toggle or sort: replaces it */
@@ -262,7 +315,8 @@ public class SearchService implements ISearchService {
         /**
          * a newer request took the place of the result set: of the refresh of a
          * near-live reload, any request (task T163); of a listing request, a
-         * newer listing request (task T194)
+         * newer listing request (task T194); of a sort, a newer sort or a newer
+         * request that set the sort keys (task T222)
          */
         SUPERSEDED,
         /** a sort was installed while the rows were arranged by the previous keys (task T164) */
@@ -369,6 +423,12 @@ public class SearchService implements ISearchService {
      * T153); read without it.
      */
     private volatile boolean timelineView;
+
+    /**
+     * Test hook (task T222): told the field of each sort of the active result
+     * set ({@link #setSortProbe}); null: none.
+     */
+    private volatile Consumer<String> sortProbe;
 
     @Reference
     private ICaseSessionManager sessionManager;
@@ -519,7 +579,10 @@ public class SearchService implements ISearchService {
      * before the outcome is installed makes the query run again on the new
      * source (T163). The rows arrive sorted by the sort keys of the session,
      * if any (T164). A newer listing request that installed its result set
-     * first keeps it: this search installs nothing (T194).
+     * first keeps it: this search installs nothing (T194). The query is the
+     * query of the listings from the start of the search on, also when the
+     * search is canceled, fails or is superseded: every refresh requested
+     * after it runs it (T222).
      *
      * @return the installed result set, or {@code null} when a newer listing
      *         request installed its result set first (superseded, T194)
@@ -540,7 +603,9 @@ public class SearchService implements ISearchService {
     /**
      * {@link #runSearch(String)} that {@code cancel} can stop (task T151,
      * inventory BU-03): once it is canceled, the engine stops collecting hits
-     * and nothing is installed, so the active result set stays as it was.
+     * and nothing is installed, so the active result set stays as it was; its
+     * query stays the query of the listings, which the next refresh runs, as
+     * the legacy cancel leaves {@code searchText} (task T222).
      *
      * @param cancel the stop of the search, or {@code null}
      * @throws CancellationException when {@code cancel} stopped the search
@@ -549,9 +614,23 @@ public class SearchService implements ISearchService {
      */
     public ResultSet runSearch(String queryText, SearchCancel cancel) {
         CaseSession session = requireSession();
+        String text = queryText == null ? "" : queryText;
+        long request;
+        synchronized (installLock) {
+            if (!isCurrentSession(session)) {
+                throw new SessionClosedException("The case session was closed before the search started");
+            }
+            // the query of the listings from now on, as the legacy searchText,
+            // which the search sets when it is requested and no cancel gives
+            // back (T222): the refreshes that take their tickets after this
+            // one run it
+            lastQueryText = text;
+            request = requests.incrementAndGet();
+        }
         RUNNING_SEARCH.set(cancel);
         try {
-            return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, queryText), cancel);
+            return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text), cancel,
+                    request);
         } finally {
             RUNNING_SEARCH.remove();
         }
@@ -581,8 +660,10 @@ public class SearchService implements ISearchService {
      */
     public ResultSet runInitialListing() {
         CaseSession session = requireSession();
+        // the empty query, which is not the query of the listings: a search
+        // requested meanwhile keeps its query for the refreshes (T222)
         ResultSet listed = computeAndInstall(session, Mode.IF_UNLISTED, "initial listing",
-                basis -> searchOn(basis, ""), null);
+                basis -> searchOn(basis, ""), null, requests.incrementAndGet());
         if (listed == null) {
             LOGGER.debug("Initial listing dropped: the session already lists a result set");
         }
@@ -600,25 +681,27 @@ public class SearchService implements ISearchService {
      * most {@link #MAX_RUNS} times, without running the query again.
      *
      * <p>
-     * The request takes its ticket here, when it starts (task T194): a
-     * listing request installs nothing once a newer one has installed its
-     * result set, and a sort whose rows a newer listing replaced while it ran
+     * The request took its ticket when it started (task T194): a listing
+     * request installs nothing once a newer one has installed its result set,
+     * a sort installs nothing once a newer request has set the sort keys
+     * (task T222), and a sort whose rows a newer listing replaced while it ran
      * runs again on the rows the session lists, at most {@link #MAX_RUNS}
      * runs in all.
      *
      * A canceled {@code cancel} (task T151) installs nothing.
      *
-     * @param cancel the stop of a search of the search bar, or {@code null}
+     * @param cancel  the stop of a search of the search bar, or {@code null}
+     * @param request the ticket of the request, taken when it started
      * @return the installed result set, or {@code null} when the computation
      *         had nothing to compute (a sort without result set), the session
-     *         already lists another result set ({@link Mode#IF_UNLISTED}) or a
+     *         already lists another result set ({@link Mode#IF_UNLISTED}), a
      *         newer listing request installed its result set first (task T194)
+     *         or, of a sort, a newer request set the sort keys (task T222)
      * @throws CancellationException when {@code cancel} was canceled before
      *                               the install
      */
     private ResultSet computeAndInstall(CaseSession session, Mode mode, String operation,
-            Function<SourceSnapshot, ResultSet> computation, SearchCancel cancel) {
-        long request = requests.incrementAndGet();
+            Function<SourceSnapshot, ResultSet> computation, SearchCancel cancel, long request) {
         for (int run = 1;; run++) {
             SourceSnapshot basis = new SourceSnapshot(session, session.getSource());
             ResultSet next = null;
@@ -649,10 +732,19 @@ public class SearchService implements ISearchService {
                 case ALREADY_LISTED:
                     return null;
                 case SUPERSEDED:
-                    // a newer listing request installed its result set first (task T194):
-                    // the table keeps it, as the legacy UI kept the listing requested last
-                    LOGGER.info("The {} of '{}' ended after a newer listing was installed: superseded, not listed",
-                            operation, next.queryText());
+                    if (next.fromSort()) {
+                        // a newer sort, or a newer request that set the sort keys (the
+                        // timeline view, a similarity search by score, the keys given
+                        // back), set them first (task T222): its order stays, as the
+                        // legacy UI kept the order requested last
+                        LOGGER.info("The sort by {} of '{}' ended after a newer sort or change of the sort keys:"
+                                + " superseded, not listed", next.sortField(), next.queryText());
+                    } else {
+                        // a newer listing request installed its result set first (task T194):
+                        // the table keeps it, as the legacy UI kept the listing requested last
+                        LOGGER.info("The {} of '{}' ended after a newer listing was installed: superseded, not listed",
+                                operation, next.queryText());
+                    }
                     return null;
                 case SOURCE_REPLACED:
                     if (run >= MAX_RUNS) {
@@ -774,7 +866,10 @@ public class SearchService implements ISearchService {
      * is already sorted by it, and keeps the keys it replaced; turning it off
      * gives them back while the session is still sorted by the time stamp
      * ({@link #switchTimelineView}). The listing arrives sorted by the new
-     * keys, with a single {@code results/CHANGED}.
+     * keys, with a single {@code results/CHANGED}, and runs the query of the
+     * newest search (T222). A sort requested before the toggle that ends
+     * after it installs nothing: the order of the view, or the keys it gives
+     * back, stays (T222).
      *
      * @return the result set listed, or {@code null} when a newer listing
      *         request installed its result set first (superseded, T194)
@@ -818,6 +913,13 @@ public class SearchService implements ISearchService {
      * forgotten either way. Installs nothing; the listeners of the mode hear
      * of the change.
      *
+     * <p>
+     * Turning the view on, and turning it off when it gives the kept keys
+     * back, set the sort keys of the session with a ticket of their own (task
+     * T222): a sort requested before that ends later installs nothing, so the
+     * order of the view (the time stamp, also over a sort by the time stamp
+     * chosen before it) or the keys given back stay.
+     *
      * @return whether the mode changed
      */
     private boolean switchTimelineView(boolean enabled) {
@@ -833,9 +935,12 @@ public class SearchService implements ISearchService {
                     keysBeforeTimeline = new KeptKeys(keys);
                     sortKeys = BY_TIME_STAMP;
                 }
+                // the order of the view from now on (T222)
+                keysRequest = requests.incrementAndGet();
             } else if (keysBeforeTimeline != null) {
                 if (byTimeStamp) {
                     sortKeys = keysBeforeTimeline.keys();
+                    keysRequest = requests.incrementAndGet();
                     LOGGER.debug("Timeline view off: sort keys {} given back in place of {}",
                             keysBeforeTimeline.keys(), keys);
                 }
@@ -896,24 +1001,50 @@ public class SearchService implements ISearchService {
     }
 
     /**
-     * Re-runs the last executed query with the current filter composition
+     * Re-runs the query of the listings with the current filter composition
      * (legacy {@code updateFileListing()} discipline — parts call this after
-     * mutating {@link FilterStateService} slots). Match-all when no search
-     * ran yet.
+     * mutating {@link FilterStateService} slots): the query of the newest
+     * search, also while that search still runs, and the query of a search
+     * that was canceled or failed (task T222; legacy
+     * {@code new UICaseSearcherFilter(searchText)}, {@code AppListener.java:91}).
+     * Match-all when no search ran yet.
      *
      * @return the installed result set, or {@code null} when a newer listing
      *         request installed its result set first (superseded, T194)
+     * @throws SessionClosedException when no session is open, or when the
+     *                                session was closed or replaced before
+     *                                the refresh finished (nothing installed)
      */
     public ResultSet refresh() {
-        String text = lastQueryText;
-        return runSearch(text == null ? "" : text);
+        CaseSession session = requireSession();
+        ListingRequest listing = refreshRequest(session);
+        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, listing.queryText()),
+                null, listing.ticket());
+    }
+
+    /**
+     * The query of the listings and the ticket of a refresh of
+     * {@code session}, taken together (task T222): a refresh whose ticket is
+     * newer than a search runs the query of that search.
+     *
+     * @throws SessionClosedException when {@code session} is no longer the
+     *                                open one
+     */
+    private ListingRequest refreshRequest(CaseSession session) {
+        synchronized (installLock) {
+            if (!isCurrentSession(session)) {
+                throw new SessionClosedException("The case session was closed before the refresh started");
+            }
+            return new ListingRequest(lastQueryText == null ? "" : lastQueryText, requests.incrementAndGet());
+        }
     }
 
     /**
      * {@link #refresh()} without the UI filter of slot {@code slot} (task
-     * T175): re-runs the last executed query with the filter composition
-     * minus that slot, makes the outcome the active result set and returns
-     * it. The metadata facet panel recounts over this listing, as the legacy
+     * T175): re-runs the query of the listings (the query of the newest
+     * search, task T222) with the filter composition minus that slot, makes
+     * the outcome the active result set and returns it. The metadata facet
+     * panel recounts over this listing, as the legacy
      * {@code MetadataPanel.populateList} counts over the listing it starts
      * with its own filter suspended, which the table then shows. The panel
      * clears its slot first; the slot is left out even when it is set again
@@ -930,8 +1061,9 @@ public class SearchService implements ISearchService {
      */
     public ResultSet refreshWithout(String slot) {
         CaseSession session = requireSession();
-        String text = lastQueryText == null ? "" : lastQueryText;
-        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text, slot), null);
+        ListingRequest listing = refreshRequest(session);
+        return computeAndInstall(session, Mode.REPLACE, "search",
+                basis -> searchOn(basis, listing.queryText(), slot), null, listing.ticket());
     }
 
     /**
@@ -957,8 +1089,12 @@ public class SearchService implements ISearchService {
      * lists the results again, as the legacy {@code updateFileListing}.</li>
      * </ul>
      * One result set is installed, already sorted, with a single
-     * {@code results/CHANGED}. When the slot was cleared before this call (the
-     * filter it refreshes is gone), the sort keys stay as they are.
+     * {@code results/CHANGED}, of the query of the listings (the query of the
+     * newest search, task T222). When the slot was cleared before this call
+     * (the filter it refreshes is gone), the sort keys stay as they are.
+     * Otherwise the score is the order of this request, also over a sort by
+     * score chosen before it: a sort requested before it that ends later
+     * installs nothing (task T222).
      *
      * @param session the session the search ran in
      * @param slot    the slot of the filter of the search
@@ -971,6 +1107,7 @@ public class SearchService implements ISearchService {
      */
     public ResultSet refreshByScore(CaseSession session, String slot) {
         String text;
+        long request;
         synchronized (installLock) {
             if (!isCurrentSession(session)) {
                 throw new SessionClosedException(
@@ -979,13 +1116,18 @@ public class SearchService implements ISearchService {
             FilterStateService filters = filterState;
             boolean filtered = filters == null || filters.getActiveFilters().containsKey(slot);
             SortKeys keys = sortKeys;
-            if (filtered && (keys == null || !keys.byScore())) {
-                keysBeforeScore.put(slot, new KeptKeys(keys));
-                sortKeys = BY_SCORE;
+            request = requests.incrementAndGet();
+            if (filtered) {
+                if (keys == null || !keys.byScore()) {
+                    keysBeforeScore.put(slot, new KeptKeys(keys));
+                    sortKeys = BY_SCORE;
+                }
+                // the order of this search from now on (T222)
+                keysRequest = request;
             }
             text = lastQueryText == null ? "" : lastQueryText;
         }
-        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text), null);
+        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text), null, request);
     }
 
     /**
@@ -995,7 +1137,9 @@ public class SearchService implements ISearchService {
      * the slot forgets them. Runs on the thread that cleared the slot, before
      * the refresh its caller runs, and installs nothing: the next result set of
      * a query is arranged by the keys given back. A close of the session drops
-     * the keys anyway ({@link #clear()}).
+     * the keys anyway ({@link #clear()}). The keys given back are set with a
+     * ticket of their own (task T222): a sort requested before that ends later
+     * installs nothing.
      */
     private void slotCleared(String slot) {
         synchronized (installLock) {
@@ -1003,6 +1147,7 @@ public class SearchService implements ISearchService {
             SortKeys keys = sortKeys;
             if (kept != null && keys != null && keys.byScore()) {
                 sortKeys = kept.keys();
+                keysRequest = requests.incrementAndGet();
                 LOGGER.debug("Filter {} cleared: sort keys {} given back in place of {}", slot, kept.keys(), keys);
             }
         }
@@ -1015,8 +1160,18 @@ public class SearchService implements ISearchService {
      * overtook runs again on the new source (T163), and a sort whose rows a
      * newer listing replaced while it ran sorts the rows of that listing
      * (T194). Once installed, its field and direction are the sort keys of the
-     * session, which every new result set of a query follows (T164).
+     * session, which every new result set of a query follows (T164). The sort
+     * takes its ticket when it starts, and installs nothing when it ends after
+     * a newer request set the sort keys (T222): a newer sort, also of the same
+     * listing, the timeline view turned on, or off when it gives keys back, a
+     * similarity search listed by score, or the keys given back when the
+     * filter of a similarity search is cleared; the order of the newer request
+     * stays, as the legacy sorts ran one at a time behind a modal window
+     * ({@code ResultTableRowSorter.java:98-108}).
      *
+     * @return the installed result set, or {@code null} when the session lists
+     *         nothing to sort or a newer request set the sort keys first
+     *         (superseded, T222)
      * @throws SessionClosedException when the session was closed or replaced
      *                                before the sort finished (nothing
      *                                installed)
@@ -1027,7 +1182,22 @@ public class SearchService implements ISearchService {
             return null;
         }
         return computeAndInstall(start.session(), Mode.REPLACE, "sort", basis -> sortOn(basis, field, ascending),
-                null);
+                null, requests.incrementAndGet());
+    }
+
+    /**
+     * Test hook (task T222): {@code probe} is told the field of each sort of
+     * the active result set ({@link #sortBy}), on the thread of the sort,
+     * after the sort took its ticket and before it orders the rows, on each
+     * run of the sort; the UI tests hold two sorts there and end them in the
+     * order they choose. {@code null} removes it.
+     *
+     * @return the previous probe, or {@code null}
+     */
+    public Consumer<String> setSortProbe(Consumer<String> probe) {
+        Consumer<String> previous = sortProbe;
+        sortProbe = probe;
+        return previous;
     }
 
     /**
@@ -1050,6 +1220,10 @@ public class SearchService implements ISearchService {
             return null;
         }
         ResultSet listed = base.resultSet();
+        Consumer<String> probe = sortProbe;
+        if (probe != null) {
+            probe.accept(field);
+        }
         try {
             MultiSearchResult rows;
             MultiSearchResult engineOrder;
@@ -1127,10 +1301,10 @@ public class SearchService implements ISearchService {
     }
 
     /**
-     * Clears the active result set, the last query, the sort keys (task T164)
-     * with the ones kept by the similarity searches (task T173) and by the
-     * timeline view (task T153), and the timeline view mode. Runs when the
-     * case session closes.
+     * Clears the active result set, the query of the listings (task T222), the
+     * sort keys (task T164) with the ones kept by the similarity searches
+     * (task T173) and by the timeline view (task T153), and the timeline view
+     * mode. Runs when the case session closes.
      */
     public void clear() {
         boolean timelineWasOn;
@@ -1201,6 +1375,13 @@ public class SearchService implements ISearchService {
      * again on them. A sort installed while a listing runs is no newer
      * listing: its rows are those of the listing it ordered.
      *
+     * <p>
+     * A sort is also dropped when a newer request set the sort keys (task
+     * T222): a newer sort, the timeline view, a similarity search by score or
+     * the keys given back ({@link #keysRequest}). It does not run again: the
+     * order of the newer request stays. The query of the listings is not
+     * changed by an install: a search sets it when it starts (task T222).
+     *
      * @param arrangedBy the sort keys {@code next} was arranged by (null: none),
      *                   ignored for a result set of a sort
      */
@@ -1222,6 +1403,10 @@ public class SearchService implements ISearchService {
                 return Outcome.SUPERSEDED;
             }
             if (next.fromSort()) {
+                if (request < keysRequest) {
+                    // a newer request set the sort keys: its order stays (task T222)
+                    return Outcome.SUPERSEDED;
+                }
                 if (!listed || current.resultSet().listing() != next.listing()) {
                     // the rows it ordered are no longer listed (task T194)
                     return Outcome.LISTING_REPLACED;
@@ -1236,9 +1421,12 @@ public class SearchService implements ISearchService {
             // a sort and a near-live refresh list the rows of the listing request of before
             long listingRequest = next.fromSort() || mode == Mode.REFRESH ? current.listingRequest() : request;
             active = new Active(next, session, basis.source(), request, listingRequest);
-            lastQueryText = next.queryText();
             if (next.sortField() != null) {
                 sortKeys = new SortKeys(next.sortField(), next.sortAscending());
+            }
+            if (next.fromSort()) {
+                // the keys of this sort, until a newer request sets them (task T222)
+                keysRequest = request;
             }
             return Outcome.INSTALLED;
         }

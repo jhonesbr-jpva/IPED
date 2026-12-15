@@ -72,7 +72,10 @@ import jakarta.inject.Inject;
  * the field and searches for nothing (divergence DV-116: the legacy then lists
  * the case with the empty query). A keyword of the case, a blank query and
  * the separator never enter the history ({@code addToRecentSearches},
- * {@code BookmarksController.java:60-62}).
+ * {@code BookmarksController.java:60-62}). A query is searched, kept in the
+ * history and shown in the field without the blanks at its ends, as the legacy
+ * trims it (task T222, inventory BU-02; {@code AppListener.java:130-132}); the
+ * separator is compared as it is, as in the legacy.
  *
  * <p>
  * A search of the bar (Enter in the field or the run button) shows the
@@ -316,8 +319,8 @@ public class SearchBarPart {
 
     private void runSearch() {
         searchesAsked++;
-        String queryText = queryCombo.getText();
-        if (QueryChoices.isSeparator(queryText, separator)) {
+        String typed = queryCombo.getText();
+        if (QueryChoices.isSeparator(typed, separator)) {
             // the separator is no query (legacy AppListener.java:126-128): the
             // field is emptied, as the legacy empties it, and nothing is
             // searched (task T200; the legacy lists the case with the empty
@@ -325,6 +328,13 @@ public class SearchBarPart {
             queryCombo.deselectAll();
             queryCombo.setText(""); //$NON-NLS-1$
             return;
+        }
+        // the query without the blanks at its ends is searched, kept in the
+        // history and shown in the field, as the legacy trims it (task T222;
+        // AppListener.java:130-132)
+        String queryText = typed.trim();
+        if (!queryText.equals(typed)) {
+            queryCombo.setText(queryText);
         }
         // the keywords of the case the search is asked in: a keyword never
         // enters the history (legacy addToRecentSearches, decided at Enter too)
