@@ -385,13 +385,6 @@ public class FiltersPanelPart {
         // the controls of the similarity filters follow their slots, from the filters of the moment on
         unsubscribeSimilarity = filterState.addChangeListener(this::followSimilarityFilters);
         followSimilarityFilters();
-        // T233 and T227: the filters of the moment, read here on the UI thread
-        // once the listeners are in. e4 creates the part the first time its tab
-        // shows (behind the metadata tab), so a filter applied before would
-        // leave the list empty, and "Clear" hidden, until the next change; a
-        // change made after the subscription reaches them through the
-        // listeners, which read the filters again when they run
-        showActiveFilters();
 
         // T195: the topics through the broker (never @UIEventTopic, whose e4
         // supplier could fail the creation of the part while one of them was
@@ -401,6 +394,15 @@ public class FiltersPanelPart {
                 .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed)
                 // T235: the search of the listing is a filterer of the list
                 .on(UiEventTopics.RESULTS_CHANGED, Object.class, payload -> showActiveFilters());
+        // T233, T227 and T235: the filters of the moment, read here on the UI
+        // thread once every notice the list follows is subscribed (the changes
+        // of the filters and of the timeline view, and the listings, whose
+        // query is the search filterer). e4 creates the part the first time its
+        // tab shows (behind the metadata tab), so a filter applied before would
+        // leave the list empty, and "Clear" hidden, until the next change; a
+        // change made after the subscriptions reaches them through the
+        // listeners, which read the filters again when they run
+        showActiveFilters();
         if (sessionManager.getSession() != null) {
             loadStore();
         }

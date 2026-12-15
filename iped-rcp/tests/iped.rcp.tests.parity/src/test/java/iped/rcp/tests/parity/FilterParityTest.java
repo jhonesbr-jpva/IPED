@@ -615,11 +615,15 @@ class FilterParityTest {
      * ({@code App.java:2141-2147,2178-2182}): at 50% the slot holds the query
      * of {@code SimilarDocumentSearch.getQueryForSimilarDocs} with 50% and
      * lists what the legacy composition lists with it. Guarded by the
-     * capability: the term vectors of the case and a reference with content.
+     * capability of the index, as {@link #similarDocumentMatchesLegacyQuery}:
+     * a reference whose term vectors give the legacy search enough terms. Not
+     * by {@code SimilarityFilters.isSimilarDocumentsEnabled}, which reads the
+     * engine configuration of the JVM: in the parity JVM shared by the
+     * classes, that is the configuration of the first case any class opened,
+     * and the full suite skipped the leg there (review of wave 5, lane D).
      */
     @Test
     void similarDocumentThresholdMakesTheLegacyQueryAgain() throws Exception {
-        assumeTrue(SimilarityFilters.isSimilarDocumentsEnabled(), "the case stores no term vectors");
         SimilarDocumentSearch legacy = new SimilarDocumentSearch();
         IItemId reference = null;
         for (String candidates : List.of(BasicProps.TYPE + ":txt", BasicProps.TYPE + ":html", BasicProps.TYPE + ":pdf")) {
