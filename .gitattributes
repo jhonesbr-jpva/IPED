@@ -71,6 +71,8 @@
 /iped-app/resources/config/conf/AppIDs.txt -text
 # Unmodified copy of the pdf.js 6.5.438 legacy dist (task T136): stored and checked out as is
 /iped-rcp/bundles/iped.rcp.viewers/web/vendor/** -text
+# Unmodified copies of the npm packages leaflet@1.9.4 and leaflet.gridlayer.googlemutant@0.15.0 (task T137)
+/iped-rcp/bundles/iped.rcp.specialized/src/main/resources/iped/rcp/specialized/map/vendor/** -text
 
 #
 # Exclude files from exporting

@@ -410,7 +410,33 @@ leaflet-arrowheads, L.KML)
   licenses/leaflet-arrowheads.txt); Leaflet.GeometryUtil: BSD 3 clause (text in
   licenses/Leaflet.GeometryUtil.txt).
 - Usage: map page of the georeferencing view (iped-geo jar, iped/geo/openstreet/).
-  Leaflet itself (1.9.4) is loaded from unpkg.com at runtime and is not distributed.
+  The legacy Swing analysis UI loads Leaflet itself (1.9.4) and the CSS files of
+  Leaflet.markercluster from unpkg.com at runtime; the RCP analysis UI embeds the Leaflet
+  core (entry "Leaflet 1.9.4" below) and the CSS copies of the iped-geo jar
+  (iped/geo/openstreet/MarkerCluster.css and MarkerCluster.Default.css) in the map page.
+
+Leaflet 1.9.4
+- Site: https://leafletjs.com/ ; https://github.com/Leaflet/Leaflet/tree/v1.9.4
+- License: BSD 2-Clause License (text in licenses/Leaflet.txt, the LICENSE file of the
+  npm package leaflet@1.9.4).
+- Source: the npm package leaflet@1.9.4 (https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz);
+  dist/leaflet.js and dist/leaflet.css, whose SHA-256 are the integrity values of the
+  main.html of iped-geo, and the five images of dist/images.
+- Usage: map page of the RCP analysis UI, bundled inside ui/plugins/iped.rcp.specialized_*.jar
+  (iped/rcp/specialized/map/vendor/leaflet-1.9.4): the map opens without network access.
+
+Leaflet.GridLayer.GoogleMutant 0.15.0
+- Site: https://gitlab.com/IvanSanchez/Leaflet.GridLayer.GoogleMutant
+- License: Beerware License (text in licenses/Leaflet.GridLayer.GoogleMutant.txt, the LICENSE
+  file of the npm package, followed by the MIT License notice of js-lru by Rasmus Andersson,
+  https://github.com/rsms/js-lru, whose code the file embeds).
+- Source: the npm package leaflet.gridlayer.googlemutant@0.15.0
+  (https://registry.npmjs.org/leaflet.gridlayer.googlemutant/-/leaflet.gridlayer.googlemutant-0.15.0.tgz),
+  dist/Leaflet.GoogleMutant.js.
+- Usage: Google Maps layer of the map page of the RCP analysis UI, bundled inside
+  ui/plugins/iped.rcp.specialized_*.jar (iped/rcp/specialized/map/vendor/googlemutant-0.15.0) and
+  put in the page only with a Google Maps tile source (the Maps JavaScript API itself is
+  loaded from Google and is not distributed). The legacy Swing UI loads it from unpkg.com.
 
 Graph node icons (link analysis view)
 - Site: https://www.flaticon.com/ ; https://github.com/iconic/open-iconic ;

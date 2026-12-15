@@ -13,7 +13,12 @@
 # still hashes to the recorded value and that the copy in licenses/ equals it.
 # The W3C text comes from the Eclipse Orbit bundle that the RCP product ships;
 # that source is read from the local Tycho p2 cache (~/.m2) and transcoded from
-# ISO-8859-1 to UTF-8, as it was when copied. The pdf.js texts (T136) come from the
+# ISO-8859-1 to UTF-8, as it was when copied. The texts of the Leaflet core and of
+# GoogleMutant (T137) come from their npm packages (a "tgz:" source: the package is
+# downloaded once and the entry read from it); the GoogleMutant text is a composite
+# source, a tuple of parts joined by a line feed, whose second part is a range of
+# lines of a file of the package ("#L<first>-L<last>", each line ended by a line
+# feed). The pdf.js texts (T136) come from the
 # release zip of pdf.js (a "zip:" source: the zip is downloaded once and the entry
 # read from it).
 #
@@ -30,6 +35,7 @@ import io
 import os
 import re
 import sys
+import tarfile
 import urllib.request
 import zipfile
 
@@ -53,6 +59,14 @@ ORBIT_JAR = ("p2/osgi/bundle/org.eclipse.orbit.xml-apis-ext/1.0.0.v20230923-0644
 # web/vendor/pdfjs (sha256 55138aa33b5f1f6f68809895338b947f395f344eb6381d424b2420d6daa6a844)
 PDFJS_ZIP = ("zip:https://github.com/mozilla/pdf.js/releases/download/v6.5.438/"
              "pdfjs-6.5.438-legacy-dist.zip")
+# T137: the npm packages of the Leaflet core and of GoogleMutant that iped.rcp.specialized
+# embeds in iped/rcp/specialized/map/vendor/ (tarball sha512 integrity as published:
+# leaflet-1.9.4.tgz nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==,
+# leaflet.gridlayer.googlemutant-0.15.0.tgz
+# kA5jCOBhCPigyue6YpZMhXMVYA1hM2pDIaJ6u0wSSiSZ2TQ4kZfKuhwkIexcadJfs0BP4FyhZIDZC7hmTlvjOA==)
+NPM_LEAFLET = "tgz:https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz"
+NPM_GOOGLEMUTANT = ("tgz:https://registry.npmjs.org/leaflet.gridlayer.googlemutant/-/"
+                    "leaflet.gridlayer.googlemutant-0.15.0.tgz")
 
 # Texts added by T159: (path under licenses/, source, sha256 of the source,
 # sha256 of the LF-normalized copy). A source is a URL, a gitiles URL ending in
@@ -184,6 +198,17 @@ T159_TEXTS = [
      "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1", None),
     ("pdf.js/LICENSE_QCMS", PDFJS_ZIP + "!web/wasm/LICENSE_QCMS",
      "36d847ae882f6574ebc72f56a4f354e4f104fde4a584373496482e97d52d31bc", None),
+    # T137: the LICENSE of leaflet@1.9.4, byte for byte (CRLF in the package; the copy is
+    # stored with LF, so its hash is the one of the LF-normalized source)
+    ("Leaflet.txt", NPM_LEAFLET + "!package/LICENSE",
+     "53e8dc25862014e4324741ca18fbe3611e11d42ef69f59f86ea8c5389647d4cb",
+     "bbc959aaef7488b38942e7f05cfd1244351f8bce54261951ea17dd7cf60f894b"),
+    # T137: the LICENSE of leaflet.gridlayer.googlemutant@0.15.0 (Beerware), a blank line
+    # and the MIT notice of js-lru from the header of its dist/Leaflet.GoogleMutant.js
+    ("Leaflet.GridLayer.GoogleMutant.txt",
+     (NPM_GOOGLEMUTANT + "!package/LICENSE",
+      NPM_GOOGLEMUTANT + "!package/dist/Leaflet.GoogleMutant.js#L23-L43"),
+     "c186620b741660eaef7a1a494b3bd748598ed0386d42a38edb7edea04c098b4c", None),
 ]
 
 
@@ -229,10 +254,37 @@ def cited_paths(text):
 
 
 ZIP_CACHE = {}
+TGZ_CACHE = {}
 
 
 def fetch(source):
     """Downloads (or reads, for p2jar:) the bytes of a source."""
+    if isinstance(source, tuple):
+        parts = []
+        for part in source:
+            data, skipped = fetch(part)
+            if skipped:
+                return None, skipped
+            parts.append(data)
+        return b"\n".join(parts), None
+    if "#L" in source:
+        source, lines = source.split("#L", 1)
+        first, last = (int(n) for n in lines.split("-L", 1))
+        data, skipped = fetch(source)
+        if skipped:
+            return None, skipped
+        return b"\n".join(data.split(b"\n")[first - 1:last]) + b"\n", None
+    if source.startswith("tgz:"):
+        url, entry = source[len("tgz:"):].split("!", 1)
+        if url not in TGZ_CACHE:
+            request = urllib.request.Request(url, headers={"User-Agent": "license-text-check/1.0"})
+            with urllib.request.urlopen(request, timeout=120) as response:
+                TGZ_CACHE[url] = response.read()
+        with tarfile.open(fileobj=io.BytesIO(TGZ_CACHE[url]), mode="r:gz") as tar:
+            member = tar.extractfile(entry)
+            if member is None:
+                raise IOError("not a file in the package: " + entry)
+            return member.read(), None
     if source.startswith("zip:"):
         url, entry = source[len("zip:"):].split("!", 1)
         if url not in ZIP_CACHE:
@@ -310,7 +362,7 @@ def main():
         expected = copy_sha or source_sha
         if sha256(data) != expected:
             errors.append(f"{path}: sha256 {sha256(data)} differs from the recorded {expected}")
-    print(f"T159 texts checked: {len(T159_TEXTS)} (with the T136 texts of pdf.js)")
+    print(f"T159 texts checked: {len(T159_TEXTS)} (with the T136 texts of pdf.js and the T137 texts of the map)")
 
     # 4. optional: sources again
     if args.fetch:
@@ -327,7 +379,10 @@ def main():
             if sha256(data) != source_sha:
                 errors.append(f"{path}: source now hashes to {sha256(data)}, recorded {source_sha}")
                 continue
-            expected_copy = data if copy_sha is None else data.decode("iso-8859-1").encode("utf-8")
+            # the W3C text was transcoded from ISO-8859-1 when copied; every other copy is
+            # byte for byte (the comparison is on LF-normalized bytes)
+            transcoded = copy_sha is not None and isinstance(source, str) and source.startswith("p2jar:")
+            expected_copy = data.decode("iso-8859-1").encode("utf-8") if transcoded else data
             if not os.path.isfile(path):
                 continue  # already reported as missing
             if lf(read_bytes(path)) != lf(expected_copy):
