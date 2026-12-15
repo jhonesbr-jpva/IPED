@@ -48,6 +48,7 @@ import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Sash;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
@@ -56,7 +57,6 @@ import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotMenu;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
-import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.FixMethodOrder;
@@ -754,7 +754,7 @@ public class TimelinePartTest {
                 RGB[] colors = canvas.themeColors();
                 return colors[0] != null && dark(colors[0]) && dark(colors[1]) && !dark(colors[2]);
             }));
-            assertTrue("the legend is dark", ui(() -> dark(part.legend().getBackground().getRGB())));
+            assertTrue("the legend is dark", ui(() -> dark(part.legend().paintBackground().getRGB())));
         } finally {
             ui(() -> {
                 engine.setTheme(before, false);
@@ -763,7 +763,7 @@ public class TimelinePartTest {
         }
         waitFor("the chart follows the theme back", () -> ui(() -> {
             canvas.render();
-            return canvas.themeColors()[0].equals(canvas.getBackground().getRGB());
+            return canvas.themeColors()[0].equals(canvas.getParent().getBackground().getRGB());
         }));
     }
 
@@ -788,6 +788,8 @@ public class TimelinePartTest {
         CaseSession previous = sessions.getSession();
         // the close of the reopen saves the bookmarks of the session: the files go back after the test
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        // the driver waits on the results table, which the tab of the chart hides
+        bot.cTabItem(RESULTS_TAB).activate();
         SearchBarDriver.reopenCase(bot, OPEN_TIMEOUT_MS);
         ui(() -> {
             partService().showPart(PART_ID, PartState.ACTIVATE);
@@ -893,13 +895,19 @@ public class TimelinePartTest {
         waitFor("the chart did not count again", () -> ui(() -> canvas.installs() > installs && !canvas.isLoading()));
     }
 
-    /** The listing after {@code before}, once the table shows it and the chart counted it. */
+    /**
+     * The listing after {@code before}, once the results table — hidden behind
+     * the tab of the chart, so looked up among the hidden controls — lists it
+     * and the chart counted it.
+     */
     private ResultSet waitListing(ResultSet before) {
-        SWTBotTable table = bot.tableWithId(TriageFlowTest.RESULTS_TABLE_ID);
+        Table table = (Table) MainWindow.control(TriageFlowTest.RESULTS_TABLE_ID);
+        assertNotNull("the results table has its widget id", table);
         waitFor("the listing did not change", () -> {
             ResultSet current = search.getCurrent();
-            return current != null && current != before && table.rowCount() == current.size()
-                    && SearchBarDriver.columnsSettled(table) >= current.generation();
+            return current != null && current != before && ui(() -> table.getItemCount() == current.size()
+                    && table.getData(SearchBarDriver.COLUMNS_GENERATION_KEY) instanceof Long settled
+                    && settled >= current.generation());
         });
         settle();
         return search.getCurrent();
@@ -1090,7 +1098,8 @@ public class TimelinePartTest {
 
     private static boolean hasEmbedded(Composite parent) {
         for (Control child : parent.getChildren()) {
-            if ((child.getStyle() & SWT.EMBEDDED) != 0) {
+            // SWT.EMBEDDED shares its bit with SWT.CENTER, the alignment of a button
+            if (child instanceof Composite && (child.getStyle() & SWT.EMBEDDED) != 0) {
                 return true;
             }
             if (child instanceof Composite composite && hasEmbedded(composite)) {

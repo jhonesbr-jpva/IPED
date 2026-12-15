@@ -189,7 +189,8 @@ public final class IntervalDialog extends Dialog {
     /** The instant of a bound, or {@code null} for an open start. */
     private Long bound(int line, boolean start) {
         Interval interval = intervals.get(line);
-        return start ? interval.start() : interval.end();
+        // boxed on both sides: a conditional with a long would unbox the open start
+        return start ? interval.start() : Long.valueOf(interval.end());
     }
 
     private void dateField(int line, boolean start) {

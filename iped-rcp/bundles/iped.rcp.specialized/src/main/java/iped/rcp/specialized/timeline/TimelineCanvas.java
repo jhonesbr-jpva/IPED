@@ -813,18 +813,15 @@ public final class TimelineCanvas extends Canvas {
         if (visible == null || plot.width <= 0 || x == panLastX) {
             return;
         }
-        double width = (double) visible[1] - visible[0];
-        double shift = -(x - panLastX) * width / plot.width;
+        // a pan keeps the width to the millisecond
+        long width = visible[1] - visible[0];
+        long shift = Math.round(-(x - panLastX) * (double) width / plot.width);
         panLastX = x;
         long[] bounds = axisBounds();
-        double start = visible[0] + shift;
-        if (start < bounds[0]) {
-            start = bounds[0];
-        }
-        if (start + width > bounds[1]) {
-            start = bounds[1] - width;
-        }
-        if (setRange(start, start + width)) {
+        long start = Math.max(bounds[0], Math.min(bounds[1] - width, visible[0] + shift));
+        state.setVisibleRange(start, start + width);
+        invalidate();
+        if (state.getUnit().isWindowed() && !insideCountedWindow(start, start + width)) {
             recount.run();
         }
     }
@@ -1020,7 +1017,7 @@ public final class TimelineCanvas extends Canvas {
         if (area.width <= 0 || area.height <= 0) {
             return false;
         }
-        RGB background = getBackground().getRGB();
+        RGB background = themeBackground(this).getRGB();
         Rectangle bounds = new Rectangle(0, 0, area.width, area.height);
         if (buffer == null || !bufferValid || !buffer.getBounds().equals(bounds)
                 || !background.equals(renderedBackground)) {
@@ -1054,14 +1051,32 @@ public final class TimelineCanvas extends Canvas {
         return color(new RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
     }
 
+    /**
+     * The background of the theme: that of the composite the chart lies in.
+     * The CSS engine of e4 matches a type selector by the simple class name of
+     * the widget only ({@code WidgetElement.computeLocalName}), so the
+     * {@code Canvas} rule of the dark theme does not reach a subclass of
+     * {@code Canvas}; it reaches the {@code SashForm} that holds the chart.
+     */
+    static Color themeBackground(org.eclipse.swt.widgets.Control control) {
+        Composite parent = control.getParent();
+        return parent == null ? control.getBackground() : parent.getBackground();
+    }
+
+    /** The text color of the theme: that of the composite the chart lies in ({@link #themeBackground}). */
+    static Color themeForeground(org.eclipse.swt.widgets.Control control) {
+        Composite parent = control.getParent();
+        return parent == null ? control.getForeground() : parent.getForeground();
+    }
+
     /** Whether {@code rgb} is a dark background (perceived luminance below the middle). */
     static boolean isDark(RGB rgb) {
         return (rgb.red * 299 + rgb.green * 587 + rgb.blue * 114) / 1000 < 128;
     }
 
     private void renderChart(GC gc, Rectangle area) {
-        Color background = getBackground();
-        Color text = getForeground();
+        Color background = themeBackground(this);
+        Color text = themeForeground(this);
         boolean dark = isDark(background.getRGB());
         Color plotBackground = dark ? background : getDisplay().getSystemColor(SWT.COLOR_LIST_BACKGROUND);
         renderedBackground = background.getRGB();
@@ -1261,7 +1276,7 @@ public final class TimelineCanvas extends Canvas {
 
     private void drawOverlay(GC gc) {
         long[] visible = state.getVisibleRange();
-        Color text = getForeground();
+        Color text = themeForeground(this);
         if (visible != null && plot.width > 0 && counts != null) {
             if (gesture == Gesture.INTERVAL && intervalEnd != null) {
                 // the band being dragged: gray, the start inside it, a line and the end after it
@@ -1337,7 +1352,7 @@ public final class TimelineCanvas extends Canvas {
         int radius = 12;
         int cx = area.width / 2;
         int cy = area.height / 2 - size.y;
-        gc.setForeground(getForeground());
+        gc.setForeground(themeForeground(this));
         gc.setLineWidth(3);
         gc.drawArc(cx - radius, cy - radius, 2 * radius, 2 * radius, -spinnerStep * 30, 270);
         gc.setLineWidth(1);

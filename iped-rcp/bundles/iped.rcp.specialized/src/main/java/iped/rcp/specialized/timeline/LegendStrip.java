@@ -261,11 +261,19 @@ public final class LegendStrip extends Canvas {
         return colors.computeIfAbsent(rgb, key -> new Color(getDisplay(), key));
     }
 
+    /**
+     * The background the legend paints: the theme's under a dark theme, the
+     * background of a list under a light one (the legacy {@code Viewer.background}).
+     */
+    public Color paintBackground() {
+        Color themed = TimelineCanvas.themeBackground(this);
+        return TimelineCanvas.isDark(themed.getRGB()) ? themed : getDisplay().getSystemColor(SWT.COLOR_LIST_BACKGROUND);
+    }
+
     private void paint(Event e) {
         GC gc = e.gc;
         Rectangle area = getClientArea();
-        boolean dark = TimelineCanvas.isDark(getBackground().getRGB());
-        Color background = dark ? getBackground() : getDisplay().getSystemColor(SWT.COLOR_LIST_BACKGROUND);
+        Color background = paintBackground();
         gc.setBackground(background);
         gc.fillRectangle(area);
         Set<String> hidden = state.getHiddenEvents();
@@ -278,7 +286,7 @@ public final class LegendStrip extends Canvas {
             }
             String item = items.get(i);
             boolean selected = selection.contains(item);
-            Color foreground = selected ? color(SELECTED_FOREGROUND) : getForeground();
+            Color foreground = selected ? color(SELECTED_FOREGROUND) : TimelineCanvas.themeForeground(this);
             if (selected) {
                 gc.setBackground(color(SELECTED_BACKGROUND));
                 gc.fillRectangle(cell);
@@ -301,7 +309,7 @@ public final class LegendStrip extends Canvas {
                 gc.drawLine(textX, y, textX + width, y);
             }
             if (i == lead && isFocusControl()) {
-                gc.setForeground(getForeground());
+                gc.setForeground(TimelineCanvas.themeForeground(this));
                 gc.drawFocus(cell.x, cell.y, cell.width, cell.height);
             }
         }

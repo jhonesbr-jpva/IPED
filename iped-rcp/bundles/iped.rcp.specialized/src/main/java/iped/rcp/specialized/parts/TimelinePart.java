@@ -45,6 +45,7 @@ import iped.rcp.specialized.timeline.TimelineActions;
 import iped.rcp.specialized.timeline.TimelineCanvas;
 import iped.rcp.specialized.timeline.TimelineMenus;
 import iped.rcp.specialized.timeline.TimelineSession;
+import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
@@ -143,8 +144,9 @@ public class TimelinePart {
         TimelineMenus menus = new TimelineMenus(canvas, actions, chart.state());
         canvas.wire(actions, menus, this::refreshChart, this::showTableHighlights);
         legend.setMenus(menus);
-        divided.addListener(SWT.Resize, event -> watchDividers());
-        watchDividers();
+        // the dividers appear with the first layout of the panel, after its resize
+        divided.addListener(SWT.Resize, event -> divided.getDisplay().asyncExec(this::watchDividers));
+        divided.getDisplay().asyncExec(this::watchDividers);
 
         Display display = parent.getDisplay();
         stateUnsubscriber = chart.state().addListener(() -> display.asyncExec(() -> {
@@ -165,7 +167,14 @@ public class TimelinePart {
         subscriptions = new UiEventSubscriptions(eventBroker)
                 .on(UiEventTopics.RESULTS_CHANGED, Long.class, generation -> refreshChart())
                 .on(UiEventTopics.CASE_OPENED, Object.class, payload -> caseOpened())
-                .on(UiEventTopics.CASE_CLOSED, Object.class, payload -> caseClosed());
+                .on(UiEventTopics.CASE_CLOSED, Object.class, payload -> caseClosed())
+                // the theme engine styles the containers, which the chart and the legend paint with
+                .onEvent(ViewerLoadCoordinator.THEME_CHANGED_TOPIC, event -> {
+                    if (!canvas.isDisposed()) {
+                        canvas.invalidate();
+                        legend.redraw();
+                    }
+                });
         if (sessionManager.getSession() != null) {
             caseOpened();
         }
@@ -356,6 +365,9 @@ public class TimelinePart {
 
     /** The dividers of the panel (made again by each layout of a new orientation) toggle with Shift+click. */
     private void watchDividers() {
+        if (divided.isDisposed()) {
+            return;
+        }
         for (Control child : divided.getChildren()) {
             if (child instanceof Sash sash && sash.getData(SWTBOT_KEY) == null) {
                 sash.setData(SWTBOT_KEY, DIVIDER_ID);
@@ -386,11 +398,7 @@ public class TimelinePart {
             divided.setWeights(new int[] { Math.max(1, size.height - LEGEND_HEIGHT), LEGEND_HEIGHT });
         }
         divided.layout(true);
-        divided.getDisplay().asyncExec(() -> {
-            if (!divided.isDisposed()) {
-                watchDividers();
-            }
-        });
+        divided.getDisplay().asyncExec(this::watchDividers);
     }
 
     // ------------------------------------------------------------------
