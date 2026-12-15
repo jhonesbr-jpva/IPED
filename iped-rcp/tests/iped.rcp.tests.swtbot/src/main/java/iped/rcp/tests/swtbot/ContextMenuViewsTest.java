@@ -21,11 +21,10 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 import org.apache.lucene.document.Document;
-import org.apache.lucene.index.MultiTerms;
-import org.apache.lucene.index.Term;
-import org.apache.lucene.index.Terms;
+import org.apache.lucene.document.SortedDocValuesField;
+import org.apache.lucene.index.MultiDocValues;
+import org.apache.lucene.index.SortedDocValues;
 import org.apache.lucene.index.TermsEnum;
-import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.util.BytesRef;
 import org.apache.tika.mime.MediaType;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
@@ -1161,10 +1160,12 @@ public class ContextMenuViewsTest {
      */
     private IItemId firstMessageWithChat() throws Exception {
         IPEDMultiSource source = source();
+        // the whole types are in the doc values of the content type: its indexed field is tokenized
+        // (wave 5, lane D, step 4: the terms of the field never parsed as a message type)
         List<String> types = new ArrayList<>();
-        Terms terms = MultiTerms.getTerms(source.getReader(), BasicProps.CONTENTTYPE);
-        if (terms != null) {
-            TermsEnum each = terms.iterator();
+        SortedDocValues values = MultiDocValues.getSortedValues(source.getReader(), BasicProps.CONTENTTYPE);
+        if (values != null) {
+            TermsEnum each = values.termsEnum();
             for (BytesRef term = each.next(); term != null; term = each.next()) {
                 MediaType type = MediaType.parse(term.utf8ToString());
                 if (type != null && (MediaTypes.isInstanceOf(type, MediaTypes.CHAT_MESSAGE_MIME)
@@ -1174,7 +1175,8 @@ public class ContextMenuViewsTest {
             }
         }
         for (String type : types) {
-            IPEDSearcher searcher = new IPEDSearcher(source, new TermQuery(new Term(BasicProps.CONTENTTYPE, type)));
+            IPEDSearcher searcher = new IPEDSearcher(source,
+                    SortedDocValuesField.newSlowExactQuery(BasicProps.CONTENTTYPE, new BytesRef(type)));
             searcher.setRewritequery(false);
             MultiSearchResult candidates = searcher.multiSearch();
             for (int i = 0; i < Math.min(200, candidates.getLength()); i++) {

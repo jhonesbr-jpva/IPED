@@ -24,11 +24,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
+import org.apache.lucene.document.SortedDocValuesField;
 import org.apache.lucene.index.MultiTerms;
-import org.apache.lucene.index.Term;
 import org.apache.lucene.index.Terms;
 import org.apache.lucene.index.TermsEnum;
-import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.util.BytesRef;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
@@ -329,9 +328,7 @@ public class GoToChatTest {
 
     /** The WhatsApp messages of the case that have a chat, by chat. */
     private static Map<IItemId, List<IItemId>> messagesByChat(IPEDMultiSource source) throws IOException {
-        IPEDSearcher searcher = new IPEDSearcher(source, new TermQuery(new Term(BasicProps.CONTENTTYPE, WHATSAPP_MESSAGE)));
-        searcher.setRewritequery(false);
-        MultiSearchResult messages = searcher.multiSearch();
+        MultiSearchResult messages = whatsAppMessages(source);
         Map<IItemId, List<IItemId>> byChat = new LinkedHashMap<>();
         for (int i = 0; i < messages.getLength(); i++) {
             IItemId message = messages.getItem(i);
@@ -347,9 +344,22 @@ public class GoToChatTest {
     }
 
     /**
+     * The WhatsApp messages of the case: the exact type in the doc values of
+     * the content type (the indexed field is tokenized, so a term of the whole
+     * type matches nothing).
+     */
+    private static MultiSearchResult whatsAppMessages(IPEDMultiSource source) throws IOException {
+        IPEDSearcher searcher = new IPEDSearcher(source,
+                SortedDocValuesField.newSlowExactQuery(BasicProps.CONTENTTYPE, new BytesRef(WHATSAPP_MESSAGE)));
+        searcher.setRewritequery(false);
+        return searcher.multiSearch();
+    }
+
+    /**
      * What the case has, for a failure message: the number of items, the
-     * content types with "whatsapp" or "chat" and their counts, and the type,
-     * chat rule and parent of the first WhatsApp messages.
+     * terms "whatsapp" and "chat" of the (tokenized) content type with the
+     * number of items that have them, and the type, chat rule and parent of
+     * the first WhatsApp messages.
      */
     private static String describe(IPEDMultiSource source) {
         StringBuilder text = new StringBuilder("items=" + source.getTotalItems()); //$NON-NLS-1$
@@ -360,14 +370,11 @@ public class GoToChatTest {
                 for (BytesRef term = each.next(); term != null; term = each.next()) {
                     String type = term.utf8ToString();
                     if (type.contains("whatsapp") || type.contains("chat")) { //$NON-NLS-1$ //$NON-NLS-2$
-                        text.append(", ").append(type).append('=').append(each.docFreq()); //$NON-NLS-1$
+                        text.append(", term ").append(type).append('=').append(each.docFreq()); //$NON-NLS-1$
                     }
                 }
             }
-            IPEDSearcher searcher = new IPEDSearcher(source,
-                    new TermQuery(new Term(BasicProps.CONTENTTYPE, WHATSAPP_MESSAGE)));
-            searcher.setRewritequery(false);
-            MultiSearchResult messages = searcher.multiSearch();
+            MultiSearchResult messages = whatsAppMessages(source);
             text.append("; messages=").append(messages.getLength()); //$NON-NLS-1$
             for (int i = 0; i < Math.min(3, messages.getLength()); i++) {
                 IItemId message = messages.getItem(i);
