@@ -331,7 +331,7 @@ class HexSettingsStoreTest {
         assertEquals(21, newer.settings().fontSize);
 
         Path bom = folder.resolve("bom.properties");
-        Files.write(bom, ("﻿version=1\nbytesPerLine=32\n").getBytes(StandardCharsets.UTF_8));
+        Files.write(bom, ("\uFEFFversion=1\nbytesPerLine=32\n").getBytes(StandardCharsets.UTF_8));
         Loaded loaded = HexSettingsStore.read(bom);
         assertEquals(Status.READ, loaded.status(), "a text editor may write a byte order mark");
         assertEquals(32, loaded.settings().bytesPerLine);

@@ -55,9 +55,9 @@ import iped.rcp.viewers.hex.HexSettings.ViewMode;
  * theme, also after a save (DV-106). The values are escaped only where the
  * properties format needs it (a backslash, a leading blank, line breaks and
  * other control characters), so the file reads as written and
- * {@link Properties#load(Reader)} reads it back. On read, a value that is invalid or out
- * of the range of the dialog takes the legacy default of its option (one WARN
- * names the keys), as does a missing key. A file that cannot be read (an I/O
+ * {@link Properties#load(Reader)} reads it back. On read, a value that is
+ * invalid or out of the range of the dialog takes the legacy default of its
+ * option (one WARN names the keys), as does a missing key. A file that cannot be read (an I/O
  * error, bytes that are not UTF-8, a malformed escape, more than
  * {@value #MAX_FILE_SIZE} bytes) or that has no valid {@value #VERSION_KEY}
  * reads as {@link Status#UNREADABLE} with the defaults and a WARN, as the
@@ -121,7 +121,7 @@ public final class HexSettingsStore {
 
     private static final Pattern COLOR = Pattern.compile("#[0-9A-Fa-f]{6}"); //$NON-NLS-1$
 
-    private static final char BYTE_ORDER_MARK = '﻿';
+    private static final char BYTE_ORDER_MARK = '\uFEFF';
 
     /** How a read went. */
     public enum Status {
