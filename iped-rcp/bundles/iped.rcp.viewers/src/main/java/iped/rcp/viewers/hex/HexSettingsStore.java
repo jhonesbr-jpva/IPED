@@ -13,8 +13,10 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
@@ -45,12 +47,15 @@ import iped.rcp.viewers.hex.HexSettings.ViewMode;
  *
  * <p>
  * Format: {@value #VERSION_KEY}{@code =}{@value #VERSION} and one key per
- * option of the settings dialog, the enumerations by name, the numbers in
- * decimal, the flags as {@code true} or {@code false} and the font family
- * (none for the platform text font). The 15 colors are written as
- * {@code #rrggbb} only when the user picked them, with
+ * option of the settings dialog, in the order of the dialog, the enumerations
+ * by name, the numbers in decimal, the flags as {@code true} or {@code false}
+ * and the font family (none for the platform text font). The 15 colors are
+ * written as {@code #rrggbb} only when the user picked them, with
  * {@value #CUSTOM_COLORS_KEY}{@code =true}; without them the colors follow the
- * theme, also after a save (DV-106). On read, a value that is invalid or out
+ * theme, also after a save (DV-106). The values are escaped only where the
+ * properties format needs it (a backslash, a leading blank, line breaks and
+ * other control characters), so the file reads as written and
+ * {@link Properties#load(Reader)} reads it back. On read, a value that is invalid or out
  * of the range of the dialog takes the legacy default of its option (one WARN
  * names the keys), as does a missing key. A file that cannot be read (an I/O
  * error, bytes that are not UTF-8, a malformed escape, more than
@@ -109,8 +114,10 @@ public final class HexSettingsStore {
     /** Prefix of the color keys: {@code color.<name>}, see {@link #colorKey}. */
     public static final String COLOR_KEY_PREFIX = "color."; //$NON-NLS-1$
 
-    private static final String COMMENT = "IPED analysis UI: settings of the hex viewer. The colors are written only " //$NON-NLS-1$
-            + "when picked by the user (colors.custom=true); without them they follow the theme."; //$NON-NLS-1$
+    /** The comment lines at the top of a written file. */
+    private static final List<String> COMMENTS = List.of("# IPED analysis UI: settings of the hex viewer.", //$NON-NLS-1$
+            "# The colors are written only when picked by the user (colors.custom=true); without them they follow", //$NON-NLS-1$
+            "# the theme. An invalid value or one out of the range of the settings dialog reads as its default."); //$NON-NLS-1$
 
     private static final Pattern COLOR = Pattern.compile("#[0-9A-Fa-f]{6}"); //$NON-NLS-1$
 
@@ -354,14 +361,23 @@ public final class HexSettingsStore {
         if (folder != null) {
             Files.createDirectories(folder);
         }
-        Properties properties = properties(settings);
+        Map<String, String> entries = entries(settings);
         Path temp = target.resolveSibling(target.getFileName() + "." + ProcessHandle.current().pid() + "." //$NON-NLS-1$ //$NON-NLS-2$
                 + System.nanoTime() + ".tmp"); //$NON-NLS-1$
         try {
             try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW,
                     StandardOpenOption.WRITE)) {
-                // store(Writer) writes the characters as they are (UTF-8 here), the keys sorted
-                properties.store(writer, COMMENT);
+                String newLine = System.lineSeparator();
+                for (String comment : COMMENTS) {
+                    writer.write(comment);
+                    writer.write(newLine);
+                }
+                for (Map.Entry<String, String> entry : entries.entrySet()) {
+                    writer.write(entry.getKey());
+                    writer.write('=');
+                    writer.write(escape(entry.getValue()));
+                    writer.write(newLine);
+                }
             }
             try {
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -373,38 +389,72 @@ public final class HexSettingsStore {
         }
     }
 
-    /** The keys and values of {@code settings} as {@link #write} writes them. */
-    public static Properties properties(HexSettings settings) {
-        Properties properties = new Properties();
-        properties.setProperty(VERSION_KEY, Integer.toString(VERSION));
-        properties.setProperty(MODE_KEY, settings.mode.name());
-        properties.setProperty(CODE_TYPE_KEY, settings.codeType.name());
-        properties.setProperty(POSITION_CODE_TYPE_KEY, settings.positionCodeType.name());
-        properties.setProperty(BACKGROUND_KEY, settings.background.name());
-        properties.setProperty(POSITION_FORMAT_KEY, settings.positionFormat.name());
-        properties.setProperty(CURSOR_SHAPE_KEY, settings.cursorShape.name());
+    /**
+     * The keys and values of {@code settings} as {@link #write} writes them,
+     * in the order of the settings dialog (the legacy {@code saveSettings},
+     * {@code HexViewerPlus.java:1782-1817}): the version, the flags, the
+     * choices, the font and the numbers, then the colors when picked.
+     */
+    static Map<String, String> entries(HexSettings settings) {
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put(VERSION_KEY, Integer.toString(VERSION));
+        entries.put(SHOW_POSITION_BAR_KEY, Boolean.toString(settings.showPositionBar));
+        entries.put(SHOW_SELECTION_BAR_KEY, Boolean.toString(settings.showSelectionBar));
+        entries.put(LINE_NUMBER_BACKGROUND_KEY, Boolean.toString(settings.lineNumberBackground));
+        entries.put(LINE_BREAK_KEY, Boolean.toString(settings.lineBreak));
+        entries.put(SHOW_UNPRINTABLES_KEY, Boolean.toString(settings.showUnprintables));
+        entries.put(HEX_LOWER_CASE_KEY, Boolean.toString(settings.hexLowerCase));
+        entries.put(MODE_KEY, settings.mode.name());
+        entries.put(SHOW_HEADER_KEY, Boolean.toString(settings.showHeader));
+        entries.put(SHOW_LINE_NUMBERS_KEY, Boolean.toString(settings.showLineNumbers));
+        entries.put(POSITION_FORMAT_KEY, settings.positionFormat.name());
+        entries.put(CODE_TYPE_KEY, settings.codeType.name());
+        entries.put(POSITION_CODE_TYPE_KEY, settings.positionCodeType.name());
         if (settings.fontName != null && !settings.fontName.isBlank()) {
-            properties.setProperty(FONT_NAME_KEY, settings.fontName);
+            entries.put(FONT_NAME_KEY, settings.fontName);
         }
-        properties.setProperty(FONT_SIZE_KEY, Integer.toString(settings.fontSize));
-        properties.setProperty(CURSOR_BLINK_KEY, Integer.toString(settings.cursorBlink));
-        properties.setProperty(BYTES_PER_LINE_KEY, Integer.toString(settings.bytesPerLine));
-        properties.setProperty(HEX_LOWER_CASE_KEY, Boolean.toString(settings.hexLowerCase));
-        properties.setProperty(SHOW_HEADER_KEY, Boolean.toString(settings.showHeader));
-        properties.setProperty(SHOW_LINE_NUMBERS_KEY, Boolean.toString(settings.showLineNumbers));
-        properties.setProperty(LINE_BREAK_KEY, Boolean.toString(settings.lineBreak));
-        properties.setProperty(SHOW_UNPRINTABLES_KEY, Boolean.toString(settings.showUnprintables));
-        properties.setProperty(LINE_NUMBER_BACKGROUND_KEY, Boolean.toString(settings.lineNumberBackground));
-        properties.setProperty(SHOW_POSITION_BAR_KEY, Boolean.toString(settings.showPositionBar));
-        properties.setProperty(SHOW_SELECTION_BAR_KEY, Boolean.toString(settings.showSelectionBar));
-        properties.setProperty(CUSTOM_COLORS_KEY, Boolean.toString(settings.hasCustomColors()));
+        entries.put(FONT_SIZE_KEY, Integer.toString(settings.fontSize));
+        entries.put(BACKGROUND_KEY, settings.background.name());
+        entries.put(BYTES_PER_LINE_KEY, Integer.toString(settings.bytesPerLine));
+        entries.put(CURSOR_SHAPE_KEY, settings.cursorShape.name());
+        entries.put(CURSOR_BLINK_KEY, Integer.toString(settings.cursorBlink));
+        entries.put(CUSTOM_COLORS_KEY, Boolean.toString(settings.hasCustomColors()));
         if (settings.hasCustomColors()) {
             for (ColorKey key : ColorKey.values()) {
                 RGB rgb = settings.color(key);
-                properties.setProperty(colorKey(key),
-                        String.format(Locale.ROOT, "#%02x%02x%02x", rgb.red, rgb.green, rgb.blue)); //$NON-NLS-1$
+                entries.put(colorKey(key), String.format(Locale.ROOT, "#%02x%02x%02x", rgb.red, rgb.green, rgb.blue)); //$NON-NLS-1$
             }
         }
-        return properties;
+        return entries;
+    }
+
+    /**
+     * {@code value} as a value of a properties line: a backslash doubled, a
+     * leading blank escaped (the format drops it), the line breaks, tab and
+     * form feed as their escapes and the other control characters as unicode
+     * escapes; the rest as it is, {@code #} and {@code =} included (they only
+     * mean something at the start of a line or in a key).
+     */
+    static String escape(String value) {
+        StringBuilder escaped = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '\\' -> escaped.append("\\\\"); //$NON-NLS-1$
+                case '\t' -> escaped.append("\\t"); //$NON-NLS-1$
+                case '\n' -> escaped.append("\\n"); //$NON-NLS-1$
+                case '\r' -> escaped.append("\\r"); //$NON-NLS-1$
+                case '\f' -> escaped.append("\\f"); //$NON-NLS-1$
+                case ' ' -> escaped.append(i == 0 ? "\\ " : " "); //$NON-NLS-1$ //$NON-NLS-2$
+                default -> {
+                    if (c < 0x20 || c == 0x7F) {
+                        escaped.append(String.format(Locale.ROOT, "\\u%04X", (int) c)); //$NON-NLS-1$
+                    } else {
+                        escaped.append(c);
+                    }
+                }
+            }
+        }
+        return escaped.toString();
     }
 }

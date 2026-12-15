@@ -109,7 +109,17 @@ class HexSettingsStoreTest {
                 "showHeader", "showLineNumbers", "lineBreak", "showUnprintables", "lineNumberBackground",
                 "showPositionBar", "showSelectionBar", "colors.custom")), written.stringPropertyNames());
         String text = Files.readString(file, StandardCharsets.UTF_8);
-        assertTrue(text.startsWith("#IPED analysis UI: settings of the hex viewer."), text);
+        assertTrue(text.startsWith("# IPED analysis UI: settings of the hex viewer." + System.lineSeparator()), text);
+        List<String> keys = new ArrayList<>();
+        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            if (!line.startsWith("#")) {
+                keys.add(line.substring(0, line.indexOf('=')));
+            }
+        }
+        assertEquals(List.of("version", "showPositionBar", "showSelectionBar", "lineNumberBackground", "lineBreak",
+                "showUnprintables", "hexLowerCase", "mode", "showHeader", "showLineNumbers", "positionFormat", "codeType",
+                "positionCodeType", "fontSize", "background", "bytesPerLine", "cursorShape", "cursorBlink",
+                "colors.custom"), keys, "the version first, then the order of the settings dialog");
         assertTrue(text.contains("bytesPerLine=16") && text.contains("codeType=HEXADECIMAL")
                 && text.contains("cursorShape=DOUBLE_LEFT") && text.contains("lineBreak=true"), text);
 
@@ -152,8 +162,8 @@ class HexSettingsStoreTest {
         HexSettingsStore.write(file, settings);
         byte[] bytes = Files.readAllBytes(file);
         String text = new String(bytes, StandardCharsets.UTF_8);
-        assertTrue(text.contains("fontName=ＭＳ ゴシック\\=\\#1"), "the family is written in UTF-8, escaped: " + text);
-        assertFalse(text.contains("\\u"), "no unicode escape: " + text);
+        assertTrue(text.contains("fontName=ＭＳ ゴシック=#1"), "the family is written in UTF-8 as it is: " + text);
+        assertFalse(text.contains("\\"), "nothing to escape: " + text);
         assertTrue(text.contains("color.fontMain=#0aff00") && text.contains("color.headerBackground=#18f1e0")
                 && text.contains("colors.custom=true"), text);
         assertEquals(35, load(file).size(), "20 options and 15 colors");
@@ -164,6 +174,23 @@ class HexSettingsStoreTest {
         assertEquals(snapshot(settings), snapshot(loaded.settings()));
         assertTrue(loaded.settings().hasCustomColors());
         assertNoTemporaryFile(file);
+    }
+
+    @Test
+    void valuesAreEscapedOnlyWhereThePropertiesFormatNeedsIt() throws IOException {
+        assertEquals("#0aff00", HexSettingsStore.escape("#0aff00"));
+        assertEquals("a=b:c!d #e", HexSettingsStore.escape("a=b:c!d #e"));
+        assertEquals("\\ lead", HexSettingsStore.escape(" lead"), "the format drops a leading blank");
+        assertEquals("a\\\\b\\tc\\nd\\re\\ff\\u0001g\\u007F", HexSettingsStore.escape("a\\b\tc\nd\re\ff\u0001g\u007F"));
+        assertEquals("ＭＳ ゴシック", HexSettingsStore.escape("ＭＳ ゴシック"));
+
+        HexSettings settings = HexSettings.defaults();
+        // the reader trims the family: the control character goes inside it
+        settings.fontName = "Back\\slash\tTab\u0001Mid";
+        Path file = folder.resolve("escaped.properties");
+        HexSettingsStore.write(file, settings);
+        assertEquals("Back\\slash\tTab\u0001Mid", HexSettingsStore.read(file).settings().fontName,
+                "the reader of the properties format reads back what was escaped");
     }
 
     @Test
