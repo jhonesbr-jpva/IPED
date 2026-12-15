@@ -40,6 +40,9 @@ import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabItem;
+import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.ImageLoader;
+import org.eclipse.swt.graphics.PaletteData;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
@@ -73,17 +76,21 @@ import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.data.IItem;
 import iped.data.IItemId;
 import iped.engine.config.AgeEstimationConfig;
 import iped.engine.config.ConfigurationManager;
 import iped.engine.config.EnableTaskProperty;
 import iped.engine.config.FaceRecognitionConfig;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.data.Item;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
 import iped.engine.search.SimilarDocumentSearch;
+import iped.engine.task.ImageThumbTask;
 import iped.engine.task.index.IndexItem;
+import iped.engine.task.similarity.ImageSimilarityTask;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
@@ -94,6 +101,7 @@ import iped.rcp.core.filters.AppliedFilters;
 import iped.rcp.core.filters.AppliedFilters.Filter;
 import iped.rcp.core.filters.AppliedFilters.Filterer;
 import iped.rcp.core.filters.ComboFilters;
+import iped.rcp.core.filters.ExternalReferences;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SavedFiltersStore;
 import iped.rcp.core.filters.SimilarityFilters;
@@ -759,6 +767,7 @@ public class FiltersPanelTest {
     private static final String DUPLICATES_FILTERER = "iped.app.ui.App$DuplicatesFilterer";
     private static final String SEARCH_FILTERER = "iped.app.ui.App$SearchFilterer";
     private static final String DOCUMENTS_FILTERER = "iped.app.ui.App$SimilarDocumentFilterer";
+    private static final String IMAGES_FILTERER = "iped.app.ui.App$SimilarImagesQueryFilterer";
 
     /**
      * FI-14 (task T235; legacy {@code FiltersPanel.java:80-127},
@@ -993,9 +1002,89 @@ public class FiltersPanelTest {
         }
     }
 
-    /** A node of a filterer of the list, as the tree shows it. */
+    /**
+     * FI-14 (task T235; legacy {@code CheckBoxTreeCellRenderer.java:74-76}
+     * and {@code FiltersPanel.java:193-198}, the thumbnail of an
+     * {@code IMiniaturizable} scaled to 16 x 16): the filter of a similar
+     * images search shows the thumbnail of its reference as the image of its
+     * node, 16 x 16 — here of an image file outside the case, since the copies
+     * of the case have no similarity features (the reference of the case, with
+     * "Go to", waits for a case with them) —, and the box of its filterer
+     * takes it out. An external reference goes to no item and has no
+     * threshold: its node opens no menu.
+     */
+    @Test
+    public void theFilterOfASimilarImagesSearchShowsTheThumbnailOfItsReference() throws Exception {
+        Set<String> attributes;
+        synchronized (Item.getAllExtraAttributes()) {
+            attributes = new HashSet<>(Item.getAllExtraAttributes());
+        }
+        Path work = Files.createTempDirectory("iped-rcp-t235-swtbot");
+        try {
+            IItem reference = ExternalReferences.similarImage(writePng(work.resolve("t235-reference.png")));
+            assertNotNull("the picture decodes", reference);
+            IPEDMultiSource source = sessions.getSession().getSource();
+            assumeTrue("the picture has similarity features",
+                    SimilarityFilters.setSimilarImages(filterState, source, reference));
+            long before = searchService.getCurrent().generation();
+            searchService.refresh();
+            waitForListing(before, "the similar images of the picture", listed -> true);
+            String label = Messages.getString("FilterValue.SimilarImage") + " t235-reference.png";
+            SWTBotTree list = appliedFilters();
+            Shown images = waitForNode(list, IMAGES_FILTERER, node -> node.box()
+                    && node.filters().equals(List.of(label)) && node.icons().get(0) != null,
+                    "the similar images filterer with the thumbnail of its reference");
+            assertEquals("the thumbnail scaled as the legacy scales it",
+                    new Point(AppliedFiltersTree.ICON_SIZE, AppliedFiltersTree.ICON_SIZE), images.icons().get(0));
+            Filter filter = images.data().get(0);
+            assertNotNull("the reference of the thumbnail", filter.reference());
+            assertTrue("an image outside the case", filter.reference().external());
+            assertNull("an external reference goes to no item", filter.item());
+            assertNull("no threshold for the similar images", filter.threshold());
+
+            long beforeBox = searchService.getCurrent().generation();
+            clickTheBox(list, IMAGES_FILTERER);
+            waitForListing(beforeBox, "the box of the similar images",
+                    listed -> !filterState.getActiveFilters().containsKey(FilterStateService.SIMILAR_IMAGES));
+            waitForNode(appliedFilters(), IMAGES_FILTERER, node -> !node.box() && node.filters().isEmpty(),
+                    "the similar images filterer without filters");
+            LOGGER.info("T235 FI-14: {} {} with a thumbnail of {}", images.name(), images.filters(),
+                    images.icons().get(0));
+        } finally {
+            filterState.clear(FilterStateService.SIMILAR_IMAGES);
+            SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
+            // the attributes the reference recorded in the shared set of the engine
+            for (String name : List.of(ImageSimilarityTask.IMAGE_FEATURES, ImageThumbTask.HAS_THUMB)) {
+                if (!attributes.contains(name)) {
+                    Item.getAllExtraAttributes().remove(name);
+                }
+            }
+            try (var files = Files.walk(work)) {
+                files.sorted(java.util.Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
+            }
+        }
+    }
+
+    /** A PNG of 320 x 240 with a gradient, written to {@code file}. */
+    private static Path writePng(Path file) {
+        ImageData data = new ImageData(320, 240, 24, new PaletteData(0xFF0000, 0x00FF00, 0x0000FF));
+        for (int y = 0; y < data.height; y++) {
+            for (int x = 0; x < data.width; x++) {
+                data.setPixel(x, y, (x * 255 / data.width) << 16 | (y * 255 / data.height) << 8 | 0x60);
+            }
+        }
+        ImageLoader loader = new ImageLoader();
+        loader.data = new ImageData[] { data };
+        loader.save(file.toString(), SWT.IMAGE_PNG);
+        return file;
+    }
+
+    /**
+     * A node of a filterer of the list, as the tree shows it: the size of the
+     * image of each filter, {@code null} without one.
+     */
     private record Shown(String id, String name, boolean box, RGB background, List<String> filters,
-            List<Filter> data) {
+            List<Filter> data, List<Point> icons) {
     }
 
     /** The list of the applied filters, with the filters tab in front. */
@@ -1011,13 +1100,16 @@ public class FiltersPanelTest {
             for (TreeItem item : list.widget.getItems()) {
                 List<String> filters = new ArrayList<>();
                 List<Filter> data = new ArrayList<>();
+                List<Point> icons = new ArrayList<>();
                 for (TreeItem child : item.getItems()) {
                     filters.add(child.getText());
                     data.add((Filter) child.getData(AppliedFiltersTree.FILTER_KEY));
+                    Rectangle icon = child.getImage() == null ? null : child.getImage().getBounds();
+                    icons.add(icon == null ? null : new Point(icon.width, icon.height));
                 }
                 Filterer filterer = (Filterer) item.getData(AppliedFiltersTree.FILTERER_KEY);
                 nodes.add(new Shown(filterer == null ? null : filterer.id(), item.getText(),
-                        item.getImage() != null, item.getBackground().getRGB(), filters, data));
+                        item.getImage() != null, item.getBackground().getRGB(), filters, data, icons));
             }
             return nodes;
         });

@@ -379,9 +379,9 @@ public class FiltersPanelPart {
         appliedData.heightHint = 120;
         appliedFilters.getTree().setLayoutData(appliedData);
 
-        unsubscribe = filterState.addChangeListener(this::updateActiveFiltersLabel);
+        unsubscribe = filterState.addChangeListener(this::activeFiltersChanged);
         // T227: the timeline view of the results table counts among the filters of "Clear"; T235: it is in the list
-        unsubscribeTimelineView = searchService.addTimelineViewListener(this::updateActiveFiltersLabel);
+        unsubscribeTimelineView = searchService.addTimelineViewListener(this::activeFiltersChanged);
         // the controls of the similarity filters follow their slots, from the filters of the moment on
         unsubscribeSimilarity = filterState.addChangeListener(this::followSimilarityFilters);
         followSimilarityFilters();
@@ -703,7 +703,7 @@ public class FiltersPanelPart {
      * on the thread that made it: the list of the applied filters and "Clear"
      * follow on the UI thread, once for the changes made until then.
      */
-    private void updateActiveFiltersLabel() {
+    private void activeFiltersChanged() {
         if (showScheduled.compareAndSet(false, true)) {
             uiSync.asyncExec(() -> {
                 showScheduled.set(false);
