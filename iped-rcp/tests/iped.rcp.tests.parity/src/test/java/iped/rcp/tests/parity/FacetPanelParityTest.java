@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -42,20 +43,24 @@ import javax.swing.JTextField;
 import javax.swing.ListModel;
 import javax.swing.SwingUtilities;
 
+import org.apache.lucene.index.SortedSetDocValues;
 import org.apache.lucene.search.Query;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import bibliothek.gui.dock.common.CControl;
+import bibliothek.gui.dock.common.action.CCheckBox;
 import iped.app.ui.App;
 import iped.app.ui.AppListener;
 import iped.app.ui.MetadataPanel;
+import iped.app.ui.TimelineListener;
 import iped.app.ui.columns.ColumnsManager;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
+import iped.engine.search.TimelineResults.TimeItemId;
 import iped.engine.task.index.IndexItem;
 import iped.engine.task.regex.RegexTask;
 import iped.properties.BasicProps;
@@ -123,6 +128,10 @@ import iped.viewers.api.IResultSetFilter;
  * T193 (inventory MD-11): the clear of all the filters against the same
  * legacy panel, driven through its {@code clearFilter}, as the legacy "clear
  * all filters" button calls it ({@code Comparison#clearAll}).
+ * T224 (inventories TB-08 and MD-03): the panel over the rows of the timeline
+ * view of the table, against the same legacy panel with the legacy
+ * {@code TimelineListener} on, a filterer before the panel
+ * ({@code Comparison#timeline}).
  *
  * <p>
  * The legacy panel reads the case through the {@code App} singleton, a
@@ -151,6 +160,7 @@ class FacetPanelParityTest {
     static final String RECOUNT_LINE = "T175-FACET-RECOUNT ";
     static final String FILTERS_LINE = "T176-FACET-FILTERS ";
     static final String CLEAR_ALL_LINE = "T193-FACET-CLEAR-ALL ";
+    static final String TIMELINE_LINE = "T224-FACET-TIMELINE ";
     static final String SKIP_LINE = "T109-FACET-SKIP ";
     static final String FAILED_LINE = "T109-FACET-FAILED ";
 
@@ -162,6 +172,9 @@ class FacetPanelParityTest {
 
     /** Argument of the child JVM that runs the comparison of the clear of all the filters (task T193). */
     static final String CLEAR_ALL = "clearall";
+
+    /** Argument of the child JVM that runs the comparison over the rows of the timeline view (task T224). */
+    static final String TIMELINE = "timeline";
 
     /** A text no property and no value of the case contains. */
     static final String NO_MATCH = "t176-no-such-text";
@@ -235,17 +248,37 @@ class FacetPanelParityTest {
         System.out.println("T193 facet clear all: " + result);
     }
 
+    /**
+     * T224 (inventories TB-08 and MD-03): with the timeline view of the table
+     * on, the time events counted over the rows of the view and filtered,
+     * against the legacy panel with the legacy timeline view on
+     * ({@link Comparison#timeline}).
+     */
+    @Test
+    void filtersTheRowsOfTheTimelineViewAsTheLegacyPanel() throws Exception {
+        String caseDir = System.getProperty("case.dir");
+        assumeTrue(caseDir != null && !caseDir.isBlank(), "-Dcase.dir not set, skipping the facet timeline parity test");
+        List<String> lines = ChildJvm.run(Child.class, Duration.ofMinutes(CHILD_TIMEOUT_MINUTES), caseDir, TIMELINE);
+        Optional<String> skip = lineStartingWith(lines, SKIP_LINE);
+        assumeTrue(skip.isEmpty(), () -> skip.orElseThrow().substring(SKIP_LINE.length()));
+        String result = lineStartingWith(lines, TIMELINE_LINE).map(line -> line.substring(TIMELINE_LINE.length()))
+                .orElseThrow(() -> new AssertionError("the child JVM printed no result:\n" + String.join("\n", lines)));
+        // evidence in the surefire report (the test output is kept there)
+        System.out.println("T224 facet panel over the timeline view: " + result);
+    }
+
     private static Optional<String> lineStartingWith(List<String> lines, String prefix) {
         return lines.stream().filter(line -> line.startsWith(prefix)).findFirst();
     }
 
     /**
-     * Entry point of the child JVM: {@code <case> [recount|filters|clearall]}.
+     * Entry point of the child JVM: {@code <case> [recount|filters|clearall|timeline]}.
      * Prints the result line of the panel comparison, of the recount
      * comparison with {@value #RECOUNT}, of the comparison of the filters and
-     * the copy with {@value #FILTERS} or of the comparison of the clear of all
-     * the filters with {@value #CLEAR_ALL}, or the reason to skip; on a failure
-     * it prints the failure and exits with status 1.
+     * the copy with {@value #FILTERS}, of the comparison of the clear of all
+     * the filters with {@value #CLEAR_ALL} or of the comparison over the rows
+     * of the timeline view with {@value #TIMELINE}, or the reason to skip; on a
+     * failure it prints the failure and exits with status 1.
      */
     static final class Child {
 
@@ -266,7 +299,8 @@ class FacetPanelParityTest {
                 String mode = args.length > 1 ? args[1] : "";
                 out.println(RECOUNT.equals(mode) ? comparison.recount(manager)
                         : FILTERS.equals(mode) ? comparison.filters(manager)
-                                : CLEAR_ALL.equals(mode) ? comparison.clearAll(manager) : comparison.run());
+                                : CLEAR_ALL.equals(mode) ? comparison.clearAll(manager)
+                                        : TIMELINE.equals(mode) ? comparison.timeline(manager) : comparison.run());
             } catch (Throwable e) {
                 LOGGER.error("Facet panel comparison failed", e);
                 out.println(FAILED_LINE + e);
@@ -852,6 +886,143 @@ class FacetPanelParityTest {
                     + " items listed again, the property '" + property + "' kept";
         }
 
+        // --------------------------------------------------------------
+        // T224: the rows of the timeline view
+
+        /**
+         * T224 (inventories TB-08 and MD-03, divergence DV-04): the facet
+         * panel with the timeline view of the table on, against the legacy
+         * panel with the legacy {@code TimelineListener} on, a result-set
+         * filterer registered before the panel ({@code App.java:852-854}). The
+         * legacy listing is {@link LegacyListing} through the filter of the
+         * legacy view, then the filter of the panel; the RCP lists through
+         * {@link SearchService} with its timeline view on, whose rows the
+         * engine expands before the facet filter. The legs:
+         * <ol>
+         * <li>both list the same rows of the view: the item, the time stamp and
+         * the event of each;</li>
+         * <li>the time events counted over the rows of the view: the same
+         * values and counts (each event of each row);</li>
+         * <li>the first event chosen and filtered, then the middle one: the
+         * same rows, every one with the event, as many as its count;</li>
+         * <li>the first and the last events chosen and filtered: the same
+         * rows, every one with one of them;</li>
+         * <li>the view off in both, with those events still chosen: the same
+         * items.</li>
+         * </ol>
+         */
+        String timeline(ICaseSessionManager manager) throws Exception {
+            openLegacyPanel();
+            LegacyListing listing = new LegacyListing();
+            TimelineListener view = legacyTimeline();
+            onEdt(() -> {
+                App.get().appletListener = listing;
+                // the colors of the tabs the panel sets when values are chosen: no tab here
+                App.get().dockingControl = new CControl();
+            });
+            int allIndex = FieldGroups.GROUP_KEYS.indexOf(FieldGroups.ALL_GROUP);
+            onEdt(() -> groups.setSelectedIndex(allIndex));
+            setLegacyTimeline(view, true);
+            listing.timeline = view;
+            onEdt(() -> {
+                listing.updateFileListing();
+            });
+            FilterStateService filters = new FilterStateService(manager);
+            SearchService search = new SearchService(manager, filters);
+            search.runSearch("");
+            ResultSet rows = search.setTimelineView(true);
+            check(rows.size() > 0 && rows.engineOrder().getItem(0) instanceof TimeItemId,
+                    "the RCP lists no row of the timeline view");
+            RcpPanel rcp = new RcpPanel(filters, search);
+            compareListing("the rows of the timeline view", rcp);
+            report.add("the rows of the timeline view of the case: " + rows.size() + " in both");
+
+            String event = FieldGroups.labelOf(BasicProps.TIME_EVENT);
+            List<iped.app.metadata.ValueCount> legacy = legacyStep(event, () -> props.setSelectedItem(event));
+            rcp.count(Trigger.PROPERTY, event, FacetScale.LINEAR);
+            compare(event + " counted over the rows of the timeline view", legacy, rcp.shown);
+            int values = rcp.shown.size();
+            check(values >= 2, "fewer than 2 time events in the case");
+            report.add(values + " time events counted over the rows of the view, the same counts in both");
+
+            // the first event, then the middle one
+            for (int row : values > 2 ? new int[] { 0, values / 2 } : new int[] { 0 }) {
+                ValueCount chosen = rcp.shown.get(row);
+                String what = "the event '" + chosen.getVal() + "'";
+                int filtered = choose(what, listing, rcp, row);
+                checkRowsOfEvents(what, rcp, List.of(chosen));
+                report.add(what + " filtered: " + filtered + " rows of the view in both, as many as it counted");
+            }
+
+            // the first and the last events
+            List<ValueCount> extremes = List.of(rcp.shown.get(0), rcp.shown.get(values - 1));
+            String what = "the events '" + extremes.get(0).getVal() + "' and '" + extremes.get(1).getVal() + "'";
+            int filtered = choose(what, listing, rcp, 0, values - 1);
+            checkRowsOfEvents(what, rcp, extremes);
+            report.add(what + " filtered: " + filtered + " rows of the view in both");
+
+            // the view off in both, the events still chosen
+            setLegacyTimeline(view, false);
+            onEdt(() -> {
+                listing.updateFileListing();
+            });
+            ResultSet items = search.setTimelineView(false);
+            check(items.size() > 0 && !(items.engineOrder().getItem(0) instanceof TimeItemId),
+                    "the view off: the RCP still lists rows of the view");
+            compareListing("the view off, " + what + " chosen", rcp);
+            report.add("the view off, " + what + " chosen: " + items.size() + " items in both");
+            return TIMELINE_LINE + String.join("; ", report);
+        }
+
+        /**
+         * The rows the RCP lists with the events {@code chosen} filtered: rows
+         * of the view, every one with one of the events, and, for one event, as
+         * many as it counted.
+         */
+        private void checkRowsOfEvents(String what, RcpPanel rcp, List<ValueCount> chosen) throws IOException {
+            MultiSearchResult rows = rcp.search.getCurrent().engineOrder();
+            Set<String> events = new LinkedHashSet<>();
+            for (ValueCount value : chosen) {
+                events.add(value.getVal());
+            }
+            SortedSetDocValues groups = source.getLeafReader().getSortedSetDocValues(ExtraProperties.TIME_EVENT_GROUPS);
+            int others = 0;
+            for (int i = 0; i < rows.getLength(); i++) {
+                if (!(rows.getItem(i) instanceof TimeItemId row) || Collections.disjoint(events,
+                        Arrays.asList(row.getTimeEventValue(groups).split(MetadataAggregator.EVENT_SEPARATOR)))) {
+                    others++;
+                }
+            }
+            check(others == 0, what + ": " + others + " of the " + rows.getLength()
+                    + " rows listed are not rows of the view with one of the events " + events);
+            if (chosen.size() == 1) {
+                check(rows.getLength() == chosen.get(0).getCount(), what + ": " + rows.getLength()
+                        + " rows listed, " + chosen.get(0).getCount() + " counted");
+            }
+        }
+
+        /** The legacy timeline view of {@code App}, its toggle a check box that does nothing (the harness switches it). */
+        private static TimelineListener legacyTimeline() throws Exception {
+            return onEdt(() -> new TimelineListener(new CCheckBox("timeline", null) {
+                @Override
+                protected void changed() {
+                    // the harness switches the view itself (setLegacyTimeline)
+                }
+            }, null));
+        }
+
+        /**
+         * Switches the legacy timeline view as its toggle switches its state
+         * ({@code TimelineListener.setTimelineTableView}), without the work of
+         * the toggle on the legacy table (the columns moved, the sort keys,
+         * the listing of {@code App}): {@link LegacyListing} lists.
+         */
+        private static void setLegacyTimeline(TimelineListener view, boolean on) throws ReflectiveOperationException {
+            Field enabled = TimelineListener.class.getDeclaredField("timelineViewEnabled");
+            enabled.setAccessible(true);
+            enabled.setBoolean(view, on);
+        }
+
         /**
          * The property filter typed in both panels: each text of {@code texts}
          * in the group listed, then in every group (a group chosen with the
@@ -1112,7 +1283,11 @@ class FacetPanelParityTest {
                     : new int[] { Math.min(smallest, largest), Math.max(smallest, largest) };
         }
 
-        /** The items the legacy table lists ({@code App.ipedResult}) and the RCP lists, in the engine order. */
+        /**
+         * The items the legacy table lists ({@code App.ipedResult}) and the
+         * RCP lists, in the engine order; for the rows of the timeline view,
+         * also the time stamp and the event of each (task T224).
+         */
         private void compareListing(String what, RcpPanel rcp) throws ReflectiveOperationException {
             IMultiSearchResult legacy = legacyResult();
             MultiSearchResult listed = rcp.search.getCurrent().engineOrder();
@@ -1121,10 +1296,30 @@ class FacetPanelParityTest {
             for (int i = 0; i < legacy.getLength(); i++) {
                 IItemId legacyItem = legacy.getItem(i);
                 IItemId item = listed.getItem(i);
-                check(legacyItem.getSourceId() == item.getSourceId() && legacyItem.getId() == item.getId(),
-                        what + ": item " + i + " listed is " + legacyItem + " in the legacy panel and " + item
-                                + " in the RCP");
+                if (!sameRow(legacyItem, item)) {
+                    throw new AssertionError(what + ": item " + i + " listed is " + describe(legacyItem)
+                            + " in the legacy panel and " + describe(item) + " in the RCP");
+                }
             }
+        }
+
+        /** The same item, and for a row of the timeline view the same time stamp and event (task T224). */
+        private static boolean sameRow(IItemId legacy, IItemId rcp) {
+            if (legacy.getSourceId() != rcp.getSourceId() || legacy.getId() != rcp.getId()) {
+                return false;
+            }
+            if (legacy instanceof TimeItemId legacyRow) {
+                return rcp instanceof TimeItemId row && row.getTimeStampOrd() == legacyRow.getTimeStampOrd()
+                        && row.getTimeEventOrd() == legacyRow.getTimeEventOrd();
+            }
+            return !(rcp instanceof TimeItemId);
+        }
+
+        /** An item, with the time stamp and the event of a row of the timeline view. */
+        private static String describe(IItemId item) {
+            return item instanceof TimeItemId row
+                    ? item + " at time stamp " + row.getTimeStampOrd() + " of event group " + row.getTimeEventOrd()
+                    : String.valueOf(item);
         }
 
         private static IMultiSearchResult legacyResult() throws ReflectiveOperationException {
@@ -1138,18 +1333,27 @@ class FacetPanelParityTest {
          * ({@code AppListener.updateFileListing}, run by
          * {@code UICaseSearcherFilter} and installed by
          * {@code UICaseSearchFilterListener}): the case, the empty query,
-         * through the filter of the panel while {@code isFiltering}, which
-         * becomes {@code App.ipedResult}. Synchronous, on the thread that asks
-         * for it: the event thread, from the listeners of the panel.
+         * through the legacy timeline view when it is on (task T224) and the
+         * filter of the panel while {@code isFiltering}, which becomes
+         * {@code App.ipedResult}. Synchronous, on the thread that asks for it:
+         * the event thread, from the listeners of the panel.
          */
         private final class LegacyListing extends AppListener {
 
             volatile int listings;
 
+            /** The legacy timeline view, a filterer before the panel (task T224), or {@code null}. */
+            volatile TimelineListener timeline;
+
             @Override
             public Future<MultiSearchResult> updateFileListing(Query query) {
                 try {
                     MultiSearchResult result = new IPEDSearcher(source, "").multiSearch();
+                    TimelineListener view = timeline;
+                    if (view != null && view.getFilter() instanceof IResultSetFilter rows) {
+                        // the rows of the legacy view, before the filter of the panel (App.java:852-854)
+                        result = (MultiSearchResult) rows.filterResult(result);
+                    }
                     if (panel.getFilter() instanceof IResultSetFilter filter) {
                         result = (MultiSearchResult) filter.filterResult(result);
                     }

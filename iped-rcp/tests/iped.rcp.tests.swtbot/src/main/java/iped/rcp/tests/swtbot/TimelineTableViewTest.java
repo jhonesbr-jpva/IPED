@@ -6,11 +6,13 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.util.Arrays;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 
+import org.apache.lucene.index.SortedSetDocValues;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.swt.SWT;
@@ -42,12 +44,16 @@ import org.osgi.service.event.EventHandler;
 
 import iped.engine.search.TimelineResults.TimeItemId;
 import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.metadata.MetadataAggregator;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.rcp.views.ColumnValueListPopup;
 import iped.rcp.views.ResultMenu;
 import iped.rcp.views.ResultsTablePart;
 import iped.rcp.views.filters.FiltersPanelPart;
@@ -67,7 +73,12 @@ import iped.rcp.views.filters.FiltersPanelPart;
  * <li>the item "Toggle Table Timeline View" of the context menu
  * ({@code MenuClass.java:215-217}) toggles the view as the toggle does, from
  * the menu of the table and from the menu of the gallery, and shows its
- * state.</li>
+ * state;</li>
+ * <li>with the view on, the list of the header of the time events counts the
+ * rows of the view, and an event checked and "Filter" list only the rows of
+ * that event, as many as the list counted (task T224, inventories TB-08 and
+ * TB-18: the legacy view expands the rows before the filterer of the header,
+ * {@code App.java:852-853}).</li>
  * </ul>
  * The headless side (the sort keys kept and given back, the clear without a
  * listing of its own, a case close) is {@code SearchServiceTimelineSortTest}.
@@ -242,6 +253,85 @@ public class TimelineTableViewTest {
         }
         assertFalse("the toggle of the table follows the item", toggleChecked());
         assertEquals("the folders listed again", rows, table.rowCount());
+    }
+
+    /**
+     * Task T224 (inventories TB-08 and TB-18): with the view on, over the
+     * folders, the list of the header of the time events counts each event of
+     * each row of the view; the least frequent event checked and "Filter" list
+     * only the rows of that event, as many as the list counted, fewer than the
+     * rows of the view, every one a row of the view whose events hold it, as
+     * the legacy header filters the rows the legacy view expanded
+     * ({@code App.java:852-853}, {@code MetadataSearch.java:275-284}).
+     */
+    @Test
+    public void theListOfTheHeaderOfTheEventsFiltersTheRowsOfAnEvent() throws Exception {
+        FilterStateService filters = service(FilterStateService.class);
+        SWTBotTable table = SearchBarDriver.runSearch(bot, FOLDERS, TIMEOUT_MS);
+        assumeTrue("the case needs folders", table.rowCount() > 1);
+        toggle().click();
+        ResultSet on = waitForView(table, true, BasicProps.TIMESTAMP, true, "the toggle on");
+        assumeTrue("the folders of the case have time stamps", on.size() > 0);
+        try {
+            SWTBot list = HeaderListDriver.open(bot, table, BasicProps.TIME_EVENT, TIMEOUT_MS);
+            List<String> rows = HeaderListDriver.rows(list);
+            assumeTrue("the rows of the view of the folders have two events or more: " + rows, rows.size() > 1);
+            int counted = 0;
+            String least = null;
+            for (String row : rows) {
+                int count = HeaderListDriver.countOf(row);
+                counted += count;
+                if (least == null || count < HeaderListDriver.countOf(least)) {
+                    least = row;
+                }
+            }
+            assertTrue("the list counts each event of each row of the view: " + counted + " for " + on.size()
+                    + " rows", counted >= on.size());
+            String event = HeaderListDriver.valueOf(least);
+            int count = HeaderListDriver.countOf(least);
+            assumeTrue("the least frequent event of the folders is not in every row of the view: " + rows,
+                    count < on.size());
+
+            HeaderListDriver.check(list, least);
+            list.buttonWithId(ColumnValueListPopup.FILTER_ID).click();
+            ResultSet filtered = awaitListing(table, on.generation());
+            assertTrue("'Filter' lists rows of the view", listsTheView(filtered, true));
+            assertEquals("'Filter' of " + least + " lists the rows the list counted", count, filtered.size());
+            assertEquals("every row listed is a row of the view of " + event, 0, rowsWithoutTheEvent(filtered, event));
+        } finally {
+            HeaderListDriver.closeAll();
+            if (filters.getActiveFilters().containsKey(FilterStateService.COLUMNS)) {
+                filters.clear(FilterStateService.COLUMNS);
+                searchService.refresh();
+            }
+        }
+    }
+
+    /**
+     * Waits until the table lists a result set newer than {@code generation}
+     * with its columns settled, and returns it.
+     */
+    private ResultSet awaitListing(SWTBotTable table, long generation) {
+        waitUntil("the table must list a new result", () -> {
+            ResultSet current = searchService.getCurrent();
+            return current != null && current.generation() > generation && table.rowCount() == current.size()
+                    && SearchBarDriver.columnsSettled(table) >= current.generation();
+        }, TIMEOUT_MS);
+        return searchService.getCurrent();
+    }
+
+    /** The rows of {@code listed} that are not rows of the view whose group of events holds {@code event}. */
+    private int rowsWithoutTheEvent(ResultSet listed, String event) throws java.io.IOException {
+        SortedSetDocValues groups = sessions.getSession().getSource().getLeafReader()
+                .getSortedSetDocValues(ExtraProperties.TIME_EVENT_GROUPS);
+        int without = 0;
+        for (int i = 0; i < listed.size(); i++) {
+            if (!(listed.result().getItem(i) instanceof TimeItemId row) || !Arrays
+                    .asList(row.getTimeEventValue(groups).split(MetadataAggregator.EVENT_SEPARATOR)).contains(event)) {
+                without++;
+            }
+        }
+        return without;
     }
 
     // ------------------------------------------------------------------

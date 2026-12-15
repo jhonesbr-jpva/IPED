@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -60,12 +61,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import bibliothek.gui.dock.common.CControl;
+import bibliothek.gui.dock.common.action.CCheckBox;
 import iped.app.ui.App;
 import iped.app.ui.AppListener;
 import iped.app.ui.CaseSearcherFilter;
 import iped.app.ui.FilterManager;
 import iped.app.ui.ResultTableModel;
 import iped.app.ui.TableHeaderFilterManager;
+import iped.app.ui.TimelineListener;
 import iped.app.ui.columns.ColumnsManager;
 import iped.app.ui.controls.IPEDSearchList;
 import iped.app.ui.controls.table.MetadataValueSearchList;
@@ -82,6 +85,7 @@ import iped.engine.task.index.IndexItem;
 import iped.localization.LocaleResolver;
 import iped.localization.LocalizedProperties;
 import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.core.filters.ColumnChoices;
 import iped.rcp.core.filters.ColumnFilter;
 import iped.rcp.core.filters.ColumnFilters;
@@ -90,6 +94,8 @@ import iped.rcp.core.filters.FieldValueMenu;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.items.CellText;
+import iped.rcp.core.metadata.MetadataAggregator;
+import iped.rcp.core.metadata.ValueCount;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.FakeSessionManager;
@@ -146,7 +152,20 @@ import iped.viewers.api.IResultSetFilterer;
  * list and take the filter out unchecked; and values chosen and "Filter" list
  * the same items in the same order, with the same query and the same text of
  * the filter, and the next list of the column checks the same values
- * ({@link ColumnChoices}).</li>
+ * ({@link ColumnChoices});</li>
+ * <li>the timeline view (task T224, inventories TB-08 and TB-18): with the
+ * legacy {@code TimelineListener} on, a result-set filterer registered
+ * between the duplicates filterer and the header, as {@code App} registers it
+ * ({@code App.java:849-853}), and the timeline view of the
+ * {@link SearchService} on, over the folders and over the search of the
+ * lists: the list of the header of the time events counts the rows of the
+ * view as the legacy list; an event chosen and "Filter" list the same rows of
+ * the view as the legacy listing (the item, the time stamp and the event),
+ * every one with the event, as many as the list counted; the first and the
+ * last events chosen list the same rows, every one with one of them; and the
+ * next list checks the same values. The listings are compared in the engine
+ * order: the RCP sorts the rows of the view by the time stamp, the legacy
+ * table sorts them in its sorter.</li>
  * </ol>
  * The legacy menu and manager read the case through the {@code App}
  * singleton, a {@code JFrame} created here and never shown (with a
@@ -291,6 +310,8 @@ class ColumnFilterParityTest {
         private ResultTableModel model;
         private SwitchableQueryFilterer categories;
         private SwitchableResultSetFilterer duplicates;
+        /** The legacy timeline view, off until the timeline legs (task T224). */
+        private TimelineListener timeline;
 
         private FilterStateService state;
         private SearchService search;
@@ -348,6 +369,7 @@ class ColumnFilterParityTest {
             }
             compareCombinations(listing, targets);
             compareHeaderLists(targets);
+            compareTimeline();
 
             if (mismatchCount > 0) {
                 throw new AssertionError(mismatchCount + " differences from the legacy menu and lists (" + language
@@ -360,7 +382,9 @@ class ColumnFilterParityTest {
                     + " lists of a header equal to the legacy MetadataValueSearchList (" + listRows + " rows), "
                     + listChoices + " choices of values of a list, " + presences + " empty and non empty of a list, "
                     + remembered + " lists checking the values chosen before and " + searchTexts
-                    + " texts of the search box with the same outcome; listings " + counts;
+                    + " texts of the search box with the same outcome; with the timeline view on (T224), "
+                    + timelineLists + " lists of the time events over the rows of the view equal to the legacy ones and "
+                    + timelineChoices + " choices of events listing the same rows; listings " + counts;
         }
 
         /**
@@ -370,9 +394,10 @@ class ColumnFilterParityTest {
          * ({@code MatchAllDocsQuery}, no hit in a name), a filter manager
          * with the filterers in the order {@code App} registers them (the
          * categories filterer before the header as a query filterer, the
-         * duplicates filterer before the header as a result-set filterer), a
-         * docking control without dockables (the colors of the tabs) and a
-         * listener whose listing does nothing.
+         * duplicates filterer and the timeline view, off until the timeline
+         * legs, before the header as result-set filterers), a docking control
+         * without dockables (the colors of the tabs) and a listener whose
+         * listing does nothing.
          */
         private void openLegacy() throws Exception {
             ColumnsManager.getInstance();
@@ -399,6 +424,16 @@ class ColumnFilterParityTest {
             filterManager.addQueryFilterer(categories);
             filterManager.addQueryFilterer(TableHeaderFilterManager.get());
             filterManager.addResultSetFilterer(duplicates);
+            // the legacy timeline view between the duplicates and the header, as App registers it (task T224)
+            AtomicReference<TimelineListener> view = new AtomicReference<>();
+            SwingUtilities.invokeAndWait(() -> view.set(new TimelineListener(new CCheckBox("timeline", null) {
+                @Override
+                protected void changed() {
+                    // the harness switches the view itself (setLegacyTimeline)
+                }
+            }, null)));
+            timeline = view.get();
+            filterManager.addResultSetFilterer(timeline);
             filterManager.addResultSetFilterer(TableHeaderFilterManager.get());
             model = new ResultTableModel();
         }
@@ -775,7 +810,8 @@ class ColumnFilterParityTest {
             check(String.join(", ", labels).equals(filters.label()), "the text of the filters " + labels);
             ResultSet listed = search.runSearch(queryText);
             labels.sort(null);
-            return Outcome.listed(items(listed.result()), filters.query(), labels);
+            // the engine order: the RCP sorts the rows of the timeline view by the time stamp (T224)
+            return Outcome.listed(items(listed.engineOrder()), filters.query(), labels);
         }
 
         /**
@@ -1104,7 +1140,7 @@ class ColumnFilterParityTest {
         private Lists openLists(String what, String query, String field) throws Exception {
             MultiSearchResult legacyListed = legacyResult(query);
             ResultSet listed = search.runSearch(query);
-            if (!check(items(legacyListed).equals(items(listed.result())), what + ": the listings differ before the list ("
+            if (!check(items(legacyListed).equals(items(listed.engineOrder())), what + ": the listings differ before the list ("
                     + legacyListed.getLength() + " legacy items, " + listed.size() + " RCP items)")) {
                 return null;
             }
@@ -1333,6 +1369,122 @@ class ColumnFilterParityTest {
         /** The size and the first rows of a list of rows, for a message. */
         private static String summary(List<String> rows) {
             return rows.size() + " rows " + rows.subList(0, Math.min(5, rows.size()));
+        }
+
+        // --------------------------------------------------------------
+        // the timeline view (T224; inventories TB-08 and TB-18)
+
+        /** The folders, which have time stamps: a search of the timeline legs. */
+        private static final String FOLDERS = BasicProps.ISDIR + ":true";
+
+        private int timelineLists;
+        private int timelineChoices;
+
+        /**
+         * T224 (inventories TB-08 and TB-18, divergence DV-04): the timeline
+         * view on in both, over the folders and over the search of the lists.
+         * The list of the header of the time events counts the rows of the
+         * view as the legacy list (each event of each row); the first event
+         * chosen and "Filter", then the middle one, list the same rows of the
+         * view as the legacy listing, every one with the event, as many as the
+         * list counted; the first and the last events chosen list the same
+         * rows, every one with one of them; the next list checks the same
+         * values ({@link #chooseInLists}). Then the view goes off in both.
+         */
+        private void compareTimeline() throws Exception {
+            clearFilters();
+            setLegacyTimeline(true);
+            search.setTimelineView(true);
+            try {
+                for (String query : List.of(FOLDERS, LIST_SEARCH)) {
+                    clearFilters();
+                    String what = "the timeline view over the search " + query;
+                    Lists both = openLists(what + ", list of " + BasicProps.TIME_EVENT, query, BasicProps.TIME_EVENT);
+                    if (both == null) {
+                        continue;
+                    }
+                    ResultSet rows = search.getCurrent();
+                    if (!check(rows.size() > 0 && rows.engineOrder().getItem(0) instanceof TimeItemId,
+                            what + ": the RCP lists no row of the view")) {
+                        continue;
+                    }
+                    timelineLists++;
+                    List<String> rcpRows = rowsAt(both.rcp(), both.rcp().matching(""));
+                    if (!check(both.legacyRows().equals(rcpRows), what + ": the RCP list of the time events "
+                            + summary(rcpRows) + ", the legacy list " + summary(both.legacyRows()))) {
+                        continue;
+                    }
+                    int values = both.rcp().size();
+                    counts.put(what + ", list of the time events", values + " values over " + rows.size() + " rows");
+                    List<int[]> picks = new ArrayList<>();
+                    if (values > 0) {
+                        picks.add(new int[] { 0 });
+                    }
+                    if (values > 2) {
+                        picks.add(new int[] { values / 2 });
+                    }
+                    if (values > 1) {
+                        picks.add(new int[] { 0, values - 1 });
+                    }
+                    for (int[] pick : picks) {
+                        List<ValueCount> chosen = new ArrayList<>();
+                        for (int index : pick) {
+                            chosen.add(both.rcp().values().get(index));
+                        }
+                        String choice = what + ", the events " + Arrays.toString(pick);
+                        chooseInLists(choice, query, BasicProps.TIME_EVENT, pick, true);
+                        checkRowsOfEvents(choice, chosen);
+                        SwingUtilities
+                                .invokeAndWait(() -> TableHeaderFilterManager.get().removeFilter(BasicProps.TIME_EVENT));
+                        ColumnFilters.remove(state, BasicProps.TIME_EVENT);
+                        timelineChoices++;
+                    }
+                }
+            } finally {
+                setLegacyTimeline(false);
+                search.setTimelineView(false);
+                clearFilters();
+            }
+        }
+
+        /**
+         * The rows the RCP lists once the events {@code chosen} of the list of
+         * the time events were filtered: rows of the view, every one with one
+         * of the events, and, for one event, as many as the list counted.
+         */
+        private void checkRowsOfEvents(String what, List<ValueCount> chosen) throws IOException {
+            MultiSearchResult rows = search.getCurrent().engineOrder();
+            Set<String> events = new LinkedHashSet<>();
+            for (ValueCount value : chosen) {
+                events.add(value.getVal());
+            }
+            SortedSetDocValues groups = source.getLeafReader().getSortedSetDocValues(ExtraProperties.TIME_EVENT_GROUPS);
+            int others = 0;
+            for (int i = 0; i < rows.getLength(); i++) {
+                if (!(rows.getItem(i) instanceof TimeItemId row) || Collections.disjoint(events,
+                        Arrays.asList(row.getTimeEventValue(groups).split(MetadataAggregator.EVENT_SEPARATOR)))) {
+                    others++;
+                }
+            }
+            check(others == 0, what + ": " + others + " of the " + rows.getLength()
+                    + " rows listed are not rows of the view with one of the events " + events);
+            if (chosen.size() == 1) {
+                check(rows.getLength() == chosen.get(0).getCount(), what + ": " + rows.getLength()
+                        + " rows listed, the list counted " + chosen.get(0).getCount());
+            }
+            counts.put(what, rows.getLength() + " rows of the view with the events " + events);
+        }
+
+        /**
+         * Switches the legacy timeline view as its toggle switches its state
+         * ({@code TimelineListener.setTimelineTableView}), without the work of
+         * the toggle on the legacy table (the columns moved, the sort keys,
+         * the listing of {@code App}): the harness lists itself.
+         */
+        private void setLegacyTimeline(boolean on) throws ReflectiveOperationException {
+            Field enabled = TimelineListener.class.getDeclaredField("timelineViewEnabled");
+            enabled.setAccessible(true);
+            enabled.setBoolean(timeline, on);
         }
 
         // --------------------------------------------------------------
