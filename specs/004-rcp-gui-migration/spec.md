@@ -763,8 +763,9 @@ bancada sem alteração no produto base.
   Exceção aprovada pelo usuário em 2026-12-14 (Clarifications 2026-12-14), justificada
   no PR: o envio de estatísticas de uso do Neo4j desligado no `iped-graph-server` — o
   `GraphDatabaseSettings.udc_enabled` em `false` no `GraphServer` e no
-  `GraphPostImport` e o `neo4j-udc` fora do `pom.xml` do módulo —, T247, também
-  exceção ao alcance da DS-08 (variante A, Clarifications 2026-12-08).
+  `GraphPostImport` e o `org.neo4j:neo4j-udc` excluído do `org.neo4j:neo4j` no
+  `pom.xml` do módulo —, T247, também exceção ao alcance da DS-08 (variante A,
+  Clarifications 2026-12-08).
   **Nota (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o
   T213 mudou são compartilhados com as UIs de análise — o
   `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
