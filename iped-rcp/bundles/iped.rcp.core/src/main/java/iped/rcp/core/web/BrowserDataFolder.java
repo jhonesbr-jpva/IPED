@@ -87,14 +87,16 @@ import com.google.gson.JsonParser;
  * request goes out before the veto stops them. Residual risk: a process of
  * this machine listening on the port of the dead proxy would receive the
  * proxied requests (never the network); nothing can listen on port 0, which is
- * why it is the port. The
- * runtime appends the arguments of the environment variable
- * {@value #ENV_ADDITIONAL_ARGS} and of the policy
+ * why it is the port. The runtime appends the arguments of the environment
+ * variable {@value #ENV_ADDITIONAL_ARGS} and of the policy
  * {@code Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments}
  * after the ones of the application, and the last instance of a switch wins:
  * {@link #configure()} logs a WARN when that variable or the command line
  * changes the proxy; the policy of the registry is the choice of an
- * administrator and is not read.
+ * administrator and is not read. Changing {@link #EDGE_ARGS} makes a UI of an
+ * older build that shares the folder with a newer one fail to make its
+ * WebView2 environment (an {@code SWTError} 0x8007139F): its viewers degrade,
+ * as without the runtime.
  *
  * <p>
  * On Linux the engine is WebKitGTK, whose default {@code WebKitWebContext}
@@ -166,10 +168,10 @@ public final class BrowserDataFolder {
      * runtime (component updates, domain reliability uploads and the other
      * background networking of Chromium) and no hyperlink auditing pings; and,
      * since task T128 (c), the dead proxy ({@link #DEAD_PROXY_ARGS}): no page
-     * shown in a {@code Browser} reaches the network, and the map of task T137
-     * gets its exception there. The same in every UI, since WebView2 shares a
-     * data folder only between processes with the same environment options
-     * (with other ones the {@code Browser} constructor throws an
+     * shown in a {@code Browser} reaches the network (the network exception of
+     * the map is designed by task T137). The same in every UI, since WebView2
+     * shares a data folder only between processes with the same environment
+     * options (with other ones the {@code Browser} constructor throws an
      * {@code SWTError} 0x8007139F and the viewer degrades).
      */
     public static final String EDGE_ARGS = "--disable-features=msSmartScreenProtection" //$NON-NLS-1$
