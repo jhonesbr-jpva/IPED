@@ -1,23 +1,18 @@
 package iped.rcp.tests.parity;
 
 import java.io.IOException;
+import java.text.ParsePosition;
+import java.text.SimpleDateFormat;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.time.chrono.IsoChronology;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.DateTimeParseException;
-import java.time.format.ResolverStyle;
-import java.time.format.SignStyle;
-import java.time.temporal.ChronoField;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -25,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.TreeMap;
 
 import org.apache.lucene.index.DocValuesType;
@@ -51,29 +47,33 @@ import iped.rcp.core.timeline.TimePeriodUnit;
  */
 final class TimelineOracle {
 
-    /** The layout of the dates of the index, any year of four digits or more, an optional fraction. */
-    private static final DateTimeFormatter INDEX = new DateTimeFormatterBuilder()
-            .appendValue(ChronoField.YEAR, 4, 10, SignStyle.NORMAL).appendLiteral('-')
-            .appendValue(ChronoField.MONTH_OF_YEAR, 2).appendLiteral('-').appendValue(ChronoField.DAY_OF_MONTH, 2)
-            .appendLiteral('T').appendValue(ChronoField.HOUR_OF_DAY, 2).appendLiteral(':')
-            .appendValue(ChronoField.MINUTE_OF_HOUR, 2).appendLiteral(':').appendValue(ChronoField.SECOND_OF_MINUTE, 2)
-            .optionalStart().appendFraction(ChronoField.NANO_OF_SECOND, 1, 9, true).optionalEnd().appendLiteral('Z')
-            .toFormatter(Locale.ROOT).withZone(ZoneOffset.UTC).withResolverStyle(ResolverStyle.STRICT)
-            .withChronology(IsoChronology.INSTANCE);
+    /** The layout the engine writes the dates of the index with ({@code DateUtil.dateToString}), strict. */
+    private static final ThreadLocal<SimpleDateFormat> INDEX = ThreadLocal.withInitial(() -> {
+        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT);
+        format.setTimeZone(TimeZone.getTimeZone("UTC"));
+        format.setLenient(false);
+        return format;
+    });
 
     private TimelineOracle() {
     }
 
-    /** The instant of a value of the index, in milliseconds, or {@link Long#MIN_VALUE}. */
+    /**
+     * The instant of a value of the index, in milliseconds, or
+     * {@link Long#MIN_VALUE}: the value read back with the layout and the
+     * calendar the engine wrote it with (Julian before 1582-10-15), the whole
+     * text.
+     */
     static long millis(String value) {
         if (value == null || value.isEmpty()) {
             return Long.MIN_VALUE;
         }
-        try {
-            return Instant.from(INDEX.parse(value)).toEpochMilli();
-        } catch (DateTimeParseException | ArithmeticException e) {
+        ParsePosition position = new ParsePosition(0);
+        Date date = INDEX.get().parse(value, position);
+        if (date == null || position.getIndex() != value.length()) {
             return Long.MIN_VALUE;
         }
+        return date.getTime();
     }
 
     /** The period of {@code millis} by plain {@code java.time}. */

@@ -171,7 +171,12 @@ public final class TimelineAggregator {
          * widths on each side of it, inside the instants of a long.
          */
         public static Window around(long start, long end) {
-            long width = Math.max(0, end - start);
+            long width;
+            try {
+                width = Math.max(0, Math.subtractExact(end, start));
+            } catch (ArithmeticException e) {
+                width = Long.MAX_VALUE;
+            }
             long reach = width > Long.MAX_VALUE / 2 ? Long.MAX_VALUE : 2 * width;
             long first = start < Long.MIN_VALUE + reach ? Long.MIN_VALUE : start - reach;
             long last = end > Long.MAX_VALUE - reach ? Long.MAX_VALUE : end + reach;

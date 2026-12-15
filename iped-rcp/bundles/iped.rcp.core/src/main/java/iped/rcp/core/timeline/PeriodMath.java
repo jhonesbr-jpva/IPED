@@ -10,8 +10,11 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.time.temporal.WeekFields;
+import java.util.Calendar;
+import java.util.GregorianCalendar;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.TimeZone;
 
 /**
  * The periods of the time chart in {@code java.time} (task T140; correction
@@ -47,6 +50,14 @@ public final class PeriodMath {
 
     /** What {@link #parseIndexStamp} gives for a value that is not a time stamp of the index. */
     public static final long NOT_A_STAMP = Long.MIN_VALUE;
+
+    /**
+     * The first instant of the Gregorian calendar of {@code java.util}
+     * (1582-10-15T00:00:00Z, {@link GregorianCalendar#getGregorianChange()}):
+     * the engine writes the dates of the index with a {@code SimpleDateFormat}
+     * (or the {@code Calendar} of Tika), whose calendar is Julian before it.
+     */
+    static final long GREGORIAN_START_MILLIS = -12_219_292_800_000L;
 
     private static final long SECOND_MILLIS = 1000L;
     private static final long DAY_MILLIS = 86_400_000L;
@@ -175,10 +186,15 @@ public final class PeriodMath {
      * text, {@code yyyy-MM-dd'T'HH:mm:ss'Z'} ({@code DateUtil.dateToString},
      * Tika {@code DateUtils.formatDate}); this reads that layout with a year of
      * four or more digits and, for robustness, an optional fraction of a
-     * second. The empty value (an item without that date) and any other text
-     * is not a time stamp. The legacy reads the fields at fixed positions
-     * without checking them ({@code DateUtil.java:59-69,75-92}), which is the
-     * same for every value of that layout with a year of four digits.
+     * second, in the calendar the engine wrote it with: the one of
+     * {@code java.util}, Julian before 15 October 1582 (a date of year 1, as
+     * the minimum date of .NET, is the instant {@code java.util} gives it, two
+     * days before the proleptic Gregorian one of {@code java.time}). The empty
+     * value (an item without that date) and any other text is not a time
+     * stamp. The legacy reads the fields at fixed positions without checking
+     * them, into a {@code java.util.Date} ({@code DateUtil.java:59-69,75-92}),
+     * which is the same for every value of that layout with a year of four
+     * digits.
      */
     public static long parseIndexStamp(byte[] bytes, int offset, int length) {
         int end = offset + length;
@@ -225,6 +241,9 @@ public final class PeriodMath {
         if (i != end - 1 || bytes[i] != 'Z') {
             return NOT_A_STAMP;
         }
+        if (year < 1582 || (year == 1582 && (month < 10 || (month == 10 && day < 15)))) {
+            return julianStamp(year, month, day, hour, minute, second, millis);
+        }
         try {
             long epochDay = LocalDate.of(year, month, day).toEpochDay();
             long seconds = Math.addExact(Math.multiplyExact(epochDay, DAY_MILLIS / SECOND_MILLIS),
@@ -232,6 +251,21 @@ public final class PeriodMath {
             return Math.addExact(Math.multiplyExact(seconds, SECOND_MILLIS), millis);
         } catch (DateTimeException | ArithmeticException e) {
             // an invalid day of the month, or beyond the instants of a long
+            return NOT_A_STAMP;
+        }
+    }
+
+    /** A date before the Gregorian reform, in the calendar of {@code java.util}, as the engine wrote it. */
+    private static long julianStamp(int year, int month, int day, int hour, int minute, int second, int millis) {
+        GregorianCalendar calendar = new GregorianCalendar(TimeZone.getTimeZone("UTC"), Locale.ROOT);
+        calendar.clear();
+        calendar.setLenient(false);
+        calendar.set(year, month - 1, day, hour, minute, second);
+        calendar.set(Calendar.MILLISECOND, millis);
+        try {
+            return calendar.getTimeInMillis();
+        } catch (IllegalArgumentException e) {
+            // a field out of its range (the year 0, a day of the month that does not exist)
             return NOT_A_STAMP;
         }
     }

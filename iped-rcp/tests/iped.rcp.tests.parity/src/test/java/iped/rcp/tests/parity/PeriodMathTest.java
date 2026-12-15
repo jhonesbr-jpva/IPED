@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.Test;
 
 import iped.rcp.core.timeline.PeriodMath;
 import iped.rcp.core.timeline.TimePeriodUnit;
+import iped.utils.DateUtil;
 
 /**
  * Task T140 (correction (a) of the user decision DS-07 of 2026-12-08,
@@ -245,11 +248,21 @@ class PeriodMathTest {
     }
 
     @Test
-    void timeStampsOfTheIndexAreRead() {
+    void timeStampsOfTheIndexAreRead() throws ParseException {
         assertEquals(at("2021-03-28T01:30:00Z"), PeriodMath.parseIndexStamp("2021-03-28T01:30:00Z"));
         assertEquals(at("1601-01-01T00:00:00Z"), PeriodMath.parseIndexStamp("1601-01-01T00:00:00Z"));
         assertEquals(at("1969-12-31T23:59:59Z"), PeriodMath.parseIndexStamp("1969-12-31T23:59:59Z"));
-        assertEquals(at("0001-01-01T00:00:00Z"), PeriodMath.parseIndexStamp("0001-01-01T00:00:00Z"));
+        // before 1582-10-15 the engine writes the Julian date of java.util: it is read back so
+        assertEquals(DateUtil.stringToDate("0001-01-01T00:00:00Z").getTime(),
+                PeriodMath.parseIndexStamp("0001-01-01T00:00:00Z"));
+        assertEquals(at("0000-12-30T00:00:00Z"), PeriodMath.parseIndexStamp("0001-01-01T00:00:00Z"),
+                "Julian 0001-01-01 is the proleptic Gregorian 0000-12-30");
+        assertEquals(DateUtil.stringToDate("1500-03-01T12:00:00Z").getTime(),
+                PeriodMath.parseIndexStamp("1500-03-01T12:00:00Z"));
+        assertEquals(at("1582-10-15T00:00:00Z"), PeriodMath.parseIndexStamp("1582-10-15T00:00:00Z"),
+                "the first Gregorian day");
+        assertEquals(at("1582-10-14T23:59:59Z"), PeriodMath.parseIndexStamp("1582-10-04T23:59:59Z"),
+                "the last Julian second is the one before it");
         assertEquals(LocalDateTime.of(12021, 1, 2, 3, 4, 5).toInstant(ZoneOffset.UTC).toEpochMilli(),
                 PeriodMath.parseIndexStamp("12021-01-02T03:04:05Z"), "a year of five digits, without a sign");
         assertEquals(at("2021-03-28T01:30:00.125Z"), PeriodMath.parseIndexStamp("2021-03-28T01:30:00.125Z"));
@@ -259,7 +272,7 @@ class PeriodMathTest {
                 "2021-03-28 01:30:00Z", "2021-03-28T01:30:00.Z", "abcd-03-28T01:30:00Z" }) {
             assertEquals(PeriodMath.NOT_A_STAMP, PeriodMath.parseIndexStamp(notAStamp), notAStamp);
         }
-        byte[] padded = "xx2021-03-28T01:30:00Zyy".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] padded = "xx2021-03-28T01:30:00Zyy".getBytes(StandardCharsets.US_ASCII);
         assertEquals(at("2021-03-28T01:30:00Z"), PeriodMath.parseIndexStamp(padded, 2, 20), "an offset in a buffer");
     }
 }

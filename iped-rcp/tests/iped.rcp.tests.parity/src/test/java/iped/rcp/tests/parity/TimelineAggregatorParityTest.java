@@ -208,7 +208,8 @@ class TimelineAggregatorParityTest {
      * the value in the doc values of the field (sorted, or sorted set for a
      * field named {@code meta:*}) and, for a non-empty value, its time stamp
      * and event as the engine indexes them ({@link InMemoryCase#addTimeline}),
-     * the event the field name in lower case.
+     * the event the field name in lower case; a field {@code !event} is an
+     * event of the time stamps without a field of dates.
      */
     private static Document item(int id, String... fieldsAndValues) {
         Document document = new Document();
@@ -217,6 +218,11 @@ class TimelineAggregatorParityTest {
         for (int i = 0; i + 1 < fieldsAndValues.length; i += 2) {
             String field = fieldsAndValues[i];
             String value = fieldsAndValues[i + 1];
+            if (field.startsWith("!")) {
+                stampsAndEvents.add(value);
+                stampsAndEvents.add(field.substring(1));
+                continue;
+            }
             if (field.startsWith("meta:")) {
                 document.add(new SortedSetDocValuesField(field, new BytesRef(value)));
             } else {
@@ -238,8 +244,7 @@ class TimelineAggregatorParityTest {
      * event is {@code modified}.
      */
     private static List<Document> handMade() {
-        Document orphan = item(3, "created", "2021-03-28T10:00:00Z");
-        InMemoryCase.addTimeline(orphan, "2021-03-28T10:00:00Z", "orphan");
+        Document orphan = item(3, "created", "2021-03-28T10:00:00Z", "!orphan", "2021-03-28T10:00:00Z");
         return List.of(
                 item(0, "created", "2021-03-27T10:00:00Z", "Modified", "2021-03-27T11:00:00Z", "meta:date",
                         "2021-03-27T12:00:00Z", "meta:date", "2021-03-27T13:00:00Z"),

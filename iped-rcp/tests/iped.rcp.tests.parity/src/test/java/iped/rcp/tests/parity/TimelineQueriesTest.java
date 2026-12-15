@@ -159,6 +159,13 @@ class TimelineQueriesTest {
         assertTrue("292278994-08-17T07:12:55Z".compareTo("2021-01-01T00:00:00Z") > 0);
         assertEquals("12021-01-02T03:04:05Z",
                 TimelineQueries.formatBound(PeriodMath.parseIndexStamp("12021-01-02T03:04:05Z")));
+        // before the Gregorian reform the index has the Julian date of java.util: the bound too
+        for (String text : List.of("0001-01-01T00:00:00Z", "1500-03-01T12:00:00Z", "1582-10-04T23:59:59Z",
+                "1582-10-15T00:00:00Z", "1601-01-01T00:00:00Z")) {
+            long t = PeriodMath.parseIndexStamp(text);
+            assertEquals(text, TimelineQueries.formatBound(t), "the text of the index of " + text);
+            assertEquals(text, DateUtil.dateToString(new Date(t)));
+        }
     }
 
     @Test

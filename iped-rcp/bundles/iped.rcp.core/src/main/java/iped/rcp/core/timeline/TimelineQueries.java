@@ -1,5 +1,6 @@
 package iped.rcp.core.timeline;
 
+import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -8,8 +9,10 @@ import java.time.format.SignStyle;
 import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 
 import org.apache.lucene.search.BooleanClause.Occur;
 import org.apache.lucene.search.BooleanQuery;
@@ -77,9 +80,17 @@ public final class TimelineQueries {
      * The bound of a range of time stamps for the instant {@code epochMillis}:
      * its UTC date and time to the second, in the layout of the index and of
      * the legacy bounds (the milliseconds are dropped, as the legacy drops
-     * them).
+     * them) — the text the engine writes for that instant
+     * ({@code DateUtil.dateToString}), so the range of terms selects the
+     * instants between its bounds: in the calendar of {@code java.util}, Julian
+     * before 15 October 1582 ({@link PeriodMath#parseIndexStamp}).
      */
     public static String formatBound(long epochMillis) {
+        if (epochMillis < PeriodMath.GREGORIAN_START_MILLIS) {
+            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            return format.format(new Date(epochMillis));
+        }
         return BOUND.format(Instant.ofEpochMilli(epochMillis));
     }
 
