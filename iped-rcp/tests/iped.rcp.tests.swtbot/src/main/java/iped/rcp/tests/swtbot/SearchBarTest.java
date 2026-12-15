@@ -146,6 +146,13 @@ import iped.viewers.api.IResultSetFilter;
  * the test the case is opened again without it (or with the file it had, byte
  * for byte). A file with the bytes of the test is the leftover of a run killed
  * before it put the case back: the next run of this class deletes it first.
+ *
+ * <p>
+ * The query of the listings (task T222, inventory BU-02 and BU-03; legacy
+ * {@code AppListener.java:91,122-134}): the bar searches, keeps in the history
+ * and shows in the field the query without the blanks at its ends, and the
+ * query of a canceled search stays the query the next refresh lists, the one
+ * the bar shows, as the legacy {@code searchText}.
  */
 public class SearchBarTest {
 
@@ -161,6 +168,10 @@ public class SearchBarTest {
     private static final String HOLD_SLOT = "t151.holdTheSearch";
     /** The query of the tests: the folders of the case. */
     private static final String FOLDERS = BasicProps.ISDIR + ":true";
+    /** The query of the trimmed search (task T222). */
+    private static final String PDF_QUERY = "type:pdf";
+    /** {@link #PDF_QUERY} as typed, with blanks at its ends (task T222). */
+    private static final String TYPED_PDF_QUERY = "  type:pdf  ";
 
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
 
@@ -335,6 +346,45 @@ public class SearchBarTest {
         assertEquals("the listed query stays", before.queryText(), after.queryText());
         LOGGER.info("T151 BU-03: the cancel stopped '{}'; the listing stayed at generation {}", FOLDERS,
                 before.generation());
+
+        // T222: the canceled query stays the query of the listings, the one the
+        // bar shows, as the legacy cancel leaves searchText: the next refresh
+        // (what SearchJobs.refresh runs after a change of filter) lists it
+        assertEquals("the bar shows the canceled query", FOLDERS, ui(() -> queryCombo().getText()));
+        ResultSet refreshed = searchService.refresh();
+        assertEquals("the next refresh must list the query of the canceled search", FOLDERS,
+                refreshed.queryText());
+        waitForTheListing(main, FOLDERS, after.generation());
+        LOGGER.info("T222 BU-03: after the cancel of '{}', the next refresh listed it with {} rows", FOLDERS,
+                refreshed.size());
+    }
+
+    /**
+     * BU-02 and BU-03 (task T222): the bar searches, keeps in the history and
+     * shows in the field the query without the blanks at its ends, as the
+     * legacy trims it ({@code AppListener.java:130-132}):
+     * {@value #TYPED_PDF_QUERY} is searched and remembered as
+     * {@value #PDF_QUERY}.
+     */
+    @Test
+    public void aQueryWithBlanksAtItsEndsIsSearchedAndRememberedTrimmed() {
+        SWTBot main = MainWindow.bot();
+        SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+        long before = searchService.getCurrent().generation();
+
+        assertTrue("Enter must search for the query typed", startsASearch(() -> {
+            Combo field = queryCombo();
+            field.setText(TYPED_PDF_QUERY);
+            field.notifyListeners(SWT.DefaultSelection, new Event());
+        }));
+        assertEquals("the field shows the query trimmed", PDF_QUERY, ui(() -> queryCombo().getText()));
+        SWTBotTable table = waitForTheListing(main, PDF_QUERY, before);
+        List<String> history = ui(SearchHistory::load);
+        assertEquals("the history keeps the query trimmed", PDF_QUERY, history.get(0));
+        assertFalse("the history must not keep the query with its blanks: " + history,
+                history.contains(TYPED_PDF_QUERY));
+        LOGGER.info("T222 BU-02: '{}' was searched as '{}', listed with {} rows, and the history starts with '{}'",
+                TYPED_PDF_QUERY, PDF_QUERY, table.rowCount(), history.get(0));
     }
 
     // ------------------------------------------------------------------
@@ -573,7 +623,8 @@ public class SearchBarTest {
             field.setText(typed);
             field.notifyListeners(SWT.DefaultSelection, new Event());
         }));
-        waitForTheListing(main, typed, before);
+        // the query is searched without the blanks at its ends (task T222)
+        waitForTheListing(main, FOLDERS, before);
         assertEquals("a keyword typed with blanks at its ends stays out of the history", T200_HISTORY,
                 ui(SearchHistory::load));
 

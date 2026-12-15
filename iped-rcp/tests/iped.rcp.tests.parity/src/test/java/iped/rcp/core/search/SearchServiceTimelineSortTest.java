@@ -141,9 +141,10 @@ class SearchServiceTimelineSortTest {
 
     /**
      * A source over {@code reader} whose leaf reader the timeline expansion
-     * reads: no document has time stamps, so the view lists no row.
+     * reads: no document has time stamps, so the view lists no row. Also used
+     * by {@code SearchServiceConcurrentListingsTest} (task T222).
      */
-    private static IPEDMultiSource sourceOf(IndexReader reader) throws IOException {
+    static IPEDMultiSource sourceOf(IndexReader reader) throws IOException {
         LeafReader leaf = SlowCompositeReaderWrapper.wrap(reader);
         return new IPEDMultiSource(new ArrayList<IIPEDSource>()) {
             @Override
