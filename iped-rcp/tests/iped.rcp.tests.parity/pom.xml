@@ -126,25 +126,6 @@
             <version>5d6b903557dac49a925a7a62d5c6592bd07482c5</version>
             <scope>test</scope>
         </dependency>
-        <!-- T137: the map of the RCP reads the tile sources of GEOConfig.txt
-             through the legacy reader of iped-geo (MapPanelConfig, a permitted
-             entry of the toolkit allowlist), which the iped.rcp.libs wrapper
-             embeds in the product, and GeoPlottedSetParityTest compares the
-             KML of the RCP with the legacy GetResultsKMLWorker. The iped-geo jar
-             comes without transitives: what its classes need at runtime
-             already comes from iped-engine and the iped-app classes above. -->
-        <dependency>
-            <groupId>iped</groupId>
-            <artifactId>iped-geo</artifactId>
-            <version>${project.version}</version>
-            <scope>test</scope>
-            <exclusions>
-                <exclusion>
-                    <groupId>*</groupId>
-                    <artifactId>*</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

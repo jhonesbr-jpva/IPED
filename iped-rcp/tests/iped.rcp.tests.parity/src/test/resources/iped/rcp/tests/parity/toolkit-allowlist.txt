@@ -44,7 +44,6 @@ iped/rcp/views/** -> iped/viewers/api/IQueryFilter ; query filter interface the 
 iped/rcp/views/** -> iped/viewers/api/IResultSetFilter ; result set filter interface the views pass to the core filter model ; permitted
 iped/rcp/viewers/part/RcpAttachmentSearcher -> iped/viewers/api/AttachmentSearcher ; plain attachment search interface of the e-mail viewer implemented over the case session ; permitted
 iped/rcp/viewers/mail/EmailHtmlGenerator -> iped/viewers/util/LuceneSimpleHTMLEncoder ; HTML encoder of the header values and plain text bodies of the legacy e-mail page generator (T135), plain Java over the Lucene highlight Encoder interface ; permitted
-iped/rcp/core/geo/MapTileSettings -> iped/geo/impl/MapPanelConfig ; reader of the tile sources of GEOConfig.txt (the default and the named sources of the legacy map, T137), a configurable over UTF8Properties without toolkit in its closure ; permitted
 
 # --- boundary: the headless AWT image and value API, from iped/rcp/core/awt/ only (T122) ---
 

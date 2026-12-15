@@ -12,6 +12,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.DirectoryStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,11 +29,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.swing.JProgressBar;
 import javax.swing.JTable;
 import javax.swing.SortOrder;
+import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableModel;
 
 import org.apache.lucene.document.Document;
@@ -53,7 +59,6 @@ import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
-import iped.geo.kml.GetResultsKMLWorker;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
@@ -161,7 +166,7 @@ class GeoPlottedSetParityTest {
             LOGGER.info("T137 G11: the release processed the KML and the GPX in {} s", run.elapsed.toMillis() / 1000.0);
             List<String> lines = ChildJvm.run(Child.class, CHILD_TIMEOUT,
                     Map.of(ExternalSimilarityParityTest.NO_BYTECODE_ENV, "1"), caseDir.toString(),
-                    Files.createDirectories(work.resolve("kml")).toString());
+                    Files.createDirectories(work.resolve("kml")).toString(), legacyGeoJar(installRoot).toString());
             List<String> results = new ArrayList<>();
             for (String line : lines) {
                 if (line.startsWith(RESULT_LINE)) {
@@ -176,7 +181,22 @@ class GeoPlottedSetParityTest {
         }
     }
 
-    /** Entry point of the child JVM: {@code <case> <folder of the KML file>}. */
+    /**
+     * The jar of {@code iped-geo} of the release: the legacy KML worker, which
+     * the child loads apart (the module is not on the class path of this
+     * harness: with it and without its geotools, the Tika of a case open would
+     * fail on its {@code GeofileParser}).
+     */
+    private static Path legacyGeoJar(Path installRoot) throws IOException {
+        try (DirectoryStream<Path> jars = Files.newDirectoryStream(installRoot.resolve("lib"), "iped-geo-*.jar")) {
+            for (Path jar : jars) {
+                return jar;
+            }
+        }
+        throw new AssertionError("no iped-geo jar in " + installRoot.resolve("lib"));
+    }
+
+    /** Entry point of the child JVM: {@code <case> <folder of the KML file> <iped-geo jar>}. */
     static final class Child {
 
         private Child() {
@@ -188,6 +208,7 @@ class GeoPlottedSetParityTest {
             try {
                 Legs legs = new Legs(Path.of(args[0]), true, out);
                 legs.kmlFolder = Path.of(args[1]);
+                legs.legacyGeoJar = Path.of(args[2]);
                 for (String result : legs.run()) {
                     out.println(RESULT_LINE + result);
                 }
@@ -211,6 +232,7 @@ class GeoPlottedSetParityTest {
         private final boolean processed;
         private final PrintStream out;
         private Path kmlFolder;
+        private Path legacyGeoJar;
         private final List<String> results = new ArrayList<>();
 
         /** Every document with an id (processed case) or those with a location (the copy). */
@@ -438,9 +460,19 @@ class GeoPlottedSetParityTest {
             }
             LegacyProvider provider = new LegacyProvider(source, rows.result(), table, rows.sortField(),
                     rows.sortAscending());
-            GetResultsKMLWorker worker = new GetResultsKMLWorker(provider, columns.toArray(new String[0]), null, null);
-            worker.execute();
-            String legacy = worker.get().getKML();
+            String legacy;
+            // the legacy worker, loaded apart from the release jar of iped-geo (its other classes from here)
+            try (URLClassLoader geo = new URLClassLoader(new URL[] { legacyGeoJar.toUri().toURL() },
+                    Legs.class.getClassLoader())) {
+                Class<?> type = geo.loadClass("iped.geo.kml.GetResultsKMLWorker");
+                SwingWorker<?, ?> worker = (SwingWorker<?, ?>) type
+                        .getConstructor(IMultiSearchResultProvider.class, String[].class, JProgressBar.class,
+                                Consumer.class)
+                        .newInstance(provider, columns.toArray(new String[0]), null, null);
+                worker.execute();
+                Object result = worker.get();
+                legacy = (String) result.getClass().getMethod("getKML").invoke(result);
+            }
             assertTrue(legacy.contains("<Placemark>"), "the legacy KML lists the placemarks: " + legacy);
             assertEquals(legacy, rcp, "the KML of the RCP is the legacy document");
 

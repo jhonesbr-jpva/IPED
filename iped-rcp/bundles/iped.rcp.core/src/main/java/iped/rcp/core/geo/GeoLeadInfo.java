@@ -61,11 +61,17 @@ import iped.rcp.core.session.SessionClosedException;
  */
 public record GeoLeadInfo(ItemId item, String leadPageId, List<String> trailIds, String featureJson) {
 
+    /** The stored field of the GeoJSON feature of an item ({@link GeofileParser#FEATURE_STRING}). */
+    public static final String FEATURE_FIELD = GeofileParser.FEATURE_STRING;
+
+    /** The stored field that marks a track, {@code "1"} ({@link GeofileParser#ISTRACK}). */
+    public static final String TRACK_FIELD = GeofileParser.ISTRACK;
+
     /** The stored fields of the lead item the map reads. */
-    private static final Set<String> LEAD_FIELDS = Set.of(BasicProps.PARENTID, GeofileParser.FEATURE_STRING);
+    private static final Set<String> LEAD_FIELDS = Set.of(BasicProps.PARENTID, FEATURE_FIELD);
 
     /** The stored field of the parent of the lead item the map reads. */
-    private static final Set<String> PARENT_FIELDS = Set.of(GeofileParser.ISTRACK);
+    private static final Set<String> PARENT_FIELDS = Set.of(TRACK_FIELD);
 
     /** The sort of the items of a track (legacy {@code AppMapPanel.trackSortFields}). */
     private static final String[] TRAIL_SORT = { BasicProps.NAME };
@@ -98,7 +104,7 @@ public record GeoLeadInfo(ItemId item, String leadPageId, List<String> trailIds,
                 return new GeoLeadInfo(lead, leadPageId, List.of(), null);
             }
             Document doc = source.getSearcher().doc(luceneId, LEAD_FIELDS);
-            String feature = featureJson(doc.get(GeofileParser.FEATURE_STRING));
+            String feature = featureJson(doc.get(FEATURE_FIELD));
             List<String> trail = trail(source, index, lead, doc.get(BasicProps.PARENTID));
             return new GeoLeadInfo(lead, leadPageId, trail, feature);
         } catch (AlreadyClosedException e) {
@@ -126,7 +132,7 @@ public record GeoLeadInfo(ItemId item, String leadPageId, List<String> trailIds,
             return List.of();
         }
         Document parentDoc = source.getSearcher().doc(parentLuceneId, PARENT_FIELDS);
-        if (!"1".equals(parentDoc.get(GeofileParser.ISTRACK))) { //$NON-NLS-1$
+        if (!"1".equals(parentDoc.get(TRACK_FIELD))) { //$NON-NLS-1$
             return List.of();
         }
         // the legacy query of the items of the track, sorted by name

@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -20,7 +21,7 @@ import org.slf4j.LoggerFactory;
 
 import iped.configuration.IConfigurationDirectory;
 import iped.engine.config.ConfigurationManager;
-import iped.geo.impl.MapPanelConfig;
+import iped.utils.UTF8Properties;
 
 /**
  * The source of the tiles of the map (task T137; inventory MP-04 and MP-12):
@@ -84,6 +85,12 @@ public final class MapTileSettings {
      * ({@code JMapOptionsPane.java:205-209}).
      */
     public static final List<String> GOOGLE_MAP_TYPES = List.of("Hybrid", "Satellite", "Roadmap", "Terrain"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+    /** The name of the configuration of the tile sources (legacy {@code MapPanelConfig.GEO_CONFIG_FILE}). */
+    public static final String GEO_CONFIG_FILE = "GEOConfig.txt"; //$NON-NLS-1$
+
+    /** The key of the default source in {@value #GEO_CONFIG_FILE}. */
+    public static final String DEFAULT_URL_KEY = "tileServerUrlPattern"; //$NON-NLS-1$
 
     /** The start of the URL of a source of Google (legacy {@code JMapOptionsPane.java:379}). */
     private static final String GOOGLE_URL = "https://maps.googleapis.com/maps/api/js?mapType="; //$NON-NLS-1$
@@ -222,12 +229,10 @@ public final class MapTileSettings {
 
     /**
      * The sources of tiles of the configuration of the engine: the
-     * {@code GEOConfig.txt} of the configuration of the open case (the
+     * {@value #GEO_CONFIG_FILE} of the configuration of the open case (the
      * configuration of the process is the one of the first case it opened,
-     * iped-rcp/CLAUDE.md §4.3), read as the legacy reads it
-     * ({@code AppMapPanel.java:140-147}) but without registering the reader in
-     * the configuration; empty without a configuration or when it cannot be
-     * read (logged).
+     * iped-rcp/CLAUDE.md §4.3); empty without a configuration or when it
+     * cannot be read (logged).
      */
     public static GeoConfig geoConfig() {
         ConfigurationManager manager = ConfigurationManager.get();
@@ -237,16 +242,40 @@ public final class MapTileSettings {
         return geoConfig(manager.getConfigurationDirectory());
     }
 
-    /** The sources of tiles of the {@code GEOConfig.txt} files of {@code directory}. */
+    /**
+     * The sources of tiles of the {@value #GEO_CONFIG_FILE} files of
+     * {@code directory}, read as the legacy {@code MapPanelConfig} reads them
+     * ({@code MapPanelConfig.java:39-78}, loaded by {@code AppMapPanel.java:140-147}),
+     * without its class (the {@code iped-geo} module is a legacy UI module,
+     * iped-rcp/CLAUDE.md §4.2): every file of that name the directory finds,
+     * in its order, loaded into one {@link UTF8Properties} (the key ends at the
+     * first {@code =}, both sides trimmed); the default is the last non-empty
+     * {@value #DEFAULT_URL_KEY}, and the named sources are every other key, put
+     * into a {@link HashMap} in the order of the keys of the properties, as the
+     * legacy combo lists them.
+     */
     public static GeoConfig geoConfig(IConfigurationDirectory directory) {
-        MapPanelConfig config = new MapPanelConfig();
+        UTF8Properties properties = new UTF8Properties();
+        String defaultUrl = null;
+        Map<String, String> sources = new HashMap<>();
         try {
-            config.processConfigs(directory.lookUpResource(config));
+            for (Path resource : directory.lookUpResource(path -> path.endsWith(GEO_CONFIG_FILE))) {
+                properties.load(resource.toFile());
+                String value = properties.getProperty(DEFAULT_URL_KEY);
+                if (value != null && !value.trim().isEmpty()) {
+                    defaultUrl = value.trim();
+                }
+                for (Object key : properties.keySet()) {
+                    if (!DEFAULT_URL_KEY.equals(key.toString())) {
+                        sources.put(key.toString(), properties.getProperty(key.toString()));
+                    }
+                }
+            }
         } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Could not read the sources of tiles of {}", MapPanelConfig.GEO_CONFIG_FILE, e); //$NON-NLS-1$
+            LOGGER.warn("Could not read the sources of tiles of {}", GEO_CONFIG_FILE, e); //$NON-NLS-1$
             return GeoConfig.empty();
         }
-        return new GeoConfig(config.getTileServerUrlPattern(), config.getDefaultTilesSources());
+        return new GeoConfig(defaultUrl, sources);
     }
 
     /**

@@ -32,7 +32,6 @@ import org.junit.jupiter.api.io.TempDir;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.MultiSearchResult;
-import iped.geo.parsers.GeofileParser;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
@@ -282,13 +281,13 @@ class GeoInMemoryCaseTest {
             doc.add(new StoredField(KmlExporter.ALTITUDE_FIELD, altitude));
         }
         if (feature != null) {
-            doc.add(new StoredField(GeofileParser.FEATURE_STRING, feature));
+            doc.add(new StoredField(GeoLeadInfo.FEATURE_FIELD, feature));
         }
         if (parentId != null) {
             doc.add(new StoredField(BasicProps.PARENTID, parentId));
         }
         if (isTrack != null) {
-            doc.add(new StoredField(GeofileParser.ISTRACK, isTrack));
+            doc.add(new StoredField(GeoLeadInfo.TRACK_FIELD, isTrack));
         }
         for (String location : locations) {
             doc.add(new StringField(ExtraProperties.LOCATIONS, location, Store.YES));
