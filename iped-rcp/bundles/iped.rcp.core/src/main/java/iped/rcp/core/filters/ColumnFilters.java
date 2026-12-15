@@ -152,6 +152,24 @@ public final class ColumnFilters implements SourceBoundFilter {
     }
 
     /**
+     * Whether {@link #filterResult} drops rows (task T227): with a value
+     * filter of a cell or values chosen in the list of a header. The other
+     * filters filter through the query leg alone, and {@link #filterResult}
+     * gives back the result it gets, as the legacy {@code getFilter}
+     * ({@code :236-268}), which the legacy {@code CaseSearcherFilter} then
+     * does not count among the filters of the listing
+     * ({@link FilterStateService#getNumFilters}).
+     */
+    boolean dropsRows() {
+        for (ColumnFilter filter : filters.values()) {
+            if (filter instanceof ColumnFilter.Values || filter instanceof ColumnFilter.ValueFilter) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Applies the filters of the listed items, one after the other, stopping
      * at an empty result (legacy {@code getFilter}, {@code :238-266}): first
      * the values chosen in the lists of the headers, then the value filters of

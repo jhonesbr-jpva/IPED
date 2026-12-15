@@ -471,6 +471,45 @@ public class FilterStateService {
         }
     }
 
+    /**
+     * The number of filters the listings apply, counted as the legacy
+     * {@code CaseSearcherFilter.getNumFilters} counts them for the button
+     * that clears all the filters (task T227, inventory FI-12;
+     * {@code CaseSearcherFilter.java:101-133,186-293},
+     * {@code UICaseSearchFilterListener.java:44}): one for each slot with a
+     * query leg, as each legacy query filterer whose query is not
+     * {@code null}; one for each slot with a result-set leg that drops rows,
+     * as each legacy result-set filterer whose filter makes a new result (the
+     * column filters only with a value filter of a cell or values chosen in
+     * the list of a header: otherwise the legacy header filterer gives back
+     * the result it gets, {@code TableHeaderFilterManager.java:236-268}); one
+     * for the combined tree; and one for the timeline view of the results
+     * table when it is on, a legacy result-set filterer too
+     * ({@code TimelineListener}). A slot with both legs counts twice, as a
+     * legacy filterer of both kinds (the similar images, the column filters).
+     * The search of the bar, which the legacy counts as well, and the legacy
+     * count that stops at a listing already empty are left out (inventory
+     * divergence DV-129).
+     *
+     * @param timelineView whether the timeline view of the results table is on
+     *                     ({@code SearchService.isTimelineView})
+     */
+    public int getNumFilters(boolean timelineView) {
+        int count = timelineView ? 1 : 0;
+        synchronized (lock) {
+            count += queryFilters.size();
+            for (Entry<IResultSetFilter> entry : resultSetFilters.values()) {
+                if (!(entry.value() instanceof ColumnFilters columns) || columns.dropsRows()) {
+                    count++;
+                }
+            }
+            if (combinedRoot != null) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     /** Active slots with their user-presentable labels (filters panel). */
     public Map<String, String> getActiveFilters() {
         Map<String, String> result = new LinkedHashMap<>();

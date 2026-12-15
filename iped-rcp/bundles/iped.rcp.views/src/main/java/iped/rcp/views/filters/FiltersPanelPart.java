@@ -100,6 +100,13 @@ import jakarta.inject.Inject;
  * next change: e4 creates the part the first time its tab shows, behind the
  * metadata tab, while the legacy "Filters" panel, built with the window,
  * showed the filters of the last listing whenever it came to the front.
+ *
+ * <p>
+ * "Clear" of every filter has the text of the legacy button by the number of
+ * filters the listings apply (task T227, inventory FI-12;
+ * {@link FilterStateService#getNumFilters}, the timeline view of the results
+ * table included): "Clear Filter" with one, "Clear Filters" with more, and
+ * out of the layout without a filter, from the creation of the part on.
  */
 public class FiltersPanelPart {
 
@@ -155,6 +162,11 @@ public class FiltersPanelPart {
     private Text expressionText;
     private Button duplicatesToggle;
     private Label activeFiltersLabel;
+    /**
+     * "Clear" of every filter: the legacy text by the number of filters, out of
+     * the layout without a filter (task T227).
+     */
+    private Button clearAllButton;
 
     private TreeViewer combinedViewer;
     private FilterTreeNode combinedRoot = FilterTreeNode.group(FilterTreeNode.Operand.OR);
@@ -165,6 +177,8 @@ public class FiltersPanelPart {
 
     private Runnable unsubscribe;
     private Runnable unsubscribeSimilarity;
+    /** Takes out the listener of the timeline view of the results table (task T227). */
+    private Runnable unsubscribeTimelineView;
 
     @PostConstruct
     public void createComposite(Composite parent) {
@@ -281,10 +295,13 @@ public class FiltersPanelPart {
         clearRow.setLayout(clearLayout);
         clearRow.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
-        Button clearAllButton = new Button(clearRow, SWT.PUSH);
-        clearAllButton.setText(Messages.getString("MetadataPanel.Clear"));
+        // T227: the text and the visibility follow the number of filters (showActiveFilters)
+        clearAllButton = new Button(clearRow, SWT.PUSH);
         clearAllButton.setData(SearchBarPart.SWTBOT_KEY, CLEAR_ALL_WIDGET_ID);
-        clearAllButton.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
+        GridData clearAllData = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
+        clearAllData.exclude = true;
+        clearAllButton.setLayoutData(clearAllData);
+        clearAllButton.setVisible(false);
         clearAllButton.addListener(SWT.Selection, event -> clearAll());
 
         similarImagesControl = new SimilarityFilterControl(clearRow, FilterStateService.SIMILAR_IMAGES, filterState,
@@ -297,15 +314,17 @@ public class FiltersPanelPart {
         activeFiltersLabel.setData(SearchBarPart.SWTBOT_KEY, ACTIVE_FILTERS_WIDGET_ID);
 
         unsubscribe = filterState.addChangeListener(this::updateActiveFiltersLabel);
+        // T227: the timeline view of the results table counts among the filters of "Clear"
+        unsubscribeTimelineView = searchService.addTimelineViewListener(this::updateActiveFiltersLabel);
         // the controls of the similarity filters follow their slots, from the filters of the moment on
         unsubscribeSimilarity = filterState.addChangeListener(this::followSimilarityFilters);
         followSimilarityFilters();
-        // T233: the filters of the moment, read here on the UI thread once the
-        // listener is in. e4 creates the part the first time its tab shows
-        // (behind the metadata tab), so a filter applied before would leave the
-        // label empty until the next change; a change made after the
-        // subscription reaches the label through the listener, which reads the
-        // filters again when it runs
+        // T233 and T227: the filters of the moment, read here on the UI thread
+        // once the listeners are in. e4 creates the part the first time its tab
+        // shows (behind the metadata tab), so a filter applied before would
+        // leave the label empty, and "Clear" hidden, until the next change; a
+        // change made after the subscription reaches them through the
+        // listeners, which read the filters again when they run
         showActiveFilters();
 
         // T195: the topics through the broker (never @UIEventTopic, whose e4
@@ -611,15 +630,20 @@ public class FiltersPanelPart {
         SearchJobs.refresh(searchService);
     }
 
-    /** A change of the filters, on the thread that made it: the label follows on the UI thread. */
+    /**
+     * A change of the filters or of the timeline view of the results table,
+     * on the thread that made it: the label and "Clear" follow on the UI
+     * thread.
+     */
     private void updateActiveFiltersLabel() {
         uiSync.asyncExec(this::showActiveFilters);
     }
 
     /**
-     * The label shows the active filters of the moment (task T031), read when
-     * this runs: at the creation of the part (task T233) and after each change
-     * of the filters. UI thread.
+     * The label shows the active filters of the moment (task T031) and
+     * "Clear" their number (task T227), read when this runs: at the creation
+     * of the part (task T233) and after each change of the filters or of the
+     * timeline view. UI thread.
      */
     private void showActiveFilters() {
         if (activeFiltersLabel == null || activeFiltersLabel.isDisposed()) {
@@ -627,7 +651,27 @@ public class FiltersPanelPart {
         }
         Map<String, String> active = filterState.getActiveFilters();
         activeFiltersLabel.setText(active.isEmpty() ? "" : active.toString());
+        showClearAll(filterState.getNumFilters(searchService.isTimelineView()));
         activeFiltersLabel.getParent().layout();
+    }
+
+    /**
+     * "Clear" as the legacy {@code ClearFilterButton.setNumberOfFilters}
+     * ({@code ClearFilterButton.java:20-21,39-53}; task T227, inventory FI-12):
+     * "Clear Filter" with one filter, "Clear Filters" with more, and out of
+     * the layout without a filter, as the controls of the similarity filters
+     * beside it. The legacy button turns red with more than one filter; the
+     * native push button of SWT paints no background on Windows (inventory
+     * divergence DV-119). UI thread.
+     */
+    private void showClearAll(int filters) {
+        boolean shown = filters > 0;
+        if (shown) {
+            clearAllButton.setText(Messages.getString(filters == 1 ? "App.ClearFilter" : "App.ClearFilters"));
+        }
+        ((GridData) clearAllButton.getLayoutData()).exclude = !shown;
+        clearAllButton.setVisible(shown);
+        clearAllButton.requestLayout();
     }
 
     /**
@@ -659,6 +703,9 @@ public class FiltersPanelPart {
         }
         if (unsubscribeSimilarity != null) {
             unsubscribeSimilarity.run();
+        }
+        if (unsubscribeTimelineView != null) {
+            unsubscribeTimelineView.run();
         }
     }
 

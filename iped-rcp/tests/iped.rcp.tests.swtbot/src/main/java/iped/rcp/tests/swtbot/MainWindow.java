@@ -3,11 +3,15 @@ package iped.rcp.tests.swtbot;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
+
+import iped.rcp.views.SearchBarPart;
 
 /**
  * The main window of the workbench under test, for every SWTBot class of the
@@ -94,6 +98,32 @@ final class MainWindow {
             if (!shell.isDisposed() && shell.getParent() == null
                     && shell.getData(MODEL_ELEMENT) instanceof MWindow) {
                 return shell;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The control of the main window with the SWTBot id {@code id}, shown or
+     * hidden, or {@code null} (task T227): a bot finds only the controls shown,
+     * and a test of a control that goes out of the layout looks it up here.
+     */
+    static Control control(String id) {
+        Shell shell = shell();
+        return UIThreadRunnable.syncExec((Result<Control>) () -> shell.isDisposed() ? null : find(shell, id));
+    }
+
+    /** UI thread: the control with the SWTBot id {@code id} under {@code control}, or {@code null}. */
+    private static Control find(Control control, String id) {
+        if (id.equals(control.getData(SearchBarPart.SWTBOT_KEY))) {
+            return control;
+        }
+        if (control instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                Control found = find(child, id);
+                if (found != null) {
+                    return found;
+                }
             }
         }
         return null;

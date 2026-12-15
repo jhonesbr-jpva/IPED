@@ -32,6 +32,7 @@ import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.widgets.Button;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
@@ -136,6 +137,12 @@ public class FacetPanelTest {
     static final String FILTERS_PART_ID = "iped.rcp.views.part.filterspanel";
     static final String CLEAR_ALL_ID = FiltersPanelPart.CLEAR_ALL_WIDGET_ID;
 
+    /**
+     * The slot of a filter of no part that keeps every item: the filter that
+     * shows "Clear" of the filters panel when the test has none (task T227).
+     */
+    private static final String SHOWS_CLEAR_SLOT = "t227.showsClear";
+
     /** A text no property and no value of the case contains. */
     private static final String NO_MATCH = "t176-no-such-text";
 
@@ -180,6 +187,8 @@ public class FacetPanelTest {
         if (window != null) {
             // a facet filter left behind would filter the searches of the next tests
             service(FilterStateService.class).clear(FilterStateService.METADATA);
+            // and the filter that showed "Clear" (T227), if its click did not come
+            service(FilterStateService.class).clear(SHOWS_CLEAR_SLOT);
             clear();
             showPart(RESULTS_PART_ID);
             SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
@@ -1111,9 +1120,20 @@ public class FacetPanelTest {
     /**
      * "Clear" of the filters panel, which clears every filter, and the
      * refreshed result; then the metadata panel in front again (task T193).
+     * Without a filter "Clear" is out of the layout, as the legacy button
+     * (task T227, inventory FI-12): the test checks it, and a filter of a slot
+     * of no part that keeps every item then stands for the filter that shows
+     * it, as the facet panel has nothing chosen.
      */
     private void clearAllFilters(SearchService search) {
         showPart(FILTERS_PART_ID);
+        FilterStateService filters = service(FilterStateService.class);
+        if (filters.getNumFilters(search.isTimelineView()) == 0) {
+            Control clear = MainWindow.control(CLEAR_ALL_ID);
+            assertTrue("the filters panel has its 'Clear': " + clear, clear instanceof Button);
+            assertFalse("without a filter 'Clear' is not shown", sync(() -> clear.getVisible()));
+            filters.setResultSetFilter(SHOWS_CLEAR_SLOT, result -> result, "T227");
+        }
         long before = generation(search);
         bot.buttonWithId(CLEAR_ALL_ID).click();
         bot.waitUntil(new DefaultCondition() {

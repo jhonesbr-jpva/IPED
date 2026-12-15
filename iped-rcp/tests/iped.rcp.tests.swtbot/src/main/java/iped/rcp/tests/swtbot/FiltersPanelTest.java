@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -31,7 +32,8 @@ import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.swt.custom.CTabItem;
-import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.layout.GridData;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.SWTBot;
@@ -80,8 +82,8 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
-import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.filters.FiltersPanelPart;
+import iped.rcp.views.trees.BookmarkTreePart;
 import iped.rcp.views.trees.CategoryTreePart;
 import iped.search.IMultiSearchResult;
 import iped.utils.UTF8Properties;
@@ -156,6 +158,7 @@ public class FiltersPanelTest {
     private static final String FILTERS_PART_ID = "iped.rcp.views.part.filterspanel";
     private static final String METADATA_PART_ID = "iped.rcp.views.part.metadata";
     private static final String CATEGORY_PART_ID = "iped.rcp.views.part.categorytree";
+    private static final String BOOKMARK_PART_ID = "iped.rcp.views.part.bookmarktree";
 
     /** A node of the category tree: the name of the category and the count of its items. */
     private static final Pattern CATEGORY_LABEL = Pattern.compile("^(.*) \\(([\\d.,\\u00A0\\u202F]+)\\)$");
@@ -202,8 +205,9 @@ public class FiltersPanelTest {
         SWTBotCTabItem filtersTab = bot.cTabItem(FILTERS_TAB);
         tabBefore = UIThreadRunnable.syncExec((Result<CTabItem>) () -> filtersTab.widget.getParent().getSelection());
         SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
-        if (filterState.hasFilters()) {
-            // filters an earlier test left: the counts below are over the whole case
+        if (filterState.hasFilters() || searchService.isTimelineView()) {
+            // filters, or the timeline view, an earlier test left: the counts
+            // below are over the whole case, and "Clear" shows (task T227)
             clearAll();
         }
     }
@@ -596,8 +600,10 @@ public class FiltersPanelTest {
      * the active filters as soon as the part is back and its tab comes to the
      * front, before any other change of the filters. Without the fill at the
      * creation of the part the label stays empty until the next change (smoke
-     * C of the release {@code rel-4}). The right stack then shows the part it
-     * showed before.
+     * C of the release {@code rel-4}). "Clear" of every filter says then "Clear
+     * Filter" for the one filter (task T227, inventory FI-12): without the
+     * fill at the creation it would stay out of the layout. The right stack
+     * then shows the part it showed before.
      */
     @Test
     public void thePartMadeAfterAFilterShowsTheActiveFilters() throws Exception {
@@ -614,12 +620,14 @@ public class FiltersPanelTest {
             AtomicInteger changes = new AtomicInteger();
             Runnable stopCounting = filterState.addChangeListener(changes::incrementAndGet);
             String label;
+            String clear;
             Map<String, String> active;
             try {
                 renderFiltersPart(true);
                 bot.cTabItem(FILTERS_TAB).activate();
                 assertNotNull("the tab of the filters panel made the part", filtersPartObject());
                 label = bot.labelWithId(FiltersPanelPart.ACTIVE_FILTERS_WIDGET_ID).getText();
+                clear = clearAllShown();
                 active = filterState.getActiveFilters();
                 assertEquals("no other change of the filters while the part was made", 0, changes.get());
             } finally {
@@ -629,7 +637,12 @@ public class FiltersPanelTest {
                     active.containsKey(FilterStateService.CATEGORIES));
             assertEquals("the label of the part made after the filter shows the active filters", active.toString(),
                     label);
-            LOGGER.info("T233 FI-13: the part made after the category '{}' shows '{}'", category, label);
+            // T227: "Clear" follows the filters of the moment from the creation on
+            assertEquals("'Clear' of the part made after the filter, one filter", 1,
+                    filterState.getNumFilters(searchService.isTimelineView()));
+            assertEquals("'Clear' of the part made after the filter", Messages.getString("App.ClearFilter"), clear);
+            LOGGER.info("T233 FI-13: the part made after the category '{}' shows '{}' and '{}'", category, label,
+                    clear);
         } finally {
             renderFiltersPart(true);
             if (root != null) {
@@ -640,6 +653,61 @@ public class FiltersPanelTest {
         }
         assertSame("the right stack shows the part it showed before", rightBefore,
                 shownInTheStackOf(FILTERS_PART_ID));
+    }
+
+    /**
+     * FI-12 (task T227; legacy {@code ClearFilterButton.setNumberOfFilters},
+     * {@code ClearFilterButton.java:39-53}, with the number of filters of the
+     * listing, {@code UICaseSearchFilterListener.java:44}): without a filter
+     * "Clear" is out of the layout; with a category of the category tree it
+     * says "Clear Filter"; with it and the bookmark filter of the bookmark tree
+     * ("[No Bookmarks]"), "Clear Filters"; its click lists the whole case
+     * without filters, and it goes, as in the Swing UI. The count itself
+     * against the legacy {@code getNumFilters} is
+     * {@code ClearFilterCountParityTest}.
+     */
+    @Test
+    public void clearSaysHowManyFiltersAndGoesWithoutOne() throws Exception {
+        MPart leftBefore = shownInTheStackOf(CATEGORY_PART_ID);
+        SWTBotTreeItem categories = null;
+        SWTBotTreeItem bookmarkNodes = null;
+        try {
+            bot.cTabItem(FILTERS_TAB).activate();
+            int total = searchService.getCurrent().size();
+            assertEquals("no filter", 0, filterState.getNumFilters(searchService.isTimelineView()));
+            waitForClearAll("without a filter", null);
+
+            SWTBotTreeItem categoryNodes = categoryRoot();
+            String category = applyACategory(categoryNodes);
+            categories = categoryNodes;
+            waitForClearAll("with the category " + category, Messages.getString("App.ClearFilter"));
+
+            SWTBotTreeItem bookmarkTree = bookmarkRoot();
+            applyNoBookmarks(bookmarkTree);
+            bookmarkNodes = bookmarkTree;
+            waitForClearAll("with the category and the bookmark filter", Messages.getString("App.ClearFilters"));
+            assertEquals("two filters", 2, filterState.getNumFilters(searchService.isTimelineView()));
+
+            ResultSet cleared = clearAll();
+            assertFalse("'Clear' takes every filter out: " + filterState.getActiveFilters(),
+                    filterState.hasFilters());
+            assertEquals("'Clear' lists the whole case again", total, cleared.size());
+            bot.cTabItem(FILTERS_TAB).activate();
+            waitForClearAll("after its click", null);
+            LOGGER.info("T227 FI-12: '{}' with the category {}, '{}' with the bookmark filter too, out after the"
+                    + " click ({} items listed)", Messages.getString("App.ClearFilter"), category,
+                    Messages.getString("App.ClearFilters"), cleared.size());
+        } finally {
+            // the trees that filtered keep their nodes selected after "Clear":
+            // their roots, which list once more, as they started
+            if (bookmarkNodes != null) {
+                selectTheRootAgain(BOOKMARK_PART_ID, bookmarkNodes);
+            }
+            if (categories != null) {
+                selectTheRootAgain(CATEGORY_PART_ID, categories);
+            }
+            showPart(leftBefore);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -757,23 +825,82 @@ public class FiltersPanelTest {
         return digits.isEmpty() ? -1 : Integer.parseInt(digits);
     }
 
+    /** The root of the bookmark tree, shown and expanded once it lists its nodes. */
+    private SWTBotTreeItem bookmarkRoot() {
+        showPart(BOOKMARK_PART_ID);
+        SWTBotTree tree = bot.treeWithId(BookmarkTreePart.TREE_WIDGET_ID);
+        SWTBotTreeItem root = tree.getAllItems()[0];
+        root.expand();
+        waitUntil("the bookmark tree must list its nodes", () -> root.getItems().length > 0, SEARCH_TIMEOUT_MS);
+        return root;
+    }
+
     /**
-     * UI thread: the control with the SWTBot id {@code id} under {@code control},
-     * shown or not, or {@code null}.
+     * Selects the node of the items without a bookmark in the bookmark tree
+     * (the legacy "[No Bookmarks]"), a bookmark filter every case has, and
+     * waits for the listing.
      */
-    private static Control find(Control control, String id) {
-        if (id.equals(control.getData(SearchBarPart.SWTBOT_KEY))) {
-            return control;
-        }
-        if (control instanceof Composite composite) {
-            for (Control child : composite.getChildren()) {
-                Control found = find(child, id);
-                if (found != null) {
-                    return found;
-                }
+    private void applyNoBookmarks(SWTBotTreeItem root) {
+        String name = Messages.getString("BookmarksTreeModel.NoBookmarks");
+        SWTBotTreeItem node = null;
+        for (SWTBotTreeItem item : root.getItems()) {
+            if (item.getText().equals(name)) {
+                node = item;
             }
         }
-        return null;
+        assertNotNull("the bookmark tree has the node '" + name + "'", node);
+        long before = searchService.getCurrent().generation();
+        node.select();
+        waitUntil("'" + name + "' must list the items without a bookmark", () -> {
+            ResultSet current = searchService.getCurrent();
+            return current != null && current.generation() > before
+                    && filterState.getActiveFilters().containsKey(FilterStateService.BOOKMARKS);
+        }, SEARCH_TIMEOUT_MS);
+    }
+
+    /**
+     * Selects the root of a tree whose node filtered, which takes its filter
+     * out whether "Clear" took it out before or not (the trees keep their
+     * selection), and waits for the listing the tree asks.
+     */
+    private void selectTheRootAgain(String partId, SWTBotTreeItem root) {
+        long before = searchService.getCurrent().generation();
+        showPart(partId);
+        root.select();
+        waitUntil("the root of " + partId + " must list again", () -> {
+            ResultSet current = searchService.getCurrent();
+            return current != null && current.generation() > before;
+        }, SEARCH_TIMEOUT_MS);
+    }
+
+    /**
+     * What "Clear" of the panel shows (task T227): its text while it is in the
+     * layout and visible, {@code null} while it is out (a bot finds only the
+     * controls shown: {@link MainWindow#control}).
+     */
+    private static String clearAllShown() {
+        Control control = MainWindow.control(FiltersPanelPart.CLEAR_ALL_WIDGET_ID);
+        assertTrue("the panel has its 'Clear' button: " + control, control instanceof Button);
+        Button button = (Button) control;
+        return UIThreadRunnable.syncExec((Result<String>) () -> !button.isDisposed() && button.getVisible()
+                && !((GridData) button.getLayoutData()).exclude ? button.getText() : null);
+    }
+
+    /** Waits until "Clear" shows {@code text}, or is out of the layout when {@code text} is {@code null}. */
+    private void waitForClearAll(String what, String text) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return Objects.equals(text, clearAllShown());
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return what + ": 'Clear' must " + (text == null ? "be out of the layout" : "say '" + text + "'")
+                        + ", it shows " + clearAllShown() + " with " + filterState.getActiveFilters()
+                        + (searchService.isTimelineView() ? " and the timeline view" : "");
+            }
+        }, SEARCH_TIMEOUT_MS);
     }
 
     // ------------------------------------------------------------------
