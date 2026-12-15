@@ -172,7 +172,10 @@
                          (BrowserDataSettings.FILE_PROP, T208) goes to target/,
                          as the data folder of the web engine, whose lock file
                          (.lock) follows it: no test reads or writes the
-                         ~/.iped/UiBrowserData.txt of the user. -->
+                         ~/.iped/UiBrowserData.txt of the user. So do the
+                         default settings of the hex viewer
+                         (HexSettingsStore.FILE_PROP, T130): no test reads or
+                         writes ~/.iped/hexviewer.properties. -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -187,6 +190,7 @@
                         -Diped.rcp.reportprops.file=${project.build.directory}/reportProps.dat
                         -Diped.rcp.webview.dir=${project.build.directory}/webview
                         -Diped.rcp.browserdata.file=${project.build.directory}/UiBrowserData.txt
+                        -Diped.rcp.hexviewer.file=${project.build.directory}/hexviewer.properties
                         -Dorg.eclipse.swt.browser.DefaultType=edge
                         -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
                         --add-opens=java.base/java.util=ALL-UNNAMED

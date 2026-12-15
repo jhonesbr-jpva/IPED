@@ -1,5 +1,9 @@
 package iped.rcp.viewers.hex;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -10,6 +14,7 @@ import java.util.function.Consumer;
 
 import org.eclipse.jface.dialogs.Dialog;
 import org.eclipse.jface.dialogs.IDialogConstants;
+import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.FontData;
@@ -26,10 +31,13 @@ import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.FileDialog;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Listener;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Spinner;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.rcp.viewers.hex.HexSettings.BackgroundMode;
 import iped.rcp.viewers.hex.HexSettings.CodeType;
@@ -57,12 +65,31 @@ import iped.rcp.viewers.hex.HexSettings.ViewMode;
  * combos did (they were never translated).
  *
  * <p>
- * "Load default" and "save default" read and write the default of the
- * session ({@link Defaults}); the legacy "load file"/"save file" buttons and
- * the default file {@code ~/.iped/iped.hvp} wait on the user decision DS-09,
- * so this dialog writes no file.
+ * The buttons of the legacy dialog, in its order ({@code :823-827,1235-1316};
+ * user decision DS-09 (a) of 2026-12-08): "load default" and "save default"
+ * read and write the default settings ({@link Defaults}: the viewer keeps them
+ * in {@code ~/.iped/hexviewer.properties}); "load file" and "save file" read
+ * and write a settings file in the same format ({@link HexSettingsStore})
+ * chosen in the SWT file dialog, which lists the {@code *.properties} files
+ * as {@code HexViewerPlus.HvpFileSettings} and every file. "Save file" adds
+ * the extension to a name without it and asks before replacing a file
+ * ({@code HexViewerPlus.overWriteFile}, "no" by default, legacy
+ * {@code verificarSalvarArquivo}, {@code :1693-1707}); a file that cannot be
+ * read or written shows {@code HexViewerPlus.failOpenFile} or
+ * {@code HexViewerPlus.failSaveFile}. A font the system does not have, from
+ * a file or the default, gives the platform text font. No {@code .hvp} file of
+ * the legacy viewer is read (DV-105).
  */
 public final class HexSettingsDialog extends Dialog {
+
+    /**
+     * System property naming the file of "load file" and "save file" instead
+     * of the file dialog (tests: SWTBot does not drive the dialogs of the
+     * system).
+     */
+    public static final String FILE_CHOICE_PROP = "iped.rcp.hexviewer.dialog.file"; //$NON-NLS-1$
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(HexSettingsDialog.class);
 
     /** Where "load default" and "save default" read and write the default settings. */
     public interface Defaults {
@@ -70,13 +97,15 @@ public final class HexSettingsDialog extends Dialog {
         /** A copy of the default settings. */
         HexSettings load();
 
-        /** Makes a copy of {@code values} the default. */
+        /** Makes a copy of {@code values} the default and keeps it. */
         void save(HexSettings values);
     }
 
     /** Button ids of the button bar (JFace ids, after the standard ones). */
     private static final int LOAD_DEFAULT_ID = IDialogConstants.CLIENT_ID + 1;
     private static final int SAVE_DEFAULT_ID = IDialogConstants.CLIENT_ID + 2;
+    private static final int LOAD_FILE_ID = IDialogConstants.CLIENT_ID + 3;
+    private static final int SAVE_FILE_ID = IDialogConstants.CLIENT_ID + 4;
 
     private static final int SWATCH_SIZE = 16;
 
@@ -223,6 +252,10 @@ public final class HexSettingsDialog extends Dialog {
         HexSearchDialog.id(load, "settings.load.default"); //$NON-NLS-1$
         Button save = createButton(parent, SAVE_DEFAULT_ID, HexViewer.text("HexViewerPlus.saveDefault"), false); //$NON-NLS-1$
         HexSearchDialog.id(save, "settings.save.default"); //$NON-NLS-1$
+        Button loadFile = createButton(parent, LOAD_FILE_ID, HexViewer.text("HexViewerPlus.loadFile"), false); //$NON-NLS-1$
+        HexSearchDialog.id(loadFile, "settings.load.file"); //$NON-NLS-1$
+        Button saveFile = createButton(parent, SAVE_FILE_ID, HexViewer.text("HexViewerPlus.saveFile"), false); //$NON-NLS-1$
+        HexSearchDialog.id(saveFile, "settings.save.file"); //$NON-NLS-1$
         Button close = createButton(parent, IDialogConstants.CLOSE_ID, HexViewer.text("HexViewerPlus.close"), true); //$NON-NLS-1$
         HexSearchDialog.id(close, "settings.close"); //$NON-NLS-1$
     }
@@ -231,18 +264,119 @@ public final class HexSettingsDialog extends Dialog {
     protected void buttonPressed(int buttonId) {
         if (buttonId == LOAD_DEFAULT_ID) {
             // legacy loadSettings(defaultSettings)
-            settings.copyFrom(defaults.load());
-            refresh();
-            changed();
+            adopt(defaults.load());
         } else if (buttonId == SAVE_DEFAULT_ID) {
-            // legacy saveSettings(defaultSettings); the file waits on DS-09
+            // legacy saveSettings(defaultSettings) and HVPSettings.saveObject(defaultSettingsPath, ...)
             defaults.save(settings.copy());
+        } else if (buttonId == LOAD_FILE_ID) {
+            loadFile();
+        } else if (buttonId == SAVE_FILE_ID) {
+            saveFile();
         } else if (buttonId == IDialogConstants.CLOSE_ID) {
             setReturnCode(OK);
             close();
         } else {
             super.buttonPressed(buttonId);
         }
+    }
+
+    /** Takes every value of {@code values} (legacy {@code loadSettings}) and applies them. */
+    private void adopt(HexSettings values) {
+        settings.copyFrom(values);
+        settings.fontName = HexCanvas.installedFont(getShell().getDisplay(), settings.fontName);
+        refresh();
+        changed();
+    }
+
+    // ------------------------------------------------------------------
+    // settings files (legacy buttonLoad and buttonSave)
+
+    /** "Load file": the settings of a file chosen by the user, or {@code failOpenFile}. */
+    private void loadFile() {
+        String chosen = chooseFile(SWT.OPEN, "HexViewerPlus.loadFile"); //$NON-NLS-1$
+        if (chosen == null) {
+            return;
+        }
+        HexSettingsStore.Loaded loaded;
+        try {
+            loaded = HexSettingsStore.read(Path.of(chosen));
+        } catch (InvalidPathException e) {
+            LOGGER.warn("Invalid path of a hex viewer settings file: {}", chosen); //$NON-NLS-1$
+            loaded = null;
+        }
+        if (loaded == null || loaded.status() != HexSettingsStore.Status.READ) {
+            error("HexViewerPlus.failOpenFile"); //$NON-NLS-1$
+            return;
+        }
+        adopt(loaded.settings());
+    }
+
+    /**
+     * "Save file": the settings of the viewer to a file chosen by the user,
+     * with the extension added when missing, after the legacy question when
+     * the file exists; {@code failSaveFile} when it cannot be written.
+     */
+    private void saveFile() {
+        String chosen = chooseFile(SWT.SAVE, "HexViewerPlus.saveFile"); //$NON-NLS-1$
+        if (chosen == null) {
+            return;
+        }
+        String path = chosen.endsWith(HexSettingsStore.EXTENSION) ? chosen : chosen + HexSettingsStore.EXTENSION;
+        try {
+            Path file = Path.of(path);
+            if (Files.exists(file) && !confirmOverwrite(path)) {
+                return;
+            }
+            HexSettingsStore.write(file, settings);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not save the hex viewer settings to {}", path, e); //$NON-NLS-1$
+            error("HexViewerPlus.failSaveFile"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The file of "load file" or "save file": {@value #FILE_CHOICE_PROP} when
+     * set, else the choice of the SWT file dialog; {@code null} when canceled.
+     */
+    private String chooseFile(int style, String titleKey) {
+        String preset = System.getProperty(FILE_CHOICE_PROP);
+        if (preset != null && !preset.isBlank()) {
+            return preset.trim();
+        }
+        FileDialog dialog = new FileDialog(getShell(), style);
+        dialog.setText(HexViewer.text(titleKey));
+        // every file too, as the "All Files" filter the legacy JFileChooser kept
+        String every = "win32".equals(SWT.getPlatform()) ? "*.*" : "*"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        dialog.setFilterExtensions(new String[] { extensionPattern(), every });
+        dialog.setFilterNames(new String[] {
+                HexViewer.text("HexViewerPlus.HvpFileSettings") + " (*" + HexSettingsStore.EXTENSION + ")", every }); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return dialog.open();
+    }
+
+    /**
+     * The filter of the settings files, case insensitive as the legacy filter:
+     * the Windows dialog ignores case, the GTK one does not, so it also gets
+     * the upper-case pattern.
+     */
+    private static String extensionPattern() {
+        String lower = "*" + HexSettingsStore.EXTENSION; //$NON-NLS-1$
+        if ("win32".equals(SWT.getPlatform())) { //$NON-NLS-1$
+            return lower;
+        }
+        return lower + ";" + lower.toUpperCase(Locale.ROOT); //$NON-NLS-1$
+    }
+
+    /** Legacy {@code verificarSalvarArquivo}: "'<file>' already exists. Overwrite?", "no" by default. */
+    private boolean confirmOverwrite(String path) {
+        MessageDialog question = new MessageDialog(getShell(), HexViewer.text("HexViewerPlus.appName"), null, //$NON-NLS-1$
+                "'" + path + "' " + HexViewer.text("HexViewerPlus.overWriteFile"), MessageDialog.QUESTION, 1, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                HexViewer.text("HexViewerPlus.yes"), HexViewer.text("HexViewerPlus.no")); //$NON-NLS-1$ //$NON-NLS-2$
+        return question.open() == 0;
+    }
+
+    /** The legacy error message of a settings file, titled with the name of the viewer. */
+    private void error(String key) {
+        MessageDialog.openError(getShell(), HexViewer.text("HexViewerPlus.appName"), HexViewer.text(key)); //$NON-NLS-1$
     }
 
     // ------------------------------------------------------------------

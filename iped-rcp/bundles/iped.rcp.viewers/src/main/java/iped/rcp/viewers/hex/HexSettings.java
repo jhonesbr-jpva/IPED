@@ -15,12 +15,11 @@ import org.eclipse.swt.graphics.RGB;
  * bytes per line 1-999).
  *
  * <p>
- * Session only: nothing is read from or written to disk. The legacy viewer
- * kept its default in {@code ~/.iped/iped.hvp} (a Java-serialized object with
- * {@code java.awt.Color} fields) and loaded/saved {@code .hvp} files; how the
- * SWT viewer persists its settings waits on the user decision DS-09 ((a) a new
- * {@code ~/.iped/hexviewer.properties}; (b) a one-time import of the legacy
- * file), so "save default" keeps the default in memory for the session.
+ * {@link HexSettingsStore} reads and writes them as a UTF-8 properties file
+ * (user decision DS-09 (a) of 2026-12-08): the default in
+ * {@code ~/.iped/hexviewer.properties} and the files of "load file" and "save
+ * file"; the legacy {@code ~/.iped/iped.hvp} and {@code .hvp} files (Java
+ * serialized, with {@code java.awt.Color} fields) are not read (DV-105).
  *
  * <p>
  * Pure value class (colors as {@link RGB}, no widget, no native resource), so
@@ -163,7 +162,8 @@ public final class HexSettings {
     /**
      * Whether the colors were chosen by the user: otherwise they follow the
      * theme, as the legacy viewer did while there was no settings file
-     * ({@code HexViewerPlus.java:418-446}).
+     * ({@code HexViewerPlus.java:418-446}), and also after a save, since the
+     * settings file then holds no color (DV-106).
      */
     private boolean customColors;
 

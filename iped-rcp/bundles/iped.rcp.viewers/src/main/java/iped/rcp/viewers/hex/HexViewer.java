@@ -1,7 +1,9 @@
 package iped.rcp.viewers.hex;
 
+import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -53,8 +55,10 @@ import iped.utils.IOUtil;
  * As in the legacy viewer, the highlight terms of the query are not searched
  * by themselves ({@code HexViewerPlus.java:535-543}); the previous/next hit
  * buttons of the part move between the matches of the last search
- * ({@code getHitsSupported() == 1}). Settings last for the session (decision
- * DS-09 pending, see {@link HexSettings}).
+ * ({@code getHitsSupported() == 1}). A new viewer takes the default settings,
+ * read from {@code ~/.iped/hexviewer.properties} on the first use in the
+ * process and written by "save default" of the settings dialog (user decision
+ * DS-09 (a), {@link HexSettingsStore}).
  *
  * <p>
  * Labels reuse the legacy keys of the viewer catalog
@@ -82,11 +86,14 @@ public final class HexViewer implements ContentViewer {
     static final String VIEWER_BUNDLE = "iped-viewer-messages"; //$NON-NLS-1$
 
     /**
-     * Default settings of the session: "save default" replaces it, "load
-     * default" restores it (the legacy {@code ~/.iped/iped.hvp}, kept in
-     * memory until the decision DS-09). UI thread.
+     * Default settings of the process, {@code null} until the first viewer
+     * reads them from {@link HexSettingsStore#defaultFile()}; "save default"
+     * replaces them and writes the file, "load default" restores them (the
+     * legacy {@code defaultSettings}, read from {@code ~/.iped/iped.hvp} by
+     * each new viewer, {@code HexViewerPlus.java:406-413,1235-1249}). UI
+     * thread.
      */
-    private static HexSettings sessionDefault = HexSettings.defaults();
+    private static HexSettings defaults;
 
     private ViewerHost host;
     private Composite root;
@@ -110,7 +117,7 @@ public final class HexViewer implements ContentViewer {
     private MenuItem copyTextItem;
     private MenuItem settingsItem;
 
-    private final HexSettings settings = sessionDefault.copy();
+    private final HexSettings settings = defaultSettings().copy();
     private final HexSearchDialog.State searchState = new HexSearchDialog.State();
     private final HexGoToDialog.State goToState = new HexGoToDialog.State();
     private final HexGoToDialog.State goToHitState = new HexGoToDialog.State();
@@ -145,6 +152,48 @@ public final class HexViewer implements ContentViewer {
     }
 
     // ------------------------------------------------------------------
+    // default settings
+
+    /**
+     * The default settings of the process, read from the settings file on the
+     * first call: a missing file, one that cannot be read and invalid values
+     * give the legacy defaults, without an error (the store logs a WARN for
+     * the last two). UI thread.
+     */
+    static HexSettings defaultSettings() {
+        if (defaults == null) {
+            Path file = HexSettingsStore.defaultFile();
+            defaults = HexSettingsStore.read(file).settings();
+            LOGGER.debug("Hex viewer default settings read from {}", file);
+        }
+        return defaults;
+    }
+
+    /**
+     * "Save default": {@code values} become the default settings of the
+     * process and are written to the settings file. A failed write leaves a
+     * WARN, as the legacy {@code HVPSettings.saveObject} did. UI thread.
+     */
+    static void saveDefaultSettings(HexSettings values) {
+        defaults = values.copy();
+        Path file = HexSettingsStore.defaultFile();
+        try {
+            HexSettingsStore.write(file, defaults);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not save the default settings of the hex viewer to {}", file, e);
+        }
+    }
+
+    /**
+     * Test hook: forgets the default settings read on the first use, so the
+     * next viewer reads the settings file again, as at a new start of the UI.
+     * UI thread.
+     */
+    public static void dropDefaultSettings() {
+        defaults = null;
+    }
+
+    // ------------------------------------------------------------------
     // ContentViewer
 
     @Override
@@ -168,6 +217,8 @@ public final class HexViewer implements ContentViewer {
         layout.verticalSpacing = 0;
         root.setLayout(layout);
 
+        // a font of a settings file that this system does not have: the platform text font
+        settings.fontName = HexCanvas.installedFont(parent.getDisplay(), settings.fontName);
         canvas = new HexCanvas(root);
         canvas.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
         canvas.setData(SWTBOT_KEY, CANVAS_ID);
@@ -672,12 +723,12 @@ public final class HexViewer implements ContentViewer {
         HexSettingsDialog dialog = new HexSettingsDialog(shell(), settings, new HexSettingsDialog.Defaults() {
             @Override
             public HexSettings load() {
-                return sessionDefault.copy();
+                return defaultSettings().copy();
             }
 
             @Override
             public void save(HexSettings values) {
-                sessionDefault = values.copy();
+                saveDefaultSettings(values);
             }
         }, this::applySettings);
         dialog.open();

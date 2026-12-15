@@ -334,12 +334,15 @@
                          (ReportPropertySelection.FILE_PROP, T190): no test
                          reads or writes ~/.iped/reportProps.dat (the legacy
                          code and the report generations run in child JVMs
-                         with their own user.home). -->
+                         with their own user.home). So do the default settings
+                         of the hex viewer (HexSettingsStore.FILE_PROP, T130):
+                         no test reads or writes ~/.iped/hexviewer.properties. -->
                     <argLine>-Xmx4g
                         -Djava.security.manager=allow
                         -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
                         -Diped.rcp.iconsize.file=${project.build.directory}/UiIconSize.txt
                         -Diped.rcp.reportprops.file=${project.build.directory}/reportProps.dat
+                        -Diped.rcp.hexviewer.file=${project.build.directory}/hexviewer.properties
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED

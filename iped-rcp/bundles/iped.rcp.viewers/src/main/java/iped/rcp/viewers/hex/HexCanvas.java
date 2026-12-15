@@ -402,6 +402,30 @@ public final class HexCanvas extends Canvas {
         return text.length > 0 ? text[0].getName() : "Monospaced"; //$NON-NLS-1$
     }
 
+    /**
+     * The font family of a settings file as this system names it, or
+     * {@code null} (the platform text font) when it is blank or the system has
+     * no scalable font of that family, the fonts the settings dialog offers:
+     * the legacy {@code getAndVerifyFontName} fell back to
+     * {@code Font.MONOSPACED} for a font missing from the system
+     * ({@code HexViewerPlus.java:1680-1691}). UI thread.
+     */
+    static String installedFont(Display display, String name) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        String family = name.trim();
+        if (family.equalsIgnoreCase(defaultFontName())) {
+            return defaultFontName();
+        }
+        for (FontData data : display.getFontList(family, true)) {
+            if (family.equalsIgnoreCase(data.getName())) {
+                return data.getName();
+            }
+        }
+        return null;
+    }
+
     private int cellWidth() {
         return (settings.codeType.digits() + 1) * charWidth;
     }
