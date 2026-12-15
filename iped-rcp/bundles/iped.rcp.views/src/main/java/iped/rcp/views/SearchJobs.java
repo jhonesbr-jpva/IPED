@@ -47,6 +47,36 @@ public final class SearchJobs {
     }
 
     /**
+     * Searches {@code queryText} in a background Job, without the progress
+     * window of the searches of the bar, as the listings of the filters: the
+     * filters panel takes the search out of the listing so (task T235, the
+     * empty query; legacy {@code App.SearchFilterer.clearFilter} and the
+     * listing of the panel, {@code CheckBoxTreeCellRenderer.java:84-90}). The
+     * query is the query of the listings from then on (task T222).
+     */
+    public static void search(SearchService searchService, String queryText) {
+        Job job = Job.create(Messages.getString("SearchBar.Searching"), (IProgressMonitor monitor) -> {
+            try {
+                if (searchService.runSearch(queryText) == null) {
+                    // a newer listing was installed first and stays (task T194)
+                    LOGGER.debug("Search superseded by a newer listing");
+                    return Status.CANCEL_STATUS;
+                }
+                return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                // no case session open, or it was closed meanwhile: nothing to search
+                LOGGER.debug("Search cancelled: {}", e.getMessage());
+                return Status.CANCEL_STATUS;
+            } catch (RuntimeException e) {
+                LOGGER.error("Search failed", e);
+                return Status.error(e.getMessage(), e);
+            }
+        });
+        job.setUser(false);
+        job.schedule();
+    }
+
+    /**
      * Turns the timeline view of the results table on or off and lists the
      * results again in a background Job (task T081; legacy
      * {@code TimelineListener.setTimelineTableView}): the toggle of the table

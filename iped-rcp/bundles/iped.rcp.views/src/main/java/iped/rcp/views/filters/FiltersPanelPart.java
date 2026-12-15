@@ -1,13 +1,18 @@
 package iped.rcp.views.filters;
 
 import java.util.ArrayList;
-import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.lucene.search.Query;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.Focus;
 import org.eclipse.e4.ui.di.UISynchronize;
+import org.eclipse.e4.ui.model.application.MApplication;
+import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.jface.dialogs.InputDialog;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.viewers.ITreeContentProvider;
@@ -15,21 +20,28 @@ import org.eclipse.jface.viewers.LabelProvider;
 import org.eclipse.jface.viewers.TreeViewer;
 import org.eclipse.jface.window.Window;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Group;
-import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.List;
 import org.eclipse.swt.widgets.Text;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
+import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.UiEventSubscriptions;
+import iped.rcp.core.filters.AppliedFilters;
+import iped.rcp.core.filters.AppliedFilters.Filter;
+import iped.rcp.core.filters.AppliedFilters.Filterer;
 import iped.rcp.core.filters.ComboFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.FilterTreeNode;
@@ -37,9 +49,12 @@ import iped.rcp.core.filters.SavedFiltersStore;
 import iped.rcp.core.filters.SimilarityFilters;
 import iped.rcp.core.filters.SkippedSavedFilters;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
+import iped.rcp.views.ResultSelectionLink;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
 import iped.rcp.views.similarity.SimilarityActions;
@@ -95,11 +110,29 @@ import jakarta.inject.Inject;
  * soon as the filter is cleared, whatever clears it.
  *
  * <p>
- * The label of the active filters shows the filters of the moment from the
+ * The list of the applied filters shows the filters of the moment from the
  * creation of the part on (task T233, inventory FI-13), not only after the
  * next change: e4 creates the part the first time its tab shows, behind the
  * metadata tab, while the legacy "Filters" panel, built with the window,
  * showed the filters of the last listing whenever it came to the front.
+ *
+ * <p>
+ * The list of the applied filters is the legacy one (task T235, inventory
+ * FI-14; {@link AppliedFiltersTree} over {@link AppliedFilters}), in place of
+ * the label of the active filters of task T031: a node for each legacy
+ * filterer the RCP has, by its legacy name — the slots of the
+ * {@link FilterStateService}, the search of the search bar and the timeline
+ * view of the results table —, and, on a filterer with filters, the checked
+ * box on the alert color, which takes out only its filters and lists again,
+ * and its filters as children, with the thumbnail of the reference of a
+ * similarity search. The menu of a node ({@link FiltererMenu}) clears the
+ * filters of a filterer, goes to the item a similarity search references in
+ * the results table (or says it is not listed, {@code FiltererMenu.ItemNotInRS})
+ * and sets the threshold of the similar faces and documents searches, which
+ * applies when the menu closes. The search goes out as the legacy one does:
+ * the field of the bar empties ({@link SearchBarPart#CLEAR_QUERY_TOPIC}) and
+ * the case is listed without a query. The list follows every change of the
+ * filters, of the timeline view and of the listing (the query of the search).
  *
  * <p>
  * "Clear" of every filter has the text of the legacy button by the number of
@@ -121,7 +154,11 @@ public class FiltersPanelPart {
     public static final String DUPLICATES_WIDGET_ID = "iped.rcp.views.filters.duplicates";
     public static final String CLEAR_ALL_WIDGET_ID = "iped.rcp.views.filters.clearall";
     public static final String COMBINED_TREE_WIDGET_ID = "iped.rcp.views.filters.combined";
-    /** SWTBot id of the label of the active filters (task T233). */
+    /**
+     * SWTBot id of what shows the active filters: since task T235 the tree of
+     * the list of the applied filters ({@link AppliedFiltersTree}), in place of
+     * the label of task T233.
+     */
     public static final String ACTIVE_FILTERS_WIDGET_ID = "iped.rcp.views.filters.active";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FiltersPanelPart.class);
@@ -140,6 +177,12 @@ public class FiltersPanelPart {
 
     @Inject
     private IEventBroker eventBroker;
+
+    @Inject
+    private MApplication application;
+
+    @Inject
+    private MPart part;
 
     /** The topics of the panel (task T195); closed when the part goes. */
     private UiEventSubscriptions subscriptions;
@@ -161,7 +204,17 @@ public class FiltersPanelPart {
 
     private Text expressionText;
     private Button duplicatesToggle;
-    private Label activeFiltersLabel;
+    /** The list of the applied filters (task T235), in place of the label of the active filters. */
+    private AppliedFiltersTree appliedFilters;
+    /** A showing of the applied filters is scheduled on the UI thread (task T235). */
+    private final AtomicBoolean showScheduled = new AtomicBoolean();
+    /**
+     * The source of the selections the list makes in the results views when
+     * it goes to the item a similarity search references (task T235): no view
+     * of the link, so the table and the gallery both follow it.
+     */
+    private final ResultSelectionLink.Listener goToSource = (generation, rows, lead, selection) -> {
+    };
     /**
      * "Clear" of every filter: the legacy text by the number of filters, out of
      * the layout without a filter (task T227).
@@ -309,12 +362,25 @@ public class FiltersPanelPart {
         similarFacesControl = new SimilarityFilterControl(clearRow, FilterStateService.SIMILAR_FACES, filterState,
                 uiSync, this::clearSimilarity);
 
-        activeFiltersLabel = new Label(area, SWT.WRAP);
-        activeFiltersLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        activeFiltersLabel.setData(SearchBarPart.SWTBOT_KEY, ACTIVE_FILTERS_WIDGET_ID);
+        // T235: the list of the applied filters of the legacy, in place of the label of the active filters
+        AppliedFiltersTree.Actions listActions = new AppliedFiltersTree.Actions() {
+            @Override
+            public void clear(Filterer filterer) {
+                clearFilterer(filterer);
+            }
+
+            @Override
+            public void openMenu(Object node, Point location) {
+                FiltererMenu.open(appliedFilters.getTree().getShell(), location, node, menuActions());
+            }
+        };
+        appliedFilters = new AppliedFiltersTree(area, ACTIVE_FILTERS_WIDGET_ID, uiSync, listActions);
+        GridData appliedData = new GridData(SWT.FILL, SWT.FILL, true, true);
+        appliedData.heightHint = 120;
+        appliedFilters.getTree().setLayoutData(appliedData);
 
         unsubscribe = filterState.addChangeListener(this::updateActiveFiltersLabel);
-        // T227: the timeline view of the results table counts among the filters of "Clear"
+        // T227: the timeline view of the results table counts among the filters of "Clear"; T235: it is in the list
         unsubscribeTimelineView = searchService.addTimelineViewListener(this::updateActiveFiltersLabel);
         // the controls of the similarity filters follow their slots, from the filters of the moment on
         unsubscribeSimilarity = filterState.addChangeListener(this::followSimilarityFilters);
@@ -332,7 +398,9 @@ public class FiltersPanelPart {
         // being delivered), then the case of the moment
         subscriptions = new UiEventSubscriptions(eventBroker)
                 .on(UiEventTopics.CASE_OPENED, Object.class, this::onCaseOpened)
-                .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed);
+                .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed)
+                // T235: the search of the listing is a filterer of the list
+                .on(UiEventTopics.RESULTS_CHANGED, Object.class, payload -> showActiveFilters());
         if (sessionManager.getSession() != null) {
             loadStore();
         }
@@ -632,27 +700,165 @@ public class FiltersPanelPart {
 
     /**
      * A change of the filters or of the timeline view of the results table,
-     * on the thread that made it: the label and "Clear" follow on the UI
-     * thread.
+     * on the thread that made it: the list of the applied filters and "Clear"
+     * follow on the UI thread, once for the changes made until then.
      */
     private void updateActiveFiltersLabel() {
-        uiSync.asyncExec(this::showActiveFilters);
+        if (showScheduled.compareAndSet(false, true)) {
+            uiSync.asyncExec(() -> {
+                showScheduled.set(false);
+                showActiveFilters();
+            });
+        }
     }
 
     /**
-     * The label shows the active filters of the moment (task T031) and
-     * "Clear" their number (task T227), read when this runs: at the creation
-     * of the part (task T233) and after each change of the filters or of the
-     * timeline view. UI thread.
+     * The list of the applied filters shows the filters of the moment (task
+     * T235; the label of the active filters of task T031 before), the
+     * duplicates box follows its slot and "Clear" says their number (task
+     * T227), read when this runs: at the creation of the part (task T233) and
+     * after each change of the filters, of the timeline view and of the
+     * listing. UI thread.
      */
     private void showActiveFilters() {
-        if (activeFiltersLabel == null || activeFiltersLabel.isDisposed()) {
+        if (appliedFilters == null || appliedFilters.getTree().isDisposed()) {
             return;
         }
-        Map<String, String> active = filterState.getActiveFilters();
-        activeFiltersLabel.setText(active.isEmpty() ? "" : active.toString());
-        showClearAll(filterState.getNumFilters(searchService.isTimelineView()));
-        activeFiltersLabel.getParent().layout();
+        boolean timelineView = searchService.isTimelineView();
+        ResultSet listed = searchService.getCurrent();
+        appliedFilters.show(AppliedFilters.of(filterState, listed == null ? null : listed.queryText(), timelineView));
+        // the list may take the duplicates filter out (T235)
+        duplicatesToggle.setSelection(filterState.getActiveFilters().containsKey(FilterStateService.DUPLICATES));
+        showClearAll(filterState.getNumFilters(timelineView));
+    }
+
+    // --- the list of the applied filters (task T235) ---
+
+    /**
+     * Takes the filters of {@code filterer} out and lists again, as the legacy
+     * check box of the list and "Clear filters" of its menu do
+     * ({@code CheckBoxTreeCellRenderer.java:84-90}, {@code FiltererMenu.java:43-57}):
+     * its slots; the search of the bar, whose field empties, by listing the
+     * case without a query; the timeline view of the results table, turned
+     * off. UI thread.
+     */
+    private void clearFilterer(Filterer filterer) {
+        switch (filterer.kind()) {
+            case SEARCH:
+                // legacy SearchFilterer.clearFilter: the field empties, then the listing without a query
+                eventBroker.send(SearchBarPart.CLEAR_QUERY_TOPIC, Boolean.TRUE);
+                SearchJobs.search(searchService, ""); //$NON-NLS-1$
+                break;
+            case TIMELINE_VIEW:
+                // legacy TimelineListener.clearFilter: the view off, which lists again
+                SearchJobs.setTimelineView(searchService, false);
+                break;
+            default:
+                if (AppliedFilters.clear(filterer, filterState)) {
+                    SearchJobs.refresh(searchService);
+                }
+                break;
+        }
+    }
+
+    /** What the menu of a node of the list does (task T235). */
+    private FiltererMenu.Actions menuActions() {
+        return new FiltererMenu.Actions() {
+            @Override
+            public void clear(Filterer filterer) {
+                clearFilterer(filterer);
+            }
+
+            @Override
+            public void goTo(Filter filter) {
+                goToItem(filter);
+            }
+
+            @Override
+            public void threshold(Filter filter, int threshold) {
+                applyThreshold(filter, threshold);
+            }
+        };
+    }
+
+    /**
+     * Highlights in the results views the item {@code filter} references, at
+     * its row of the listing, as the legacy {@code FiltererMenu.gotoItem}
+     * selects its row of the table ({@code FiltererMenu.java:59-77}): the
+     * viewers show it, and the table and the gallery select its row and
+     * scroll to it. An item that is not listed shows the legacy message
+     * ({@code FiltererMenu.ItemNotInRS}). UI thread.
+     */
+    private void goToItem(Filter filter) {
+        IItemId target = filter.item();
+        ResultSet listed = searchService.getCurrent();
+        if (target == null || appliedFilters.getTree().isDisposed()) {
+            return;
+        }
+        int row = listed == null ? -1 : rowOf(listed.result(), target);
+        if (row < 0) {
+            MessageDialog.openInformation(appliedFilters.getTree().getShell(),
+                    Messages.getString("FiltererMenu.goToItem"), Messages.getString("FiltererMenu.ItemNotInRS"));
+            return;
+        }
+        ItemId item = new ItemId(target.getSourceId(), target.getId());
+        SelectionContext selection = new SelectionContext(item, java.util.List.of(item), part.getElementId());
+        // the viewers show the item, and the results views select its row
+        application.getContext().set(UiEventTopics.SELECTION_KEY, selection);
+        ResultSelectionLink.selected(goToSource, listed.generation(), new int[] { row }, row, selection);
+    }
+
+    /** The row of {@code target} in {@code result}, or -1 (legacy {@code FiltererMenu.gotoItem}). */
+    private static int rowOf(MultiSearchResult result, IItemId target) {
+        for (int i = 0; i < result.getLength(); i++) {
+            IItemId item = result.getItem(i);
+            if (item.getSourceId() == target.getSourceId() && item.getId() == target.getId()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Applies the threshold the menu of {@code filter} closed with and lists
+     * again, as the legacy menu lists again when it hides after its slider
+     * moved ({@code FiltererMenu.setVisible}, {@code SliderMenuItem}): the
+     * minimum score of the similar faces searches, which their filter reads
+     * whenever it filters; the percentage of the similar documents search,
+     * whose query is made again in a Job. UI thread.
+     */
+    private void applyThreshold(Filter filter, int threshold) {
+        if (appliedFilters.getTree().isDisposed()) {
+            return;
+        }
+        if (FilterStateService.SIMILAR_FACES.equals(filter.slot())) {
+            SimilarityFilters.setFacesMinScore(threshold);
+            SearchJobs.refresh(searchService);
+        } else if (FilterStateService.SIMILAR_DOCUMENT.equals(filter.slot())) {
+            Job job = Job.create(Messages.getString("SearchBar.Searching"), (IProgressMonitor monitor) -> {
+                CaseSession session = sessionManager.getSession();
+                if (session == null) {
+                    return Status.CANCEL_STATUS;
+                }
+                try {
+                    if (!SimilarityFilters.setSimilarDocumentPercent(filterState, session.getSource(), threshold)) {
+                        LOGGER.info("Similar documents search not made again with {}%: no search or no query",
+                                threshold);
+                        return Status.OK_STATUS;
+                    }
+                    searchService.refresh();
+                    return Status.OK_STATUS;
+                } catch (SessionClosedException e) {
+                    LOGGER.debug("Similar documents threshold not applied: {}", e.getMessage());
+                    return Status.CANCEL_STATUS;
+                } catch (RuntimeException e) {
+                    LOGGER.error("Applying the threshold of the similar documents search failed", e);
+                    return Status.error(e.getMessage(), e);
+                }
+            });
+            job.setUser(false);
+            job.schedule();
+        }
     }
 
     /**
@@ -713,6 +919,7 @@ public class FiltersPanelPart {
         uiSync.asyncExec(() -> {
             if (savedList != null && !savedList.isDisposed()) {
                 loadStore();
+                showActiveFilters();
             }
         });
     }
@@ -728,6 +935,7 @@ public class FiltersPanelPart {
                 duplicatesToggle.setSelection(false);
                 combinedRoot = FilterTreeNode.group(FilterTreeNode.Operand.OR);
                 combinedViewer.setInput(new Object[] { combinedRoot });
+                showActiveFilters();
             }
         });
     }

@@ -19,6 +19,7 @@ import org.eclipse.swt.widgets.Composite;
 import iped.engine.data.SimpleFilterNode;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.events.UiEventSubscriptions;
+import iped.rcp.core.filters.DefinedFilter;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.SearchService;
@@ -202,7 +203,10 @@ public class AiFiltersTreePart {
             return;
         }
         filterApplied = true;
-        filterState.setQueryFilter(FilterStateService.AI_FILTERS, query, selectionLabel(selected));
+        // one filter for each selected node in the list of the applied filters, as the legacy
+        // AIFiltersTreeListener.getDefinedFilters (task T235)
+        filterState.setQueryFilter(FilterStateService.AI_FILTERS, query, selectionLabel(selected),
+                DefinedFilter.of(selected.stream().map(AiFiltersTreePart::localizedName).toList()));
         SearchJobs.refresh(searchService);
     }
 

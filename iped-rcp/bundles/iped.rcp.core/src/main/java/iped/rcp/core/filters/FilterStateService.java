@@ -78,6 +78,14 @@ import iped.viewers.api.IResultSetFilter;
  * <p>
  * The column filters of the results table (task T187, {@link #COLUMNS}) fill
  * both legs of their slot, which {@link #updateSlot} changes as one.
+ *
+ * <p>
+ * A slot keeps the filters it applies one by one, as the legacy filterers list
+ * them in the panel of the applied filters (task T235, inventory FI-14;
+ * {@link #getDefinedFilters}): those its setter gave
+ * ({@link #setQueryFilter(String, Query, String, List)},
+ * {@link #setResultSetFilter(String, IResultSetFilter, String, List)}), or its
+ * label as its one filter.
  */
 @Component(service = FilterStateService.class)
 public class FilterStateService {
@@ -117,6 +125,13 @@ public class FilterStateService {
      * as the facet filter is (task T156).
      */
     public static final String COLUMNS = "columns";
+
+    /**
+     * The key of the combined AND/OR/NOT tree among the active filters
+     * ({@link #getActiveFilters}): not a slot, the tree has its own setter
+     * ({@link #setCombinedTree}).
+     */
+    public static final String COMBINED = "combined";
 
     /**
      * The place of the expansion of the timeline view of the results table in
@@ -167,7 +182,15 @@ public class FilterStateService {
     /** What takes the session and reload listeners of this service out ({@link #deactivate}). */
     private final List<Runnable> sessionUnsubscribers = new CopyOnWriteArrayList<>();
 
-    private record Entry<T>(T value, String label) {
+    /**
+     * A leg of a slot: its filter, its label and the filters it applies one
+     * by one (task T235), {@code null} for the label as the one filter.
+     */
+    private record Entry<T>(T value, String label, List<DefinedFilter> defined) {
+
+        Entry(T value, String label) {
+            this(value, label, null);
+        }
     }
 
     @Reference
@@ -271,7 +294,7 @@ public class FilterStateService {
             synchronized (lock) {
                 Entry<IResultSetFilter> current = resultSetFilters.get(key);
                 if (current != null && current.value() == filter) {
-                    resultSetFilters.put(key, new Entry<>(rebuilt, current.label()));
+                    resultSetFilters.put(key, new Entry<>(rebuilt, current.label(), current.defined()));
                 }
             }
             LOGGER.debug("Filter of slot {} rebuilt over the reloaded case source", key);
@@ -294,12 +317,25 @@ public class FilterStateService {
      * leg (the slot is cleared when it has no result-set leg either).
      */
     public void setQueryFilter(String key, Query query, String label) {
+        setQueryFilter(key, query, label, null);
+    }
+
+    /**
+     * {@link #setQueryFilter(String, Query, String)} with the filters the
+     * query applies one by one, as the list of the applied filters shows them
+     * (task T235; {@link #getDefinedFilters}): {@code null} for the label as
+     * the one filter, an empty list for a query that the list shows without a
+     * filter (a legacy filterer whose query applies while it has no filters to
+     * list).
+     */
+    public void setQueryFilter(String key, Query query, String label, List<DefinedFilter> defined) {
+        List<DefinedFilter> copy = defined == null ? null : List.copyOf(defined);
         boolean emptied = false;
         synchronized (lock) {
             if (query == null) {
                 emptied = queryFilters.remove(key) != null && !resultSetFilters.containsKey(key);
             } else {
-                queryFilters.put(key, new Entry<>(query, label));
+                queryFilters.put(key, new Entry<>(query, label, copy));
             }
         }
         if (emptied) {
@@ -313,12 +349,24 @@ public class FilterStateService {
      * result-set leg (the slot is cleared when it has no query leg either).
      */
     public void setResultSetFilter(String key, IResultSetFilter filter, String label) {
+        setResultSetFilter(key, filter, label, null);
+    }
+
+    /**
+     * {@link #setResultSetFilter(String, IResultSetFilter, String)} with the
+     * filters it applies one by one, as the list of the applied filters shows
+     * them (task T235; {@link #getDefinedFilters}): {@code null} for the label
+     * as the one filter.
+     */
+    public void setResultSetFilter(String key, IResultSetFilter filter, String label,
+            List<DefinedFilter> defined) {
+        List<DefinedFilter> copy = defined == null ? null : List.copyOf(defined);
         boolean emptied = false;
         synchronized (lock) {
             if (filter == null) {
                 emptied = resultSetFilters.remove(key) != null && !queryFilters.containsKey(key);
             } else {
-                resultSetFilters.put(key, new Entry<>(filter, label));
+                resultSetFilters.put(key, new Entry<>(filter, label, copy));
             }
         }
         if (emptied) {
@@ -472,6 +520,42 @@ public class FilterStateService {
     }
 
     /**
+     * The query filter of slot {@code key}, or {@code null} when the slot has
+     * none (task T235: the list of the applied filters reads the categories of
+     * the category filter and the nodes of the evidence tree filter from it).
+     */
+    public Query getQueryFilter(String key) {
+        synchronized (lock) {
+            Entry<Query> entry = queryFilters.get(key);
+            return entry == null ? null : entry.value();
+        }
+    }
+
+    /**
+     * The filters slot {@code key} applies one by one (task T235, inventory
+     * FI-14): those its query leg was set with, else those of its result-set
+     * leg, as the label of the query leg wins in {@link #getActiveFilters};
+     * the label of that leg as its one filter when it was set without them;
+     * empty when the slot is empty, or when it was set with an empty list.
+     */
+    public List<DefinedFilter> getDefinedFilters(String key) {
+        Entry<?> entry;
+        synchronized (lock) {
+            entry = queryFilters.get(key);
+            if (entry == null) {
+                entry = resultSetFilters.get(key);
+            }
+        }
+        if (entry == null) {
+            return List.of();
+        }
+        if (entry.defined() != null) {
+            return entry.defined();
+        }
+        return List.of(DefinedFilter.of(entry.label() == null ? "" : entry.label()));
+    }
+
+    /**
      * The number of filters the listings apply, counted as the legacy
      * {@code CaseSearcherFilter.getNumFilters} counts them for the button
      * that clears all the filters (task T227, inventory FI-12;
@@ -517,7 +601,7 @@ public class FilterStateService {
             queryFilters.forEach((key, entry) -> result.put(key, entry.label()));
             resultSetFilters.forEach((key, entry) -> result.merge(key, entry.label(), (a, b) -> a));
             if (combinedRoot != null) {
-                result.put("combined", combinedRoot.toString());
+                result.put(COMBINED, combinedRoot.toString());
             }
         }
         return result;

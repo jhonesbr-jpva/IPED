@@ -62,6 +62,14 @@ import iped.viewers.api.IResultSetFilter;
  * case, no id) as it is. The slot keeps its label, and the search service the
  * sort keys a similarity search replaced by the score (task T173). The legacy
  * UI has no near-live reload.
+ *
+ * <p>
+ * The list of the applied filters of the filters panel (task T235, inventory
+ * FI-14) goes to the item a similar documents search references and changes
+ * its percentage ({@link #setSimilarDocument}, {@link #similarDocumentFilter},
+ * {@link #setSimilarDocumentPercent}), and the minimum score of the similar
+ * faces searches ({@link #facesMinScore}, {@link #setFacesMinScore}), as the
+ * legacy menu of a filter of that list ({@code FiltererMenu}).
  */
 public final class SimilarityFilters {
 
@@ -611,6 +619,105 @@ public final class SimilarityFilters {
             return List.of();
         }
         return locations;
+    }
+
+    // ------------------------------------------------------------------
+    // The threshold of the menu of the list of the applied filters (task T235)
+
+    /**
+     * The minimum score of the similar faces searches: the engine one of the
+     * process, which every similar faces filter reads whenever it filters
+     * (legacy {@code SimilarFacesSearchFilter.getQuantityValue},
+     * {@code App.java:1994-1997}).
+     */
+    public static int facesMinScore() {
+        return SimilarFacesSearch.getMinScore();
+    }
+
+    /**
+     * Sets the minimum score of the similar faces searches of the process, as
+     * the slider of the legacy menu of a similar faces filter does
+     * ({@code SimilarFacesSearchFilter.setQuantityValue},
+     * {@code App.java:1999-2002}); the caller lists the results again. The
+     * options dialog of the next search still opens with the score of the
+     * last search ({@link #faceOptions}), as the legacy dialog opens with its
+     * own ({@code SimilarFacesFilterActions.minScore}).
+     */
+    public static synchronized void setFacesMinScore(int minScore) {
+        if (minScore < DefinedFilter.MIN_THRESHOLD || minScore > DefinedFilter.MAX_THRESHOLD) {
+            throw new IllegalArgumentException("Minimum score out of 0..100: " + minScore);
+        }
+        SimilarFacesSearch.setMinScore(minScore);
+    }
+
+    /**
+     * Sets the similar documents search of {@code reference}, an item of the
+     * case, in the {@link FilterStateService#SIMILAR_DOCUMENT} slot: the query
+     * of the engine search with {@code percent} (legacy
+     * {@code SimilarDocumentFilter.getQuery}, {@code App.java:2141-2147}),
+     * labeled as the legacy filter ({@link #similarDocumentLabel}), with the
+     * reference and the percentage as the threshold of its one filter, which
+     * the list of the applied filters goes to and changes (task T235). The
+     * caller lists the results again.
+     *
+     * @param name the name of the reference item, for the label
+     * @return false, setting nothing, when the engine gives no query (the
+     *         term vectors are not stored)
+     */
+    public static boolean setSimilarDocument(FilterStateService filterState, IPEDMultiSource source,
+            IItemId reference, String name, int percent) {
+        Query query = similarDocument(source, reference, percent).getQuery();
+        if (query == null) {
+            return false;
+        }
+        String label = similarDocumentLabel(percent, name);
+        filterState.setQueryFilter(FilterStateService.SIMILAR_DOCUMENT, query, label,
+                List.of(new DefinedFilter(label, reference, percent)));
+        return true;
+    }
+
+    /**
+     * The label of a similar documents search, as the legacy filter shows it
+     * ({@code SimilarDocumentFilter.toString}, {@code App.java:2169-2171}).
+     */
+    public static String similarDocumentLabel(int percent, String name) {
+        return Messages.getString("FilterValue.SimilarDocument") + " (" + percent + "%): " + name;
+    }
+
+    /**
+     * The filter of the similar documents search of the slot, with its
+     * reference and its percentage ({@link #setSimilarDocument}), or
+     * {@code null} when the slot holds none.
+     */
+    public static DefinedFilter similarDocumentFilter(FilterStateService filterState) {
+        for (DefinedFilter filter : filterState.getDefinedFilters(FilterStateService.SIMILAR_DOCUMENT)) {
+            if (filter.reference() != null && filter.threshold() != null) {
+                return filter;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Makes the similar documents search of the slot again with
+     * {@code percent} (task T235), as the slider of the legacy menu of that
+     * filter does ({@code SimilarDocumentFilter.setQuantityValue}: the query
+     * is made again for the next listing, {@code App.java:2178-2182}): the
+     * same reference, with its name read again from {@code source}. The caller
+     * lists the results again.
+     *
+     * @return false, changing nothing, when the slot holds no similar
+     *         documents search or the engine gives no query
+     */
+    public static boolean setSimilarDocumentPercent(FilterStateService filterState, IPEDMultiSource source,
+            int percent) {
+        DefinedFilter current = similarDocumentFilter(filterState);
+        if (current == null) {
+            return false;
+        }
+        IItem item = source.getItemByItemId(current.reference());
+        String name = item != null ? item.getName() : String.valueOf(current.reference().getId());
+        return setSimilarDocument(filterState, source, current.reference(), name, percent);
     }
 
     /**

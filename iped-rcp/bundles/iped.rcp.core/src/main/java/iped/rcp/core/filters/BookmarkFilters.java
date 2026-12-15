@@ -1,6 +1,7 @@
 package iped.rcp.core.filters;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -26,6 +27,13 @@ import iped.viewers.api.IResultSetFilter;
  * reload it reads the bookmarks of the new source, where the bookmark changes
  * made since go, and never a source the reload replaced (closed one reload
  * later).
+ *
+ * <p>
+ * The filter tells its selection ({@link Selection#names},
+ * {@link Selection#includesNoBookmarks}): the list of the applied filters of
+ * the filters panel shows one filter for each bookmark and one for the items
+ * without bookmarks, as the legacy {@code BookmarksTreeListener.getDefinedFilters}
+ * (task T235, inventory FI-14).
  */
 public final class BookmarkFilters {
 
@@ -38,30 +46,54 @@ public final class BookmarkFilters {
      * @param includeNoBookmarks true when the "no bookmarks" node is selected
      */
     public static IResultSetFilter selection(Set<String> names, boolean includeNoBookmarks) {
-        Set<String> selected = new LinkedHashSet<>(names);
-        return new IResultSetFilter() {
-            @Override
-            public IMultiSearchResult filterResult(IMultiSearchResult src) {
-                IIPEDSource source = src.getIPEDSource();
-                if (source == null) {
-                    throw new IllegalStateException("The result to filter by the bookmarks " + this
-                            + " has no source");
-                }
-                IMultiBookmarks bookmarks = source.getMultiBookmarks();
-                if (includeNoBookmarks && selected.isEmpty()) {
-                    return bookmarks.filterNoBookmarks(src);
-                }
-                if (includeNoBookmarks) {
-                    return withoutBookmarksOrIn(bookmarks, src, selected);
-                }
-                return bookmarks.filterBookmarks(src, selected);
-            }
+        return new Selection(names, includeNoBookmarks);
+    }
 
-            @Override
-            public String toString() {
-                return includeNoBookmarks && selected.isEmpty() ? "[no bookmarks]" : selected.toString();
+    /**
+     * The filter of a selection of the bookmark tree: the items of the
+     * selected bookmarks and/or the items without bookmarks, read from the
+     * bookmarks of the source of the result it filters.
+     */
+    public static final class Selection implements IResultSetFilter {
+
+        private final Set<String> selected;
+        private final boolean includeNoBookmarks;
+
+        private Selection(Set<String> names, boolean includeNoBookmarks) {
+            this.selected = Collections.unmodifiableSet(new LinkedHashSet<>(names));
+            this.includeNoBookmarks = includeNoBookmarks;
+        }
+
+        /** The names of the selected bookmarks, in the order of the selection. */
+        public Set<String> names() {
+            return selected;
+        }
+
+        /** Whether the items without bookmarks are selected too (the "no bookmarks" node). */
+        public boolean includesNoBookmarks() {
+            return includeNoBookmarks;
+        }
+
+        @Override
+        public IMultiSearchResult filterResult(IMultiSearchResult src) {
+            IIPEDSource source = src.getIPEDSource();
+            if (source == null) {
+                throw new IllegalStateException("The result to filter by the bookmarks " + this + " has no source");
             }
-        };
+            IMultiBookmarks bookmarks = source.getMultiBookmarks();
+            if (includeNoBookmarks && selected.isEmpty()) {
+                return bookmarks.filterNoBookmarks(src);
+            }
+            if (includeNoBookmarks) {
+                return withoutBookmarksOrIn(bookmarks, src, selected);
+            }
+            return bookmarks.filterBookmarks(src, selected);
+        }
+
+        @Override
+        public String toString() {
+            return includeNoBookmarks && selected.isEmpty() ? "[no bookmarks]" : selected.toString();
+        }
     }
 
     /**

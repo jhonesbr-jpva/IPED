@@ -7,7 +7,6 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
-import org.apache.lucene.search.Query;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -342,7 +341,10 @@ public final class SimilarityActions {
 
     /**
      * Similar documents from the highlighted item, asking the match percent
-     * like the legacy menu (needs stored term vectors).
+     * like the legacy menu (needs stored term vectors). The filter keeps the
+     * reference and the percentage, which the list of the applied filters of
+     * the filters panel goes to and changes (task T235,
+     * {@link SimilarityFilters#setSimilarDocument}).
      */
     public static void searchSimilarDocuments(Shell shell, ItemId reference, ICaseSessionManager sessionManager,
             FilterStateService filterState, SearchService searchService, UISynchronize uiSync) {
@@ -361,16 +363,11 @@ public final class SimilarityActions {
         }
         int percent = Integer.parseInt(dialog.getValue().trim());
         runWithItem(shell, reference, sessionManager, uiSync, (session, source, item, monitor) -> {
-            Query query = SimilarityFilters
-                    .similarDocument(source, new iped.engine.data.ItemId(reference.sourceId(), reference.id()),
-                            percent)
-                    .getQuery();
-            if (query == null) {
+            if (!SimilarityFilters.setSimilarDocument(filterState, source, engineId(reference), item.getName(),
+                    percent)) {
                 LOGGER.info("Similar document query unavailable (term vectors not stored?)");
                 return Status.OK_STATUS;
             }
-            filterState.setQueryFilter(FilterStateService.SIMILAR_DOCUMENT, query,
-                    Messages.getString("FilterValue.SimilarDocument") + " (" + percent + "%): " + item.getName());
             if (!keptFor(session, sessionManager, filterState, FilterStateService.SIMILAR_DOCUMENT)) {
                 return Status.CANCEL_STATUS;
             }

@@ -114,6 +114,13 @@ import jakarta.inject.Inject;
  * suffix of the mode (task T191, inventory WS-10). Like the legacy button it
  * is always enabled, and without a case it does nothing. Without the mode the
  * bar has no such button.
+ *
+ * <p>
+ * The list of the applied filters of the filters panel takes the search out
+ * as a filter (task T235, inventory FI-14; legacy {@code App.SearchFilterer.clearFilter},
+ * {@code App.java:2100-2105}): it sends {@link #CLEAR_QUERY_TOPIC}, on which
+ * the field empties, and lists the case without a query itself, so that the
+ * listing does not depend on this part.
  */
 public class SearchBarPart {
 
@@ -132,6 +139,13 @@ public class SearchBarPart {
 
     /** Text of the box without a case: the one of the legacy box before a case loads ({@code App.java:554}). */
     public static final String NO_CASE_TEXT = "0"; //$NON-NLS-1$
+
+    /**
+     * Topic on which the field of the bar empties, sent on the UI thread by
+     * the filters panel when it takes the search out (task T235); the sender
+     * lists the case without a query.
+     */
+    public static final String CLEAR_QUERY_TOPIC = "iped/rcp/views/searchbar/CLEAR_QUERY"; //$NON-NLS-1$
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SearchBarPart.class);
 
@@ -248,10 +262,23 @@ public class SearchBarPart {
                 .on(UiEventTopics.CASE_OPENED, Object.class, this::onCaseOpened)
                 .on(UiEventTopics.BOOKMARKS_CHANGED, Object.class, payload -> showCheckedCount())
                 .on(UiEventTopics.CASE_RELOADED, Object.class, payload -> onCaseReloadedOrClosed())
-                .on(UiEventTopics.CASE_CLOSED, Object.class, payload -> onCaseReloadedOrClosed());
+                .on(UiEventTopics.CASE_CLOSED, Object.class, payload -> onCaseReloadedOrClosed())
+                .on(CLEAR_QUERY_TOPIC, Object.class, payload -> clearQuery());
         listOpenCase();
         showCheckedCount();
         readCaseKeywords();
+    }
+
+    /**
+     * The filters panel took the search out (task T235): the field empties,
+     * as the legacy {@code SearchFilterer.clearFilter} empties the combo
+     * without a search of its own. UI thread.
+     */
+    private void clearQuery() {
+        if (queryCombo != null && !queryCombo.isDisposed()) {
+            queryCombo.deselectAll();
+            queryCombo.setText(""); //$NON-NLS-1$
+        }
     }
 
     /** The part goes: no event reaches it any more (task T195). */
