@@ -539,12 +539,22 @@ class TimelineAggregatorParityTest {
     void onTheCaseTheCountsAreTheOracleOnes() throws Exception {
         openCase();
         Base base = listedBase();
-        long start = System.currentTimeMillis();
-        Counts firstDays = aggregator.count(base, Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null), null);
-        long first = System.currentTimeMillis() - start;
-        start = System.currentTimeMillis();
-        Counts againDays = aggregator.count(base, Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null), null);
-        long again = System.currentTimeMillis() - start;
+        // a new aggregator, so the first count parses the values of the source (T056 item 7 measures the product)
+        TimelineAggregator cold = new TimelineAggregator(sessions);
+        Counts firstDays;
+        Counts againDays;
+        long first;
+        long again;
+        try {
+            long start = System.currentTimeMillis();
+            firstDays = cold.count(base, Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null), null);
+            first = System.currentTimeMillis() - start;
+            start = System.currentTimeMillis();
+            againDays = cold.count(base, Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null), null);
+            again = System.currentTimeMillis() - start;
+        } finally {
+            cold.dispose();
+        }
         assumeTrue(!firstDays.isEmpty(), "the case has items with time stamps");
         assertEquals(firstDays.byEvent(), againDays.byEvent());
         System.out.println("T140 counts of Day over " + firstDays.items() + " items, " + firstDays.events().size()
@@ -566,9 +576,9 @@ class TimelineAggregatorParityTest {
                         + counts.events().size() + " events, " + took + " ms; equal to the oracle");
             }
         }
-        // a new zone groups again
-        assertNotEquals(aggregator.count(base, Request.of(TimePeriodUnit.HOUR, UTC, PT_BR, null), null).byEvent(),
-                aggregator.count(base, Request.of(TimePeriodUnit.HOUR, SAO_PAULO, PT_BR, null), null).byEvent());
+        // a new zone groups again (the days; the hours of zones of whole-hour offsets are the same instants)
+        assertNotEquals(aggregator.count(base, Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null), null).byEvent(),
+                aggregator.count(base, Request.of(TimePeriodUnit.DAY, SAO_PAULO, PT_BR, null), null).byEvent());
     }
 
     /**

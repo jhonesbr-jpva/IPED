@@ -21,6 +21,13 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.apache.lucene.document.Document;
+import org.apache.lucene.document.Field.Store;
+import org.apache.lucene.document.IntPoint;
+import org.apache.lucene.document.StringField;
+import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.IndexWriter;
+import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.SortedSetDocValues;
 import org.apache.lucene.index.Term;
@@ -30,6 +37,8 @@ import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.TermQuery;
+import org.apache.lucene.store.ByteBuffersDirectory;
+import org.apache.lucene.store.Directory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -46,6 +55,7 @@ import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSessionService;
+import iped.rcp.core.session.InMemoryCase;
 import iped.rcp.core.timeline.PeriodMath;
 import iped.rcp.core.timeline.TimelineQueries;
 import iped.rcp.core.timeline.TimelineState;
@@ -293,6 +303,46 @@ class TimelineQueriesTest {
         System.out.println("T140 before " + TimelineQueries.formatBound(median) + ": " + openListed
                 + " items with the open start, " + legacyListed + " from 1970 (the legacy start); "
                 + stamps.itemsBefore1970 + " items have a time stamp before 1970");
+    }
+
+    /**
+     * "Before a date" lists the items before 1970 (DS-07(b), DV-101), which the
+     * legacy start at 1970 leaves out: an in-memory index with the dates of
+     * NTFS zero, of the minimum of .NET (Julian, as the engine writes it), of
+     * 1969, of the epoch and of 2000, searched through the same query builder
+     * of the engine (with the engine configuration of the copy of the case,
+     * which this JVM loaded; the copy itself has no date before 1970).
+     */
+    @Test
+    void beforeADateListsTheItemsBefore1970() throws Exception {
+        caseSource();
+        String[] stamps = { "1601-01-01T00:00:00Z", "0001-01-01T00:00:00Z", "1969-07-20T20:17:40Z",
+                "1970-01-01T00:00:00Z", "2000-01-01T00:00:00Z" };
+        try (Directory directory = new ByteBuffersDirectory()) {
+            try (IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig())) {
+                for (int id = 0; id < stamps.length; id++) {
+                    Document document = new Document();
+                    document.add(new IntPoint(BasicProps.ID, id));
+                    document.add(new StringField(BasicProps.TIMESTAMP, stamps[id], Store.NO));
+                    InMemoryCase.addTimeline(document, stamps[id], "created");
+                    writer.addDocument(document);
+                }
+            }
+            try (DirectoryReader reader = DirectoryReader.open(directory)) {
+                IPEDMultiSource memory = InMemoryCase.of(reader);
+                long end = at("1999-12-31T23:59:59Z");
+                Query open = TimelineQueries.filterQuery(memory, List.of(Interval.before(end)), List.of());
+                Query legacy = TimelineQueries.filterQuery(memory, List.of(Interval.of(0, end)), List.of());
+                assertEquals(4, new IPEDSearcher(memory, open).multiSearch().getLength(),
+                        "1601, year 1, 1969 and the epoch: every item up to 1999");
+                assertEquals(1, new IPEDSearcher(memory, legacy).multiSearch().getLength(),
+                        "the legacy start at 1970 keeps the epoch only");
+                Query after = TimelineQueries.filterQuery(memory, List.of(Interval.after(at("1969-01-01T00:00:00Z"))),
+                        List.of());
+                assertEquals(3, new IPEDSearcher(memory, after).multiSearch().getLength(),
+                        "after 1969-01-01: 1969, the epoch and 2000");
+            }
+        }
     }
 
     /** An event left out of the result and its event split the items of the case. */
