@@ -49,6 +49,19 @@ public final class TimelineSession {
             // the events left out go (T140, legacy clearFilter)
             state.bind(filters);
         }
+        // a closed session is not kept until the next one opens (with it the
+        // source of the closed case); the next session starts a new chart all the
+        // same (review of wave 5 lane E)
+        sessions.addSessionListener(open -> {
+            if (!open) {
+                release();
+            }
+        });
+    }
+
+    /** Forgets the session the chart was drawn for, which closed. */
+    private synchronized void release() {
+        session = null;
     }
 
     /**
