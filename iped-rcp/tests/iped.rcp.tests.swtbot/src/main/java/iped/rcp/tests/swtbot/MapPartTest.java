@@ -408,8 +408,12 @@ public class MapPartTest {
             waitIdle();
             Thread.sleep(1500);
             waitFor("the label is shown as text", () -> label.equals(eval("return document.getElementById('ordem_descr').textContent;")));
-            assertEquals(Boolean.TRUE, eval("var p=document.querySelector('.leaflet-popup-content');"
-                    + "return !!p && p.textContent.indexOf('__ipedBait') >= 0 && p.querySelectorAll('img').length === 0;"));
+            // the popup of the marker named by the payload (a marker in a cluster opens none): its name
+            // encoded, so the parsed popup (an inert document) has the payload as text and no element of it
+            assertEquals(Boolean.TRUE, eval("var c=track.markers[" + json(first.pageIds().get(0)) + "].getPopup().getContent();"
+                    + "var d=new DOMParser().parseFromString(c,'text/html');var h=d.querySelector('h2');"
+                    + "return c.indexOf('&lt;img')>=0 && !!h && h.querySelectorAll('img').length===0"
+                    + " && h.textContent.indexOf('__ipedBait')>=0;"));
             assertEquals("no code of the fixture ran", List.of(), baits);
             assertTrue("no alert of the fixture: " + notes, notes.stream().noneMatch(note -> note.contains("ipedBait")));
             assertEquals(0L, ((Number) eval("return document.querySelectorAll('#ordem_descr img, .leaflet-popup-content img').length;")).longValue());
