@@ -705,6 +705,8 @@ Estrutura definida no [plan.md](plan.md) §Project Structure: novo reactor Tycho
 > - (1) o envio de estatísticas de uso do Neo4j é desligado na própria 004 — a T247, na subseção nova "Correção do servidor do grafo achada no precedente do upstream (2026-12-14)", pré-requisito do T059 —, como exceção ao FR-028 e ao alcance da DS-08 (variante A: o processamento — `GraphTask`, `lib/neo4j/`, `iped-graph-server` — e os jars do Neo4j que o release distribui para ele ficam como estão, com a feature 010), como as exceções T210–T214 aprovadas em 2026-12-09: o `GraphServer` e o `GraphPostImport` põem o `GraphDatabaseSettings.udc_enabled` em `false`, e o `iped-graph-server/pom.xml` exclui o `org.neo4j:neo4j-udc` do `org.neo4j:neo4j`.
 > - (2) aprovada antes da integração da onda 5, a T247 é feita nela (release `rel-5`), e não na onda 6.
 > - (3) a outra opção, deixar a correção para a feature 010, não foi escolhida; no resto, a DS-08 fica como decidida: o grafo ainda sai da RCP no T206, e nada mais do Neo4j do processamento muda na 004.
+>
+> **Linhas novas da integração da onda 5 (2026-12-16)**, nenhuma decidida: "T137 (rede do modo Google)" (o modo Google do mapa, que o proxy morto da decisão de 2026-12-14 deixa sem tiles e que a nota de 2026-12-15 no T137 devolveu ao usuário; as opções (a)–(c), com a (a) marcada como proposta e nenhuma implementada) e as das propostas T248–T252, da subseção "Propostas pendentes de aprovação do usuário — fora do gate T058".
 
 | ID | Decisão | Opções (proposta marcada) | Tarefas |
 |---|---|---|---|
