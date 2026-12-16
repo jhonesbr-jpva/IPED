@@ -3,23 +3,18 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
-import java.awt.EventQueue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.util.stream.Collectors;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -46,30 +41,36 @@ import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
+
+import iped.data.IItemId;
+import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
-import iped.rcp.specialized.bridge.LegacyUiBridge;
-import iped.rcp.viewers.bridge.UiThreads;
+import iped.rcp.specialized.parts.MapPart;
 
 /**
  * SWTBot flow for US3 (task T033, FR-012): the specialized views (map,
  * timeline) render alive inside the real e4 product and their selection stays
- * in sync with the results table, in BOTH directions, through the shared
- * legacy-bridge plumbing.
+ * in sync with the results table, in BOTH directions.
  *
  * <p>
- * What is automated here: part liveness (the map creates its SWT_AWT host and
- * the timeline its SWT chart without breaking the workbench) and the selection-sync
- * contract of the bridge (results table → mirror table used by the legacy
- * views; mirror table → results table, which is the exact path a map marker
- * click / timeline highlight worker takes — both end on
- * {@code JTable.addRowSelectionInterval} of the shared mirror table). The
- * in-canvas interactions (clicking a map marker, dragging a timeline
- * interval) happen inside JavaFX/Swing surfaces that SWTBot cannot drive;
- * those are covered by the manual checklist rows of the parity inventory
- * (SV-* items).
+ * Since task T137 (2026-12-15) the map is SWT too (the Leaflet page of
+ * {@code iped-geo} in the SWT {@code Browser}, its own flow in
+ * {@code MapPartTest}), so no specialized part installs the legacy bridge any
+ * more: the selection flow checks that the map and the timeline create their
+ * hosts without JavaFX (the map was the last JavaFX user of the UI process),
+ * that a row clicked in the results table reaches the map as the shared
+ * selection, that a near-live refresh keeps the row in the table and gives the
+ * map the geo index of the new source, and that a selection the map publishes
+ * (origin {@code iped.rcp.specialized.map}, what a click on a marker does)
+ * lands on the results table, which follows the origins
+ * {@code iped.rcp.specialized.*}. The full rewrite of this class without the
+ * bridge probes is task T142.
  *
  * <p>
  * The graph of communications left the RCP GUI of this release (task T206,
@@ -83,40 +84,17 @@ import iped.rcp.viewers.bridge.UiThreads;
  * the graph part started Neo4j until T206 (inventory CI-02).
  *
  * <p>
- * The selection of the mirror table survives a near-live refresh (FR-029, the
- * source reopened as the commit monitor does), whichever side made it: the
- * results table keeps its highlighted rows and publishes nothing new (task
- * T168), and the data change of the mirror model clears the selection of the
- * mirror, which the bridge applies again (review of wave 3 lane A). The reload
- * flushes the bookmarks, which rewrites {@code iped/bookmarks.iped} of the
- * case copy; the test puts the bookmark files back byte for byte, timestamps
- * included ({@link CaseBookmarkFiles}, task T201).
+ * The near-live refresh flushes the bookmarks, which rewrites
+ * {@code iped/bookmarks.iped} of the case copy; the test puts the bookmark
+ * files back byte for byte, timestamps included ({@link CaseBookmarkFiles},
+ * task T201).
  *
  * <p>
- * The bridged map starts JavaFX without locking the EDT: since task T135 the
- * preview starts no JavaFX, and the map can be the first JavaFX user of the
- * process, whose legacy {@code JFXPanel} and first scene would race on the
- * class initialization of the JavaFX scene graph and lock the EDT for good
- * (the hung full suite of checkpoint s2 of wave 5 lane C; the bridged parts
- * initialize it first, {@code FxSceneGraphInit}). Once the map has started
- * JavaFX, the EDT and the JavaFX thread must both answer; the log says
- * whether the map was the first JavaFX user of the run (in the full suite
- * {@code MailViewerTest} checks before that the preview started none), and
- * the staged race itself is {@code FxSceneGraphInitTest} of the parity
- * module.
- *
- * <p>
- * Contract of ids published by the US3 parts (this test is written first —
- * TDD):
+ * Contract of ids published by the US3 parts:
  * <ul>
- * <li>{@code iped.rcp.specialized.map.host} — SWT composite hosting the
- * bridged {@code iped-geo} map;</li>
- * <li>{@code iped.rcp.specialized.timeline.host} — SWT composite hosting the
- * time chart, in SWT since task T141 ({@code TimelinePartTest}), which no longer
- * goes through the bridge;</li>
- * <li>{@link LegacyUiBridge#probeSelectedRows()} /
- * {@link LegacyUiBridge#probeSelectRows(int[])} — EDT-safe test probes over
- * the shared mirror table.</li>
+ * <li>{@code iped.rcp.specialized.map.host} — SWT composite of the map;</li>
+ * <li>{@code iped.rcp.specialized.timeline.host} — SWT composite of the time
+ * chart (task T141, {@code TimelinePartTest}).</li>
  * </ul>
  */
 public class SpecializedViewsTest {
@@ -151,20 +129,6 @@ public class SpecializedViewsTest {
 
     /** The thread a started JavaFX runs its scenes on. */
     private static final String FX_THREAD = "JavaFX Application Thread";
-
-    /** How long the map is given to start JavaFX once its tab shows. */
-    private static final long FX_START_TIMEOUT_MS = 60_000;
-
-    /**
-     * Wait after the JavaFX thread appeared: the race of the first scene of the
-     * map forms within milliseconds of the start of JavaFX, and the first
-     * answer of the EDT could otherwise come from the nested event loop the
-     * {@code JFXPanel} runs while JavaFX starts.
-     */
-    private static final long FX_SETTLE_MS = 2_000;
-
-    /** How long the EDT and the JavaFX thread are given to run a task. */
-    private static final long ANSWER_TIMEOUT_MS = 30_000;
 
     private final SWTBot bot = MainWindow.bot();
 
@@ -220,36 +184,47 @@ public class SpecializedViewsTest {
         List<Path> cases = sessions.getCasePaths();
         Map<String, String> neo4jBefore = neo4jStores(cases);
 
-        // 2. activate the two specialized tabs: each part must create its
-        // bridge host without breaking the workbench (FR-012, research R4)
+        // 2. activate the two specialized tabs: each part creates its host
+        // without breaking the workbench (FR-012), and neither starts JavaFX
         boolean fxBefore = fxApplicationThread() != null;
         bot.cTabItem(MAP_TAB).activate();
         assertNotNull("map part must publish its host composite id", waitForHost(MAP_HOST_ID));
-        // 2a. the map starts JavaFX without locking the EDT (FxSceneGraphInit;
-        // the hung full suite of checkpoint s2 of wave 5 lane C)
-        assertTheMapStartsJavaFxWithoutLockingTheEdt(fxBefore);
+        MapPart map = mapPart();
+        waitFor("the map page loads", () -> ui(() -> map.bridge() != null && map.bridge().isReady()));
+        if (fxBefore) {
+            LOGGER.info("T137: a JavaFX thread was running before the map showed; the map starts none of its own");
+        } else {
+            assertNull("the map starts no JavaFX since T137", fxApplicationThread());
+        }
         bot.cTabItem(TIMELINE_TAB).activate();
         assertNotNull("timeline part must publish its host composite id", waitForHost(TIMELINE_HOST_ID));
-        assertTrue("legacy bridge must be installed once a specialized part exists", LegacyUiBridge.isInstalled());
 
-        // 3. table → specialized views: selecting a row in the results table
-        // must reach the shared mirror table the legacy views listen to
+        // 3. table -> map: a row clicked in the results table reaches the map
+        // as the shared selection
         bot.cTabItem(RESULTS_TAB).activate();
         table.click(1, 0);
-        waitForMirrorRows(new int[] { 1 }, "mirror selection did not follow the table");
+        ItemId first = itemOfRow(1);
+        waitFor("the map takes the selection of the table", () -> ui(() -> {
+            SelectionContext seen = map.lastSelection();
+            return seen != null && seen.selectedItems().equals(List.of(first));
+        }));
 
-        // 3b. a near-live refresh keeps the row in the mirror: the results
-        // table keeps it highlighted and publishes nothing new (T168), and the
-        // bridge applies it again after the data change of the mirror model.
-        // One refresh only: a second one would close the source the legacy
-        // views were bound to (the source retired by the first one).
-        refreshNearLive(table);
-        waitForMirrorRows(new int[] { 1 }, "mirror selection lost on the near-live refresh");
+        // 3b. a near-live refresh keeps the row in the table (T168) and gives
+        // the map the geo index of the new source (MP-13)
+        refreshNearLive(table, sessions);
+        assertEquals("the table keeps the row on the near-live refresh", rowLabel(table, 1),
+                table.selection().get(0, 0));
+        waitFor("the map reads the new source", () -> ui(() -> map.index() != null && map.index().isCurrent(sessions)
+                && !map.isBusy()));
 
-        // 4. specialized views → table: a selection change on the mirror
-        // table (what a map marker click or a timeline highlight worker does)
-        // must land on the SWT results table selection
-        LegacyUiBridge.probeSelectRows(new int[] { 2 });
+        // 4. map -> table: a selection published with the origin of the map,
+        // what a click on a marker does, lands on the results table
+        ItemId second = itemOfRow(2);
+        ui(() -> {
+            SelectionContext selection = new SelectionContext(second, List.of(second), MapPart.ORIGIN);
+            application().getContext().set(UiEventTopics.SELECTION_KEY, selection);
+            return null;
+        });
         bot.waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
@@ -258,7 +233,7 @@ public class SpecializedViewsTest {
 
             @Override
             public String getFailureMessage() {
-                return "results table did not follow the mirror selection (count=" + table.selectionCount() + ")";
+                return "results table did not follow the selection of the map (count=" + table.selectionCount() + ")";
             }
         }, SYNC_TIMEOUT_MS);
 
@@ -394,128 +369,84 @@ public class SpecializedViewsTest {
         return table.cell(row, 0);
     }
 
-    /** Waits until the mirror table selects exactly {@code rows}. */
-    private void waitForMirrorRows(int[] rows, String failure) {
-        bot.waitUntil(new DefaultCondition() {
-            @Override
-            public boolean test() throws Exception {
-                return Arrays.equals(rows, LegacyUiBridge.probeSelectedRows());
-            }
-
-            @Override
-            public String getFailureMessage() {
-                try {
-                    return failure + ": " + Arrays.toString(LegacyUiBridge.probeSelectedRows()) + " ["
-                            + LegacyUiBridge.probeDiagnostics() + "]";
-                } catch (Exception e) {
-                    return "mirror selection probe failed: " + e;
-                }
-            }
-        }, SYNC_TIMEOUT_MS);
-    }
-
     /**
      * Reloads the source as the commit monitor of a near-live session does
-     * (FR-029) and waits until the results table lists the refresh and the
-     * mirror model took its data change, which clears the mirror selection.
-     * The EDT is drained first, so the data change counted is the one of the
-     * refresh, not a late replay of a part created just before. The bookmark
-     * files of the open cases are recorded first and put back after the test
-     * ({@link CaseBookmarkFiles}): the reload flushes the bookmarks, which
-     * rewrites {@code iped/bookmarks.iped} of the case copy (task T201).
+     * (FR-029) and waits until the results table lists the refresh. The
+     * bookmark files of the open cases are recorded first and put back after
+     * the test ({@link CaseBookmarkFiles}): the reload flushes the bookmarks,
+     * which rewrites {@code iped/bookmarks.iped} of the case copy (task T201).
      */
-    private void refreshNearLive(SWTBotTable table) throws Exception {
-        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+    private void refreshNearLive(SWTBotTable table, ICaseSessionManager sessions) throws Exception {
         SearchService searchService = service(SearchService.class);
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
         ResultSet listed = searchService.getCurrent();
-        // the probe runs on the EDT after every task queued there so far
-        LegacyUiBridge.probeSelectedRows();
-        int changes = LegacyUiBridge.probeModelChanges();
         assertTrue("the near-live reload must swap the source", ((CaseSessionService) sessions).reloadSources());
         bot.waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
                 ResultSet current = searchService.getCurrent();
                 return current != null && current != listed && table.rowCount() == current.size()
-                        && SearchBarDriver.columnsSettled(table) >= current.generation()
-                        && LegacyUiBridge.probeModelChanges() > changes;
+                        && SearchBarDriver.columnsSettled(table) >= current.generation();
             }
 
             @Override
             public String getFailureMessage() {
-                return "the near-live refresh did not reach the table and the mirror ["
-                        + LegacyUiBridge.probeDiagnostics() + "]";
+                return "the near-live refresh did not reach the table";
             }
         }, SEARCH_TIMEOUT_MS);
         assertEquals("the reload refreshes the same listing", ResultSet.Relation.REFRESHED,
                 searchService.getCurrent().relationTo(listed));
     }
 
-    /**
-     * The map tab shows: waits until the map started JavaFX, then the EDT and
-     * the JavaFX thread must each run a task. A class initialization deadlock
-     * of the JavaFX scene graph between them (the legacy {@code JFXPanel} on
-     * the EDT against the first scene of the map on the JavaFX thread) never
-     * ends, and fails here with both stacks instead of hanging the run at the
-     * next EDT probe of the bridge. The map builds its JavaFX canvas on the
-     * first change of results it takes while its tab shows
-     * ({@code AppMapPanel.updateMap}); when it builds none in
-     * {@value #FX_START_TIMEOUT_MS} ms, only the EDT is checked, and the log
-     * says so.
-     */
-    private void assertTheMapStartsJavaFxWithoutLockingTheEdt(boolean fxBefore) throws InterruptedException {
-        long start = System.nanoTime();
-        long end = start + TimeUnit.MILLISECONDS.toNanos(FX_START_TIMEOUT_MS);
-        while (fxApplicationThread() == null && System.nanoTime() < end) {
-            Thread.sleep(100);
-        }
-        boolean fxStarted = fxApplicationThread() != null;
-        long startMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-        if (fxStarted) {
-            Thread.sleep(FX_SETTLE_MS);
-        }
-        long edtMillis = answerMillis("EDT", EventQueue::invokeLater);
-        if (!fxStarted) {
-            LOGGER.info("T135 fix: the map did not start JavaFX in {} s; the EDT answered in {} ms",
-                    FX_START_TIMEOUT_MS / 1000, edtMillis);
-            return;
-        }
-        long fxMillis = answerMillis("JavaFX thread", UiThreads::onFxAsync);
-        LOGGER.info("T135 fix: the map started JavaFX {} ({} ms after its host showed); {} s later the EDT answered"
-                + " in {} ms and the JavaFX thread in {} ms",
-                fxBefore ? "after another JavaFX user of this run" : "as the first JavaFX user of the process",
-                startMillis, FX_SETTLE_MS / 1000, edtMillis, fxMillis);
+    /** The item of {@code row} of the active result. */
+    private ItemId itemOfRow(int row) {
+        IItemId item = service(SearchService.class).getCurrent().result().getItem(row);
+        return new ItemId(item.getSourceId(), item.getId());
+    }
+
+    private MapPart mapPart() {
+        waitFor("the map part is created", () -> ui(() -> {
+            MPart found = partService().findPart(MapPart.PART_ID);
+            return found != null && found.getObject() instanceof MapPart;
+        }));
+        return ui(() -> (MapPart) partService().findPart(MapPart.PART_ID).getObject());
+    }
+
+    private EPartService partService() {
+        return window().getContext().get(EPartService.class);
+    }
+
+    private MApplication application() {
+        return window().getContext().get(MApplication.class);
+    }
+
+    private MWindow window() {
+        Shell main = MainWindow.shell();
+        return ui(() -> (MWindow) main.getData("modelElement"));
+    }
+
+    private void waitFor(String failure, java.util.function.BooleanSupplier condition) {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return condition.getAsBoolean();
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return failure;
+            }
+        }, SEARCH_TIMEOUT_MS);
+    }
+
+    private static <T> T ui(Supplier<T> supplier) {
+        return UIThreadRunnable.syncExec((Result<T>) supplier::get);
     }
 
     /** The JavaFX Application Thread of this JVM, or null when JavaFX was not started. */
     private static Thread fxApplicationThread() {
         return Thread.getAllStackTraces().keySet().stream()
                 .filter(thread -> thread.isAlive() && FX_THREAD.equals(thread.getName())).findFirst().orElse(null);
-    }
-
-    /** Posts a task with {@code poster} and returns how long it took to run. */
-    private static long answerMillis(String thread, Consumer<Runnable> poster) throws InterruptedException {
-        CountDownLatch answered = new CountDownLatch(1);
-        long start = System.nanoTime();
-        poster.accept(answered::countDown);
-        if (!answered.await(ANSWER_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-            fail("the " + thread + " did not run a task in " + ANSWER_TIMEOUT_MS / 1000 + " s after the map started"
-                    + " JavaFX (class initialization deadlock of the JavaFX scene graph? FxSceneGraphInit):\n"
-                    + uiThreadStacks());
-        }
-        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-    }
-
-    /** The stacks of the EDT and of the JavaFX thread, for the failure message. */
-    private static String uiThreadStacks() {
-        return Thread.getAllStackTraces().entrySet().stream()
-                .filter(entry -> entry.getKey().getName().startsWith("AWT-EventQueue")
-                        || FX_THREAD.equals(entry.getKey().getName()))
-                .map(entry -> entry.getKey().getName() + " (" + entry.getKey().getState() + ")\n    at "
-                        + Arrays.stream(entry.getValue()).limit(25).map(String::valueOf)
-                                .collect(Collectors.joining("\n    at ")))
-                .collect(Collectors.joining("\n"));
     }
 
     private static <T> T service(Class<T> type) {

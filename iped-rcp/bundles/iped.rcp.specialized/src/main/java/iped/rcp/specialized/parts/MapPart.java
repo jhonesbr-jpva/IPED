@@ -754,8 +754,9 @@ public class MapPart {
     // ------------------------------------------------------------------
     // theme
 
+    /** The theme of the web container of the map, which the theme engine styles as the viewers' ones. */
     private boolean isDarkTheme() {
-        return ViewerTheme.of(parent).isDark();
+        return ViewerTheme.of(surface.control()).isDark();
     }
 
     /** {@code window.__ipedMapTheme(dark, satellite)} of the page ({@code ipedmappage.js}). */
@@ -1042,6 +1043,21 @@ public class MapPart {
 
     public Path lastKml() {
         return lastKml;
+    }
+
+    /** The last shared selection the map took (its own ones included). */
+    public SelectionContext lastSelection() {
+        return lastSelection;
+    }
+
+    /**
+     * Drops the page, the index and the markers of the session and shows the
+     * map again from the source of the case (SWTBot harness: puts back the map
+     * a test changed).
+     */
+    public void reloadForTest() {
+        forgetSession();
+        showIfVisible();
     }
 
     /**
