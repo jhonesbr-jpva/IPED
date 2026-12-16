@@ -878,6 +878,26 @@ codificado em JSON (a página do mapa é a única com acesso à rede e com as
 navegação deixa passar o fragmento do próprio documento (o `<a href="#">` da toolbar,
 `toolbar.html:32`).
 
+**R15.7 — a exceção de rede do mapa (T137 passo 2/2, 2026-12-15)**: com o proxy morto do T128 (c)
+(decisão do usuário de 2026-12-14), o processo do navegador do WebView2 fica sem rede, também na
+página do mapa. Feita a opção (ii) para as fontes de modelo de URL: o `getTileUrl` do Leaflet (com
+o `{quad}` do `L.KML.js`) põe cada URL de tile, codificada num segmento, no caminho de uma entrega
+local do próprio mapa (`MapTileServer`, em `127.0.0.1`, porta e token próprios, fora da porta do
+`ContentServer`), que só serve as URLs que casam o modelo da fonte atual da estampa da página (cada
+`{…}` só parte de um segmento, sem `/`, `?` nem `#`, e no host sem `@` nem `:`), troca a fonte
+permitida a cada escolha, nunca serve fonte do Google nem modelo com usuário, busca no Java sem
+seguir redirecionamento, sem cookie nem credencial, e devolve só imagens, com `no-store`, guardadas
+em memória pelos cabeçalhos do servidor; uma página de evidência não alcança a entrega (sem o
+token; a CSP dela não carrega de outra origem), e o proxy morto fica sem exceção. O modo Google
+não cabe em nenhuma das duas opções sem enfraquecer o proxy morto — a (ii) só serviria a Maps
+JavaScript API reescrevendo ou guardando o código do Google, que monta as próprias requisições no
+renderizador (vedado pelos termos, item (a) acima); a (i), um PAC fixo com os hosts do Google em
+`DIRECT`, devolve o desvio implícito do loopback e do link-local (nenhum PAC o tira), não
+distingue a página do mapa das de evidência, só vê o esquema e o host das URLs `https` e, como
+todo `EdgeArgs` novo, faz falhar a UI de um build anterior na mesma pasta de dados —, então volta
+ao usuário (nota de mesma data no T137 do [tasks.md](tasks.md)); até lá, o modo Google monta a
+página com a API e o GoogleMutant, e a API não carrega (mapa sem tiles, o resto funciona).
+
 **R15.8 PDF** — **DS-01** — decidido (a) pelo usuário em 2026-12-08: pdf.js 6.5.438
 (*legacy build*, Apache-2.0, ~10,7 MB sem `*.map` nem o PDF de exemplo; exige motor de
 classe Chrome 125+/Safari 18 — WebView2 Evergreen e WebKitGTK 2.50+ atendem; a versão

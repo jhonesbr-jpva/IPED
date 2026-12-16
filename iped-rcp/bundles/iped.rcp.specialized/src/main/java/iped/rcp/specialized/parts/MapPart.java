@@ -189,7 +189,6 @@ public class MapPart {
     private final MapTileServer tiles = MapTileServer.get();
 
     private UiEventSubscriptions subscriptions;
-    private Composite parent;
     private Composite host;
     private Composite band;
     private Label bandText;
@@ -229,7 +228,6 @@ public class MapPart {
 
     @PostConstruct
     public void createComposite(Composite parent) {
-        this.parent = parent;
         parent.setLayout(new FillLayout());
         host = new Composite(parent, SWT.NONE);
         host.setData(SWTBOT_KEY, HOST_WIDGET_ID);

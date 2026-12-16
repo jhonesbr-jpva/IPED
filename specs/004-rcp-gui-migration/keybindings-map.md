@@ -103,6 +103,10 @@
 > Ctrl+P imprime e Ctrl+S salva a página (no pdf.js, Ctrl+S é o salvar cópia em
 > Java); Alt+←/→ caem no veto de navegação do T128 e não trocam o item; na página do
 > mapa, as teclas de recarga ficam suprimidas (research R15.7).
+> No código desde o T137 passo 2/2 (2026-12-15): o shim da página do mapa (`ipedmap.js`) barra
+> F5, Ctrl+F5, Ctrl+R e Ctrl+Shift+R (e o menu de contexto do motor), deixa o F12 abrir o DevTools,
+> e os atalhos de janela passam pelo mesmo `BrowserKeyForwarder` dos viewers (DV-99, a aprovar no
+> T058; a perna com o teclado de verdade é do smoke do `rel-5`).
 
 > Com o foco na janela do LibreOffice embutida (pré-visualização Office, T095 —
 > DS-02 (a)), as teclas vão para o LibreOffice, que é outro processo. Os atalhos de

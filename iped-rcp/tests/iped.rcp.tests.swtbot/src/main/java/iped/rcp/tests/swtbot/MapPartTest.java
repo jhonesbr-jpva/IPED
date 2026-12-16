@@ -73,7 +73,6 @@ import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SourceSnapshot;
 import iped.rcp.specialized.map.KmlExportAction;
-import iped.rcp.specialized.map.MapBridge;
 import iped.rcp.specialized.map.MapTileServer;
 import iped.rcp.specialized.parts.MapPart;
 
