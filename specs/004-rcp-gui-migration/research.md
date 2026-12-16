@@ -897,6 +897,10 @@ distingue a página do mapa das de evidência, só vê o esquema e o host das UR
 todo `EdgeArgs` novo, faz falhar a UI de um build anterior na mesma pasta de dados —, então volta
 ao usuário (nota de mesma data no T137 do [tasks.md](tasks.md)); até lá, o modo Google monta a
 página com a API e o GoogleMutant, e a API não carrega (mapa sem tiles, o resto funciona).
+A rede do modo Google é a linha "T137 (rede do modo Google)" de "Decisões pendentes do
+usuário" do [tasks.md](tasks.md) (integração da onda 5, 2026-12-16), com as opções (a)–(c) e a
+(a) — o modo Google sem rede, como limitação conhecida, com um aviso na faixa de status do mapa —
+como proposta; nenhuma foi implementada.
 
 **R15.8 PDF** — **DS-01** — decidido (a) pelo usuário em 2026-12-08: pdf.js 6.5.438
 (*legacy build*, Apache-2.0, ~10,7 MB sem `*.map` nem o PDF de exemplo; exige motor de
