@@ -54,7 +54,9 @@ import iped.rcp.core.filters.DefinedFilter;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.CaseSessionService;
+import iped.rcp.core.session.FakeSessionManager;
 import iped.rcp.core.session.InMemoryCase;
 import iped.rcp.core.timeline.PeriodMath;
 import iped.rcp.core.timeline.TimelineQueries;
@@ -420,6 +422,77 @@ class TimelineQueriesTest {
             assertEquals(List.of(interval), state.getIntervals(), "the intervals stay drawn, not applied");
         } finally {
             unbind.run();
+        }
+    }
+
+    /**
+     * The filter of the chart applied for a case session that is no longer
+     * open never stays in the slot (review of wave 5 lane E, the rule of the
+     * similarity filters of task T156): the close of a session clears every
+     * slot, and the Job of the chart that applies the filter can run after
+     * that clear — before it, or while it puts the filter in the slot.
+     * Sessions of a {@link FakeSessionManager} over the source of the copy
+     * (whose engine configuration the query builder needs).
+     */
+    @Test
+    void aFilterOfASessionThatIsNoLongerOpenNeverStaysInTheSlot() throws Exception {
+        IPEDMultiSource source = caseSource();
+        Stamps stamps = Stamps.of(source);
+        assumeTrue(stamps.items > 0, "the case has items with time stamps");
+        Interval interval = Interval.before(stamps.median());
+
+        // the filter service of the workbench: the close of the session clears its slots
+        FakeSessionManager workbench = new FakeSessionManager();
+        FilterStateService slots = new FilterStateService(workbench);
+        TimelineState state = new TimelineState();
+        Runnable unbind = state.bind(slots);
+        try {
+            CaseSession session = workbench.openSession(Path.of("t140-review-open"), source);
+            state.addInterval(interval);
+            state.setApplyFilters(true);
+            assertTrue(state.publishFor(workbench, session, slots, TimelineState.SLOT_LABEL),
+                    "the open session gets the filter");
+            assertTrue(slots.getActiveFilters().containsKey(TimelineState.SLOT));
+
+            // closed before the Job applies the filter: nothing goes to the slot
+            workbench.close();
+            assertFalse(slots.getActiveFilters().containsKey(TimelineState.SLOT), "the close cleared the slot");
+            state.addInterval(interval);
+            state.setApplyFilters(true);
+            assertFalse(state.publishFor(workbench, session, slots, TimelineState.SLOT_LABEL));
+            assertFalse(slots.getActiveFilters().containsKey(TimelineState.SLOT),
+                    "a filter of a closed session does not reach the slot");
+            CaseSession next = workbench.openSession(Path.of("t140-review-next"), source);
+            assertFalse(state.publishFor(workbench, session, slots, TimelineState.SLOT_LABEL));
+            assertFalse(slots.getActiveFilters().containsKey(TimelineState.SLOT),
+                    "a filter of a replaced session does not reach the session opened since");
+            assertTrue(state.publishFor(workbench, next, slots, TimelineState.SLOT_LABEL));
+            workbench.close();
+        } finally {
+            unbind.run();
+        }
+
+        // closed while the filter goes to the slot, after the clear of the close
+        FakeSessionManager racing = new FakeSessionManager();
+        FilterStateService unwired = new FilterStateService();
+        TimelineState racingState = new TimelineState();
+        CaseSession closing = racing.openSession(Path.of("t140-review-racing"), source);
+        AtomicInteger closes = new AtomicInteger();
+        Runnable stop = unwired.addChangeListener(() -> {
+            if (unwired.getActiveFilters().containsKey(TimelineState.SLOT) && racing.getSession() != null) {
+                closes.incrementAndGet();
+                racing.close();
+            }
+        });
+        try {
+            racingState.addInterval(interval);
+            racingState.setApplyFilters(true);
+            assertFalse(racingState.publishFor(racing, closing, unwired, TimelineState.SLOT_LABEL));
+            assertEquals(1, closes.get(), "the session closed while the filter went to the slot");
+            assertFalse(unwired.getActiveFilters().containsKey(TimelineState.SLOT),
+                    "the filter of the session closed meanwhile is taken out of the slot");
+        } finally {
+            stop.run();
         }
     }
 

@@ -18,6 +18,8 @@ import iped.data.IIPEDSource;
 import iped.rcp.core.filters.AppliedFilters;
 import iped.rcp.core.filters.DefinedFilter;
 import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.session.CaseSession;
+import iped.rcp.core.session.ICaseSessionManager;
 
 /**
  * What the time chart of a case session shows and filters (task T140,
@@ -386,6 +388,36 @@ public final class TimelineState {
                 filters.setQueryFilter(SLOT, query, label, TimelineQueries.definedFilters(intervals, excludedEvents));
             }
         }
+    }
+
+    /**
+     * {@link #publish(FilterStateService, IIPEDSource, String)} for the chart
+     * of the case session {@code session}, the session the user acted on
+     * (review of wave 5 lane E, the rule of the similarity filters of task
+     * T156): nothing when {@code session} is no longer the open session of
+     * {@code sessions}; and when it was closed or replaced while the filter
+     * went to the slot — the close clears every slot, and this publish can
+     * come after that clear —, the slot is cleared again, so a filter of a case
+     * that is gone never reaches the case opened since. Any thread (the caller
+     * runs it in a Job).
+     *
+     * @return whether the filter of the chart stays for {@code session}: the
+     *         caller then lists the results again
+     */
+    public boolean publishFor(ICaseSessionManager sessions, CaseSession session, FilterStateService filters,
+            String label) {
+        Objects.requireNonNull(sessions, "sessions");
+        if (session == null || sessions.getSession() != session) {
+            LOGGER.debug("The filter of the time chart was not applied: its case session is no longer open");
+            return false;
+        }
+        publish(filters, session.getSource(), label);
+        if (sessions.getSession() != session) {
+            filters.clear(SLOT);
+            LOGGER.debug("The filter of the time chart was taken out: its case session closed while it was applied");
+            return false;
+        }
+        return true;
     }
 
     /**

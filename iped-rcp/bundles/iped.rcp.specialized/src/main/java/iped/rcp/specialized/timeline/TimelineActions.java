@@ -129,20 +129,25 @@ public final class TimelineActions {
 
     /**
      * Puts the filter of the chart in its slot, or clears the slot, and lists
-     * the results again, in a Job (legacy {@code filterSelection}).
+     * the results again, in a Job (legacy {@code filterSelection}), for the
+     * case session open when the user acted: a session closed or replaced
+     * before the Job runs, or while it puts the filter, gets no filter
+     * ({@link TimelineState#publishFor}).
      */
     public void listAgain() {
         if (filters == null) {
             LOGGER.warn("No filter service: the filter of the time chart is not applied to the listing");
             return;
         }
+        CaseSession session = sessions.getSession();
+        if (session == null) {
+            return;
+        }
         Job job = Job.create("timeline-filter", monitor -> {
-            CaseSession session = sessions.getSession();
-            if (session == null) {
-                return Status.CANCEL_STATUS;
-            }
             try {
-                state().publish(filters, session.getSource(), slotLabel());
+                if (!state().publishFor(sessions, session, filters, slotLabel())) {
+                    return Status.CANCEL_STATUS;
+                }
                 search.refresh();
                 return Status.OK_STATUS;
             } catch (SessionClosedException e) {
