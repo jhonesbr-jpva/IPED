@@ -307,10 +307,13 @@ public final class GeoIndex {
     }
 
     /**
-     * An index of {@code items}, in their order, without reading a source (the
-     * test seam of the rules over the index).
+     * An index of {@code items}, in their order, without reading a source: the
+     * test seam of the rules over the index, and of the map part of task T137
+     * (its SWTBot harness gives items of the case copy, which has no
+     * geo-referenced item, locations of its own). Never used by the
+     * application.
      */
-    static GeoIndex of(SourceSnapshot snapshot, Collection<GeoItem> items) {
+    public static GeoIndex of(SourceSnapshot snapshot, Collection<GeoItem> items) {
         Map<Long, GeoItem> byKey = new LinkedHashMap<>();
         for (GeoItem item : items) {
             byKey.putIfAbsent(item.key(), item);

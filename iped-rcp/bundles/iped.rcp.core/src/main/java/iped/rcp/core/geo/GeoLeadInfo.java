@@ -181,8 +181,17 @@ public record GeoLeadInfo(ItemId item, String leadPageId, List<String> trailIds,
      * draw, as the legacy {@code MapCanvasOpenStreet.java:621-656}).
      */
     public String command() {
-        StringBuilder command = new StringBuilder("track.updateLeadMarker(") //$NON-NLS-1$
-                .append(GeoMarkerBatches.json(leadPageId)).append(");"); //$NON-NLS-1$
+        return "track.updateLeadMarker(" + GeoMarkerBatches.json(leadPageId) + ");" + trailAndFeatureCommand(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * {@link #command()} without {@code track.updateLeadMarker}: after a click
+     * on a marker, which the page already made its lead marker, the legacy map
+     * draws the trail and the feature of the lead item of the table without
+     * moving the lead marker ({@code AppMapMarkerEventListener.java:36-57}).
+     */
+    public String trailAndFeatureCommand() {
+        StringBuilder command = new StringBuilder();
         if (!trailIds.isEmpty()) {
             command.append("try{track.drawPolyline(").append(GeoMarkerBatches.jsonArray(trailIds)) //$NON-NLS-1$
                     .append(");}catch(e){alert(e);}"); //$NON-NLS-1$

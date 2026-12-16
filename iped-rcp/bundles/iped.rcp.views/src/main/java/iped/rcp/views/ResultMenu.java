@@ -652,6 +652,16 @@ public final class ResultMenu {
     }
 
     /**
+     * The fields of the visible columns of the results table, in order (the
+     * saved ones while the table does not exist): the columns of the KML of
+     * the map (task T137, legacy {@code getColumnsManager().getLoadedCols()},
+     * {@code KMLResult.java:66}). UI thread.
+     */
+    public static List<String> visibleFields(ICaseSessionManager sessionManager) {
+        return tableColumns(sessionManager).visibleFields();
+    }
+
+    /**
      * The columns the menu acts on: the ones of the results table, or the
      * saved ones while the table does not exist.
      */

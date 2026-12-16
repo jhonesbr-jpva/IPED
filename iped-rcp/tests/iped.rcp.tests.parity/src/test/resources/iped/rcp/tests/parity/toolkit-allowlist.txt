@@ -77,4 +77,3 @@ iped/rcp/viewers/part/AbstractBridgedViewerPart -> * ; base of the bridged viewe
 iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer in an SWT_AWT bridge (T126), empty since the PDF viewer left it in T136 and no longer registered in the preview ; migration:T143
 iped/rcp/specialized/bridge/* -> * ; legacy App binding, ResultSetViewer providers and hidden JTable mirror of the bridged map (the timeline is SWT since T141) ; migration:T143
 iped/rcp/specialized/parts/AbstractBridgedPart -> * ; base of the bridged specialized parts with Swing content on the EDT ; migration:T143
-iped/rcp/specialized/parts/MapPart -> * ; bridged iped-geo MapViewer in a DockingFrames dockable ; migration:T137

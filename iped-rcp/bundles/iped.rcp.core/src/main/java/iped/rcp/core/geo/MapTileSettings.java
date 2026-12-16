@@ -300,6 +300,50 @@ public final class MapTileSettings {
         }
 
         /**
+         * Whether the source gives images of satellites or aerial photographs,
+         * recognized by its URL ({@code imagery}, {@code satellite} or
+         * {@code aerial}, in any case; the {@code Esri_WorldImagery} of the
+         * legacy {@code GEOConfig.txt}): in the dark theme of the map they keep
+         * their colors, without the inversion filter of the other tiles (user
+         * decision DS-06(c) of 2026-12-08, divergence DV-90). The Bing source of
+         * the legacy configuration ({@code r{s}.ortho.tiles.virtualearth.net/tiles/r{quad}})
+         * is a road map ({@code r}), not one of them.
+         */
+        public boolean isSatelliteImagery() {
+            String lower = url.toLowerCase(Locale.ROOT);
+            return lower.contains("imagery") || lower.contains("satellite") || lower.contains("aerial"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+
+        /**
+         * Whether the template names a user (user information before the host,
+         * {@code user:password@host}): the map fetches no tile of such a source,
+         * since it would send the credential (task T137, the network exception
+         * of the map).
+         */
+        public boolean hasUserInfo() {
+            int scheme = url.indexOf("://"); //$NON-NLS-1$
+            if (scheme < 0) {
+                return false;
+            }
+            for (int i = scheme + 3; i < url.length(); i++) {
+                char c = url.charAt(i);
+                if (c == '@') {
+                    return true;
+                }
+                if (c == '/' || c == '?' || c == '#') {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        /** The scheme of the template in lower case ({@code http}, {@code https}...), or {@code null}. */
+        public String scheme() {
+            int scheme = url.indexOf("://"); //$NON-NLS-1$
+            return scheme <= 0 ? null : url.substring(0, scheme).toLowerCase(Locale.ROOT);
+        }
+
+        /**
          * The type of the maps of Google the page asks for, as the page picks
          * it from the URL ({@code main.html:142-151}): {@code hybrid},
          * {@code terrain}, {@code satellite}, else {@code roadmap};

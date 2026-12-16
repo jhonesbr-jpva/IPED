@@ -27,5 +27,6 @@ Import-Package: jakarta.annotation,
  jakarta.inject,
  org.osgi.service.event
 Export-Package: iped.rcp.specialized.bridge;x-internal:=true,
+ iped.rcp.specialized.map;x-internal:=true,
  iped.rcp.specialized.parts;x-internal:=true,
  iped.rcp.specialized.timeline;x-internal:=true
