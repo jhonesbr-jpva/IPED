@@ -2,7 +2,7 @@
 
 > **Empacotador final + UI Swing principal do IPED.** É aqui que tudo se junta: orquestração de bootstrap (JVM filha + classpath dinâmico), entry points (CLI de processamento e UI de análise), o `JFrame` principal (`App`), visualizações especializadas (graph Neo4j, timeline JFreeChart) e o pipeline Maven que monta o release com JRE, ferramentas externas, modelos AI e configs.
 >
-> **Neste branch (004)** a UI Swing convive com a nova GUI **Eclipse RCP** ([`iped-rcp/`](../iped-rcp/CLAUDE.md)), que embute as classes deste módulo e hospeda o `timelinegraph/` via bridge. Até o cut-over (T059) o build default continua entregando a UI Swing, e a RCP entra com `-P rcp` (ver §5.1).
+> **Neste branch (004)** a UI Swing convive com a nova GUI **Eclipse RCP** ([`iped-rcp/`](../iped-rcp/CLAUDE.md)), que embute as classes deste módulo (o jar `classes`, até o T144) e, desde a onda 5 (2026-12-16), não hospeda mais nenhuma UI dele: a timeline da RCP é SWT desde o T141 (2026-12-15), sem o `timelinegraph/`. Até o cut-over (T059) o build default continua entregando a UI Swing, e a RCP entra com `-P rcp` (ver §5.1).
 
 > Mudanças aqui afetam o produto **final** que o usuário roda. UI e ergonomia importam tanto quanto a corretude. Trate como camada de apresentação acoplada ao engine.
 
@@ -234,7 +234,7 @@ Classes-chave:
 Estende JFreeChart via dependência custom `com.github.sepinf-inc:jfreechartextensions`.
 
 Classes-chave:
-- `IpedChartsPanel` — painel com múltiplos plots. Tem a seam **`IpedChartsPanel.GUIHost`** (`updateFileListing`, `updateFilterColors`, `getIndexedFieldNames`). O default reproduz os casts para `App`/`ColumnsManager`, e a GUI RCP injeta o seu via `setGUIHost` (`TimelinePart`). `ensureEventNamesPopulated()` existe porque, no host RCP, o cache pode começar antes da população assíncrona dos nomes de evento.
+- `IpedChartsPanel` — painel com múltiplos plots. Tem a seam **`IpedChartsPanel.GUIHost`** (`updateFileListing`, `updateFilterColors`, `getIndexedFieldNames`). O default reproduz os casts para `App`/`ColumnsManager`; a GUI RCP injetava o seu via `setGUIHost` (`TimelinePart` bridgeada) até o T141 (2026-12-15), que trocou o gráfico por um SWT próprio sobre o núcleo `iped.rcp.core.timeline` (T140), e desde então nenhum host de fora chama a seam. `ensureEventNamesPopulated()` existe porque, no host RCP de antes do T141, o cache podia começar antes da população assíncrona dos nomes de evento.
 - `IpedChartPanel` — chart individual; `IpedXYPlot`, `IpedCombinedDomainXYPlot`.
 - Eixos customizados: `IpedDateAxis`, `IpedHourAxis`, `IpedNumberAxis`.
 - Renderers: `IpedStackedXYBarRenderer`.
@@ -253,9 +253,9 @@ Estatísticas sobre valores únicos por campo (counts, ranges, money).
 
 Este módulo é, ao mesmo tempo, **fonte** da GUI RCP e **dependência** dela:
 - O jar **`classes`** (execution `attach-classes-jar`, todas as classes) é embutido no wrapper OSGi `iped.rcp.libs`. Assim a GUI RCP carrega **todo** o `iped-app`, inclusive a UI Swing, no mesmo class space. O jar sem classifier é sobrescrito pelo subset do hashdb, e por isso o wrapper usa o classifier. Pela decisão PRJ-2 (a) do usuário (2026-12-08), o jar `classes` sai do wrapper no T144; depois dele serve só ao harness de paridade (dependência de teste, oráculos legados) até a poda, e a RCP lê cópias próprias dos ícones (T207).
-- Classes legadas **hospedadas sem reescrita** via `SWT_AWT`: `timelinegraph/IpedChartsPanel` (e o `MapViewer` de `iped-geo`). Para isso o RCP preenche campos do singleton `App.get()` (`appCase`, `casesPathFile`) sem chamar `App.init` (`iped.rcp.specialized.bridge.LegacyApp`). **Não** acrescente dependências novas de `App` nessas classes: cada leitura de `App` é um ponto que o bridge precisa simular.
+- Classes legadas que a GUI RCP **hospedava sem reescrita** via `SWT_AWT`: `timelinegraph/IpedChartsPanel` (até o T141, 2026-12-15) e o `MapViewer` de `iped-geo` (até o T137 (2/2), mesma data). Desde a onda 5 nenhuma classe de UI deste módulo roda na RCP, e o `iped.rcp.specialized.bridge.LegacyApp`, que preenchia campos do singleton `App.get()` (`appCase`, `casesPathFile`) sem chamar `App.init`, fica sem uso até o T143, que o apaga: um comportamento novo aqui que a RCP deva ter é porte, em `iped-rcp/`.
 - Também usados pela RCP: `processing/ui/{ProgressUiChooser,SwtProgressBridge,ProgressWindowClassLoader}` (janela de progresso SWT na JVM de processamento, §3.3). O `~/.iped/UiScale.txt` é compartilhado, mas desde o T124 (2026-12-01) a RCP o lê e grava com o próprio `UiScaleSettings` (`iped.rcp.app.settings`, mesmo formato), sem a classe `ui/utils/UiScale`.
-- A UI Swing continua sendo o **default** do build até o cut-over (**T059**: remover `ui/**`, `BootstrapUI`/`AppMain`, `create-search-jar` e deps exclusivas, realocando os pacotes bridgeados; pela decisão do usuário de 2026-12-08, sai também o `tools/graphviz`, execution `unpack-graphviz`, que só o grafo da UI Swing usa). Mudanças em `ui/` e `timelinegraph/` devem ser testadas **nas duas UIs** enquanto elas coexistem.
+- A UI Swing continua sendo o **default** do build até o cut-over (**T059**: remover `ui/**`, `BootstrapUI`/`AppMain`, `create-search-jar` e deps exclusivas, realocando os pacotes bridgeados; pela decisão do usuário de 2026-12-08, sai também o `tools/graphviz`, execution `unpack-graphviz`, que só o grafo da UI Swing usa). Mudanças de comportamento em `ui/` e `timelinegraph/` valem só para a UI Swing desde a onda 5 (a RCP não as hospeda mais): enquanto as duas UIs coexistem, leve-as também à RCP, por porte, ou registre a lacuna na 004 (paridade, FR-028).
 - Mapa completo do acoplamento: [iped-rcp/CLAUDE.md](../iped-rcp/CLAUDE.md) §4.2.
 
 ## 6. Build e empacotamento
@@ -497,7 +497,7 @@ Em Linux, várias dessas ferramentas vêm de pacotes `apt` (vide [`.github/workf
 ## 13. Checklist de PR
 
 - [ ] Mudanças na UI testadas com `App` rodando contra caso real, em pelo menos um locale (PT-BR e EN).
-- [ ] Se tocou `timelinegraph/` (hospedado pela GUI RCP, §5.1) ou `processing/ui/` (carrega a janela SWT de progresso do reactor RCP, de `ui/progress/`, §3.3): testado também com `-P rcp`; se mudou o formato do `~/.iped/UiScale.txt` (`ui/utils/UiScale`), mudou também o `UiScaleSettings` da RCP.
+- [ ] Se tocou `processing/ui/` (carrega a janela SWT de progresso do reactor RCP, de `ui/progress/`, §3.3): testado também com `-P rcp`; se mudou o comportamento de `timelinegraph/` (que a GUI RCP não hospeda desde o T141, §5.1): portado para a timeline SWT da RCP (`iped.rcp.core.timeline` e `TimelinePart`) ou registrado como lacuna na 004; se mudou o formato do `~/.iped/UiScale.txt` (`ui/utils/UiScale`), mudou também o `UiScaleSettings` da RCP.
 - [ ] Layout dock IDs estáveis (não renomeei sem migração).
 - [ ] Strings novas adicionadas em **todos** os bundles (`localization/*.properties`).
 - [ ] Não bloqueei a EDT — operações longas em `SwingWorker`/`Platform.runLater`.
