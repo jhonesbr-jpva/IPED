@@ -588,7 +588,17 @@ public class MapPart {
                     LOGGER.debug("Markers of the map canceled: {}", e.getMessage()); //$NON-NLS-1$
                     return Status.CANCEL_STATUS;
                 } catch (RuntimeException e) {
-                    LOGGER.error("Could not plot the geo-referenced items of the result", e); //$NON-NLS-1$
+                    if (idx.isCurrent(sessionManager)) {
+                        LOGGER.error("Could not plot the geo-referenced items of the result", e); //$NON-NLS-1$
+                    } else {
+                        // the case closed or its source was replaced meanwhile: a cancellation
+                        LOGGER.debug("Markers of the map canceled: {}", e.toString()); //$NON-NLS-1$
+                    }
+                    display.asyncExec(() -> {
+                        if (request == plotRequests && !host.isDisposed()) {
+                            hideBand();
+                        }
+                    });
                     return Status.CANCEL_STATUS;
                 }
             }
@@ -746,7 +756,11 @@ public class MapPart {
                     });
                     return Status.OK_STATUS;
                 } catch (RuntimeException e) {
-                    LOGGER.warn("Could not read the marking of the map items", e); //$NON-NLS-1$
+                    if (sessionManager.getSession() != null) {
+                        LOGGER.warn("Could not read the marking of the map items", e); //$NON-NLS-1$
+                    } else {
+                        LOGGER.debug("Marking of the map canceled: {}", e.toString()); //$NON-NLS-1$
+                    }
                     return Status.CANCEL_STATUS;
                 }
             }
