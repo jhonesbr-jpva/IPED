@@ -57,6 +57,15 @@ public final class MapBridge {
     /** The marker ids of one block of a selection by area or radius ({@code ipedmap.js}). */
     public static final int SELECTION_BLOCK = 2000;
 
+    /**
+     * The first delay, in milliseconds, of the asks for the ready signal of a
+     * new page, which double up to {@value #MAX_ASK_DELAY_MS}; the bridge stops
+     * asking after {@value #ASK_FOR_MS} ms and logs a WARN.
+     */
+    static final int FIRST_ASK_DELAY_MS = 250;
+    static final int MAX_ASK_DELAY_MS = 2000;
+    static final int ASK_FOR_MS = 60_000;
+
     /** What the page asks of the application. Called on the UI thread, outside the call of the page. */
     public interface Listener {
 
@@ -124,17 +133,49 @@ public final class MapBridge {
     }
 
     /**
-     * A new page is about to be shown: the commands of the previous one are
-     * dropped, and the bridge waits for the new one to load.
+     * A new map page is about to be shown: the commands of the previous one
+     * are dropped, and the bridge waits for the new one to load. Besides the
+     * signal of the page and the end of the navigation, the bridge asks the
+     * page again for its signal from time to time, in case both came before the
+     * functions of the bridge existed in it.
      *
      * @return the generation of the new page, for its options
      */
     public long newPage() {
+        long page = dropPage();
+        askForReady(page, FIRST_ASK_DELAY_MS, 0);
+        return page;
+    }
+
+    /**
+     * The page is replaced by one that is no map page (the empty page of a
+     * closed case): its commands are dropped, and nothing is waited for.
+     *
+     * @return the generation of the replacement
+     */
+    public long dropPage() {
         generation++;
         ready = false;
         queue.clear();
         pickedBlocks.clear();
         return generation;
+    }
+
+    private void askForReady(long page, int delay, int waited) {
+        if (browser.isDisposed()) {
+            return;
+        }
+        browser.getDisplay().timerExec(delay, () -> {
+            if (browser.isDisposed() || page != generation || ready) {
+                return;
+            }
+            if (waited + delay >= ASK_FOR_MS) {
+                LOGGER.warn("The map page {} did not signal that it loaded in {} s", page, ASK_FOR_MS / 1000); //$NON-NLS-1$
+                return;
+            }
+            browser.execute("if(window.__ipedMapAnnounce){window.__ipedMapAnnounce();}"); //$NON-NLS-1$
+            askForReady(page, Math.min(delay * 2, MAX_ASK_DELAY_MS), waited + delay);
+        });
     }
 
     /** The generation of the page the bridge serves. */

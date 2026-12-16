@@ -175,13 +175,12 @@ public class MapPartTest {
         try {
             System.clearProperty(KmlExportAction.FILE_PROP);
             if (part != null && (synthetic || sourceBefore != ui(part::source))) {
+                // one new page with the source and the index of the case
                 ui(() -> {
-                    if (sourceBefore != null) {
-                        part.applySource(sourceBefore);
-                    }
-                    part.reloadForTest();
+                    part.restoreForTest(sourceBefore);
                     return null;
                 });
+                synthetic = false;
             }
             if (files != null) {
                 files.restore();

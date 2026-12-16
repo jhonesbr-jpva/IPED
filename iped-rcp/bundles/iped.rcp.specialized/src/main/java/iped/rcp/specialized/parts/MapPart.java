@@ -335,8 +335,8 @@ public class MapPart {
             return;
         }
         if (index != null && index.session() != session) {
-            // another case: a new page for it
-            forgetSession();
+            // another case: a new page for it, mounted below
+            forgetSession(false);
         }
         if (!mounted) {
             if (!sourceResolved) {
@@ -427,29 +427,36 @@ public class MapPart {
     private void caseOpened() {
         CaseSession session = sessionManager.getSession();
         if (session != null && index != null && index.session() != session) {
-            forgetSession();
+            forgetSession(false);
         }
         dirty = true;
         showIfVisible();
     }
 
     private void caseClosed() {
-        forgetSession();
+        forgetSession(true);
         lastSelection = null;
         hideBand();
     }
 
-    /** Drops what the map holds of a session: the jobs, the index, and the page with its markers. */
-    private void forgetSession() {
+    /**
+     * Drops what the map holds of a session: the jobs, the index, and the page
+     * with its markers. With {@code blank}, an empty page replaces the map
+     * page (a closed case: nothing of it stays on the page); without, a new
+     * map page follows at once. Never two pages in a row: the navigation veto
+     * of the {@code Browser} lets only the first navigation after a
+     * {@code setText} pass, so a second {@code setText} before the first
+     * navigated would be refused (task T128).
+     */
+    private void forgetSession(boolean blank) {
         cancelJobs();
         index = null;
         pageIndex = null;
         plotted = List.of();
         sentChecked.clear();
         dirty = true;
-        if (mounted && bridge != null && !surface.isDegraded()) {
-            bridge.newPage();
-            // nothing of the closed case stays on the page
+        if (blank && mounted && bridge != null && !surface.isDegraded()) {
+            bridge.dropPage();
             surface.setText(ViewerTheme.of(host).emptyPage());
         }
         mounted = false;
@@ -1056,8 +1063,18 @@ public class MapPart {
      * a test changed).
      */
     public void reloadForTest() {
-        forgetSession();
+        forgetSession(false);
         showIfVisible();
+    }
+
+    /**
+     * {@link #reloadForTest()} with {@code tiles} as the source of the tiles
+     * (SWTBot harness: puts back the source a test changed, with one new page).
+     */
+    public void restoreForTest(TileSource tiles) {
+        source = tiles;
+        sourceResolved = true;
+        reloadForTest();
     }
 
     /**
