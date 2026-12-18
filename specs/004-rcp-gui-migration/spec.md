@@ -413,10 +413,10 @@ base.
 ### Session 2026-12-16
 
 - Q: O passo T137 (2/2) da lane E da onda 5 (2026-12-15) deu a rede às fontes de modelo de URL do mapa SWT pela
-  entrega local `MapTileServer` (a opção (ii) da Session 2026-12-14) e devolveu ao usuário a rede do modo Google,
-  porque nenhuma das duas exceções daquela decisão o mantém em paridade sem enfraquecer o proxy morto; a primeira
-  parte da integração da onda 5 a registrou como a linha "T137 (rede do modo Google)" de "Decisões pendentes do
-  usuário" do [tasks.md](tasks.md), com as opções (a) (a proposta: o modo Google sem rede, com um aviso na faixa de
+  entrega local `MapTileServer` (a segunda das exceções da Session 2026-12-14) e devolveu ao usuário a rede do modo
+  Google, porque nenhuma das duas exceções daquela decisão o mantém em paridade sem enfraquecer o proxy morto; a
+  primeira parte da integração da onda 5 a registrou como a linha "T137 (rede do modo Google)" de "Decisões pendentes
+  do usuário" do [tasks.md](tasks.md), com as opções (a) (a proposta: o modo Google sem rede, com um aviso na faixa de
   status do mapa e uma divergência aprovada pela decisão), (b) e (c) (um PAC fixo, não recomendada). A pergunta:
   "Aprova a opção (a) para o modo Google do mapa na RCP, sem rede e com um aviso na faixa do mapa? Ou prefere a (b),
   liberando os servidores do Google Maps para o navegador embutido?" → A (decisão do usuário, literal:
@@ -709,9 +709,9 @@ bancada sem alteração no produto base.
   dígitos opcionais, de `google.com` e `googleapis.com`) ficam fora do proxy morto
   que tira da rede o processo do navegador do `Browser` (Clarifications 2026-12-14),
   pela opção (b) da linha "T137 (rede do modo Google)", e todo conteúdo exibido
-  nele, o de evidência inclusive, pode originar acesso a esses hosts por navegação e
-  por conexões especulativas, o tempo todo, com o modo Google em uso ou não; no
-  resto, o critério fica como está.
+  no `Browser`, o de evidência inclusive, pode originar acesso a esses hosts por
+  navegação e por conexões especulativas, o tempo todo, com o modo Google em uso
+  ou não; no resto, o critério fica como está.
 - **FR-012**: As views especializadas MUST ser providas com paridade, em SWT/JFace
   (FR-031): mapa (georreferenciamento com seleção sincronizada) e timeline (zoom,
   seleção de intervalo, filtro). O grafo de comunicações (expansão, caminhos,
