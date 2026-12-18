@@ -410,6 +410,35 @@ base.
   Scope da análise de vínculos e o das mudanças no pipeline de processamento ganham a ressalva; a T247 é pré-requisito
   do cut-over T059, não do gate T058, e não tem linha no [inventário](parity-inventory.md): não muda a UI de análise.
 
+### Session 2026-12-16
+
+- Q: O passo T137 (2/2) da lane E da onda 5 (2026-12-15) deu a rede às fontes de modelo de URL do mapa SWT pela
+  entrega local `MapTileServer` (a opção (ii) da Session 2026-12-14) e devolveu ao usuário a rede do modo Google,
+  porque nenhuma das duas exceções daquela decisão o mantém em paridade sem enfraquecer o proxy morto; a primeira
+  parte da integração da onda 5 a registrou como a linha "T137 (rede do modo Google)" de "Decisões pendentes do
+  usuário" do [tasks.md](tasks.md), com as opções (a) (a proposta: o modo Google sem rede, com um aviso na faixa de
+  status do mapa e uma divergência aprovada pela decisão), (b) e (c) (um PAC fixo, não recomendada). A pergunta:
+  "Aprova a opção (a) para o modo Google do mapa na RCP, sem rede e com um aviso na faixa do mapa? Ou prefere a (b),
+  liberando os servidores do Google Maps para o navegador embutido?" → A (decisão do usuário, literal:
+  `Vamos de opção b.`): (1) os hosts da Maps JavaScript API e dos tiles dela — a lista do upstream: `maps` e `fonts`
+  de `googleapis.com` e `gstatic.com`; `khm`, `khms`, `mt` e `mts`, com dígitos opcionais, de `google.com` e
+  `googleapis.com` — entram na lista de desvio (`--proxy-bypass-list`) dos `EdgeArgs` fixos
+  (`BrowserDataFolder.EDGE_ARGS`), mantidos nela o `<-loopback>` e o `127.0.0.1`, e sem PAC, para o desvio implícito
+  do loopback e do link-local seguir desligado; o proxy morto (`--proxy-server=http://127.0.0.1:0`) fica para todo o
+  resto, e o modo Google do mapa (a Maps JavaScript API e o GoogleMutant embutido, com a CSP que a API documenta)
+  ganha a rede; (2) o resíduo, aceito pelo usuário com essa escolha: toda página mostrada no `Browser`, a de evidência
+  inclusive, pode alcançar esses hosts do Google por navegação e por conexões especulativas (a CSP não as cobre), o
+  tempo todo — os `EdgeArgs` são os mesmos para toda UI e toda página, com o modo Google em uso ou não —, e uma página
+  de evidência maliciosa poderia, por exemplo, sinalizar a um terceiro que foi aberta; e trocar de novo o `EDGE_ARGS`
+  faz falhar a UI de um build anterior que divide a pasta de dados (o aviso enganoso dessa falha é o T262). As fontes
+  de modelo de URL seguem pelo `MapTileServer`, e toda outra requisição de toda página segue para o proxy morto; (3)
+  as opções (a) e (c) não foram escolhidas: nenhum aviso de modo Google sem rede nem divergência por ele no §18 do
+  [inventário](parity-inventory.md), e nenhum PAC. O FR-011 ganha a exceção datada desse resíduo; a DS-05 (b) e a
+  opção (i) da linha "DS-05 (rede)" (Session 2026-12-08) e a opção (c) da linha "T128 (rede do WebView2)" (Session
+  2026-12-14) ficam como decididas. A linha saiu de "Decisões pendentes do usuário"; a implementação, num passo
+  próprio, "T137 (b)", as conferências dele e a metade Linux (o WebKitGTK ignora os `EdgeArgs`) seguem o plano do
+  orquestrador registrado no T137 do [tasks.md](tasks.md), que não é decisão do usuário.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Triage essencial em caso processado (Priority: P1)
@@ -674,6 +703,15 @@ bancada sem alteração no produto base.
   downloads do menu e as buscas do DevTools aberto, que podem ir à rede, são
   limitação conhecida aprovada pelo usuário (parte (2) da DV-87 do §18 do
   inventário; Clarifications 2026-12-08).
+  Exceção aprovada pelo usuário em 2026-12-16 (Clarifications 2026-12-16): para o
+  modo Google do mapa, os hosts da Maps JavaScript API e dos tiles dela (`maps` e
+  `fonts` de `googleapis.com` e `gstatic.com`; `khm`, `khms`, `mt` e `mts`, com
+  dígitos opcionais, de `google.com` e `googleapis.com`) ficam fora do proxy morto
+  que tira da rede o processo do navegador do `Browser` (Clarifications 2026-12-14),
+  pela opção (b) da linha "T137 (rede do modo Google)", e todo conteúdo exibido
+  nele, o de evidência inclusive, pode originar acesso a esses hosts por navegação e
+  por conexões especulativas, o tempo todo, com o modo Google em uso ou não; no
+  resto, o critério fica como está.
 - **FR-012**: As views especializadas MUST ser providas com paridade, em SWT/JFace
   (FR-031): mapa (georreferenciamento com seleção sincronizada) e timeline (zoom,
   seleção de intervalo, filtro). O grafo de comunicações (expansão, caminhos,
