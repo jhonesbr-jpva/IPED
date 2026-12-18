@@ -6,8 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.BufferedReader;
+import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
@@ -17,6 +20,7 @@ import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,8 +28,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -37,7 +45,13 @@ import org.junit.jupiter.api.condition.OS;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import iped.rcp.core.geo.MapTileSettings;
+import iped.rcp.core.geo.MapTileSettings.TileSource;
 import iped.rcp.core.web.BrowserDataFolder;
+import iped.rcp.specialized.map.MapPage;
 import iped.rcp.tests.parity.webprobe.WebViewProbe;
 
 /**
@@ -71,6 +85,28 @@ import iped.rcp.tests.parity.webprobe.WebViewProbe;
  * <li>the pages load as fast with the dead proxy as without it (the failing
  * background services of the runtime slow nothing down).</li>
  * </ul>
+ * T137 (b) (user decision of 2026-12-16, option (b) of the row "T137 (rede do
+ * modo Google)"; research R15.7 and R15.11): the bypass list of the dead proxy
+ * also names the hosts of the Google Maps JavaScript API and of its tiles
+ * ({@link BrowserDataFolder#GOOGLE_MAPS_HOSTS}, https on port 443 each):
+ * <ul>
+ * <li>with the recording listener in place of the dead proxy and every name a
+ * direct connection resolves mapped to a TLS listener of the loopback (the
+ * switch {@code --host-resolver-rules}, which acts only on what goes direct:
+ * the proxy gets the name, never resolved here), every decided host arrives at
+ * the TLS listener, named in the server name of its TLS hello, and nothing
+ * else does: the other hosts of the same domains, a decided host on
+ * {@code http} or on another port, and the names that contain a decided one
+ * arrive at the proxy. A navigation the page starts by itself (vetoed) and a
+ * preconnect to a decided host go direct as well: the residual the user
+ * accepted, without the network;</li>
+ * <li>with the network (skipped without it): the map page of the Google mode,
+ * assembled as the map part assembles it, asks only hosts of the decided list
+ * when every request goes through a recording proxy that tunnels the hosts of
+ * Google, and the Maps JavaScript API loads and shows the tiles of Google as
+ * well with the fixed arguments, the decided hosts direct and every other
+ * request refused by the recording listener.</li>
+ * </ul>
  * Windows only (WebKitGTK ignores those arguments: the Linux half of the task
  * is task T154); the legs that need a non-loopback address of this machine are
  * skipped when it has none.
@@ -87,6 +123,14 @@ class WebViewDeadProxyTest {
     private static final Pattern TIMING = Pattern.compile("([a-z]+)-(ok|err|open):(\\d+)"); //$NON-NLS-1$
     /** The browser arguments of task T128 2/2, the fixed ones without the dead proxy. */
     private static final String WITHOUT_DEAD_PROXY = argumentsWithoutDeadProxy();
+    /** The bypass list of task T128 (c), without the hosts of Google Maps of task T137 (b). */
+    private static final String LOOPBACK_BYPASS = "<-loopback>;127.0.0.1"; //$NON-NLS-1$
+    /** How long a probe keeps the map page of the Google mode before it reports (the API, its modules and tiles). */
+    private static final int MAP_REPORT_SECONDS = 20;
+    /** The domains whose hosts the tunnel of the recording proxy reaches (any other request is refused). */
+    private static final List<String> TUNNELED_DOMAINS = List.of("google.com", "googleapis.com", "gstatic.com", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "ggpht.com", "googleusercontent.com"); //$NON-NLS-1$ //$NON-NLS-2$
+    private static final Pattern CONNECT = Pattern.compile("CONNECT ([^ :]+):(\\d+) .*"); //$NON-NLS-1$
 
     private static String argumentsWithoutDeadProxy() {
         String args = BrowserDataFolder.EDGE_ARGS;
@@ -225,7 +269,200 @@ class WebViewDeadProxyTest {
                 "the dead proxy does not slow the pages down: " + without + " / " + with);
     }
 
+    @Test
+    void theHostsOfGoogleMapsGoDirectAndNoOtherHostDoes() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        try (Trap recorder = new Trap(loopback); TlsTrap direct = new TlsTrap(loopback)) {
+            String arguments = BrowserDataFolder.EDGE_ARGS.replace(BrowserDataFolder.DEAD_PROXY_SERVER,
+                    "http://127.0.0.1:" + recorder.port()) //$NON-NLS-1$
+                    + " --host-resolver-rules=\"MAP * 127.0.0.1:" + direct.port() + ",EXCLUDE 127.0.0.1\""; //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(arguments.contains(BrowserDataFolder.PROXY_BYPASS_LIST), "the bypass list of the product");
+            // one decided host only by a navigation of the page (vetoed), one only by a preconnect
+            String navigated = "mt3.google.com"; //$NON-NLS-1$
+            String preconnected = "fonts.gstatic.com"; //$NON-NLS-1$
+            assertTrue(BrowserDataFolder.GOOGLE_MAPS_HOSTS.containsAll(List.of(navigated, preconnected)));
+            StringBuilder html = new StringBuilder("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T137 (b)" //$NON-NLS-1$
+                    + "</title><link rel=\"preconnect\" href=\"https://" + preconnected + "\">" //$NON-NLS-1$ //$NON-NLS-2$
+                    + "<link rel=\"preconnect\" href=\"https://www.gstatic.com\">" //$NON-NLS-1$
+                    + "<meta http-equiv=\"refresh\" content=\"1;url=https://www.google.com/refresh\"></head><body>"); //$NON-NLS-1$
+            for (String host : BrowserDataFolder.GOOGLE_MAPS_HOSTS) {
+                if (!host.equals(navigated) && !host.equals(preconnected)) {
+                    html.append(img("https://" + host + "/t137b.png")); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
+            for (String host : OTHER_HOSTS) {
+                html.append(img("https://" + host + "/other.png")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            html.append(img("http://maps.googleapis.com/http.png")).append(img("http://mt0.google.com/http.png")) //$NON-NLS-1$ //$NON-NLS-2$
+                    .append(img("https://maps.googleapis.com:8443/port.png")) //$NON-NLS-1$
+                    .append("<script>setTimeout(function () { location.href = 'https://").append(navigated) //$NON-NLS-1$
+                    .append("/navigation'; }, 2500);</script></body></html>"); //$NON-NLS-1$
+            List<String> output = probe(arguments, html.toString(), "--veto", "--report", "4"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(probeLine(output).startsWith("PROBE OK edge"), "the page of 127.0.0.1 loads: " + output);
+            Set<String> directNames = new TreeSet<>(direct.names());
+            List<String> proxied = recorder.local().stream().map(WebViewDeadProxyTest::requestLine)
+                    .collect(Collectors.toList());
+            List<String> vetoed = output.stream().filter(l -> l.startsWith("PROBE VETOED ")) //$NON-NLS-1$
+                    .map(l -> l.substring(13)).collect(Collectors.toList());
+            LOGGER.info("T137 (b) bypass of the hosts of Google Maps: direct (server names of the TLS hellos) {}; to the"
+                    + " proxy {}; vetoed {}", directNames, new TreeSet<>(proxied), vetoed);
+            assertEquals(new TreeSet<>(BrowserDataFolder.GOOGLE_MAPS_HOSTS), directNames,
+                    "every decided host goes direct, by an image, a vetoed navigation or a preconnect, and no other");
+            assertTrue(vetoed.contains("https://" + navigated + "/navigation"), "the navigation was vetoed: " + vetoed); //$NON-NLS-1$
+            for (String host : OTHER_HOSTS) {
+                assertTrue(proxied.contains("CONNECT " + host + ":443 HTTP/1.1"), "the proxy gets " + host + ": " + proxied); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            for (String expected : List.of("GET http://maps.googleapis.com/http.png HTTP/1.1", //$NON-NLS-1$
+                    "GET http://mt0.google.com/http.png HTTP/1.1", "CONNECT maps.googleapis.com:8443 HTTP/1.1", //$NON-NLS-1$ //$NON-NLS-2$
+                    "CONNECT www.google.com:443 HTTP/1.1", "CONNECT www.gstatic.com:443 HTTP/1.1")) { //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(proxied.contains(expected), "http, another port, a navigation and a preconnect of other hosts"
+                        + " go to the proxy (" + expected + "): " + proxied);
+            }
+            for (String line : proxied) {
+                Matcher connect = CONNECT.matcher(line);
+                assertFalse(connect.matches() && connect.group(2).equals("443") //$NON-NLS-1$
+                        && BrowserDataFolder.GOOGLE_MAPS_HOSTS.contains(connect.group(1)),
+                        "no decided host on https reaches the proxy: " + line);
+            }
+        }
+    }
+
+    @Test
+    void theMapsApiShowsTheMapOfGoogleWithTheDecidedHostsAlone() throws Exception {
+        assumeTrue(reachable("maps.googleapis.com", 443), //$NON-NLS-1$
+                "no network to maps.googleapis.com: the Google mode of the map needs it");
+        String page = googleModePage();
+        // every host the page asks for: every request through a recording proxy that tunnels the hosts of Google
+        Map<String, Object> all;
+        List<String> asked;
+        try (TunnelProxy tunnel = new TunnelProxy()) {
+            String arguments = BrowserDataFolder.EDGE_ARGS
+                    .replace(BrowserDataFolder.PROXY_BYPASS_LIST, LOOPBACK_BYPASS)
+                    .replace(BrowserDataFolder.DEAD_PROXY_SERVER, "http://127.0.0.1:" + tunnel.port()); //$NON-NLS-1$
+            List<String> output = probeText(arguments, page);
+            assertTrue(probeLine(output).startsWith("PROBE OK edge"), "the map page shows: " + output);
+            all = mapReport(output);
+            asked = tunnel.requests();
+        }
+        // the fixed arguments: the decided hosts direct, every other request refused by a recording listener
+        Map<String, Object> decided;
+        List<String> refused;
+        try (Trap recorder = new Trap(InetAddress.getLoopbackAddress())) {
+            String arguments = BrowserDataFolder.EDGE_ARGS.replace(BrowserDataFolder.DEAD_PROXY_SERVER,
+                    "http://127.0.0.1:" + recorder.port()); //$NON-NLS-1$
+            List<String> output = probeText(arguments, page);
+            assertTrue(probeLine(output).startsWith("PROBE OK edge"), "the map page shows: " + output);
+            decided = mapReport(output);
+            refused = recorder.local().stream().map(WebViewDeadProxyTest::requestLine).collect(Collectors.toList());
+        }
+        Set<String> hosts = new TreeSet<>();
+        for (String line : asked) {
+            Matcher connect = CONNECT.matcher(line);
+            hosts.add(connect.matches() ? connect.group(1) + (connect.group(2).equals("443") ? "" : ':' + connect.group(2)) //$NON-NLS-1$
+                    : line);
+        }
+        Set<String> outside = new TreeSet<>(hosts);
+        outside.removeAll(BrowserDataFolder.GOOGLE_MAPS_HOSTS);
+        LOGGER.info("T137 (b) Google mode of the map: through the recording tunnel the page asked {} (outside the decided"
+                + " list: {}) and measured {}; with the fixed arguments it measured {} and the proxy refused {}", hosts,
+                outside, all, decided, refused);
+        assumeTrue(Boolean.TRUE.equals(all.get("map")), "the Maps JavaScript API did not load even with every host of"
+                + " Google reachable (" + all + "): nothing to compare");
+        assertTrue(hosts.contains("maps.googleapis.com"), "the page asked the API: " + hosts); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, decided.get("map"),
+                "the Maps JavaScript API loads with the decided hosts alone: " + decided + "; refused " + refused);
+        if (((Number) all.get("tiles")).intValue() > 0) {
+            assertTrue(((Number) decided.get("tiles")).intValue() > 0,
+                    "the map shows tiles of Google with the decided hosts alone: " + decided + "; refused " + refused);
+        }
+        for (String line : refused) {
+            Matcher connect = CONNECT.matcher(line);
+            assertFalse(connect.matches() && BrowserDataFolder.GOOGLE_MAPS_HOSTS.contains(connect.group(1)),
+                    "no decided host reaches the proxy: " + line);
+        }
+    }
+
     // ------------------------------------------------------------------
+
+    /**
+     * Hosts outside the decided list (task T137 (b)): other hosts of the same
+     * domains, a decided name with two digits, names that contain a decided
+     * one, and hosts of Google of other domains.
+     */
+    private static final List<String> OTHER_HOSTS = List.of("storage.googleapis.com", "maps.google.com", //$NON-NLS-1$ //$NON-NLS-2$
+            "ssl.gstatic.com", "mtalk.google.com", "fonts.google.com", "mt0.gstatic.com", "khms10.googleapis.com", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "xmaps.googleapis.com", "maps.googleapis.com.t137b.invalid", "khm0.google.com.t137b.invalid", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "lh3.ggpht.com", "mapsresources-pa.googleapis.com"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /**
+     * The map page of the Google mode (the road map, without a key), as the
+     * map part assembles it ({@link MapPage#assemble}; the resources of
+     * {@code iped-geo} read from its source tree), with a script of the test
+     * that reports what the page has: the Maps JavaScript API, its map class,
+     * its version and the images of the tile layer of Leaflet.
+     */
+    private static String googleModePage() throws IOException {
+        Path geoRoot = null;
+        for (Path base = Path.of(System.getProperty("user.dir")).toAbsolutePath(); base != null; base = base.getParent()) { //$NON-NLS-1$
+            if (Files.isDirectory(base.resolve("iped-geo/src/main/resources/iped/geo/openstreet"))) { //$NON-NLS-1$
+                geoRoot = base.resolve("iped-geo/src/main/resources"); //$NON-NLS-1$
+                break;
+            }
+        }
+        assumeTrue(geoRoot != null, "the source tree of iped-geo is not found from " + System.getProperty("user.dir"));
+        Path geo = geoRoot.resolve("iped/geo"); //$NON-NLS-1$
+        String html = MapPage.assemble(new MapPage.Options(new TileSource(MapTileSettings.googleUrl("Roadmap", "")), 1, //$NON-NLS-1$ //$NON-NLS-2$
+                null, key -> key, path -> {
+                    Path file = geo.resolve(path);
+                    return Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+                }));
+        String report = "<script>window.__probe = function () {" //$NON-NLS-1$
+                + " var api = typeof google === 'object' && !!google && !!google.maps;" //$NON-NLS-1$
+                + " return JSON.stringify({api: api, map: api && typeof google.maps.Map === 'function'," //$NON-NLS-1$
+                + " version: api ? String(google.maps.version) : null," //$NON-NLS-1$
+                + " tiles: document.querySelectorAll('.leaflet-layer img').length}); };</script>"; //$NON-NLS-1$
+        int body = html.lastIndexOf("</body>"); //$NON-NLS-1$
+        assertTrue(body > 0, "the map page has a body");
+        return html.substring(0, body) + report + html.substring(body);
+    }
+
+    /** What the report script of {@link #googleModePage} gave: api, map, version, tiles. */
+    private static Map<String, Object> mapReport(List<String> output) {
+        String report = report(output);
+        Map<String, Object> values = new java.util.LinkedHashMap<>();
+        try {
+            JsonObject json = JsonParser.parseString(report).getAsJsonObject();
+            values.put("api", json.get("api").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+            values.put("map", json.get("map").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+            values.put("version", json.get("version").isJsonNull() ? null : json.get("version").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            values.put("tiles", json.get("tiles").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+        } catch (RuntimeException e) {
+            throw new AssertionError("the map page gave no report: " + output, e);
+        }
+        return values;
+    }
+
+    /** Runs a probe UI with {@code arguments} that shows {@code html} by {@code setText}, as the map page is shown. */
+    private static List<String> probeText(String arguments, String html) throws Exception {
+        Path data = folder("webview-t137b"); //$NON-NLS-1$
+        Path page = data.resolveSibling(data.getFileName() + ".html"); //$NON-NLS-1$
+        Files.writeString(page, html, StandardCharsets.UTF_8);
+        Path argumentsFile = data.resolveSibling(data.getFileName() + ".args"); //$NON-NLS-1$
+        Files.writeString(argumentsFile, arguments, StandardCharsets.UTF_8);
+        return ChildJvm.run(WebViewProbe.class, CHILD_TIMEOUT, "--data", data.toString(), "--argsfile", //$NON-NLS-1$ //$NON-NLS-2$
+                argumentsFile.toString(), "--swtlib", swtLibrary().toString(), "--text", page.toString(), "--report", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                Integer.toString(MAP_REPORT_SECONDS));
+    }
+
+    /** Whether this JVM opens a TCP connection to {@code host}:{@code port} within 5 s (the network). */
+    private static boolean reachable(String host, int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, port), 5_000);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
 
     /** The page of the probe: what reaches the network without the dead proxy, timed by the page. */
     private static String page(Trap trap, Trap second) {
@@ -275,8 +512,11 @@ class WebViewDeadProxyTest {
         Path data = dataFolder != null ? dataFolder : folder("webview-deadproxy"); //$NON-NLS-1$
         Path page = data.resolveSibling(data.getFileName() + ".html");
         Files.writeString(page, html, StandardCharsets.UTF_8);
-        List<String> args = new ArrayList<>(List.of("--data", data.toString(), "--args", arguments, "--swtlib", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                swtLibrary().toString(), "--serve", "--page", page.toString())); //$NON-NLS-1$ //$NON-NLS-2$
+        // in a file: the arguments may have quotes (--host-resolver-rules), which a command line would not carry
+        Path argumentsFile = data.resolveSibling(data.getFileName() + ".args"); //$NON-NLS-1$
+        Files.writeString(argumentsFile, arguments, StandardCharsets.UTF_8);
+        List<String> args = new ArrayList<>(List.of("--data", data.toString(), "--argsfile", argumentsFile.toString(), //$NON-NLS-1$ //$NON-NLS-2$
+                "--swtlib", swtLibrary().toString(), "--serve", "--page", page.toString())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         args.addAll(List.of(more));
         return ChildJvm.run(WebViewProbe.class, CHILD_TIMEOUT, args.toArray(String[]::new));
     }
@@ -472,6 +712,240 @@ class WebViewDeadProxyTest {
         @Override
         public void close() throws IOException {
             socket.close();
+        }
+    }
+
+    /**
+     * A listener of the loopback that records, for every connection made to
+     * it, the server name of its TLS hello (task T137 (b): the hosts that go
+     * direct, which a rule of the host resolver maps to it), or a mark of what
+     * came instead.
+     */
+    private static final class TlsTrap implements AutoCloseable {
+
+        private final Set<String> names = Collections.synchronizedSet(new LinkedHashSet<>());
+        private final ServerSocket socket;
+
+        TlsTrap(InetAddress address) throws IOException {
+            socket = new ServerSocket(0, 50, address);
+            Thread acceptor = new Thread(this::accept, "T137 (b) TLS trap " + socket.getLocalPort()); //$NON-NLS-1$
+            acceptor.setDaemon(true);
+            acceptor.start();
+        }
+
+        int port() {
+            return socket.getLocalPort();
+        }
+
+        List<String> names() {
+            synchronized (names) {
+                return new ArrayList<>(names);
+            }
+        }
+
+        private void accept() {
+            while (!socket.isClosed()) {
+                try {
+                    Socket client = socket.accept();
+                    Thread reader = new Thread(() -> read(client), "T137 (b) TLS hello"); //$NON-NLS-1$
+                    reader.setDaemon(true);
+                    reader.start();
+                } catch (IOException e) {
+                    if (socket.isClosed()) {
+                        return;
+                    }
+                }
+            }
+        }
+
+        private void read(Socket client) {
+            try (client) {
+                client.setSoTimeout(3_000);
+                names.add(serverName(client.getInputStream()));
+            } catch (IOException | RuntimeException e) {
+                names.add("(" + e + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
+        }
+    }
+
+    /**
+     * The server name of the TLS hello at the start of {@code in} (its
+     * {@code server_name} extension), or a mark of what came instead.
+     */
+    static String serverName(InputStream in) throws IOException {
+        DataInputStream data = new DataInputStream(in);
+        int contentType = data.read();
+        if (contentType < 0) {
+            return "(a connection without bytes)"; //$NON-NLS-1$
+        }
+        if (contentType != 0x16) {
+            return "(not TLS: " + contentType + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        data.readUnsignedShort(); // the version of the record
+        byte[] record = new byte[data.readUnsignedShort()];
+        data.readFully(record);
+        ByteBuffer hello = ByteBuffer.wrap(record);
+        if (hello.get() != 1) {
+            return "(not a client hello)"; //$NON-NLS-1$
+        }
+        hello.position(hello.position() + 3 + 2 + 32); // its length, its version, the random
+        hello.position(hello.position() + (hello.get() & 0xff)); // the session id
+        hello.position(hello.position() + (hello.getShort() & 0xffff)); // the cipher suites
+        hello.position(hello.position() + (hello.get() & 0xff)); // the compression methods
+        int end = hello.position() + (hello.getShort() & 0xffff);
+        while (hello.position() + 4 <= end) {
+            int extension = hello.getShort() & 0xffff;
+            int length = hello.getShort() & 0xffff;
+            if (extension == 0) {
+                // server_name: the length of the list, the type of the name, its length, the name
+                hello.position(hello.position() + 3);
+                byte[] name = new byte[hello.getShort() & 0xffff];
+                hello.get(name);
+                return new String(name, StandardCharsets.US_ASCII).toLowerCase(Locale.ROOT);
+            }
+            hello.position(hello.position() + length);
+        }
+        return "(no server name)"; //$NON-NLS-1$
+    }
+
+    /**
+     * A recording proxy on the loopback (task T137 (b)): it records the
+     * request line of every request and tunnels a {@code CONNECT} to port 443
+     * of a host of Google ({@link #TUNNELED_DOMAINS}) to the network, so the
+     * page works as with no proxy; any other request is refused ({@code 403}).
+     */
+    private static final class TunnelProxy implements AutoCloseable {
+
+        private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+        private final List<Socket> sockets = Collections.synchronizedList(new ArrayList<>());
+        private final ServerSocket socket;
+
+        TunnelProxy() throws IOException {
+            socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+            Thread acceptor = new Thread(() -> {
+                while (!socket.isClosed()) {
+                    try {
+                        Socket client = socket.accept();
+                        sockets.add(client);
+                        Thread handler = new Thread(() -> handle(client), "T137 (b) tunnel"); //$NON-NLS-1$
+                        handler.setDaemon(true);
+                        handler.start();
+                    } catch (IOException e) {
+                        if (socket.isClosed()) {
+                            return;
+                        }
+                    }
+                }
+            }, "T137 (b) tunnel " + socket.getLocalPort()); //$NON-NLS-1$
+            acceptor.setDaemon(true);
+            acceptor.start();
+        }
+
+        int port() {
+            return socket.getLocalPort();
+        }
+
+        List<String> requests() {
+            synchronized (requests) {
+                return new ArrayList<>(requests);
+            }
+        }
+
+        private void handle(Socket client) {
+            try {
+                client.setSoTimeout(30_000);
+                InputStream in = client.getInputStream();
+                String first = line(in);
+                for (String header = first; header != null && !header.isEmpty(); header = line(in)) {
+                    // the headers of the request
+                }
+                if (first == null) {
+                    requests.add("(a connection without a request)"); //$NON-NLS-1$
+                    client.close();
+                    return;
+                }
+                requests.add(first);
+                Matcher connect = CONNECT.matcher(first);
+                OutputStream out = client.getOutputStream();
+                if (connect.matches() && connect.group(2).equals("443") && isTunneled(connect.group(1))) { //$NON-NLS-1$
+                    Socket upstream = new Socket();
+                    sockets.add(upstream);
+                    upstream.connect(new InetSocketAddress(connect.group(1), 443), 10_000);
+                    out.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1)); //$NON-NLS-1$
+                    out.flush();
+                    client.setSoTimeout(0);
+                    relay(upstream.getInputStream(), out, client, upstream);
+                    relay(in, upstream.getOutputStream(), client, upstream);
+                    return;
+                }
+                out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" //$NON-NLS-1$
+                        .getBytes(StandardCharsets.ISO_8859_1));
+                client.close();
+            } catch (IOException e) {
+                quietlyClose(client);
+            }
+        }
+
+        private static boolean isTunneled(String host) {
+            String name = host.toLowerCase(Locale.ROOT);
+            return TUNNELED_DOMAINS.stream().anyMatch(domain -> name.equals(domain) || name.endsWith('.' + domain));
+        }
+
+        /** Copies {@code from} to {@code to} in a daemon thread, then closes both sockets. */
+        private static void relay(InputStream from, OutputStream to, Socket one, Socket other) {
+            Thread copier = new Thread(() -> {
+                byte[] buffer = new byte[16_384];
+                try {
+                    for (int read = from.read(buffer); read >= 0; read = from.read(buffer)) {
+                        to.write(buffer, 0, read);
+                        to.flush();
+                    }
+                } catch (IOException e) {
+                    // one side closed
+                } finally {
+                    quietlyClose(one);
+                    quietlyClose(other);
+                }
+            }, "T137 (b) relay"); //$NON-NLS-1$
+            copier.setDaemon(true);
+            copier.start();
+        }
+
+        /** One line of the head of a request, read byte by byte: what follows stays in the stream (the tunnel). */
+        private static String line(InputStream in) throws IOException {
+            StringBuilder text = new StringBuilder();
+            for (int c = in.read(); c >= 0; c = in.read()) {
+                if (c == '\n') {
+                    int length = text.length();
+                    if (length > 0 && text.charAt(length - 1) == '\r') {
+                        text.setLength(length - 1);
+                    }
+                    return text.toString();
+                }
+                text.append((char) c);
+            }
+            return text.length() == 0 ? null : text.toString();
+        }
+
+        private static void quietlyClose(Socket socket) {
+            try {
+                socket.close();
+            } catch (IOException e) {
+                // closed already
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
+            synchronized (sockets) {
+                sockets.forEach(TunnelProxy::quietlyClose);
+            }
         }
     }
 }

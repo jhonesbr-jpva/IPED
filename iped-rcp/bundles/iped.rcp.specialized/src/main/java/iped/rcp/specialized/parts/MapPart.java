@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -124,8 +123,11 @@ import jakarta.inject.Named;
  * on 2026-12-14): the tiles of a template source come through the local tile
  * delivery of the map ({@link MapTileServer}), which fetches in Java only the
  * URLs of the chosen template; the Google mode, whose Maps JavaScript API makes
- * its own requests, has no network (a dated note on task T137 takes it back to
- * the user).</li>
+ * its own requests, reaches the hosts of that API and of its tiles directly,
+ * which the bypass list of the dead proxy names
+ * ({@code BrowserDataFolder.GOOGLE_MAPS_HOSTS}; task T137 (b), option (b) of
+ * the row "T137 (rede do modo Google)" decided by the user on 2026-12-16), and
+ * a page whose API does not load logs a WARN.</li>
  * <li><b>Cases</b> (MP-13): a switch of case mounts a new page for the new
  * session; a near-live reload builds the index again, reading only the new
  * items, and creates only their markers; a closed case leaves an empty
@@ -161,8 +163,6 @@ public class MapPart {
     private static final Pattern GOOGLE_FRAMES = Pattern.compile("https://([a-z0-9-]+\\.)*google\\.com/.*"); //$NON-NLS-1$
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MapPart.class);
-
-    private static final AtomicBoolean GOOGLE_WARNED = new AtomicBoolean();
 
     @Inject
     private SearchService searchService;
@@ -223,6 +223,7 @@ public class MapPart {
     private long leadRequests;
     private long checkRequests;
     private long plots;
+    private int mapsApiFailures;
     private int kmlExports;
     private Path lastKml;
 
@@ -379,9 +380,6 @@ public class MapPart {
             } catch (IOException e) {
                 LOGGER.warn("The tile delivery of the map could not start: the map shows no tiles", e); //$NON-NLS-1$
             }
-        } else if (GOOGLE_WARNED.compareAndSet(false, true)) {
-            LOGGER.warn("A source of Google Maps was chosen: the Maps JavaScript API cannot load, since the web " //$NON-NLS-1$
-                    + "engine has no network (the dead proxy of task T128 (c)); the map shows no tiles"); //$NON-NLS-1$
         }
         if (previous >= 0) {
             tiles.retire(previous);
@@ -1005,6 +1003,14 @@ public class MapPart {
         public void changeTileServer() {
             MapPart.this.changeTileServer();
         }
+
+        @Override
+        public void mapsApiFailed() {
+            mapsApiFailures++;
+            LOGGER.warn("The Maps JavaScript API did not load in the map page {} (a source of Google Maps): no network " //$NON-NLS-1$
+                    + "to maps.googleapis.com, or a firewall blocks it; the map shows no tiles of Google", //$NON-NLS-1$
+                    bridge == null ? -1 : bridge.generation());
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1058,6 +1064,11 @@ public class MapPart {
     /** KML files written so far, and the last one. */
     public int kmlExports() {
         return kmlExports;
+    }
+
+    /** Map pages whose Maps JavaScript API did not load so far (task T137 (b); probe of the SWTBot harness). */
+    public int mapsApiFailures() {
+        return mapsApiFailures;
     }
 
     public Path lastKml() {

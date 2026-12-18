@@ -57,9 +57,11 @@ import iped.rcp.core.geo.MapTileSettings.TileSource;
  * page under the dead proxy of the web engine (user decision of 2026-12-14,
  * option (c) of the row "T128 (rede do WebView2)"; the dead proxy is task
  * T128 (c), {@code BrowserDataFolder.EDGE_ARGS}). The browser process of the
- * application keeps no network; the tile layer of the map page asks this local
- * delivery for each tile ({@code ipedmappage.js}), and the delivery fetches it
- * in Java from the source of tiles the user chose, and only from it.
+ * application keeps no network (but the hosts of the Google Maps JavaScript API
+ * and of its tiles, for the Google mode, task T137 (b)); the tile layer of the
+ * map page asks this local delivery for each tile ({@code ipedmappage.js}), and
+ * the delivery fetches it in Java from the source of tiles the user chose, and
+ * only from it.
  *
  * <h2>Route</h2>
  * An HTTP server of the JDK on {@code 127.0.0.1} and a random port of its own

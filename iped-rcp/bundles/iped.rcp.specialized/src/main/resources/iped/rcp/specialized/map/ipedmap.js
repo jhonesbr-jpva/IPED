@@ -22,7 +22,10 @@
  *    of the page (the toolbar's <a href="#">) stay;
  *  - no WebRTC (task T128 (c)), as in the web viewers;
  *  - the violations of the Content-Security-Policy go to the application (__ipedViolation, the
- *    report every browser of the application has), queued until that function exists.
+ *    report every browser of the application has), queued until that function exists;
+ *  - in the Google mode, a failure to load the script of the Maps JavaScript API (script#mapsapi,
+ *    which the dead proxy of the application lets reach the hosts of Google Maps, task T137 (b))
+ *    goes to the application (__ipedMapApi, a WARN of its log), once the function exists.
  *
  * ASCII only, and no closing script tag: the text goes inline into a script element.
  */
@@ -214,6 +217,27 @@
         }
     }, true);
 
+    // the Maps JavaScript API of the Google mode (task T137 (b)): the error event of its script does
+    // not bubble, so a listener of the capture phase of the window sees it
+    var apiFailed = false;
+    var apiReported = false;
+
+    function flushApi() {
+        if (apiFailed && !apiReported && typeof window.__ipedMapApi === 'function') {
+            apiReported = true;
+            call('__ipedMapApi', [generation]);
+        }
+    }
+
+    window.addEventListener('error', function (event) {
+        var target = event.target;
+        if (target && target.nodeType === 1 && target.localName === 'script' && target.id === 'mapsapi') {
+            apiFailed = true;
+            note('the Maps JavaScript API did not load');
+            flushApi();
+        }
+    }, true);
+
     var MAX_PENDING = 200;
     var pending = [];
 
@@ -249,10 +273,12 @@
             window.__ipedMapLoaded = true;
             flushNotes();
             flushViolations();
+            flushApi();
             call('__ipedMapReady', [generation]);
         }, 0);
     });
     window.__ipedMapAnnounce = function () {
+        flushApi();
         if (window.__ipedMapLoaded) {
             flushNotes();
             flushViolations();

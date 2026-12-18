@@ -8,8 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,13 +38,50 @@ import com.google.gson.JsonParser;
  * follows arguments given on the command line, the switches that would undo it
  * are reported, and the first {@code Browser} writes the profile preference
  * that keeps WebRTC off UDP (the WebView2 legs are {@code WebViewDeadProxyTest}
- * and the SWTBot {@code WebContentSafetyTest}). The system properties of this
- * JVM are put back after each test.
+ * and the SWTBot {@code WebContentSafetyTest}). Since task T137 (b) (user
+ * decision of 2026-12-16, option (b) of the row "T137 (rede do modo Google)")
+ * the bypass list of the dead proxy also names the hosts of the Google Maps
+ * JavaScript API and of its tiles, the decided list (a golden here), one rule
+ * of https on port 443 each, after the loopback rules. The system properties
+ * of this JVM are put back after each test.
  */
 class BrowserDataFolderTest {
 
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT)
             .startsWith("windows");
+
+    /**
+     * The hosts of Google Maps the user decided on 2026-12-16 (the list of the
+     * upstream map: maps and fonts of googleapis.com and gstatic.com; khm,
+     * khms, mt and mts, with optional digits, of google.com and
+     * googleapis.com), as the bypass list names them: no digit or one digit.
+     * Written out on its own: changing the list changes the fixed arguments of
+     * every UI (task T262).
+     */
+    private static final List<String> DECIDED_HOSTS = List.of(
+            "maps.googleapis.com", "fonts.googleapis.com", "maps.gstatic.com", "fonts.gstatic.com",
+            "khm.google.com", "khm0.google.com", "khm1.google.com", "khm2.google.com",
+            "khm3.google.com", "khm4.google.com", "khm5.google.com", "khm6.google.com",
+            "khm7.google.com", "khm8.google.com", "khm9.google.com", "khms.google.com",
+            "khms0.google.com", "khms1.google.com", "khms2.google.com", "khms3.google.com",
+            "khms4.google.com", "khms5.google.com", "khms6.google.com", "khms7.google.com",
+            "khms8.google.com", "khms9.google.com", "mt.google.com", "mt0.google.com",
+            "mt1.google.com", "mt2.google.com", "mt3.google.com", "mt4.google.com",
+            "mt5.google.com", "mt6.google.com", "mt7.google.com", "mt8.google.com",
+            "mt9.google.com", "mts.google.com", "mts0.google.com", "mts1.google.com",
+            "mts2.google.com", "mts3.google.com", "mts4.google.com", "mts5.google.com",
+            "mts6.google.com", "mts7.google.com", "mts8.google.com", "mts9.google.com",
+            "khm.googleapis.com", "khm0.googleapis.com", "khm1.googleapis.com", "khm2.googleapis.com",
+            "khm3.googleapis.com", "khm4.googleapis.com", "khm5.googleapis.com", "khm6.googleapis.com",
+            "khm7.googleapis.com", "khm8.googleapis.com", "khm9.googleapis.com", "khms.googleapis.com",
+            "khms0.googleapis.com", "khms1.googleapis.com", "khms2.googleapis.com", "khms3.googleapis.com",
+            "khms4.googleapis.com", "khms5.googleapis.com", "khms6.googleapis.com", "khms7.googleapis.com",
+            "khms8.googleapis.com", "khms9.googleapis.com", "mt.googleapis.com", "mt0.googleapis.com",
+            "mt1.googleapis.com", "mt2.googleapis.com", "mt3.googleapis.com", "mt4.googleapis.com",
+            "mt5.googleapis.com", "mt6.googleapis.com", "mt7.googleapis.com", "mt8.googleapis.com",
+            "mt9.googleapis.com", "mts.googleapis.com", "mts0.googleapis.com", "mts1.googleapis.com",
+            "mts2.googleapis.com", "mts3.googleapis.com", "mts4.googleapis.com", "mts5.googleapis.com",
+            "mts6.googleapis.com", "mts7.googleapis.com", "mts8.googleapis.com", "mts9.googleapis.com");
 
     @TempDir
     Path folder;
@@ -161,9 +200,10 @@ class BrowserDataFolderTest {
     void theDeadProxyIsAProxyOnPortZeroOfTheLoopbackWithTheDeliveryDirect() {
         assertEquals("http://127.0.0.1:0", BrowserDataFolder.DEAD_PROXY_SERVER,
                 "nothing can listen on port 0: a proxied request fails at once");
-        assertEquals("<-loopback>;127.0.0.1", BrowserDataFolder.PROXY_BYPASS_LIST,
-                "the implicit bypass of loopback and link-local taken away, then 127.0.0.1 direct (the later rule wins)");
-        assertEquals("--proxy-server=http://127.0.0.1:0 --proxy-bypass-list=<-loopback>;127.0.0.1",
+        assertTrue(BrowserDataFolder.PROXY_BYPASS_LIST.startsWith("<-loopback>;127.0.0.1;"),
+                "the implicit bypass of loopback and link-local taken away, then 127.0.0.1 direct (the later rule wins): "
+                        + BrowserDataFolder.PROXY_BYPASS_LIST);
+        assertEquals("--proxy-server=http://127.0.0.1:0 --proxy-bypass-list=" + BrowserDataFolder.PROXY_BYPASS_LIST,
                 BrowserDataFolder.DEAD_PROXY_ARGS);
         assertFalse(BrowserDataFolder.EDGE_ARGS.contains("direct://"), "no direct fallback");
         assertEquals(List.of("proxy-server", "proxy-bypass-list"), BrowserDataFolder.proxySwitches(BrowserDataFolder.EDGE_ARGS),
@@ -174,6 +214,34 @@ class BrowserDataFolderTest {
         assertEquals("--a " + BrowserDataFolder.DEAD_PROXY_ARGS, BrowserDataFolder.withDeadProxy(" --a "));
         assertEquals(BrowserDataFolder.EDGE_ARGS, BrowserDataFolder.withDeadProxy(BrowserDataFolder.EDGE_ARGS));
         assertEquals("--a", BrowserDataFolder.withoutDeadProxy("--a " + BrowserDataFolder.DEAD_PROXY_ARGS));
+    }
+
+    @Test
+    void theBypassListNamesTheDecidedHostsOfGoogleMapsInRulesOfHttpsOnly() {
+        assertEquals(DECIDED_HOSTS, BrowserDataFolder.GOOGLE_MAPS_HOSTS, "the hosts the user decided on 2026-12-16");
+        assertEquals(DECIDED_HOSTS.size(), new HashSet<>(DECIDED_HOSTS).size(), "each host once");
+        Pattern decided = Pattern.compile("(maps|fonts)\\.(googleapis|gstatic)\\.com"
+                + "|(khm|khms|mt|mts)[0-9]?\\.(google|googleapis)\\.com");
+        for (String host : BrowserDataFolder.GOOGLE_MAPS_HOSTS) {
+            assertTrue(decided.matcher(host).matches(), "a plain name of the decided list: " + host);
+        }
+        String[] rules = BrowserDataFolder.PROXY_BYPASS_LIST.split(";");
+        assertEquals(2 + DECIDED_HOSTS.size(), rules.length, BrowserDataFolder.PROXY_BYPASS_LIST);
+        assertEquals("<-loopback>", rules[0], "the implicit bypass of the loopback taken away first");
+        assertEquals("127.0.0.1", rules[1], "then the local delivery, direct");
+        for (int i = 0; i < DECIDED_HOSTS.size(); i++) {
+            assertEquals("https://" + DECIDED_HOSTS.get(i) + ":443", rules[2 + i],
+                    "after the loopback rules, one rule of https on port 443 for each host, without a wildcard");
+        }
+        assertFalse(BrowserDataFolder.PROXY_BYPASS_LIST.contains("*"), "no wildcard: * matches dots too");
+        assertFalse(BrowserDataFolder.PROXY_BYPASS_LIST.contains("?"), "no wildcard: ? matches any character");
+        for (String other : List.of("storage.googleapis.com", "www.google.com", "maps.google.com", "mtalk.google.com",
+                "www.gstatic.com", "ssl.gstatic.com", "fonts.google.com", "mt0.gstatic.com", "khm10.google.com",
+                "lh3.ggpht.com", "google.com", "googleapis.com", "gstatic.com")) {
+            assertFalse(BrowserDataFolder.GOOGLE_MAPS_HOSTS.contains(other), "not a decided host: " + other);
+        }
+        assertTrue(BrowserDataFolder.EDGE_ARGS.endsWith(" --proxy-bypass-list=" + BrowserDataFolder.PROXY_BYPASS_LIST),
+                "the bypass list closes the fixed arguments");
     }
 
     @Test

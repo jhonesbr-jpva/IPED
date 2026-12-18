@@ -213,6 +213,20 @@ import iped.rcp.viewers.web.WebSurface;
  * {@code location}) open no connection to its SMB ports (nor to the port of
  * WebDAV), which a connection made by this JVM shows observable.</li>
  * </ul>
+ * Since task T137 (b) (user decision of 2026-12-16, option (b) of the row
+ * "T137 (rede do modo Google)"; the dated exception of FR-011) the bypass list
+ * of the dead proxy also names the hosts of the Google Maps JavaScript API and
+ * of its tiles ({@link BrowserDataFolder#GOOGLE_MAPS_HOSTS}, https on port
+ * 443), for the Google mode of the map, and the browser process of the harness
+ * gets that list. The residual the user accepted with it: a navigation and a
+ * speculative connection of any page to one of those hosts are no longer
+ * stopped by the proxy (the policy of the page covers neither). The catalog of
+ * this class asks nothing of them, and its traps listen on addresses of this
+ * machine, so every entry of it stays blocked; whether such a request leaves
+ * the proxy path cannot be seen here without depending on the answer of
+ * Google (the fixed arguments are those of the product): the parity test
+ * {@code WebViewDeadProxyTest} shows it with a recording listener in place of
+ * the dead proxy and the decided names mapped to a listener of the loopback.
  * The class creates its own shells and parts, disposed or removed at the end
  * of each test, and changes the shared selection of the workbench in the
  * coordinator leg.
@@ -700,8 +714,12 @@ public class WebContentSafetyTest {
             if (commandLine != null) {
                 assertTrue("the browser process got the dead proxy: " + commandLine,
                         commandLine.contains("--proxy-server=" + BrowserDataFolder.DEAD_PROXY_SERVER)); //$NON-NLS-1$
-                assertTrue("and the bypass of 127.0.0.1 only: " + commandLine,
-                        commandLine.contains("--proxy-bypass-list=" + BrowserDataFolder.PROXY_BYPASS_LIST)); //$NON-NLS-1$
+                String bypass = "--proxy-bypass-list=" + BrowserDataFolder.PROXY_BYPASS_LIST; //$NON-NLS-1$
+                int at = commandLine.indexOf(bypass);
+                int end = at + bypass.length();
+                assertTrue("and the bypass of 127.0.0.1 and of the hosts of Google Maps (T137 (b)) only: " + commandLine,
+                        at >= 0 && (end == commandLine.length() || Character.isWhitespace(commandLine.charAt(end))
+                                || commandLine.charAt(end) == '"'));
             }
             Path preferences = BrowserDataFolder.folder().resolve(BrowserDataFolder.EDGE_PROFILE_FOLDER).resolve("Default") //$NON-NLS-1$
                     .resolve("Preferences"); //$NON-NLS-1$

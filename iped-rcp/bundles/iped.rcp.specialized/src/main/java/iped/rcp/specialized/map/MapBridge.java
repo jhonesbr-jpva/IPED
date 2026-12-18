@@ -53,6 +53,7 @@ public final class MapBridge {
     public static final String KML_FUNCTION = "__ipedMapKml"; //$NON-NLS-1$
     public static final String TILES_FUNCTION = "__ipedMapTiles"; //$NON-NLS-1$
     public static final String NOTE_FUNCTION = "__ipedMapNote"; //$NON-NLS-1$
+    public static final String API_FUNCTION = "__ipedMapApi"; //$NON-NLS-1$
 
     /** The marker ids of one block of a selection by area or radius ({@code ipedmap.js}). */
     public static final int SELECTION_BLOCK = 2000;
@@ -89,6 +90,13 @@ public final class MapBridge {
 
         /** "Change tile server" of the toolbar ({@code getMap().fireChangeTileServer()}). */
         void changeTileServer();
+
+        /**
+         * The script of the Maps JavaScript API of the Google mode
+         * ({@code script#mapsapi} of the page, {@link MapPage}) did not load
+         * (task T137 (b)): the map shows no tiles of Google.
+         */
+        void mapsApiFailed();
     }
 
     private final Browser browser;
@@ -122,6 +130,12 @@ public final class MapBridge {
             return null;
         });
         function(NOTE_FUNCTION, this::onNote);
+        function(API_FUNCTION, arguments -> {
+            if (current(arguments)) {
+                post(listener::mapsApiFailed);
+            }
+            return null;
+        });
         browser.addProgressListener(new ProgressAdapter() {
             @Override
             public void completed(ProgressEvent event) {

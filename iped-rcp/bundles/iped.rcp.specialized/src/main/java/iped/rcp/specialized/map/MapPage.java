@@ -64,7 +64,11 @@ import iped.utils.SimpleHTMLEncoder;
  * The tiles: the browser process of the application has no network (the dead
  * proxy of task T128 (c)); the tile layer asks the local tile delivery of the
  * map ({@link MapTileServer}) for each tile, whose origin the policy lets the
- * images load from.
+ * images load from. In the Google mode the Maps JavaScript API makes its own
+ * requests, which reach the hosts of the API and of its tiles directly: the
+ * bypass list of the dead proxy names them (task T137 (b),
+ * {@code BrowserDataFolder.GOOGLE_MAPS_HOSTS}), and the page reports a script of
+ * the API that does not load ({@code ipedmap.js}, {@link MapBridge#API_FUNCTION}).
  *
  * <p>
  * No toolkit, no state: any thread.

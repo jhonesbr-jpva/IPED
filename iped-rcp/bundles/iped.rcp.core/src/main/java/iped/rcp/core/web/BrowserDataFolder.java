@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,7 +64,11 @@ import com.google.gson.JsonParser;
  * where it fails at once ({@code ERR_PROXY_CONNECTION_FAILED}: a manual proxy
  * list without {@code direct://} has no direct fallback), except the requests
  * to {@code 127.0.0.1}, the local delivery of the viewers, which stay direct
- * ({@link #PROXY_BYPASS_LIST}). Chromium bypasses the proxy implicitly for
+ * ({@link #PROXY_BYPASS_LIST}), and, since task T137 (b), the https requests to
+ * the hosts of the Google Maps JavaScript API and of its tiles
+ * ({@link #GOOGLE_MAPS_HOSTS}), which go direct to the network for the Google
+ * mode of the map (user decision of 2026-12-16; see that constant for the
+ * residual the user accepted). Chromium bypasses the proxy implicitly for
  * {@code localhost}, {@code *.localhost}, {@code 127.0.0.0/8}, {@code [::1]},
  * the link-local {@code 169.254.0.0/16} and {@code [fe80::]/10} and the
  * unspecified addresses; {@code <-loopback>} takes those implicit rules away,
@@ -148,14 +153,60 @@ public final class BrowserDataFolder {
     public static final String DEAD_PROXY_SERVER = "http://127.0.0.1:0"; //$NON-NLS-1$
 
     /**
+     * The hosts of the Google Maps JavaScript API and of its tiles, which the
+     * browser process reaches directly, outside the dead proxy, so the Google
+     * mode of the map has its network (task T137 (b); user decision of
+     * 2026-12-16, option (b) of the row "T137 (rede do modo Google)";
+     * Clarifications 2026-12-16 of the spec, the dated exception of FR-011;
+     * research R15.7 and R15.11). The list of the upstream map (the pattern
+     * {@code GOOGLE_MAPS_FILES} of {@code iped.geo.impl.AppMapPanel}, PR #3036
+     * of the upstream IPED): {@code maps} and {@code fonts} of
+     * {@code googleapis.com} and {@code gstatic.com}, and {@code khm},
+     * {@code khms}, {@code mt} and {@code mts}, with optional digits, of
+     * {@code google.com} and {@code googleapis.com}; no other host of those
+     * domains (some, such as {@code storage.googleapis.com}, serve content of
+     * third parties). The bypass rules of Chromium take host patterns whose
+     * {@code *} matches any run of characters, dots included
+     * ({@code mt*.google.com} would match {@code mtalk.google.com}), and whose
+     * {@code ?} matches any one character, so no pattern matches the digits
+     * only: each host is named, the four tile servers with no digit or with one
+     * digit, 0 to 9 (a name with two digits or more goes to the dead proxy).
+     * Each rule is {@code https://<host>:443}: https on the port of https only,
+     * as the pattern of the upstream ({@code https://<host>/}); an {@code http}
+     * URL or another port of these hosts goes to the dead proxy. Measured in
+     * the WebView2 ({@code WebViewDeadProxyTest}): each of these hosts goes
+     * direct, a vetoed navigation and a preconnect to them included, and every
+     * other host of those domains, the loopback names and addresses but
+     * {@code 127.0.0.1} and the link-local ones go to the proxy; and the Maps
+     * JavaScript API loads and shows its tiles in the map page with them alone.
+     *
+     * <p>
+     * The residual the user accepted with the decision: the arguments are the
+     * same for every UI and every page, the Google mode in use or not, so every
+     * page shown in a {@code Browser}, evidence pages included, reaches these
+     * hosts by a navigation and by the speculative connections of the engine
+     * (the policy of the page covers neither): a malicious evidence page could,
+     * for one, signal to a third party that it was opened. The navigation veto
+     * stops such a navigation only after the engine sent its request. Changing
+     * this list changes {@link #EDGE_ARGS}, which makes a UI of an older build
+     * that shares the data folder fail (task T262).
+     */
+    public static final List<String> GOOGLE_MAPS_HOSTS = googleMapsHosts();
+
+    /**
      * The proxy bypass rules of the WebView2 browser process (task T128 (c)):
      * {@code <-loopback>} takes away the implicit bypass of the loopback,
      * link-local and unspecified addresses, and the {@code 127.0.0.1} after it
      * keeps the local delivery of the viewers direct. The order matters: the
      * later rules of Chromium override the earlier ones, and with the two the
-     * other way around the delivery itself would go to the dead proxy.
+     * other way around the delivery itself would go to the dead proxy. After
+     * them (task T137 (b)), one rule {@code https://<host>:443} for each host of
+     * {@link #GOOGLE_MAPS_HOSTS}: a rule names its host only, so none of them
+     * gives back the bypass {@code <-loopback>} takes away.
      */
-    public static final String PROXY_BYPASS_LIST = "<-loopback>;127.0.0.1"; //$NON-NLS-1$
+    public static final String PROXY_BYPASS_LIST = "<-loopback>;127.0.0.1;" //$NON-NLS-1$
+            + GOOGLE_MAPS_HOSTS.stream().map(host -> "https://" + host + ":443") //$NON-NLS-1$ //$NON-NLS-2$
+                    .collect(Collectors.joining(";")); //$NON-NLS-1$
 
     /** The switches of the dead proxy (task T128 (c)), last in {@link #EDGE_ARGS}. */
     public static final String DEAD_PROXY_ARGS = "--proxy-server=" + DEAD_PROXY_SERVER //$NON-NLS-1$
@@ -168,11 +219,14 @@ public final class BrowserDataFolder {
      * runtime (component updates, domain reliability uploads and the other
      * background networking of Chromium) and no hyperlink auditing pings; and,
      * since task T128 (c), the dead proxy ({@link #DEAD_PROXY_ARGS}): no page
-     * shown in a {@code Browser} reaches the network (the network exception of
-     * the map is designed by task T137). The same in every UI, since WebView2
-     * shares a data folder only between processes with the same environment
-     * options (with other ones the {@code Browser} constructor throws an
-     * {@code SWTError} 0x8007139F and the viewer degrades).
+     * shown in a {@code Browser} reaches the network but the hosts of the Google
+     * Maps JavaScript API and of its tiles ({@link #GOOGLE_MAPS_HOSTS}, task
+     * T137 (b)); the tiles of the other sources of the map come through the
+     * local tile delivery of the map, fetched in Java. The same in every UI,
+     * since WebView2 shares a data folder only between processes with the
+     * same environment options (with other ones the {@code Browser}
+     * constructor throws an {@code SWTError} 0x8007139F and the viewer
+     * degrades).
      */
     public static final String EDGE_ARGS = "--disable-features=msSmartScreenProtection" //$NON-NLS-1$
             + " --disable-background-networking --disable-component-update --disable-domain-reliability" //$NON-NLS-1$
@@ -271,6 +325,27 @@ public final class BrowserDataFolder {
     private static Path handedOver;
 
     private BrowserDataFolder() {
+    }
+
+    /**
+     * The hosts of {@link #GOOGLE_MAPS_HOSTS}, in their order: the four hosts
+     * of the API, its images and its fonts, then, for {@code google.com} and
+     * {@code googleapis.com}, each tile server with no digit and with the
+     * digits 0 to 9. Only literals here: the method runs while the class
+     * initializes, before the other static fields.
+     */
+    private static List<String> googleMapsHosts() {
+        List<String> hosts = new ArrayList<>(List.of("maps.googleapis.com", "fonts.googleapis.com", //$NON-NLS-1$ //$NON-NLS-2$
+                "maps.gstatic.com", "fonts.gstatic.com")); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String domain : List.of("google.com", "googleapis.com")) { //$NON-NLS-1$ //$NON-NLS-2$
+            for (String server : List.of("khm", "khms", "mt", "mts")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                hosts.add(server + '.' + domain);
+                for (int digit = 0; digit <= 9; digit++) {
+                    hosts.add(server + digit + '.' + domain);
+                }
+            }
+        }
+        return List.copyOf(hosts);
     }
 
     /**

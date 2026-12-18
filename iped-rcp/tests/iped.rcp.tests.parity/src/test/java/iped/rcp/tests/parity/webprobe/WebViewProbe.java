@@ -40,17 +40,24 @@ import com.sun.net.httpserver.HttpServer;
  * dead proxy of task T128 (c): what the page measured);</li>
  * <li>with {@code --hold}: {@code PROBE READY}, then it keeps the browsers
  * until a line comes on its standard input, or {@code --seconds} elapse, and
- * ends with {@code PROBE END}.</li>
+ * ends with {@code PROBE END};</li>
+ * <li>with {@code --veto}: {@code PROBE VETOED <URL>} for each navigation the
+ * veto refused (task T137 (b)).</li>
  * </ul>
  * Arguments: {@code --data <folder>} ({@code org.eclipse.swt.browser.EdgeDataDir}),
  * {@code --args <arguments>} ({@code org.eclipse.swt.browser.EdgeArgs};
- * {@code -} for none), {@code --swtlib <folder>} (where SWT extracts its
+ * {@code -} for none), {@code --argsfile <file>} (the same, read from a UTF-8
+ * file: arguments with quotes, such as {@code --host-resolver-rules="MAP ..."},
+ * which a command line of a child JVM would not carry as they are; task
+ * T137 (b)), {@code --swtlib <folder>} (where SWT extracts its
  * libraries, out of the home of the user), {@code --browsers <n>},
  * {@code --hold}, {@code --seconds <n>}, {@code --serve} (the pages come from
  * an HTTP server of the probe on {@code 127.0.0.1}, under opaque paths as the
  * local delivery of the viewers gives them, instead of {@code setText}),
  * {@code --page <file>} (with {@code --serve}: the page served, the bytes of
- * that HTML file, instead of the green page), {@code --veto} (every navigation
+ * that HTML file, instead of the green page), {@code --text <file>} (without
+ * {@code --serve}: the HTML of that UTF-8 file shown by {@code setText}, as the
+ * map page is shown, task T137 (b)), {@code --veto} (every navigation
  * but the one to the page of a browser is vetoed in
  * {@code LocationListener.changing}, as the navigation veto of the viewers
  * does: the engine still sends the request of a vetoed navigation, spike S1),
@@ -75,10 +82,13 @@ public final class WebViewProbe {
         int seconds = 600;
         int report = -1;
         String page = null;
+        String text = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--data" -> data = args[++i]; //$NON-NLS-1$
                 case "--args" -> arguments = args[++i]; //$NON-NLS-1$
+                case "--argsfile" -> arguments = Files.readString(Path.of(args[++i]), StandardCharsets.UTF_8).strip(); //$NON-NLS-1$
+                case "--text" -> text = Files.readString(Path.of(args[++i]), StandardCharsets.UTF_8); //$NON-NLS-1$
                 case "--swtlib" -> swtLibrary = args[++i]; //$NON-NLS-1$
                 case "--browsers" -> browsers = Integer.parseInt(args[++i]); //$NON-NLS-1$
                 case "--hold" -> hold = true; //$NON-NLS-1$
@@ -104,7 +114,7 @@ public final class WebViewProbe {
             Run.run(browsers, hold, seconds,
                     server == null ? null : "http://127.0.0.1:" + server.getAddress().getPort() //$NON-NLS-1$
                             + "/0123456789abcdef0123456789abcdef/doc/", //$NON-NLS-1$
-                    veto, report);
+                    text, veto, report);
         } finally {
             if (server != null) {
                 server.stop(0);
@@ -132,7 +142,8 @@ public final class WebViewProbe {
     /** The SWT part, loaded only after the system properties are set. */
     private static final class Run {
 
-        static void run(int count, boolean hold, int seconds, String base, boolean veto, int report) throws IOException {
+        static void run(int count, boolean hold, int seconds, String base, String text, boolean veto, int report)
+                throws IOException {
             Display display = new Display();
             try {
                 Shell shell = new Shell(display);
@@ -155,6 +166,10 @@ public final class WebViewProbe {
                                 @Override
                                 public void changing(LocationEvent event) {
                                     event.doit = own.equals(event.location);
+                                    if (!event.doit) {
+                                        System.out.println("PROBE VETOED " + event.location); //$NON-NLS-1$
+                                        System.out.flush();
+                                    }
                                 }
                             });
                             browser.addOpenWindowListener(event -> event.required = true);
@@ -166,7 +181,8 @@ public final class WebViewProbe {
                             }
                         });
                         if (base == null) {
-                            browser.setText("<html><body style=\"background:#00b400\">probe " + i + "</body></html>"); //$NON-NLS-1$ //$NON-NLS-2$
+                            browser.setText(text != null ? text
+                                    : "<html><body style=\"background:#00b400\">probe " + i + "</body></html>"); //$NON-NLS-1$ //$NON-NLS-2$
                         } else {
                             browser.setUrl(base + (i + 1) + '/');
                         }

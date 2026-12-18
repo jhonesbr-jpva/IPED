@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -120,8 +121,11 @@ import iped.rcp.specialized.parts.MapPart;
  * <li>{@code l_}: without the tile server the page works, without tiles
  * (MP-12);</li>
  * <li>{@code m_}: a source of Google mounts a new page with the Maps JavaScript
- * API and GoogleMutant, which the dead proxy keeps from loading; a new key
- * mounts it again, another type of the same key does not, and a template
+ * API and GoogleMutant; with the network the API loads, its hosts being in the
+ * bypass list of the dead proxy (task T137 (b), user decision of 2026-12-16),
+ * and without it the page reports the API that did not load (a WARN of the
+ * part, once per page, also for a script of the API the policy refuses); a new
+ * key mounts it again, another type of the same key does not, and a template
  * source takes them away (DS-06(b), D-4);</li>
  * <li>{@code n_}: a near-live reload builds the index of the new source, and a
  * case switch mounts a new page for the new session (MP-13).</li>
@@ -559,10 +563,15 @@ public class MapPartTest {
     // m_
 
     @Test
-    public void m_googleSourcesMountTheApiWhichTheDeadProxyKeepsFromLoading() throws Exception {
+    public void m_googleSourcesMountTheApiWhichLoadsThroughTheBypassOfTheDeadProxy() throws Exception {
         List<GeoItem> items = installSynthetic();
         int markers = items.stream().mapToInt(item -> item.locations().size()).sum();
         long generation = ui(() -> part.bridge().generation());
+        // T137 (b): the hosts of the Maps JavaScript API are in the bypass list of the dead proxy, so the API
+        // loads where this machine reaches them (the test JVM tells), and the page reports it when it does not
+        boolean network = reachable("maps.googleapis.com", 443);
+        LOGGER.info("T137 (b) m_: maps.googleapis.com reachable from the test JVM: {}", network);
+        int failures = ui(part::mapsApiFailures);
         ui(() -> {
             part.applySource(new TileSource(MapTileSettings.googleUrl("Roadmap", "KEY-A")));
             return null;
@@ -572,8 +581,7 @@ public class MapPartTest {
         assertEquals("function", eval("return typeof L.gridLayer.googleMutant;"));
         String policy = (String) eval("return document.querySelector('meta[http-equiv=\"Content-Security-Policy\"]').getAttribute('content');");
         assertTrue(policy, policy.contains("https://*.googleapis.com"));
-        Thread.sleep(3000);
-        assertEquals("the Maps JavaScript API cannot load: the web engine has no network", "undefined", eval("return typeof google;"));
+        failures = apiLoadsOrIsReported(network, failures);
 
         ui(() -> {
             part.applySource(new TileSource(MapTileSettings.googleUrl("Roadmap", "KEY-B")));
@@ -581,6 +589,21 @@ public class MapPartTest {
         });
         waitPage(generation + 2, markers);
         assertEquals(Boolean.TRUE, eval("return !!document.querySelector('script#mapsapi[src*=\"key=KEY-B\"]');"));
+        failures = apiLoadsOrIsReported(network, failures);
+        // a script of the API that the policy of the page refuses: one report per page (none more when the API
+        // of the page did not load already)
+        execute("var s = document.createElement('script'); s.id = 'mapsapi'; s.src = 'http://127.0.0.1:1/t137b.js';"
+                + " document.head.appendChild(s);");
+        if (network) {
+            int before = failures;
+            waitFor("the page reports the script of the API that did not load", () -> ui(part::mapsApiFailures) == before + 1);
+            failures++;
+        }
+        execute("var s = document.createElement('script'); s.id = 'mapsapi'; s.src = 'http://127.0.0.1:1/t137b-2.js';"
+                + " document.head.appendChild(s);");
+        Thread.sleep(1500);
+        waitIdle();
+        assertEquals("one report per page", failures, (int) ui(part::mapsApiFailures));
 
         ui(() -> {
             part.applySource(new TileSource(MapTileSettings.googleUrl("Hybrid", "KEY-B")));
@@ -626,6 +649,34 @@ public class MapPartTest {
 
     // ------------------------------------------------------------------
     // helpers: the map
+
+    /**
+     * With {@code network}, the Maps JavaScript API of the page loads (task
+     * T137 (b)) and no failure is reported; without it, the page reports the
+     * API that did not load (one more WARN of the part). Gives the reports so
+     * far.
+     */
+    private int apiLoadsOrIsReported(boolean network, int failures) {
+        if (network) {
+            waitFor("the Maps JavaScript API loads through the bypass of the dead proxy",
+                    () -> Boolean.TRUE.equals(eval("return typeof google === 'object' && !!google.maps && typeof google.maps.Map === 'function';")));
+            assertEquals("no report of an API that did not load", failures, (int) ui(part::mapsApiFailures));
+            return failures;
+        }
+        waitFor("the page reports the Maps JavaScript API that did not load", () -> ui(part::mapsApiFailures) == failures + 1);
+        assertEquals("undefined", eval("return typeof google;"));
+        return failures + 1;
+    }
+
+    /** Whether the test JVM opens a TCP connection to {@code host}:{@code port} within 5 s (the network). */
+    private static boolean reachable(String host, int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, port), 5_000);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
 
     /** Four listed items with locations of their own; the second has three (D-1). */
     private List<GeoItem> installSynthetic() throws Exception {
