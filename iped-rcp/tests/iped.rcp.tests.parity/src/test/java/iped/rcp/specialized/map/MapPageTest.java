@@ -50,7 +50,8 @@ import iped.rcp.core.geo.MapTileSettings.TileSource;
  * {@code data:} URIs.</li>
  * <li>The contract of the shim: every {@code window.app.*} the resources call
  * has an implementation; the scripts of this bundle are ASCII and never close
- * their script element.</li>
+ * their script element; since task T137 (b), a script of the Maps JavaScript
+ * API that does not load ({@code script#mapsapi}) is reported to the bridge.</li>
  * <li>The URL of the tiles goes in JSON, never between single quotes, and the
  * texts of the toolbar HTML-encoded (D-7).</li>
  * </ul>
@@ -244,9 +245,29 @@ class MapPageTest {
         assertTrue(app.contains("fireChangeTileServer: function"), "getMap().fireChangeTileServer()");
         // every function the shim and the page script call is a function of the bridge
         for (String function : List.of(MapBridge.READY_FUNCTION, MapBridge.CLICK_FUNCTION, MapBridge.CHECK_FUNCTION,
-                MapBridge.SELECT_FUNCTION, MapBridge.KML_FUNCTION, MapBridge.TILES_FUNCTION, MapBridge.NOTE_FUNCTION)) {
+                MapBridge.SELECT_FUNCTION, MapBridge.KML_FUNCTION, MapBridge.TILES_FUNCTION, MapBridge.NOTE_FUNCTION,
+                MapBridge.API_FUNCTION)) {
             assertTrue(shim.contains("'" + function + "'"), "the shim calls " + function);
         }
+    }
+
+    /**
+     * T137 (b): the shim reports a failure to load the script of the Maps
+     * JavaScript API of the Google mode by the id the page gives it
+     * ({@code mapsapi}), from the capture phase of the window (the error event
+     * of a script does not bubble), through the function of the bridge.
+     */
+    @Test
+    void theShimReportsTheScriptOfTheApiOfTheGoogleModeThatDoesNotLoad() {
+        assertTrue(page(GOOGLE, null).contains("<script id=\"mapsapi\" src=\"" + MapPage.MAPS_API),
+                "the script of the API has the id the shim watches");
+        String shim = MapPage.resource(MapPage.SHIM);
+        int listener = shim.indexOf("window.addEventListener('error', function (event) {");
+        assertTrue(listener > 0, "a listener of the error events of the window");
+        String body = shim.substring(listener, shim.indexOf("}, true);", listener));
+        assertTrue(body.contains("target.id === 'mapsapi'"), body);
+        assertTrue(body.contains("target.localName === 'script'"), body);
+        assertTrue(shim.contains("call('" + MapBridge.API_FUNCTION + "', [generation]);"), "reported with the generation");
     }
 
     @Test
