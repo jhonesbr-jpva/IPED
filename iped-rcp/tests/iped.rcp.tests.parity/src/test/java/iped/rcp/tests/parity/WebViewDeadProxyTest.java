@@ -793,24 +793,30 @@ class WebViewDeadProxyTest {
         if (hello.get() != 1) {
             return "(not a client hello)"; //$NON-NLS-1$
         }
-        hello.position(hello.position() + 3 + 2 + 32); // its length, its version, the random
-        hello.position(hello.position() + (hello.get() & 0xff)); // the session id
-        hello.position(hello.position() + (hello.getShort() & 0xffff)); // the cipher suites
-        hello.position(hello.position() + (hello.get() & 0xff)); // the compression methods
-        int end = hello.position() + (hello.getShort() & 0xffff);
+        skip(hello, 3 + 2 + 32); // its length, its version, the random
+        skip(hello, hello.get() & 0xff); // the session id
+        skip(hello, hello.getShort() & 0xffff); // the cipher suites
+        skip(hello, hello.get() & 0xff); // the compression methods
+        int extensions = hello.getShort() & 0xffff;
+        int end = hello.position() + extensions;
         while (hello.position() + 4 <= end) {
             int extension = hello.getShort() & 0xffff;
             int length = hello.getShort() & 0xffff;
             if (extension == 0) {
                 // server_name: the length of the list, the type of the name, its length, the name
-                hello.position(hello.position() + 3);
+                skip(hello, 3);
                 byte[] name = new byte[hello.getShort() & 0xffff];
                 hello.get(name);
                 return new String(name, StandardCharsets.US_ASCII).toLowerCase(Locale.ROOT);
             }
-            hello.position(hello.position() + length);
+            skip(hello, length);
         }
         return "(no server name)"; //$NON-NLS-1$
+    }
+
+    /** Moves {@code buffer} {@code bytes} ahead (the count read before the position is taken). */
+    private static void skip(ByteBuffer buffer, int bytes) {
+        buffer.position(buffer.position() + bytes);
     }
 
     /**
