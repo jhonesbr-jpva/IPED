@@ -3,6 +3,10 @@ package iped.rcp.viewers.office;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
@@ -63,6 +67,9 @@ final class OfficeCopies {
 
     private static final int BUFFER_SIZE = 1 << 16;
 
+    /** How much of a CSV is read to tell UTF-8 from the character set of the system. */
+    static final int CHARSET_WINDOW = 1 << 20;
+
     private OfficeCopies() {
     }
 
@@ -104,9 +111,12 @@ final class OfficeCopies {
                             e.toString());
                 }
             }
+            String[] options = OfficeTypes.importOptions(type,
+                    OfficeTypes.needsCharsetCheck(type) && startsAsUtf8(copy));
             done = true;
             return new OfficeDocument(input.stamp(), copy, input.name(), type, input.highlightTerms(),
-                    !loadExtension.equals(extension));
+                    !loadExtension.equals(extension), options == null ? null : options[0],
+                    options == null ? null : options[1]);
         } finally {
             if (!done) {
                 delete(copy);
@@ -187,6 +197,22 @@ final class OfficeCopies {
             start = next;
         }
         return out.toString();
+    }
+
+    /**
+     * Whether the first {@value #CHARSET_WINDOW} bytes of {@code file} are
+     * valid UTF-8 (a sequence cut by the end of the window is not an error).
+     */
+    static boolean startsAsUtf8(Path file) throws IOException {
+        byte[] head;
+        boolean whole;
+        try (InputStream in = Files.newInputStream(file)) {
+            head = in.readNBytes(CHARSET_WINDOW);
+            whole = in.read() < 0;
+        }
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        return !decoder.decode(ByteBuffer.wrap(head), CharBuffer.allocate(head.length + 1), whole).isError();
     }
 
     /**

@@ -27,6 +27,18 @@ public final class OfficeTypes {
     /** The extension of a PowerPoint Open XML slide show, which the office opens running. */
     static final String PPSX = "ppsx"; //$NON-NLS-1$
 
+    /** The import filter of LibreOffice for CSV files. */
+    static final String CSV_FILTER = "Text - txt - csv (StarCalc)"; //$NON-NLS-1$
+
+    /** The import filter of LibreOffice for dBase files. */
+    static final String DBASE_FILTER = "dBase"; //$NON-NLS-1$
+
+    /**
+     * The character set of a dBase file: {@code IBM_850}, what the dBase import
+     * of LibreOffice uses when it gets no options through the API.
+     */
+    static final String DBASE_OPTIONS = "IBM_850"; //$NON-NLS-1$
+
     /** The extensions a copy may get: short, plain names only. */
     private static final Pattern SAFE_EXTENSION = Pattern.compile("[A-Za-z0-9]{1,16}"); //$NON-NLS-1$
 
@@ -111,6 +123,38 @@ public final class OfficeTypes {
     /** Whether the copy of a document of {@code extension} and {@code contentType} needs the PPTX content type. */
     static boolean needsPresentationContentType(String extension, String contentType) {
         return isPresentation(contentType) && PPSX.equals(extension.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * The import filter and its options for {@code contentType}, so the office
+     * never asks for them: loaded with a visible frame, as the legacy viewer
+     * loaded them, the CSV and dBase imports of LibreOffice open their options
+     * dialog (the text import, the character set) and the load waits for an
+     * answer — in the legacy UI the dialog went to the user, here it would hold
+     * the worker of the viewer (spike S3, research R15.11; divergence DV-139).
+     * CSV: separated by comma, semicolon or tab, text in double quotes, from the
+     * first line, in UTF-8 when the start of the content is valid UTF-8, else in
+     * the character set of the system (token {@code 0}). dBase:
+     * {@value #DBASE_OPTIONS}. Any other type: {@code null}, the filter the
+     * office detects, without options.
+     *
+     * @param contentType the type of the content
+     * @param utf8        whether the start of the content is valid UTF-8
+     * @return the filter name and its options, or {@code null}
+     */
+    static String[] importOptions(String contentType, boolean utf8) {
+        if ("text/csv".equals(contentType)) { //$NON-NLS-1$
+            return new String[] { CSV_FILTER, "44/59/9,34," + (utf8 ? "76" : "0") + ",1" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        if ("application/x-dbf".equals(contentType)) { //$NON-NLS-1$
+            return new String[] { DBASE_FILTER, DBASE_OPTIONS };
+        }
+        return null;
+    }
+
+    /** Whether the import options of {@code contentType} depend on the character set of the content. */
+    static boolean needsCharsetCheck(String contentType) {
+        return "text/csv".equals(contentType); //$NON-NLS-1$
     }
 
     /** Whether {@code extension} is a short, plain extension a copy may get. */

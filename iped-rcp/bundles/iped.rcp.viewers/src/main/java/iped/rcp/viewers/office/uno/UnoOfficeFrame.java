@@ -107,12 +107,19 @@ final class UnoOfficeFrame implements OfficeFrame {
     }
 
     @Override
-    public OfficeDocumentState loadReadOnly(URI file) throws IOException {
-        PropertyValue[] descriptor = { property("ReadOnly", Boolean.TRUE), //$NON-NLS-1$
+    public OfficeDocumentState loadReadOnly(URI file, String filterName, String filterOptions) throws IOException {
+        List<PropertyValue> properties = new ArrayList<>(List.of(property("ReadOnly", Boolean.TRUE), //$NON-NLS-1$
                 property("MacroExecutionMode", Short.valueOf(MacroExecMode.NEVER_EXECUTE)), //$NON-NLS-1$
                 property("UpdateDocMode", Short.valueOf(UpdateDocMode.NO_UPDATE)), //$NON-NLS-1$
                 property("AsTemplate", Boolean.FALSE), //$NON-NLS-1$
-                property("Hidden", Boolean.FALSE) }; //$NON-NLS-1$
+                property("Hidden", Boolean.FALSE))); //$NON-NLS-1$
+        if (filterName != null) {
+            properties.add(property("FilterName", filterName)); //$NON-NLS-1$
+        }
+        if (filterOptions != null) {
+            properties.add(property("FilterOptions", filterOptions)); //$NON-NLS-1$
+        }
+        PropertyValue[] descriptor = properties.toArray(PropertyValue[]::new);
         OfficeDocumentState state = load(file.toASCIIString(), descriptor);
         window.setVisible(true);
         return state;

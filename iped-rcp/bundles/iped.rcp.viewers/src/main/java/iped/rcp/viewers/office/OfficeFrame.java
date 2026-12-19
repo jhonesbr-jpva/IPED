@@ -19,7 +19,20 @@ public interface OfficeFrame {
      * @return the state of the loaded document
      * @throws IOException when the office cannot load it or the bridge is gone
      */
-    OfficeDocumentState loadReadOnly(URI file) throws IOException;
+    default OfficeDocumentState loadReadOnly(URI file) throws IOException {
+        return loadReadOnly(file, null, null);
+    }
+
+    /**
+     * Loads {@code file} as {@link #loadReadOnly(URI)} does, with the import
+     * filter {@code filterName} and its {@code filterOptions} when they are not
+     * {@code null} (the CSV and dBase imports, which would otherwise ask for
+     * their options, {@link OfficeTypes#importOptions}).
+     *
+     * @return the state of the loaded document
+     * @throws IOException when the office cannot load it or the bridge is gone
+     */
+    OfficeDocumentState loadReadOnly(URI file, String filterName, String filterOptions) throws IOException;
 
     /**
      * Replaces the document of the frame by a new, empty, hidden Writer

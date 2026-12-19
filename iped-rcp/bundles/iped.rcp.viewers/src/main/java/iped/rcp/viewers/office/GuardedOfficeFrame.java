@@ -19,9 +19,9 @@ final class GuardedOfficeFrame implements OfficeFrame {
     }
 
     @Override
-    public OfficeDocumentState loadReadOnly(URI file) throws IOException {
+    public OfficeDocumentState loadReadOnly(URI file, String filterName, String filterOptions) throws IOException {
         OfficeUiThread.requireNotUiThread("load an office document"); //$NON-NLS-1$
-        return frame.loadReadOnly(file);
+        return frame.loadReadOnly(file, filterName, filterOptions);
     }
 
     @Override

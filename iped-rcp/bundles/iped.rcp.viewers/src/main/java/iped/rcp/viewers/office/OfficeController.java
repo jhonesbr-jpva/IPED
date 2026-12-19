@@ -72,6 +72,13 @@ final class OfficeController {
     /** How long the start of the office may take. */
     static final long START_TIMEOUT_MILLIS = OfficeRuntime.DEFAULT_START_TIMEOUT_MILLIS;
 
+    /**
+     * After a start of the office failed, how long the requests show the
+     * notice without starting it again: a start that fails takes up to
+     * {@link #START_TIMEOUT_MILLIS}, and each document asked would wait as long.
+     */
+    static final long START_RETRY_MILLIS = 120_000;
+
     /** What the controller tells its viewer, on the worker thread (the viewer moves it to the UI thread). */
     interface Listener {
 
@@ -119,6 +126,8 @@ final class OfficeController {
     private volatile long loadingGeneration;
     private volatile OfficeLoad lastLoad;
     private volatile long frameWindow;
+    /** {@code System.nanoTime()} of the last start that failed, 0 after a start that worked. */
+    private volatile long startFailedAt;
 
     // worker thread only
     private OfficeFrame frame;
@@ -168,11 +177,12 @@ final class OfficeController {
             OfficeCopies.delete(document.file());
             return;
         }
-        copies.add(document.file());
-        long requestGeneration = generation.incrementAndGet();
+        // asked before it is a copy of the controller: the sweep of the worker keeps the copy asked last
         requested = document;
         requestedWindow = parentWindow;
         tries.set(0);
+        copies.add(document.file());
+        long requestGeneration = generation.incrementAndGet();
         submit(() -> doLoad(requestGeneration, document, parentWindow));
     }
 
@@ -275,8 +285,7 @@ final class OfficeController {
             return;
         }
         if (requestGeneration != generation.get()) {
-            discard(document); // a newer document or a clear came: this one is never loaded
-            return;
+            return; // a newer document or a clear came: this one is never loaded (the sweep deletes it)
         }
         OfficeRuntime current = runtime;
         if (document == shown && frame != null && current != null && current.isAlive()) {
@@ -292,7 +301,8 @@ final class OfficeController {
         boolean reload = tries.get() > 0;
         try {
             ensureFrame(parentWindow);
-            OfficeDocumentState state = frame.loadReadOnly(document.file().toUri());
+            OfficeDocumentState state = frame.loadReadOnly(document.file().toUri(), document.filterName(),
+                    document.filterOptions());
             OfficeLayoutState layout = frame.adjustLayout();
             boolean slideShow = OfficeTypes.isPresentation(document.contentType()) && frame.isSlideShowRunning();
             replaceShown(document);
@@ -314,7 +324,6 @@ final class OfficeController {
                 LOGGER.info("The office could not load {}: {}", document.name(), e.toString()); //$NON-NLS-1$
                 blankFrame();
                 replaceShown(null);
-                discard(document);
                 listener.loadFailed(document);
             }
         } finally {
@@ -388,8 +397,15 @@ final class OfficeController {
         return started;
     }
 
-    /** Starts a new office; {@code false} when it cannot be started. */
+    /**
+     * Starts a new office; {@code false} when it cannot be started, or when a
+     * start failed less than {@value #START_RETRY_MILLIS} ms ago.
+     */
     private boolean startRuntime() {
+        long failed = startFailedAt;
+        if (failed != 0 && System.nanoTime() - failed < TimeUnit.MILLISECONDS.toNanos(START_RETRY_MILLIS)) {
+            return false;
+        }
         long started = System.nanoTime();
         try {
             OfficeRuntime created = OfficeRuntime.start(installation, folder.get(), START_TIMEOUT_MILLIS);
@@ -399,11 +415,13 @@ final class OfficeController {
             }
             created.bridge().addDisposeListener(() -> bridgeGone(created));
             runtime = created;
+            startFailedAt = 0;
             dropFrame();
             startMillis.add(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
             return true;
         } catch (IOException | RuntimeException e) {
             if (!closed) {
+                startFailedAt = System.nanoTime();
                 LOGGER.warn("LibreOffice could not be started for the Office viewer: {}", e.toString()); //$NON-NLS-1$
             }
             return false;
@@ -418,11 +436,7 @@ final class OfficeController {
         frame = null;
         frameParent = 0;
         frameWindow = 0;
-        OfficeDocument lost = shown;
         shown = null;
-        if (lost != null && lost != requested) {
-            discard(lost);
-        }
     }
 
     /** A frame embedded in {@code parentWindow}, built again when the native window changed. */
@@ -448,20 +462,22 @@ final class OfficeController {
         frameWindow = frame.windowHandle();
     }
 
-    /** The document now in the frame; the copy it replaced is deleted. */
+    /** The document now in the frame; the sweep deletes the copy it replaced. */
     private void replaceShown(OfficeDocument document) {
-        OfficeDocument old = shown;
         shown = document;
-        if (old != null && old != document && old != requested) {
-            discard(old);
-        }
     }
 
-    /** Deletes a copy the frame does not show. */
-    private void discard(OfficeDocument document) {
-        if (document != null && document != shown && OfficeCopies.delete(document.file())) {
-            copies.remove(document.file());
-        }
+    /**
+     * Deletes every copy that the frame does not show and that is not the
+     * document asked last (superseded, replaced, or of a dead office). Worker
+     * thread, after each request.
+     */
+    private void sweep() {
+        OfficeDocument inFrame = shown;
+        OfficeDocument asked = requested;
+        Path keepShown = inFrame == null ? null : inFrame.file();
+        Path keepAsked = asked == null ? null : asked.file();
+        copies.removeIf(file -> !file.equals(keepShown) && !file.equals(keepAsked) && OfficeCopies.delete(file));
     }
 
     /** The UNO bridge of {@code dead} went: an office that ended by itself is restarted. */
@@ -484,6 +500,10 @@ final class OfficeController {
                 } catch (RuntimeException | LinkageError e) {
                     if (!closed) {
                         LOGGER.warn("A request of the Office viewer failed", e); //$NON-NLS-1$
+                    }
+                } finally {
+                    if (!closed) {
+                        sweep();
                     }
                 }
             });

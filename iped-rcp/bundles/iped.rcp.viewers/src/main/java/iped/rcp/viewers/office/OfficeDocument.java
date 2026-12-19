@@ -18,9 +18,12 @@ import java.util.Set;
  * @param slideShow   whether the content was a slide show ({@code pps},
  *                    {@code ppsx}), copied as a presentation so the office does
  *                    not run it
+ * @param filterName    the import filter the office must use, or {@code null}
+ *                      for the one it detects ({@link OfficeTypes#importOptions})
+ * @param filterOptions the options of that filter, or {@code null}
  */
 public record OfficeDocument(long stamp, Path file, String name, String contentType, Set<String> terms,
-        boolean slideShow) {
+        boolean slideShow, String filterName, String filterOptions) {
 
     public OfficeDocument {
         terms = terms == null ? Set.of() : Set.copyOf(terms);
