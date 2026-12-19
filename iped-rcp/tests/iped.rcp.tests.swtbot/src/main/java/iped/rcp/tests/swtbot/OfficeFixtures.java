@@ -36,7 +36,9 @@ import iped.rcp.viewers.office.OfficeProfile;
  *
  * <ul>
  * <li>Flat ODF files (a text, a spreadsheet with two sheets and a presentation
- * with two slides, with the terms {@value #TERM_ALPHA} and {@value #TERM_BETA}),
+ * with two slides, with the terms {@value #TERM_ALPHA} and {@value #TERM_BETA};
+ * since step 3/4 the first term is in several paragraphs, in two sheets — twice
+ * in the first one, in adjacent cells — and on both slides, for the hit legs),
  * written as XML with the JDK, converted by the office of the legs
  * ({@code -DlibreOfficePath}) in headless mode into DOCX, XLSX, ODS, PPTX,
  * PPS and PPSX (since step 2/4 the PPSX gets the content type of a slide show,
@@ -62,7 +64,7 @@ final class OfficeFixtures {
     private static final Logger LOGGER = LoggerFactory.getLogger(OfficeFixtures.class);
 
     /** The version of the fixture list: change it when the list changes, so the case is processed again. */
-    static final String VERSION = "T095-2b"; //$NON-NLS-1$
+    static final String VERSION = "T095-3"; //$NON-NLS-1$
 
     /** A term of every known-content document. */
     static final String TERM_ALPHA = "ipedofficealpha"; //$NON-NLS-1$
@@ -188,8 +190,7 @@ final class OfficeFixtures {
         // processing types as a PPTX: the fixture gets the content type of a slide show, as
         // PowerPoint writes it (step 2/4)
         makeSlideShow(evidence.resolve(SLIDES_PPSX));
-        Files.writeString(evidence.resolve("office-table.csv"), "name,value\r\n" + TERM_ALPHA + ",1\r\n" //$NON-NLS-1$ //$NON-NLS-2$
-                + TERM_BETA + ",2\r\n", StandardCharsets.UTF_8); //$NON-NLS-1$
+        Files.writeString(evidence.resolve(TABLE_CSV), CSV, StandardCharsets.UTF_8);
         Files.copy(repositoryFile("test_mockDoc1.docx"), evidence.resolve(MOCK_DOCX), //$NON-NLS-1$
                 StandardCopyOption.REPLACE_EXISTING);
         Files.copy(repositoryFile("test_dbf.dbf"), evidence.resolve(TABLE_DBF), //$NON-NLS-1$
@@ -262,6 +263,9 @@ final class OfficeFixtures {
                 + "\n</office:body>\n</office:document>\n"; //$NON-NLS-1$
     }
 
+    /** The hand-written CSV: the first term in the second row, the second term in the third. */
+    static final String CSV = "name,value\r\n" + TERM_ALPHA + ",1\r\n" + TERM_BETA + ",2\r\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
     /** A text: three paragraphs, the first term in the first two, the second term in the last two. */
     static String fodt() {
         return document("application/vnd.oasis.opendocument.text", "<office:text>" //$NON-NLS-1$ //$NON-NLS-2$
@@ -271,26 +275,32 @@ final class OfficeFixtures {
                 + "</office:text>"); //$NON-NLS-1$
     }
 
-    /** A spreadsheet: the first term in two sheets, the second term in the second sheet. */
+    /**
+     * A spreadsheet: the first term in two sheets — in the first one twice, in
+     * adjacent cells of a column (A1 and A2, after a word in A2) —, the second
+     * term in the second sheet.
+     */
     static String fods() {
         return document("application/vnd.oasis.opendocument.spreadsheet", "<office:spreadsheet>" //$NON-NLS-1$ //$NON-NLS-2$
                 + "<table:table table:name=\"First\"><table:table-row>" //$NON-NLS-1$
                 + "<table:table-cell office:value-type=\"string\"><text:p>" + TERM_ALPHA + "</text:p></table:table-cell>" //$NON-NLS-1$ //$NON-NLS-2$
                 + "<table:table-cell office:value-type=\"float\" office:value=\"42\"><text:p>42</text:p></table:table-cell>" //$NON-NLS-1$
-                + "</table:table-row></table:table>" //$NON-NLS-1$
+                + "</table:table-row><table:table-row>" //$NON-NLS-1$
+                + "<table:table-cell office:value-type=\"string\"><text:p>Total " + TERM_ALPHA //$NON-NLS-1$
+                + "</text:p></table:table-cell></table:table-row></table:table>" //$NON-NLS-1$
                 + "<table:table table:name=\"Second\"><table:table-row>" //$NON-NLS-1$
                 + "<table:table-cell office:value-type=\"string\"><text:p>" + TERM_BETA + " " + TERM_ALPHA //$NON-NLS-1$ //$NON-NLS-2$
                 + "</text:p></table:table-cell></table:table-row></table:table>" //$NON-NLS-1$
                 + "</office:spreadsheet>"); //$NON-NLS-1$
     }
 
-    /** A presentation: the first term on the first slide, the second term on the second. */
+    /** A presentation: the first term on both slides, the second term on the second. */
     static String fodp() {
         String frame = "<draw:frame svg:x=\"2cm\" svg:y=\"2cm\" svg:width=\"20cm\" svg:height=\"3cm\"><draw:text-box>"; //$NON-NLS-1$
         return document("application/vnd.oasis.opendocument.presentation", "<office:presentation>" //$NON-NLS-1$ //$NON-NLS-2$
                 + "<draw:page draw:name=\"First\">" + frame + "<text:p>" + TERM_ALPHA //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " on the first slide</text:p></draw:text-box></draw:frame></draw:page>" //$NON-NLS-1$
-                + "<draw:page draw:name=\"Second\">" + frame + "<text:p>" + TERM_BETA //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "<draw:page draw:name=\"Second\">" + frame + "<text:p>" + TERM_BETA + " and " + TERM_ALPHA //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 + " on the second slide</text:p></draw:text-box></draw:frame></draw:page>" //$NON-NLS-1$
                 + "</office:presentation>"); //$NON-NLS-1$
     }

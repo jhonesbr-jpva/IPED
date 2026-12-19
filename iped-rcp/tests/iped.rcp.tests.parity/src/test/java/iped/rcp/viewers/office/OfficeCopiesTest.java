@@ -174,6 +174,23 @@ class OfficeCopiesTest {
         }
     }
 
+    /** Step 3/4: the copy of a spreadsheet of less than 20 MB is loaded writable, any other read-only. */
+    @Test
+    void theCopyOfASmallSpreadsheetIsWritable() throws Exception {
+        Path source = Files.write(temp.resolve("sheets.xlsx"), new byte[] { 'P', 'K', 3, 4 }); //$NON-NLS-1$
+        Path session = Files.createDirectories(temp.resolve("session")); //$NON-NLS-1$
+        String xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"; //$NON-NLS-1$
+        OfficeDocument sheets = OfficeCopies.stage(input(source, xlsx, Set.of("term")), session, new NullProgressMonitor()); //$NON-NLS-1$
+        assertTrue(sheets.writable(), sheets.toString());
+        OfficeDocument text = OfficeCopies.stage(input(source, DOCX_TYPE, Set.of()), session, new NullProgressMonitor());
+        assertFalse(text.writable(), text.toString());
+        OfficeDocument csv = OfficeCopies.stage(input(source, "text/csv", Set.of()), session, new NullProgressMonitor()); //$NON-NLS-1$
+        assertFalse(csv.writable(), "the CSV is not a spreadsheet for the legacy rule"); //$NON-NLS-1$
+        for (OfficeDocument each : List.of(sheets, text, csv)) {
+            OfficeCopies.delete(each.file());
+        }
+    }
+
     @Test
     void theStartOfTheContentTellsUtf8() throws Exception {
         assertTrue(OfficeCopies.startsAsUtf8(Files.write(temp.resolve("ascii"), "plain".getBytes(StandardCharsets.US_ASCII)))); //$NON-NLS-1$ //$NON-NLS-2$

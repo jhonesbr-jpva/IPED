@@ -3,6 +3,7 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -11,25 +12,34 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.management.ManagementFactory;
+import java.io.StringReader;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HexFormat;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+
+import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.apache.lucene.document.SortedDocValuesField;
 import org.apache.lucene.search.MatchAllDocsQuery;
@@ -46,12 +56,16 @@ import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.layout.FillLayout;
+import org.eclipse.swt.widgets.Button;
+import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.FixMethodOrder;
@@ -62,9 +76,14 @@ import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
 
 import iped.data.IItem;
 import iped.data.IItemId;
+import iped.engine.config.AnalysisConfig;
+import iped.engine.config.ConfigurationManager;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
@@ -73,26 +92,34 @@ import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.ExternalOpenPolicy;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.session.EngineTempFolder;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 import iped.rcp.core.session.SessionTempFiles;
 import iped.rcp.viewers.SwtMultiViewer;
+import iped.rcp.viewers.html.HtmlContentViewer;
 import iped.rcp.viewers.office.OfficeContentViewer;
 import iped.rcp.viewers.office.OfficeDocumentState;
 import iped.rcp.viewers.office.OfficeDocumentState.Kind;
+import iped.rcp.viewers.office.OfficeEmbedding;
 import iped.rcp.viewers.office.OfficeFrame;
+import iped.rcp.viewers.office.OfficeHit;
 import iped.rcp.viewers.office.OfficeHost;
 import iped.rcp.viewers.office.OfficeInstallation;
 import iped.rcp.viewers.office.OfficeLoad;
 import iped.rcp.viewers.office.OfficeMissingViewer;
+import iped.rcp.viewers.office.OfficePlace;
 import iped.rcp.viewers.office.OfficeRuntime;
+import iped.rcp.viewers.office.OfficeView;
+import iped.rcp.viewers.part.AbstractViewerPart;
 import iped.rcp.viewers.part.PreviewViewerPart;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.views.common.ExternalOpenUi;
 import iped.utils.FileContentSource;
 import iped.viewers.util.LibreOfficeFinder;
 
@@ -156,8 +183,28 @@ import iped.viewers.util.LibreOfficeFinder;
  * class opens the synthetic case through the session service and opens the
  * reference case ({@code -Dcase.dir}) again at the end, with its bookmark
  * files put back ({@link CaseBookmarkFiles}). Linux legs (X11, XWayland): task
- * T154. The highlight and the hit navigation come in step 3/4. Test code is
- * outside FR-031 (research R17).
+ * T154. Test code is outside FR-031 (research R17).
+ *
+ * <p>
+ * Step 3/4 — the hits, with the query of both terms of the synthetic case:
+ * <ul>
+ * <li>for a text (DOCX), spreadsheets (XLSX and ODS, writable copies; CSV,
+ * read-only) and presentations (PPTX, PPS), the hits the viewer found, read
+ * over UNO — their number, order, places and highlight — are the ones the
+ * legacy rules of {@code LibreOfficeViewer.highlightText} give for the known
+ * content of the same documents and the same terms ({@link LegacyHits}, over
+ * the flat ODF sources of {@link OfficeFixtures}), and the first hit is in the
+ * view;</li>
+ * <li>the previous/next buttons of the Preview move one hit at a time, across
+ * the paragraphs, the sheets and the slides, without wrapping, with the
+ * position "N/M";</li>
+ * <li>the copy of a spreadsheet of less than 20 MB is loaded writable, stays
+ * unmodified after the highlight, is deleted once the next document replaced
+ * it (with no question of the office) and the evidence is never written;</li>
+ * <li>in a native Wayland session (the backend of GDK simulated) the viewer
+ * starts no office and shows the localized notice with the remedy and "Open
+ * externally", which opens the item by the policy of the case.</li>
+ * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 public class OfficeViewerTest {
@@ -200,19 +247,40 @@ public class OfficeViewerTest {
     private static final List<String> FORBIDDEN_CLASSES = List.of("LocalOfficeApplication", //$NON-NLS-1$
             "ag.ion.bion.officelayer.NativeView", "com.sun.star.comp.beans."); //$NON-NLS-1$ //$NON-NLS-2$
 
-    /** A document of each type of the Office legs and what the office makes of it. */
-    private record Expected(String name, Kind kind, String copyExtension, boolean slideShow) {
+    /**
+     * A document of each type of the Office legs and what the office makes of
+     * it; the spreadsheets of less than 20 MB (not the CSV nor the dBase file)
+     * are loaded writable since step 3/4.
+     */
+    private record Expected(String name, Kind kind, String copyExtension, boolean slideShow, boolean writable) {
     }
 
-    private static final List<Expected> TYPES = List.of(new Expected(OfficeFixtures.TEXT_DOCX, Kind.TEXT, "docx", false), //$NON-NLS-1$
-            new Expected(OfficeFixtures.SHEETS_XLSX, Kind.SPREADSHEET, "xlsx", false), //$NON-NLS-1$
-            new Expected(OfficeFixtures.SLIDES_PPTX, Kind.PRESENTATION, "pptx", false), //$NON-NLS-1$
-            new Expected(OfficeFixtures.SLIDES_PPS, Kind.PRESENTATION, "ppt", true), //$NON-NLS-1$
-            new Expected(OfficeFixtures.SLIDES_PPSX, Kind.PRESENTATION, "pptx", true), //$NON-NLS-1$
-            new Expected(OfficeFixtures.SHEETS_ODS, Kind.SPREADSHEET, "ods", false), //$NON-NLS-1$
-            new Expected(OfficeFixtures.TABLE_CSV, Kind.SPREADSHEET, "csv", false), //$NON-NLS-1$
-            new Expected(OfficeFixtures.TABLE_DBF, Kind.SPREADSHEET, "dbf", false), //$NON-NLS-1$
-            new Expected(OfficeFixtures.DRAWING_DXF, Kind.DRAWING, "dxf", false)); //$NON-NLS-1$
+    private static final List<Expected> TYPES = List.of(
+            new Expected(OfficeFixtures.TEXT_DOCX, Kind.TEXT, "docx", false, false), //$NON-NLS-1$
+            new Expected(OfficeFixtures.SHEETS_XLSX, Kind.SPREADSHEET, "xlsx", false, true), //$NON-NLS-1$
+            new Expected(OfficeFixtures.SLIDES_PPTX, Kind.PRESENTATION, "pptx", false, false), //$NON-NLS-1$
+            new Expected(OfficeFixtures.SLIDES_PPS, Kind.PRESENTATION, "ppt", true, false), //$NON-NLS-1$
+            new Expected(OfficeFixtures.SLIDES_PPSX, Kind.PRESENTATION, "pptx", true, false), //$NON-NLS-1$
+            new Expected(OfficeFixtures.SHEETS_ODS, Kind.SPREADSHEET, "ods", false, true), //$NON-NLS-1$
+            new Expected(OfficeFixtures.TABLE_CSV, Kind.SPREADSHEET, "csv", false, false), //$NON-NLS-1$
+            new Expected(OfficeFixtures.TABLE_DBF, Kind.SPREADSHEET, "dbf", false, false), //$NON-NLS-1$
+            new Expected(OfficeFixtures.DRAWING_DXF, Kind.DRAWING, "dxf", false, false)); //$NON-NLS-1$
+
+    /** The query of the hit legs: both terms of the known-content documents. */
+    private static final String HITS_QUERY = OfficeFixtures.TERM_ALPHA + " " + OfficeFixtures.TERM_BETA; //$NON-NLS-1$
+
+    /** The documents of the hit leg: a text, two writable spreadsheets, a read-only CSV and two presentations. */
+    private static final List<String> HIT_DOCUMENTS = List.of(OfficeFixtures.TEXT_DOCX, OfficeFixtures.SHEETS_XLSX,
+            OfficeFixtures.SHEETS_ODS, OfficeFixtures.TABLE_CSV, OfficeFixtures.SLIDES_PPTX, OfficeFixtures.SLIDES_PPS);
+
+    /** {@code FontWeight.ULTRABOLD} and {@code FontUnderline.BOLD} of UNO, the legacy highlight of a term. */
+    private static final float ULTRABOLD = 200f;
+    private static final int BOLD_UNDERLINE = 12;
+
+    /** The yellow background and the colors of the legacy highlight. */
+    private static final int YELLOW = 0xFFFF00;
+    private static final int RED = 0xFF0000;
+    private static final int BLACK = 0x000000;
 
     private static OfficeInstallation installation;
     private static List<Path> referenceCase;
@@ -390,7 +458,10 @@ public class OfficeViewerTest {
                 assertEquals(expected.name() + " is a slide show copied as a presentation", expected.slideShow(),
                         load.document().slideShow());
                 assertEquals(expected.name() + ": " + state, expected.kind(), state.kind());
-                assertTrue(expected.name() + " loaded read-only: " + state, state.readOnly());
+                assertEquals(expected.name() + " loaded writable only as the copy of a spreadsheet: " + state,
+                        expected.writable(), load.document().writable());
+                assertEquals(expected.name() + " loaded read-only unless writable: " + state, !expected.writable(),
+                        state.readOnly());
                 assertEquals(expected.name() + ": macros never run", NEVER_EXECUTE, state.macroExecutionMode());
                 assertEquals(expected.name() + ": links never updated", NO_UPDATE, state.updateDocMode());
                 assertFalse(state.modified());
@@ -751,6 +822,253 @@ public class OfficeViewerTest {
         assertEquals("no office started without one", officesBefore, officeProcessesOfThisJvm());
     }
 
+    // ------------------------------------------------------------------
+    // step 3/4: the hits
+
+    /**
+     * With the query of both terms, the hits of a text, of writable and
+     * read-only spreadsheets and of presentations, read over UNO, are those the
+     * legacy rules give for the known content of the same documents: their
+     * number, order, places and highlight; the first hit is in the view, at
+     * "1/M"; the document stays unmodified; the UI thread is never held.
+     */
+    @Test
+    public void l_theHitsOfEachKindFollowTheLegacyRules() throws Exception {
+        openTheSyntheticCase();
+        PreviewViewerPart preview = showThePreview();
+        OfficeContentViewer office = officeViewer(preview);
+        Map<String, ItemId> items = syntheticItems();
+        Set<String> tempBefore = tempListing();
+        List<String> report = new ArrayList<>();
+        long held;
+        runHitsQuery();
+        try (UiThreadHold hold = new UiThreadHold(Display.getDefault())) {
+            for (String name : HIT_DOCUMENTS) {
+                OfficeLoad load = selectFreshAndWaitLoaded(preview, office, items.get(name));
+                Set<String> terms = load.document().terms();
+                assertEquals(name + ": the query gives both terms", Set.of(OfficeFixtures.TERM_ALPHA,
+                        OfficeFixtures.TERM_BETA), terms);
+                List<OfficePlace> expected = LegacyHits.of(name, HtmlContentViewer.legacyTermOrder(terms));
+                List<OfficeHit> hits = office.describeHits();
+                LOGGER.info("T095 (3/4): {}: {} hits in {} ms after the load: {}", name, load.hits(), //$NON-NLS-1$
+                        load.highlightMillis(), hits);
+                assertEquals(name + ": the hits of the legacy rules " + expected + ", found " + hits, expected.size(),
+                        load.hits());
+                assertEquals(name + ": hits read back", expected.size(), hits.size());
+                List<String> order = HtmlContentViewer.legacyTermOrder(terms);
+                for (int i = 0; i < hits.size(); i++) {
+                    OfficeHit hit = hits.get(i);
+                    assertPlace(name + " hit " + (i + 1), expected.get(i), hit.place());
+                    assertEquals(name + " hit " + (i + 1) + ": the term of the legacy order",
+                            LegacyHits.termOf(name, order, i), hit.term());
+                    assertHighlight(name + " hit " + (i + 1), load, hit);
+                }
+                assertTrue(name + ": the known content has hits", !expected.isEmpty());
+                assertEquals(name + ": the position of the first hit", 1, office.currentHit());
+                assertEquals(name + ": M of N/M", expected.size(), office.hitCount());
+                OfficeView view = office.view();
+                assertNotNull(name + ": the view is read", view);
+                assertPlace(name + ": the first hit is in the view", expected.get(0), view.place());
+                if (load.state().kind() == Kind.TEXT) {
+                    assertTrue(name + ": the view cursor selects the first hit: " + view,
+                            view.selection().equalsIgnoreCase(hits.get(0).term()));
+                }
+                OfficeDocumentState now = office.documentState();
+                assertFalse(name + ": the highlight leaves the document unmodified: " + now, now.modified());
+                report.add(name + "=" + hits.size() + " (" + load.highlightMillis() + " ms)"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            held = hold.longestMs();
+        } finally {
+            clearHitsQuery();
+        }
+        legsRun++;
+        LOGGER.info("T095 (3/4): hits as the legacy rules: {}; longest UI thread hold {} ms", report, held); //$NON-NLS-1$
+        System.out.println("T095 (3/4) hits as the legacy rules: " + report + "; longest UI thread hold " + held //$NON-NLS-1$ //$NON-NLS-2$
+                + " ms"); //$NON-NLS-1$
+        assertTrue("the UI thread was held " + held + " ms", held <= MAX_UI_HOLD_MS);
+        assertNoNewTempNames(tempBefore);
+    }
+
+    /**
+     * Previous/next of the Preview move one hit at a time — across the
+     * paragraphs of a text, the sheets of a spreadsheet and the slides of a
+     * presentation — in the order of the legacy rules, with the position
+     * "N/M", and do not wrap at either end.
+     */
+    @Test
+    public void m_previousAndNextMoveOneHitAtATimeWithoutWrapping() throws Exception {
+        openTheSyntheticCase();
+        PreviewViewerPart preview = showThePreview();
+        OfficeContentViewer office = officeViewer(preview);
+        Map<String, ItemId> items = syntheticItems();
+        SWTBot bot = MainWindow.bot();
+        String next = ui(() -> preview.widgetId(AbstractViewerPart.NEXT_HIT));
+        String previous = ui(() -> preview.widgetId(AbstractViewerPart.PREV_HIT));
+        List<String> report = new ArrayList<>();
+        runHitsQuery();
+        try {
+            for (String name : List.of(OfficeFixtures.TEXT_DOCX, OfficeFixtures.SHEETS_ODS, OfficeFixtures.SLIDES_PPTX)) {
+                OfficeLoad load = selectFreshAndWaitLoaded(preview, office, items.get(name));
+                List<OfficePlace> expected = LegacyHits.of(name, HtmlContentViewer.legacyTermOrder(load.document().terms()));
+                int total = expected.size();
+                assertTrue(name + ": the leg needs three hits or more: " + expected, total >= 3);
+                assertEquals(total, load.hits());
+                waitFor(name + ": previous/next enabled by the hits of the input",
+                        () -> bot.toolbarButtonWithId(next).isEnabled() && bot.toolbarButtonWithId(previous).isEnabled(),
+                        10_000);
+                assertAt(name, office, expected, 1);
+                for (int position = 2; position <= total; position++) {
+                    bot.toolbarButtonWithId(next).click();
+                    int target = position;
+                    waitFor(name + ": next to " + target + "/" + total, () -> office.currentHit() == target, 30_000);
+                    assertAt(name, office, expected, target);
+                }
+                bot.toolbarButtonWithId(next).click();
+                // the view is read on the worker after the move: a move done meanwhile would show
+                assertAt(name + " (no wrapping after the last hit)", office, expected, total);
+                for (int position = total - 1; position >= 1; position--) {
+                    bot.toolbarButtonWithId(previous).click();
+                    int target = position;
+                    waitFor(name + ": previous to " + target + "/" + total, () -> office.currentHit() == target, 30_000);
+                    assertAt(name, office, expected, target);
+                }
+                bot.toolbarButtonWithId(previous).click();
+                assertAt(name + " (no wrapping before the first hit)", office, expected, 1);
+                report.add(name + " " + total + " hits"); //$NON-NLS-1$
+            }
+        } finally {
+            clearHitsQuery();
+        }
+        legsRun++;
+        LOGGER.info("T095 (3/4): previous/next through {}", report); //$NON-NLS-1$
+    }
+
+    /**
+     * The copy of a spreadsheet of less than 20 MB is loaded writable (Calc
+     * takes the highlight only then), stays unmodified after the highlight and
+     * goes once the next document replaced it — which loads with no restart,
+     * so the frame did not ask to save the highlighted copy —; the evidence is
+     * never written.
+     */
+    @Test
+    public void n_theSpreadsheetCopyIsWritableAndGoesWhenReplaced() throws Exception {
+        openTheSyntheticCase();
+        PreviewViewerPart preview = showThePreview();
+        OfficeContentViewer office = officeViewer(preview);
+        Map<String, ItemId> items = syntheticItems();
+        Path evidence = OfficeFixtures.folder().resolve("evidence").resolve(OfficeFixtures.SHEETS_XLSX); //$NON-NLS-1$
+        String digest = sha256(evidence);
+        FileTime modified = Files.getLastModifiedTime(evidence);
+        Path session = SessionTempFiles.folder();
+        Set<String> tempBefore = tempListing();
+        runHitsQuery();
+        try {
+            OfficeLoad sheets = selectFreshAndWaitLoaded(preview, office, items.get(OfficeFixtures.SHEETS_XLSX));
+            int restarts = office.restarts();
+            int deaths = office.deaths();
+            Path copy = sheets.document().file();
+            assertTrue("the copy of a spreadsheet of less than 20 MB is writable", sheets.document().writable());
+            assertFalse("and loaded writable: " + sheets.state(), sheets.state().readOnly());
+            assertEquals("the copy is in the session folder: " + copy, session.toRealPath(), copy.toRealPath().getParent());
+            assertTrue("the spreadsheet has hits", sheets.hits() > 0);
+            OfficeDocumentState highlighted = office.documentState();
+            assertFalse("still writable: " + highlighted, highlighted.readOnly());
+            assertFalse("the highlight leaves the copy unmodified: " + highlighted, highlighted.modified());
+            assertNoLockFileBeside(copy);
+            OfficeLoad text = selectFreshAndWaitLoaded(preview, office, items.get(OfficeFixtures.TEXT_DOCX));
+            assertTrue("the text is read-only: " + text.state(), text.state().readOnly());
+            waitFor("the copy of the spreadsheet is deleted once the text replaced it: " + copy,
+                    () -> !Files.exists(copy), 20_000);
+            assertEquals("no restart: the frame did not ask to save the highlighted copy", restarts, office.restarts());
+            assertEquals("no office ended by itself", deaths, office.deaths());
+            LOGGER.info("T095 (3/4): writable copy {} ({} hits) replaced by {} in {} ms", copy.getFileName(), //$NON-NLS-1$
+                    sheets.hits(), OfficeFixtures.TEXT_DOCX, text.millis());
+        } finally {
+            clearHitsQuery();
+        }
+        legsRun++;
+        assertEquals("the evidence of the spreadsheet is never written", digest, sha256(evidence));
+        assertEquals(modified, Files.getLastModifiedTime(evidence));
+        assertNoNewTempNames(tempBefore);
+    }
+
+    /**
+     * In a native Wayland session (the backend of GDK simulated: the platform
+     * {@code gtk} without {@code x11}) the viewer is degraded from its
+     * creation: no office starts, the localized notice with the remedy shows,
+     * there is no hit navigation nor image, the image types go to the image
+     * viewer, and "Open externally" opens the item shown by the policy of the
+     * case (the launcher of the tests records the file).
+     */
+    @Test
+    public void o_inANativeWaylandSessionTheViewerDegradesWithTheNotice() throws Exception {
+        openTheSyntheticCase();
+        Map<String, ItemId> items = syntheticItems();
+        ItemId docx = items.get(OfficeFixtures.TEXT_DOCX);
+        Path fixture = OfficeFixtures.folder().resolve("evidence").resolve(OfficeFixtures.TEXT_DOCX); //$NON-NLS-1$
+        assertTrue(Files.isRegularFile(fixture));
+        Set<Long> officesBefore = officeProcessesOfThisJvm();
+        Path session = SessionTempFiles.folder();
+        Set<String> sessionBefore = listing(session);
+        Properties analysis = ConfigurationManager.get().findObject(AnalysisConfig.class).getConfiguration();
+        String savedPolicy = analysis.getProperty(ExternalOpenPolicy.CONFIG_KEY);
+        List<String> launched = new CopyOnWriteArrayList<>();
+        Predicate<String> savedLauncher = ExternalOpenUi.setLauncher(path -> {
+            launched.add(path);
+            return true;
+        });
+        OfficeContentViewer viewer = new OfficeContentViewer(installation, new OfficeEmbedding("gtk", "wayland")); //$NON-NLS-1$ //$NON-NLS-2$
+        try (Probe probe = new Probe("T095 native Wayland", viewer, Map.of(ICaseSessionManager.class, sessionManager()))) { //$NON-NLS-1$
+            analysis.setProperty(ExternalOpenPolicy.CONFIG_KEY, "always"); //$NON-NLS-1$
+            assertTrue("degraded from its creation", viewer.isDegraded());
+            assertFalse("the images go to the image viewer", viewer.supports("image/x-pcx")); //$NON-NLS-1$
+            assertTrue(viewer.supports(OfficeFixtures.DOCX));
+            assertNull("no hit navigation", viewer.hits());
+            ViewerInput input = new ViewerInput(PROBE_STAMPS.incrementAndGet(), docx, null, null,
+                    new FileContentSource(fixture.toFile()), OfficeFixtures.DOCX, OfficeFixtures.DOCX,
+                    Set.of(OfficeFixtures.TERM_ALPHA), null, null, null, OfficeFixtures.TEXT_DOCX);
+            probe.show(input);
+            waitFor("the degraded viewer shows the document", () -> probe.shown.get() == input.stamp(), LOAD_TIMEOUT_MS);
+            String notice = ui(() -> labelText(viewer.topControl(), OfficeContentViewer.DEGRADED_NOTICE_ID));
+            assertEquals("the localized notice", Messages.getString(OfficeContentViewer.WAYLAND_KEY), notice);
+            assertFalse("a catalog text, not the raw key", notice.startsWith("!")); //$NON-NLS-1$
+            assertTrue("the notice gives the remedy: " + notice, notice.contains("GDK_BACKEND=x11")); //$NON-NLS-1$
+            assertNull("no image of a document not shown", ui(viewer::snapshot));
+            Button open = ui(viewer::degradedOpenButton);
+            assertNotNull(open);
+            assertTrue("Open externally is enabled for the item shown", ui(open::isEnabled));
+            new SWTBotButton(open).click();
+            waitFor("the item opens outside by the policy of the case", () -> !launched.isEmpty(), 30_000);
+            assertTrue("the file of the item: " + launched, launched.get(0).toLowerCase(Locale.ROOT).endsWith(".docx")); //$NON-NLS-1$
+            ui(() -> {
+                viewer.clear();
+                return null;
+            });
+            assertFalse("nothing to open without a document", ui(open::isEnabled));
+            assertEquals("no office started in a native Wayland session", officesBefore, officeProcessesOfThisJvm());
+            assertNull("no office runs", viewer.runtimeFolder());
+            assertEquals(Set.of(), viewer.copies());
+        } finally {
+            ExternalOpenUi.setLauncher(savedLauncher);
+            if (savedPolicy == null) {
+                analysis.remove(ExternalOpenPolicy.CONFIG_KEY);
+            } else {
+                analysis.setProperty(ExternalOpenPolicy.CONFIG_KEY, savedPolicy);
+            }
+            // the legacy external opening hands the file over read-only (ExternalOpenPolicy.prepareFile):
+            // the fixture is made writable again, so the build can clean target/
+            if (!fixture.toFile().canWrite() && !fixture.toFile().setWritable(true)) {
+                LOGGER.warn("T095: the fixture {} stays read-only", fixture); //$NON-NLS-1$
+            }
+        }
+        assertTrue("the degraded viewer was shut down with its control", viewer.isShutDown());
+        Set<String> added = new TreeSet<>(listing(session));
+        added.removeAll(sessionBefore);
+        assertTrue("no copy of the Office viewer in the session folder: " + added,
+                added.stream().noneMatch(name -> name.startsWith("office-"))); //$NON-NLS-1$
+        legsRun++;
+    }
+
     /**
      * No class of NOA nor of the officebean was loaded, and the UNO pipe came
      * from the child-first loader over the UNO jar of the wrapper.
@@ -1029,7 +1347,294 @@ public class OfficeViewerTest {
     }
 
     // ------------------------------------------------------------------
-    // the probe multi-viewer of the legs j_ and k_
+    // the hits (step 3/4)
+
+    /** Runs the query of both terms (the results part shows meanwhile), then shows the Preview again. */
+    private static void runHitsQuery() {
+        showPart(HtmlViewerTest.RESULTS_PART_ID);
+        SearchBarDriver.runSearch(MainWindow.bot(), HITS_QUERY, LOAD_TIMEOUT_MS);
+        showThePreview();
+    }
+
+    /** Lists the case again without a query; a failure is only logged (the class opens the reference case at the end). */
+    private static void clearHitsQuery() {
+        try {
+            select(null);
+            showPart(HtmlViewerTest.RESULTS_PART_ID);
+            SearchBarDriver.runSearch(MainWindow.bot(), "", LOAD_TIMEOUT_MS); //$NON-NLS-1$
+        } catch (Throwable t) {
+            LOGGER.warn("T095 (3/4): the query of the hit legs could not be cleared", t); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * {@link #selectAndWaitLoaded} after an empty selection, so the item is
+     * resolved again with the highlight of the query even when it was the one
+     * selected last.
+     */
+    private static OfficeLoad selectFreshAndWaitLoaded(PreviewViewerPart preview, OfficeContentViewer office,
+            ItemId id) {
+        select(null);
+        return selectAndWaitLoaded(preview, office, id);
+    }
+
+    /** The viewer is at hit {@code position} of the hits of the legacy rules, and its view shows it. */
+    private static void assertAt(String name, OfficeContentViewer office, List<OfficePlace> expected, int position)
+            throws Exception {
+        OfficeView view = office.view();
+        String at = name + " at " + position + "/" + expected.size(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(at + ": N of N/M", position, office.currentHit());
+        assertEquals(at + ": M of N/M", expected.size(), office.hitCount());
+        assertNotNull(at + ": the view is read", view);
+        assertPlace(at + ": the view shows the hit", expected.get(position - 1), view.place());
+    }
+
+    /** The place read over UNO is the expected one (the fields of its kind). */
+    private static void assertPlace(String what, OfficePlace expected, OfficePlace actual) {
+        assertNotNull(what + ": no place read, expected " + expected, actual);
+        assertEquals(what + ": " + actual, expected.kind(), actual.kind());
+        switch (expected.kind()) {
+            case TEXT:
+                assertEquals(what + ": the paragraph", expected.paragraph(), actual.paragraph());
+                assertEquals(what + ": the offset in " + expected.paragraph(), expected.offset(), actual.offset());
+                break;
+            case SPREADSHEET:
+                assertEquals(what + ": the sheet of " + actual, expected.part(), actual.part());
+                if (expected.partName() != null) {
+                    assertEquals(what + ": the name of the sheet", expected.partName(), actual.partName());
+                }
+                assertEquals(what + ": the row of " + actual, expected.row(), actual.row());
+                assertEquals(what + ": the column of " + actual, expected.column(), actual.column());
+                break;
+            default:
+                assertEquals(what + ": the slide of " + actual, expected.part(), actual.part());
+                break;
+        }
+    }
+
+    /**
+     * The highlight of the legacy viewer, read back over UNO: in a text, a
+     * yellow background on black text; in a writable spreadsheet, a yellow cell
+     * with the term in red, bold and underlined; in a read-only one (the CSV),
+     * nothing changed, since Calc refuses changes through the API to a read-only
+     * document (why the legacy viewer copied the spreadsheets); in a
+     * presentation, the term in red, bold and underlined.
+     */
+    private static void assertHighlight(String what, OfficeLoad load, OfficeHit hit) {
+        String text = hit.text() == null ? "" : hit.text().toLowerCase(Locale.ROOT); //$NON-NLS-1$
+        assertTrue(what + ": the text of the hit has the term: " + hit, text.contains(hit.term()));
+        switch (hit.place().kind()) {
+            case TEXT:
+                assertEquals(what + ": yellow background " + hit, YELLOW, hit.backColor());
+                assertEquals(what + ": black text " + hit, BLACK, hit.charColor());
+                break;
+            case SPREADSHEET:
+                if (load.document().writable()) {
+                    assertEquals(what + ": yellow cell " + hit, YELLOW, hit.backColor());
+                    assertEquals(what + ": red term " + hit, RED, hit.charColor());
+                    assertEquals(what + ": bold term " + hit, ULTRABOLD, hit.charWeight(), 0.01f);
+                    assertEquals(what + ": underlined term " + hit, BOLD_UNDERLINE, hit.charUnderline());
+                } else {
+                    assertTrue(what + ": a read-only spreadsheet keeps its cells " + hit, hit.backColor() != YELLOW);
+                    assertTrue(what + ": and its characters " + hit, hit.charColor() != RED);
+                }
+                break;
+            default:
+                assertEquals(what + ": red term " + hit, RED, hit.charColor());
+                assertEquals(what + ": bold term " + hit, ULTRABOLD, hit.charWeight(), 0.01f);
+                assertEquals(what + ": underlined term " + hit, BOLD_UNDERLINE, hit.charUnderline());
+                break;
+        }
+    }
+
+    /** The text of the label of SWTBot id {@code id} under {@code root}, or {@code null}. UI thread. */
+    private static String labelText(Control root, String id) {
+        if (root == null) {
+            return null;
+        }
+        if (root instanceof Label label && id.equals(label.getData(AbstractViewerPart.SWTBOT_KEY))) {
+            return label.getText();
+        }
+        if (root instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                String text = labelText(child, id);
+                if (text != null) {
+                    return text;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String sha256(Path file) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))); //$NON-NLS-1$
+    }
+
+    /**
+     * The hits the legacy {@code LibreOfficeViewer.highlightText}
+     * ({@code LibreOfficeViewer.java:636-849}) finds in the known content of a
+     * document of the synthetic case, in its order — the oracle of the hit
+     * legs, computed from the flat ODF sources of {@link OfficeFixtures} (and
+     * its CSV), never from the office:
+     * <ul>
+     * <li>a text: for each term, in the legacy order of the terms, every
+     * occurrence in each paragraph (the search of Writer: case-insensitive, not
+     * as a whole word, without overlap);</li>
+     * <li>a spreadsheet: for each term, for each sheet, every cell whose text has
+     * the term, column by column (the legacy loops walked the ranges the search
+     * of each sheet found, which searches by columns);</li>
+     * <li>a presentation: for each term, each slide whose text has the term,
+     * once.</li>
+     * </ul>
+     */
+    static final class LegacyHits {
+
+        private static final String TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"; //$NON-NLS-1$
+        private static final String TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"; //$NON-NLS-1$
+        private static final String DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"; //$NON-NLS-1$
+
+        /** A hit of the oracle. */
+        record Hit(String term, OfficePlace place) {
+        }
+
+        /** A sheet: its name ({@code null} when the office names it, as a CSV) and its rows of cell texts. */
+        record Sheet(String name, List<List<String>> rows) {
+        }
+
+        private LegacyHits() {
+        }
+
+        /** The places of the hits of document {@code name} for {@code terms} (in the legacy order). */
+        static List<OfficePlace> of(String name, List<String> terms) throws Exception {
+            return hits(name, terms).stream().map(Hit::place).toList();
+        }
+
+        /** The term of hit {@code index}. */
+        static String termOf(String name, List<String> terms, int index) throws Exception {
+            return hits(name, terms).get(index).term();
+        }
+
+        static List<Hit> hits(String name, List<String> terms) throws Exception {
+            switch (name) {
+                case OfficeFixtures.TEXT_DOCX:
+                    return text(paragraphs(OfficeFixtures.fodt()), terms);
+                case OfficeFixtures.SHEETS_XLSX:
+                case OfficeFixtures.SHEETS_ODS:
+                    return sheets(sheets(OfficeFixtures.fods()), terms);
+                case OfficeFixtures.TABLE_CSV:
+                    return sheets(List.of(csv(OfficeFixtures.CSV)), terms);
+                case OfficeFixtures.SLIDES_PPTX:
+                case OfficeFixtures.SLIDES_PPS:
+                case OfficeFixtures.SLIDES_PPSX:
+                    return slides(slides(OfficeFixtures.fodp()), terms);
+                default:
+                    return List.of();
+            }
+        }
+
+        static List<Hit> text(List<String> paragraphs, List<String> terms) {
+            List<Hit> hits = new ArrayList<>();
+            for (String term : terms) {
+                for (String paragraph : paragraphs) {
+                    String folded = paragraph.toLowerCase(Locale.ROOT);
+                    for (int at = folded.indexOf(term); at >= 0; at = folded.indexOf(term, at + term.length())) {
+                        hits.add(new Hit(term, OfficePlace.text(paragraph, at)));
+                    }
+                }
+            }
+            return hits;
+        }
+
+        static List<Hit> sheets(List<Sheet> sheets, List<String> terms) {
+            List<Hit> hits = new ArrayList<>();
+            for (String term : terms) {
+                for (int index = 0; index < sheets.size(); index++) {
+                    Sheet sheet = sheets.get(index);
+                    int columns = sheet.rows().stream().mapToInt(List::size).max().orElse(0);
+                    for (int column = 0; column < columns; column++) {
+                        for (int row = 0; row < sheet.rows().size(); row++) {
+                            List<String> cells = sheet.rows().get(row);
+                            String cell = column < cells.size() ? cells.get(column) : ""; //$NON-NLS-1$
+                            if (cell.toLowerCase(Locale.ROOT).contains(term)) {
+                                hits.add(new Hit(term, OfficePlace.cell(index, sheet.name(), row, column)));
+                            }
+                        }
+                    }
+                }
+            }
+            return hits;
+        }
+
+        static List<Hit> slides(List<String> slides, List<String> terms) {
+            List<Hit> hits = new ArrayList<>();
+            for (String term : terms) {
+                for (int slide = 0; slide < slides.size(); slide++) {
+                    if (slides.get(slide).toLowerCase(Locale.ROOT).contains(term)) {
+                        hits.add(new Hit(term, OfficePlace.slide(slide)));
+                    }
+                }
+            }
+            return hits;
+        }
+
+        static List<String> paragraphs(String fodt) throws Exception {
+            NodeList nodes = parse(fodt).getElementsByTagNameNS(TEXT_NS, "p"); //$NON-NLS-1$
+            List<String> paragraphs = new ArrayList<>();
+            for (int i = 0; i < nodes.getLength(); i++) {
+                paragraphs.add(nodes.item(i).getTextContent());
+            }
+            return paragraphs;
+        }
+
+        static List<Sheet> sheets(String fods) throws Exception {
+            NodeList tables = parse(fods).getElementsByTagNameNS(TABLE_NS, "table"); //$NON-NLS-1$
+            List<Sheet> sheets = new ArrayList<>();
+            for (int t = 0; t < tables.getLength(); t++) {
+                Element table = (Element) tables.item(t);
+                NodeList rowNodes = table.getElementsByTagNameNS(TABLE_NS, "table-row"); //$NON-NLS-1$
+                List<List<String>> rows = new ArrayList<>();
+                for (int r = 0; r < rowNodes.getLength(); r++) {
+                    NodeList cellNodes = ((Element) rowNodes.item(r)).getElementsByTagNameNS(TABLE_NS, "table-cell"); //$NON-NLS-1$
+                    List<String> cells = new ArrayList<>();
+                    for (int c = 0; c < cellNodes.getLength(); c++) {
+                        cells.add(cellNodes.item(c).getTextContent());
+                    }
+                    rows.add(cells);
+                }
+                sheets.add(new Sheet(table.getAttributeNS(TABLE_NS, "name"), rows)); //$NON-NLS-1$
+            }
+            return sheets;
+        }
+
+        static Sheet csv(String csv) {
+            List<List<String>> rows = new ArrayList<>();
+            for (String line : csv.split("\r?\n")) { //$NON-NLS-1$
+                if (!line.isEmpty()) {
+                    rows.add(List.of(line.split(",", -1))); //$NON-NLS-1$
+                }
+            }
+            return new Sheet(null, rows);
+        }
+
+        static List<String> slides(String fodp) throws Exception {
+            NodeList pages = parse(fodp).getElementsByTagNameNS(DRAW_NS, "page"); //$NON-NLS-1$
+            List<String> slides = new ArrayList<>();
+            for (int i = 0; i < pages.getLength(); i++) {
+                slides.add(pages.item(i).getTextContent());
+            }
+            return slides;
+        }
+
+        private static Element parse(String xml) throws Exception {
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setNamespaceAware(true);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true); //$NON-NLS-1$
+            return factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml))).getDocumentElement();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // the probe multi-viewer of the legs j_, k_ and o_
 
     /** A multi-viewer with one viewer in a shell of the test. */
     private static final class Probe implements AutoCloseable {
@@ -1040,6 +1645,11 @@ public class OfficeViewerTest {
         private final AtomicLong current = new AtomicLong(-1);
 
         Probe(String title, ContentViewer viewer) {
+            this(title, viewer, Map.of());
+        }
+
+        /** A probe whose host gives {@code services} to the viewer (the case session of the degraded viewer). */
+        Probe(String title, ContentViewer viewer, Map<? extends Class<?>, ?> services) {
             Shell[] made = new Shell[1];
             SwtMultiViewer[] multi = new SwtMultiViewer[1];
             ui(() -> {
@@ -1049,7 +1659,7 @@ public class OfficeViewerTest {
                 made[0].setLayout(new FillLayout());
                 made[0].setSize(900, 700);
                 made[0].setLocation(60, 60);
-                multi[0] = new SwtMultiViewer(made[0], new ProbeHost(display), new SwtMultiViewer.Owner() {
+                multi[0] = new SwtMultiViewer(made[0], new ProbeHost(display, services), new SwtMultiViewer.Owner() {
                     @Override
                     public boolean isCurrent(ViewerInput input) {
                         return input.stamp() == current.get();
@@ -1073,10 +1683,14 @@ public class OfficeViewerTest {
         /** Loads {@code file} as content of {@code type} (no case item). */
         ViewerInput show(Path file, String type) {
             long stamp = PROBE_STAMPS.incrementAndGet();
-            ViewerInput input = new ViewerInput(stamp, null, null, null, new FileContentSource(file.toFile()), type, type,
-                    Set.of(), null, null, null, file.getFileName().toString());
+            return show(new ViewerInput(stamp, null, null, null, new FileContentSource(file.toFile()), type, type,
+                    Set.of(), null, null, null, file.getFileName().toString()));
+        }
+
+        /** Loads {@code input}. */
+        ViewerInput show(ViewerInput input) {
             ui(() -> {
-                current.set(stamp);
+                current.set(input.stamp());
                 viewers.load(input);
                 return null;
             });
@@ -1095,8 +1709,8 @@ public class OfficeViewerTest {
         }
     }
 
-    /** Host of the probe multi-viewer: the display, no service, no chrome. */
-    private record ProbeHost(Display display) implements ViewerHost {
+    /** Host of the probe multi-viewer: the display, the services given, no chrome. */
+    private record ProbeHost(Display display, Map<? extends Class<?>, ?> services) implements ViewerHost {
         @Override
         public Display getDisplay() {
             return display;
@@ -1104,7 +1718,8 @@ public class OfficeViewerTest {
 
         @Override
         public <T> T getService(Class<T> type) {
-            return null;
+            Object service = services.get(type);
+            return type.isInstance(service) ? type.cast(service) : null;
         }
 
         @Override

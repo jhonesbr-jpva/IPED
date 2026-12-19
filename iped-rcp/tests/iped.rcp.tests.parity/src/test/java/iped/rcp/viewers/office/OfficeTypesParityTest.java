@@ -104,6 +104,34 @@ class OfficeTypesParityTest {
         assertFalse(OfficeTypes.isSafeExtension(null));
     }
 
+    /**
+     * Step 3/4: the copy of a spreadsheet of less than the legacy
+     * {@code XLS_LENGTH_TO_COPY} (read from the legacy class) is loaded
+     * writable, so Calc takes the highlight, as the legacy viewer loaded its
+     * copy ({@code LibreOfficeViewer.java:362-365}); anything else, the CSV
+     * and the dBase file included (not spreadsheets for the legacy rule), is
+     * loaded read-only.
+     */
+    @Test
+    void theSpreadsheetsUnderTheLegacyLimitAreLoadedWritable() throws Exception {
+        legacyWithoutConstructor(); // initializes the legacy class
+        Field limit = LibreOfficeViewer.class.getDeclaredField("XLS_LENGTH_TO_COPY"); //$NON-NLS-1$
+        limit.setAccessible(true);
+        long legacyLimit = ((Number) limit.get(null)).longValue();
+        assertEquals(legacyLimit, OfficeTypes.SPREADSHEET_COPY_LIMIT);
+        LibreOfficeViewer legacy = legacyWithoutConstructor();
+        for (String type : LITERALS) {
+            boolean spreadsheet = legacy.isSpreadSheet(type);
+            assertEquals(spreadsheet, OfficeTypes.loadsWritable(type, 0), type);
+            assertEquals(spreadsheet, OfficeTypes.loadsWritable(type, legacyLimit - 1), type);
+            assertFalse(OfficeTypes.loadsWritable(type, legacyLimit), type);
+        }
+        assertFalse(OfficeTypes.loadsWritable("text/csv", 10)); //$NON-NLS-1$
+        assertFalse(OfficeTypes.loadsWritable("application/x-dbf", 10)); //$NON-NLS-1$
+        assertTrue(OfficeTypes.loadsWritable("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 10)); //$NON-NLS-1$
+        assertFalse(OfficeTypes.loadsWritable(null, 10));
+    }
+
     /** The legacy viewer without its constructor (Swing panels): the type methods read no field. */
     static LibreOfficeViewer legacyWithoutConstructor() throws ReflectiveOperationException {
         Class<?> unsafeClass = Class.forName("sun.misc.Unsafe", true, ClassLoader.getPlatformClassLoader()); //$NON-NLS-1$

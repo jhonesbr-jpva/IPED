@@ -186,7 +186,8 @@ final class UnoOfficeFrame implements OfficeFrame {
             return 0;
         }
         XModel model = currentModel();
-        return hits.highlight(model, model == null ? Kind.OTHER : kindOf(model), terms, cancelled);
+        Kind kind = kindOrNull(model);
+        return kind == null ? 0 : hits.highlight(model, kind, terms, cancelled);
     }
 
     @Override
@@ -197,7 +198,21 @@ final class UnoOfficeFrame implements OfficeFrame {
     @Override
     public OfficeView view() {
         XModel model = disposed.get() ? null : currentModel();
-        return hits.view(model, model == null ? Kind.OTHER : kindOf(model));
+        Kind kind = kindOrNull(model);
+        return hits.view(kind == null ? null : model, kind == null ? Kind.OTHER : kind);
+    }
+
+    /** The kind of {@code model}, {@code null} without a model or when the office does not answer. */
+    private static Kind kindOrNull(XModel model) {
+        if (model == null) {
+            return null;
+        }
+        try {
+            return kindOf(model);
+        } catch (RuntimeException e) {
+            LOGGER.debug("The kind of the office document could not be read: {}", e.toString()); //$NON-NLS-1$
+            return null;
+        }
     }
 
     @Override

@@ -581,12 +581,12 @@ final class UnoOfficeHits {
      * in the frame (the suspension of its controller).
      */
     static void unmodified(XModel model) {
-        XModifiable modifiable = UnoRuntime.queryInterface(XModifiable.class, model);
-        if (modifiable == null) {
+        if (model == null) {
             return;
         }
         try {
-            if (modifiable.isModified()) {
+            XModifiable modifiable = UnoRuntime.queryInterface(XModifiable.class, model);
+            if (modifiable != null && modifiable.isModified()) {
                 modifiable.setModified(false);
             }
         } catch (Exception e) {
