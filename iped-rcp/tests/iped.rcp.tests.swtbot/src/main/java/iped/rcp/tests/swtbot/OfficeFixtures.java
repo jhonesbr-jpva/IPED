@@ -45,7 +45,9 @@ import iped.rcp.viewers.office.OfficeProfile;
  * pass the 260 characters LibreOffice 6.1 handles, and its first start
  * hangs); the test stops the process tree of each conversion and deletes its
  * folders.</li>
- * <li>A hand-written CSV.</li>
+ * <li>A hand-written CSV and, since step 2/4, a hand-written minimal ASCII DXF
+ * (typed {@code image/vnd.dxf} by the processing, opened in Draw by the
+ * office).</li>
  * <li>{@code test_mockDoc1.docx} and {@code test_dbf.dbf} of the parser fixtures
  * ({@code iped-parsers-impl/src/test/resources/test-files}).</li>
  * </ul>
@@ -59,7 +61,7 @@ final class OfficeFixtures {
     private static final Logger LOGGER = LoggerFactory.getLogger(OfficeFixtures.class);
 
     /** The version of the fixture list: change it when the list changes, so the case is processed again. */
-    static final String VERSION = "T095-1"; //$NON-NLS-1$
+    static final String VERSION = "T095-2"; //$NON-NLS-1$
 
     /** A term of every known-content document. */
     static final String TERM_ALPHA = "ipedofficealpha"; //$NON-NLS-1$
@@ -75,6 +77,21 @@ final class OfficeFixtures {
 
     /** The parser fixture, in the evidence. */
     static final String MOCK_DOCX = "mockDoc1.docx"; //$NON-NLS-1$
+
+    /**
+     * The documents of known content of each type of the Office legs (step 2/4),
+     * by their names in the evidence: the converted text, spreadsheet and
+     * presentation, the hand-written CSV and DXF and the dBase file of the
+     * parser fixtures.
+     */
+    static final String SHEETS_XLSX = "office-sheets.xlsx"; //$NON-NLS-1$
+    static final String SHEETS_ODS = "office-sheets.ods"; //$NON-NLS-1$
+    static final String SLIDES_PPTX = "office-slides.pptx"; //$NON-NLS-1$
+    static final String SLIDES_PPS = "office-slides.pps"; //$NON-NLS-1$
+    static final String SLIDES_PPSX = "office-slides.ppsx"; //$NON-NLS-1$
+    static final String TABLE_CSV = "office-table.csv"; //$NON-NLS-1$
+    static final String TABLE_DBF = "office-table.dbf"; //$NON-NLS-1$
+    static final String DRAWING_DXF = "office-drawing.dxf"; //$NON-NLS-1$
 
     private static final String TEST_FILES = "iped-parsers/iped-parsers-impl/src/test/resources/test-files"; //$NON-NLS-1$
 
@@ -170,8 +187,11 @@ final class OfficeFixtures {
                 + TERM_BETA + ",2\r\n", StandardCharsets.UTF_8); //$NON-NLS-1$
         Files.copy(repositoryFile("test_mockDoc1.docx"), evidence.resolve(MOCK_DOCX), //$NON-NLS-1$
                 StandardCopyOption.REPLACE_EXISTING);
-        Files.copy(repositoryFile("test_dbf.dbf"), evidence.resolve("office-table.dbf"), //$NON-NLS-1$ //$NON-NLS-2$
+        Files.copy(repositoryFile("test_dbf.dbf"), evidence.resolve(TABLE_DBF), //$NON-NLS-1$
                 StandardCopyOption.REPLACE_EXISTING);
+        // step 2/4: a minimal ASCII DXF written by hand, which the processing types image/vnd.dxf
+        // (format=ascii) and the office opens in Draw
+        Files.writeString(evidence.resolve(DRAWING_DXF), dxf(), StandardCharsets.US_ASCII);
         assertTrue("the office must convert the text into " + TEXT_DOCX,
                 Files.isRegularFile(evidence.resolve(TEXT_DOCX)));
     }
@@ -268,6 +288,24 @@ final class OfficeFixtures {
                 + "<draw:page draw:name=\"Second\">" + frame + "<text:p>" + TERM_BETA //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " on the second slide</text:p></draw:text-box></draw:frame></draw:page>" //$NON-NLS-1$
                 + "</office:presentation>"); //$NON-NLS-1$
+    }
+
+    /**
+     * A minimal ASCII DXF (R12): a header with the version, a line and a text
+     * with the first term, with the group codes right-aligned and CRLF, as
+     * AutoCAD writes them.
+     */
+    static String dxf() {
+        String[] groups = { "0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1009", "0", "ENDSEC", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+                "0", "SECTION", "2", "ENTITIES", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "0", "LINE", "8", "0", "10", "0.0", "20", "0.0", "30", "0.0", "11", "100.0", "21", "50.0", "31", "0.0", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$ //$NON-NLS-13$ //$NON-NLS-14$ //$NON-NLS-15$ //$NON-NLS-16$
+                "0", "TEXT", "8", "0", "10", "10.0", "20", "60.0", "30", "0.0", "40", "5.0", "1", TERM_ALPHA, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$ //$NON-NLS-13$
+                "0", "ENDSEC", "0", "EOF" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < groups.length; i += 2) {
+            out.append(String.format(Locale.ROOT, "%3s", groups[i])).append("\r\n").append(groups[i + 1]).append("\r\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        return out.toString();
     }
 
     /** A file of the parser fixtures of the source tree. */

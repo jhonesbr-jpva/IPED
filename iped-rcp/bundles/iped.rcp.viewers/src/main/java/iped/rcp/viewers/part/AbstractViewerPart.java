@@ -272,6 +272,26 @@ public abstract class AbstractViewerPart implements ViewerHost {
         updateChrome();
     }
 
+    /**
+     * A viewer registered after the part was created (the Office slot of the
+     * Preview, once the lookup of LibreOffice ended, task T095): when it takes
+     * the type of the latest input, that input is loaded again, so a document
+     * selected meanwhile shows. UI thread.
+     */
+    protected final void viewerAdded(ContentViewer viewer) {
+        if (disposed || viewers == null || latest == null || pending || latest.isEmpty()) {
+            return;
+        }
+        String type = contentRole() == SwtMultiViewer.ContentRole.PREVIEW ? latest.viewType() : latest.mediaType();
+        if (type == null || !SwtMultiViewer.supports(viewer, type)) {
+            return;
+        }
+        renderedStamp = -1;
+        if (partVisible || loadsWhenHidden(latest)) {
+            render(latest);
+        }
+    }
+
     /** The part became the visible tab: show what the coordinator holds now. */
     private void becameVisible() {
         boolean wasHidden = !partVisible;

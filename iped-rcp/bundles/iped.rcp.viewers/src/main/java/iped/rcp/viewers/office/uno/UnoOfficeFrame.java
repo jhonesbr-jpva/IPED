@@ -2,34 +2,48 @@ package iped.rcp.viewers.office.uno;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.sun.star.awt.Rectangle;
 import com.sun.star.awt.SystemDependentXWindow;
+import com.sun.star.awt.XBitmap;
+import com.sun.star.awt.XDevice;
 import com.sun.star.awt.XSystemDependentWindowPeer;
 import com.sun.star.awt.XWindow;
 import com.sun.star.awt.XWindowPeer;
 import com.sun.star.beans.PropertyValue;
+import com.sun.star.beans.XPropertySet;
 import com.sun.star.document.MacroExecMode;
 import com.sun.star.document.UpdateDocMode;
 import com.sun.star.frame.XComponentLoader;
 import com.sun.star.frame.XController;
 import com.sun.star.frame.XFrame;
+import com.sun.star.frame.XLayoutManager;
 import com.sun.star.frame.XModel;
 import com.sun.star.frame.XStorable;
 import com.sun.star.lang.SystemDependent;
 import com.sun.star.lang.XComponent;
 import com.sun.star.lang.XServiceInfo;
+import com.sun.star.presentation.XPresentation;
+import com.sun.star.presentation.XPresentation2;
+import com.sun.star.presentation.XPresentationSupplier;
+import com.sun.star.ui.XUIElement;
 import com.sun.star.uno.AnyConverter;
 import com.sun.star.uno.UnoRuntime;
 import com.sun.star.util.XCloseable;
 import com.sun.star.util.XModifiable;
+import com.sun.star.view.DocumentZoomType;
+import com.sun.star.view.XViewSettingsSupplier;
 
 import iped.rcp.viewers.office.OfficeDocumentState;
 import iped.rcp.viewers.office.OfficeDocumentState.Kind;
 import iped.rcp.viewers.office.OfficeFrame;
+import iped.rcp.viewers.office.OfficeLayoutState;
 
 /**
  * An office frame embedded in a native window of the UI (task T095), the
@@ -55,6 +69,29 @@ final class UnoOfficeFrame implements OfficeFrame {
     static final String BLANK_URL = "private:factory/swriter"; //$NON-NLS-1$
 
     private static final String SELF = "_self"; //$NON-NLS-1$
+
+    /**
+     * The bars the legacy viewer hid after every load: NOA
+     * {@code ILayoutManager.ALL_BARS_URLS} (read with {@code javap} in
+     * {@code noa-libre-3.0-20190212.jar}), in its order.
+     */
+    static final List<String> ALL_BARS = List.of("private:resource/menubar/menubar", //$NON-NLS-1$
+            "private:resource/statusbar/statusbar", "private:resource/toolbar/toolbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/alignmentbar", "private:resource/toolbar/arrowshapes", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/basicshapes", "private:resource/toolbar/calloutshapes", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/drawbar", "private:resource/toolbar/drawobjectbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/extrusionobjectbar", "private:resource/toolbar/fontworkobjectbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/fontworkshapetypes", "private:resource/toolbar/formatobjectbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/formcontrols", "private:resource/toolbar/formdesign", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/formsfilterbar", "private:resource/toolbar/formsnavigationbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/formsobjectbar", "private:resource/toolbar/formtextobjectbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/fullscreenbar", "private:resource/toolbar/graphicobjectbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/insertbar", "private:resource/toolbar/insertcellsbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/insertobjectbar", "private:resource/toolbar/mediaobjectbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/moreformcontrols", "private:resource/toolbar/previewbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/standardbar", "private:resource/toolbar/starshapes", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/symbolshapes", "private:resource/toolbar/textobjectbar", //$NON-NLS-1$ //$NON-NLS-2$
+            "private:resource/toolbar/viewerbar"); //$NON-NLS-1$
 
     private final XFrame frame;
     private final XWindow window;
@@ -113,6 +150,114 @@ final class UnoOfficeFrame implements OfficeFrame {
             return controller == null ? null : stateOf(controller.getModel());
         } catch (RuntimeException e) {
             LOGGER.debug("The state of the office document could not be read: {}", e.toString()); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    @Override
+    public OfficeLayoutState adjustLayout() {
+        if (disposed.get()) {
+            return new OfficeLayoutState(List.of(), -1);
+        }
+        XLayoutManager layout = null;
+        try {
+            XPropertySet frameProperties = UnoRuntime.queryInterface(XPropertySet.class, frame);
+            layout = frameProperties == null ? null
+                    : UnoRuntime.queryInterface(XLayoutManager.class, frameProperties.getPropertyValue("LayoutManager")); //$NON-NLS-1$
+            if (layout != null) {
+                for (String bar : ALL_BARS) {
+                    hideBar(layout, bar);
+                }
+            }
+        } catch (Exception e) {
+            // the legacy viewer ignored a failure of the layout as well
+            LOGGER.debug("The bars of the office frame could not be hidden: {}", e.toString()); //$NON-NLS-1$
+        }
+        int zoomType = -1;
+        try {
+            XController controller = frame.getController();
+            XModel model = controller == null ? null : controller.getModel();
+            if (model != null && kindOf(model) == Kind.TEXT) {
+                XViewSettingsSupplier views = UnoRuntime.queryInterface(XViewSettingsSupplier.class, controller);
+                if (views != null) {
+                    XPropertySet settings = views.getViewSettings();
+                    // NOA ITextDocument.zoom(PAGE_WIDTH, 100): the value is only set for BY_VALUE
+                    settings.setPropertyValue("ZoomType", Short.valueOf(DocumentZoomType.PAGE_WIDTH)); //$NON-NLS-1$
+                    zoomType = number(settings.getPropertyValue("ZoomType")); //$NON-NLS-1$
+                }
+            }
+        } catch (Exception e) {
+            LOGGER.debug("The office text document could not be zoomed to the page width: {}", e.toString()); //$NON-NLS-1$
+        }
+        List<String> visible = new ArrayList<>();
+        if (layout != null) {
+            for (String bar : ALL_BARS) {
+                try {
+                    if (layout.isElementVisible(bar)) {
+                        visible.add(bar);
+                    }
+                } catch (RuntimeException e) {
+                    LOGGER.debug("The bar {} of the office frame could not be read: {}", bar, e.toString()); //$NON-NLS-1$
+                }
+            }
+        }
+        return new OfficeLayoutState(visible, zoomType);
+    }
+
+    /**
+     * Hides one bar as NOA {@code LayoutManager.hideElement(url, true)}: the
+     * element, when the frame has it, is made persistent and hidden.
+     */
+    private static void hideBar(XLayoutManager layout, String bar) {
+        try {
+            XUIElement element = layout.getElement(bar);
+            if (element != null) {
+                XPropertySet properties = UnoRuntime.queryInterface(XPropertySet.class, element);
+                if (properties != null) {
+                    properties.setPropertyValue("Persistent", Boolean.TRUE); //$NON-NLS-1$
+                }
+                layout.hideElement(bar);
+            }
+        } catch (Exception e) {
+            LOGGER.debug("The bar {} of the office frame could not be hidden: {}", bar, e.toString()); //$NON-NLS-1$
+        }
+    }
+
+    @Override
+    public boolean isSlideShowRunning() {
+        if (disposed.get()) {
+            return false;
+        }
+        try {
+            XController controller = frame.getController();
+            XModel model = controller == null ? null : controller.getModel();
+            XPresentationSupplier supplier = UnoRuntime.queryInterface(XPresentationSupplier.class, model);
+            XPresentation presentation = supplier == null ? null : supplier.getPresentation();
+            XPresentation2 running = UnoRuntime.queryInterface(XPresentation2.class, presentation);
+            return running != null && running.isRunning();
+        } catch (RuntimeException e) {
+            LOGGER.debug("The slide show of the office document could not be read: {}", e.toString()); //$NON-NLS-1$
+            return false;
+        }
+    }
+
+    @Override
+    public byte[] snapshot() {
+        if (disposed.get()) {
+            return null;
+        }
+        try {
+            Rectangle size = window.getPosSize();
+            XDevice device = UnoRuntime.queryInterface(XDevice.class, window);
+            if (device == null || size.Width <= 0 || size.Height <= 0) {
+                return null;
+            }
+            // the legacy copyScreen also drew the bitmap back on the window through a display
+            // bitmap (XGraphics.draw), which changes nothing in the image: left out
+            XBitmap bitmap = device.createBitmap(0, 0, size.Width, size.Height);
+            return bitmap == null ? null : bitmap.getDIB();
+        } catch (RuntimeException e) {
+            LOGGER.debug("No image of the office frame: {}", e.toString()); //$NON-NLS-1$
             return null;
         }
     }

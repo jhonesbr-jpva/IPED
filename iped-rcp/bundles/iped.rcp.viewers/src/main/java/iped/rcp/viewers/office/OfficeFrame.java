@@ -36,6 +36,35 @@ public interface OfficeFrame {
     /** The state of the document shown in the frame, or {@code null} when there is none. */
     OfficeDocumentState state();
 
+    /**
+     * Adjusts the frame to the loaded document as the legacy viewer did
+     * ({@code adjustLayout}, {@code LibreOfficeViewer.java:566-580}): every bar
+     * of the legacy list is hidden through the layout manager of the frame
+     * (NOA {@code ILayoutManager.hideAll()}, persistent in the profile of the
+     * process), and a text document is zoomed to the page width
+     * ({@code DocumentZoomType.PAGE_WIDTH}); failures are only logged, as in
+     * the legacy viewer.
+     *
+     * @return the layout read back after the change
+     */
+    OfficeLayoutState adjustLayout();
+
+    /**
+     * Whether a presentation runs as a slide show in the frame
+     * ({@code XPresentation2.isRunning}); {@code false} for any other document.
+     */
+    boolean isSlideShowRunning();
+
+    /**
+     * An image of the container window of the frame, as the legacy
+     * {@code copyScreen} took it ({@code LibreOfficeViewer.java:598-632}):
+     * {@code XDevice.createBitmap} over the whole window and
+     * {@code XBitmap.getDIB}, a BMP file in memory (with its file header).
+     *
+     * @return the BMP bytes, or {@code null} when the office gives no image
+     */
+    byte[] snapshot();
+
     /** Shows or hides the container window of the frame. */
     void setVisible(boolean visible);
 

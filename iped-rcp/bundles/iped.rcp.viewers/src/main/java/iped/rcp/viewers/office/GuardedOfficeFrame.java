@@ -37,6 +37,24 @@ final class GuardedOfficeFrame implements OfficeFrame {
     }
 
     @Override
+    public OfficeLayoutState adjustLayout() {
+        OfficeUiThread.requireNotUiThread("adjust the layout of an office frame"); //$NON-NLS-1$
+        return frame.adjustLayout();
+    }
+
+    @Override
+    public boolean isSlideShowRunning() {
+        OfficeUiThread.requireNotUiThread("read the slide show of an office document"); //$NON-NLS-1$
+        return frame.isSlideShowRunning();
+    }
+
+    @Override
+    public byte[] snapshot() {
+        OfficeUiThread.requireNotUiThread("take an image of an office frame"); //$NON-NLS-1$
+        return frame.snapshot();
+    }
+
+    @Override
     public void setVisible(boolean visible) {
         OfficeUiThread.requireNotUiThread("show or hide an office frame"); //$NON-NLS-1$
         frame.setVisible(visible);

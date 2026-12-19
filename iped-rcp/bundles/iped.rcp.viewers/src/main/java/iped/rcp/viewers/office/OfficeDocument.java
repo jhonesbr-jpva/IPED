@@ -1,0 +1,28 @@
+package iped.rcp.viewers.office;
+
+import java.nio.file.Path;
+import java.util.Set;
+
+/**
+ * A document the Office viewer loads (task T095): the copy of the content of
+ * one input of the Preview, written by {@link OfficeCopies} into the session
+ * folder, which the viewer deletes once another document (or the blank one)
+ * replaced it in the frame, and at the end.
+ *
+ * @param stamp       the stamp of the input of the Preview
+ * @param file        the copy, with the extension the office loads it by
+ * @param name        the name of the content, for the logs
+ * @param contentType the media type of the content
+ * @param terms       the highlight terms of the input (the highlight and the
+ *                    hit navigation come in step 3/4 of the task)
+ * @param slideShow   whether the content was a slide show ({@code pps},
+ *                    {@code ppsx}), copied as a presentation so the office does
+ *                    not run it
+ */
+public record OfficeDocument(long stamp, Path file, String name, String contentType, Set<String> terms,
+        boolean slideShow) {
+
+    public OfficeDocument {
+        terms = terms == null ? Set.of() : Set.copyOf(terms);
+    }
+}
