@@ -204,6 +204,15 @@ public final class OfficeInstallation {
         return urls;
     }
 
+    /**
+     * The class loader of the wrapper bundle ({@code iped.rcp.libs}), which
+     * embeds the legacy viewers and the UNO runtime jar: the one of
+     * {@code LibreOfficeFinder}.
+     */
+    static ClassLoader wrapperClassLoader() {
+        return LibreOfficeFinder.class.getClassLoader();
+    }
+
     static boolean isWindows() {
         return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }

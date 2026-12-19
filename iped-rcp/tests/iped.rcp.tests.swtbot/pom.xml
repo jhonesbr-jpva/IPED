@@ -73,6 +73,16 @@
              log4j 2.26.1 reads C:/... as a URL with the scheme "c", rejects
              it ("Invalid URL") and writes nothing. -->
         <ui.log4j.arg></ui.log4j.arg>
+        <!-- Task T095 (spike S3): the LibreOffice of the Office viewer legs
+             (OfficeViewerTest). The harness passes it as -DlibreOfficePath,
+             which LibreOfficeFinder.getLOPath reads before it looks anywhere
+             else, so no run reads or writes the extraction folder of the user
+             (~/.iped/libreoffice6). The execution harness-libreoffice below
+             fills the default folder from the tools/libreoffice.zip of
+             -Diped.install.dir when it is missing; without the zip the legs
+             are skipped by assumption. -Dlo.dir=<folder> points the legs at
+             an office extracted elsewhere. -->
+        <lo.dir>${project.build.directory}/libreoffice6</lo.dir>
     </properties>
 
     <profiles>
@@ -183,7 +193,13 @@
                          The harness writes that file before the tests (the
                          execution harness-tile-source below), so the first
                          display of the map has a source on the loopback and
-                         the UI suite fetches no tile from the internet. -->
+                         the UI suite fetches no tile from the internet.
+                         Task T095: -DlibreOfficePath points the Office viewer
+                         at the office of lo.dir (see the property), never at
+                         ~/.iped/libreoffice6, and the class load record
+                         (-Xlog:class+load, target/swtbot-class-load.log) lets
+                         OfficeViewerTest check that no NOA nor officebean class
+                         ever loads (FR-031). -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -201,6 +217,8 @@
                         -Diped.rcp.hexviewer.file=${project.build.directory}/hexviewer.properties
                         -Diped.rcp.map.tileserver.file=${project.build.directory}/last_tileserver.txt
                         -Diped.rcp.map.googlekey.file=${project.build.directory}/googleApi.key
+                        -DlibreOfficePath=${lo.dir}
+                        -Xlog:class+load=info:file=${project.build.directory}/swtbot-class-load.log
                         -Dorg.eclipse.swt.browser.DefaultType=edge
                         -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
                         --add-opens=java.base/java.util=ALL-UNNAMED
@@ -248,6 +266,28 @@
                             <target>
                                 <echo file="${project.build.directory}/last_tileserver.txt" encoding="UTF-8"
                                       message="http://127.0.0.1:1/harness/{z}/{x}/{y}.png"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- Task T095: the office of the Office viewer legs,
+                             extracted from the release (-Diped.install.dir)
+                             into lo.dir when it is not there yet, as
+                             LibreOfficeFinder extracts it into
+                             ~/.iped/libreoffice6 for the user; nothing when
+                             the release has no zip (the legs skip). -->
+                        <id>harness-libreoffice</id>
+                        <phase>pre-integration-test</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${skipUiTests}</skip>
+                            <target xmlns:if="ant:if" xmlns:unless="ant:unless">
+                                <available property="harness.lo.present" file="${lo.dir}/program/soffice.bin"/>
+                                <available property="harness.lo.zip" file="${iped.install.dir}/tools/libreoffice.zip"/>
+                                <unzip src="${iped.install.dir}/tools/libreoffice.zip" dest="${lo.dir}"
+                                       if:set="harness.lo.zip" unless:set="harness.lo.present"/>
                             </target>
                         </configuration>
                     </execution>

@@ -20,7 +20,6 @@ import org.eclipse.core.runtime.FileLocator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import iped.viewers.util.LibreOfficeFinder;
 
 /**
  * The {@code soffice} process of the Office viewer and the UNO connection to it
@@ -44,7 +43,7 @@ import iped.viewers.util.LibreOfficeFinder;
  * ({@link ProcessTree}), never by name ({@code ProcessUtil.killProcess} needs
  * {@code wmic}); a JVM shutdown hook does the same for the runtimes still
  * open, and the UI calls {@link #close()} when the workbench ends
- * ({@link OfficeDisplayHook}).</li>
+ * ({@link OfficeHost#closeWith}).</li>
  * </ul>
  *
  * <p>
@@ -194,12 +193,13 @@ public final class OfficeRuntime implements AutoCloseable {
 
     /**
      * The UNO runtime jar of the wrapper ({@code libreoffice-7.2.2.jar}), found
-     * through the class loader of the wrapper (the one of
-     * {@code LibreOfficeFinder}): a nested jar of a bundle in a folder
-     * (T204) on the disk, resolved to its file.
+     * through the class loader of the wrapper
+     * ({@link OfficeInstallation#wrapperClassLoader()}): a nested jar of a
+     * bundle in a folder (T204) on the disk, resolved to its file; on a flat
+     * class path (the parity harness), the jar on it.
      */
     static URL unoRuntimeJar() throws IOException {
-        URL url = LibreOfficeFinder.class.getClassLoader().getResource(UNO_RUNTIME_CLASS_FILE);
+        URL url = OfficeInstallation.wrapperClassLoader().getResource(UNO_RUNTIME_CLASS_FILE);
         if (url == null) {
             throw new IOException("the UNO runtime is not in the wrapper"); //$NON-NLS-1$
         }

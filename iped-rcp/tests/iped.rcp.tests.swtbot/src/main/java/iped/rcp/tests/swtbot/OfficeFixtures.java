@@ -1,0 +1,345 @@
+package iped.rcp.tests.swtbot;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import iped.engine.data.IPEDSource;
+import iped.rcp.viewers.office.OfficeInstallation;
+import iped.rcp.viewers.office.OfficeProfile;
+
+/**
+ * The shared synthetic case of the Office viewer legs (task T095, step 1/4; the
+ * later steps of the wave extend it and reuse it): documents of known content,
+ * processed once per run by the release ({@code -Diped.install.dir}) into a
+ * case cached under {@code target/office-fixtures/case}, reused by every class
+ * of the run that needs it (a marker file holds the version of the fixture
+ * list; a new list processes again).
+ *
+ * <ul>
+ * <li>Flat ODF files (a text, a spreadsheet with two sheets and a presentation
+ * with two slides, with the terms {@value #TERM_ALPHA} and {@value #TERM_BETA}),
+ * written as XML with the JDK, converted by the office of the legs
+ * ({@code -DlibreOfficePath}) in headless mode into DOCX, XLSX, ODS, PPTX,
+ * PPS and PPSX, with a throwaway profile under {@code target/} (the hardened
+ * profile of the viewer: no lock files, no macros, a dead proxy); the test
+ * stops the process tree of each conversion and deletes its folders.</li>
+ * <li>A hand-written CSV.</li>
+ * <li>{@code test_mockDoc1.docx} and {@code test_dbf.dbf} of the parser fixtures
+ * ({@code iped-parsers-impl/src/test/resources/test-files}).</li>
+ * </ul>
+ * The processing runs as in {@code GoToChatTest}, with the default
+ * configuration of the release and a home, a temporary folder and a log of its
+ * own, so the {@code ~/.iped} of the user is not written. Never POI here: the
+ * wrapper exports only POI {@code hsmf}, {@code hmef} and {@code util}.
+ */
+final class OfficeFixtures {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(OfficeFixtures.class);
+
+    /** The version of the fixture list: change it when the list changes, so the case is processed again. */
+    static final String VERSION = "T095-1"; //$NON-NLS-1$
+
+    /** A term of every known-content document. */
+    static final String TERM_ALPHA = "ipedofficealpha"; //$NON-NLS-1$
+
+    /** A second term, in the second paragraph, sheet and slide. */
+    static final String TERM_BETA = "ipedofficebeta"; //$NON-NLS-1$
+
+    /** The type of a DOCX item. */
+    static final String DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"; //$NON-NLS-1$
+
+    /** The converted text document, in the evidence. */
+    static final String TEXT_DOCX = "office-text.docx"; //$NON-NLS-1$
+
+    /** The parser fixture, in the evidence. */
+    static final String MOCK_DOCX = "mockDoc1.docx"; //$NON-NLS-1$
+
+    private static final String TEST_FILES = "iped-parsers/iped-parsers-impl/src/test/resources/test-files"; //$NON-NLS-1$
+
+    private static final Duration PROCESSING_TIMEOUT = Duration.ofMinutes(20);
+    private static final Duration CONVERSION_TIMEOUT = Duration.ofMinutes(3);
+
+    private OfficeFixtures() {
+    }
+
+    /**
+     * The folder of the build of this module: the parent of the files the
+     * harness points into it ({@code -Diped.rcp.recentcases.file}).
+     */
+    static Path targetDir() {
+        String recent = System.getProperty("iped.rcp.recentcases.file"); //$NON-NLS-1$
+        if (recent == null || recent.isBlank()) {
+            return null;
+        }
+        return Path.of(recent.trim()).toAbsolutePath().getParent();
+    }
+
+    /** The folder of the fixtures: {@code target/office-fixtures}. */
+    static Path folder() {
+        Path target = targetDir();
+        return target == null ? null : target.resolve("office-fixtures"); //$NON-NLS-1$
+    }
+
+    /**
+     * The synthetic case, processed now when the cache does not have this
+     * version of it.
+     *
+     * @param office      the office of the legs, for the conversions
+     * @param installRoot the release that processes the case
+     * @return the case folder
+     */
+    static synchronized Path syntheticCase(OfficeInstallation office, Path installRoot) throws Exception {
+        Path folder = folder();
+        assertTrue("the harness points no file into target/ (-Diped.rcp.recentcases.file)", folder != null);
+        Path caseDir = folder.resolve("case"); //$NON-NLS-1$
+        Path marker = folder.resolve("case.ready"); //$NON-NLS-1$
+        if (Files.isRegularFile(marker) && VERSION.equals(Files.readString(marker, StandardCharsets.UTF_8).trim())
+                && Files.isDirectory(caseDir.resolve(IPEDSource.MODULE_DIR))) {
+            return caseDir;
+        }
+        deleteTree(folder);
+        Files.createDirectories(folder);
+        Path evidence = Files.createDirectories(folder.resolve("evidence")); //$NON-NLS-1$
+        long start = System.nanoTime();
+        generate(office, evidence, folder.resolve("convert")); //$NON-NLS-1$
+        long generated = System.nanoTime();
+        process(installRoot, evidence, caseDir, Files.createDirectories(folder.resolve("processing"))); //$NON-NLS-1$
+        Files.writeString(marker, VERSION, StandardCharsets.UTF_8);
+        LOGGER.info("T095: Office fixtures generated in {} s and processed by the release into {} in {} s", //$NON-NLS-1$
+                TimeUnit.NANOSECONDS.toSeconds(generated - start), caseDir,
+                TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - generated));
+        return caseDir;
+    }
+
+    /** Writes the documents of known content into {@code evidence}. */
+    static void generate(OfficeInstallation office, Path evidence, Path convert) throws Exception {
+        Path sources = Files.createDirectories(convert.resolve("sources")); //$NON-NLS-1$
+        Path text = write(sources.resolve("office-text.fodt"), fodt()); //$NON-NLS-1$
+        Path sheets = write(sources.resolve("office-sheets.fods"), fods()); //$NON-NLS-1$
+        Path slides = write(sources.resolve("office-slides.fodp"), fodp()); //$NON-NLS-1$
+        Map<String, Path> conversions = new LinkedHashMap<>();
+        conversions.put("docx", text); //$NON-NLS-1$
+        conversions.put("xlsx", sheets); //$NON-NLS-1$
+        conversions.put("ods", sheets); //$NON-NLS-1$
+        conversions.put("pptx", slides); //$NON-NLS-1$
+        conversions.put("pps", slides); //$NON-NLS-1$
+        conversions.put("ppsx", slides); //$NON-NLS-1$
+        Path profile = convert.resolve("profile"); //$NON-NLS-1$
+        Path temp = Files.createDirectories(convert.resolve("tmp")); //$NON-NLS-1$
+        OfficeProfile.write(profile, temp);
+        try {
+            for (Map.Entry<String, Path> conversion : conversions.entrySet()) {
+                convert(office, profile, temp, conversion.getValue(), conversion.getKey(), evidence);
+            }
+        } finally {
+            deleteTree(convert);
+        }
+        Files.writeString(evidence.resolve("office-table.csv"), "name,value\r\n" + TERM_ALPHA + ",1\r\n" //$NON-NLS-1$ //$NON-NLS-2$
+                + TERM_BETA + ",2\r\n", StandardCharsets.UTF_8); //$NON-NLS-1$
+        Files.copy(repositoryFile("test_mockDoc1.docx"), evidence.resolve(MOCK_DOCX), //$NON-NLS-1$
+                StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(repositoryFile("test_dbf.dbf"), evidence.resolve("office-table.dbf"), //$NON-NLS-1$ //$NON-NLS-2$
+                StandardCopyOption.REPLACE_EXISTING);
+        assertTrue("the office must convert the text into " + TEXT_DOCX,
+                Files.isRegularFile(evidence.resolve(TEXT_DOCX)));
+    }
+
+    /**
+     * Converts {@code source} into {@code format} in {@code out} with the
+     * office in headless mode, then stops whatever is left of its process
+     * tree.
+     */
+    private static void convert(OfficeInstallation office, Path profile, Path temp, Path source, String format,
+            Path out) throws Exception {
+        String profileUrl = profile.toAbsolutePath().toUri().toASCIIString();
+        if (profileUrl.endsWith("/")) { //$NON-NLS-1$
+            profileUrl = profileUrl.substring(0, profileUrl.length() - 1);
+        }
+        List<String> command = List.of(office.launcher().toString(), "-env:UserInstallation=" + profileUrl, //$NON-NLS-1$
+                "--headless", "--invisible", "--nologo", "--nodefault", "--norestore", "--nolockcheck", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                "--convert-to", format, "--outdir", out.toString(), source.toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        for (String variable : List.of("TMP", "TEMP", "TMPDIR")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            builder.environment().put(variable, temp.toString());
+        }
+        Process process = builder.start();
+        List<ProcessHandle> tree = new ArrayList<>();
+        boolean exited;
+        long deadline = System.nanoTime() + CONVERSION_TIMEOUT.toNanos();
+        while (!(exited = process.waitFor(200, TimeUnit.MILLISECONDS)) && System.nanoTime() - deadline < 0) {
+            process.descendants().forEach(tree::add);
+        }
+        process.descendants().forEach(tree::add);
+        for (ProcessHandle handle : tree) {
+            handle.destroyForcibly();
+        }
+        if (!exited) {
+            process.destroyForcibly();
+        }
+        for (ProcessHandle handle : tree) {
+            handle.onExit().get(30, TimeUnit.SECONDS);
+        }
+        process.onExit().get(30, TimeUnit.SECONDS);
+        String name = source.getFileName().toString();
+        Path converted = out.resolve(name.substring(0, name.lastIndexOf('.') + 1) + format);
+        LOGGER.info("T095: {} converted into {} (exit {}): {}", name, format, exited ? process.exitValue() : "killed", //$NON-NLS-1$ //$NON-NLS-2$
+                Files.isRegularFile(converted));
+    }
+
+    private static Path write(Path file, String xml) throws IOException {
+        Files.writeString(file, xml, StandardCharsets.UTF_8);
+        return file;
+    }
+
+    private static final String NS = " xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"" //$NON-NLS-1$
+            + " xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"" //$NON-NLS-1$
+            + " xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"" //$NON-NLS-1$
+            + " xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\"" //$NON-NLS-1$
+            + " xmlns:presentation=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\"" //$NON-NLS-1$
+            + " xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\""; //$NON-NLS-1$
+
+    private static String document(String mimetype, String body) {
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document" + NS //$NON-NLS-1$
+                + " office:version=\"1.2\" office:mimetype=\"" + mimetype + "\">\n<office:body>\n" + body //$NON-NLS-1$ //$NON-NLS-2$
+                + "\n</office:body>\n</office:document>\n"; //$NON-NLS-1$
+    }
+
+    /** A text: three paragraphs, the first term in the first two, the second term in the last two. */
+    static String fodt() {
+        return document("application/vnd.oasis.opendocument.text", "<office:text>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<text:p>IPED Office viewer fixture: " + TERM_ALPHA + " in the first paragraph.</text:p>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<text:p>The second paragraph has " + TERM_ALPHA + " and " + TERM_BETA + ".</text:p>" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "<text:p>The third paragraph has " + TERM_BETA + ".</text:p>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "</office:text>"); //$NON-NLS-1$
+    }
+
+    /** A spreadsheet: the first term in two sheets, the second term in the second sheet. */
+    static String fods() {
+        return document("application/vnd.oasis.opendocument.spreadsheet", "<office:spreadsheet>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<table:table table:name=\"First\"><table:table-row>" //$NON-NLS-1$
+                + "<table:table-cell office:value-type=\"string\"><text:p>" + TERM_ALPHA + "</text:p></table:table-cell>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<table:table-cell office:value-type=\"float\" office:value=\"42\"><text:p>42</text:p></table:table-cell>" //$NON-NLS-1$
+                + "</table:table-row></table:table>" //$NON-NLS-1$
+                + "<table:table table:name=\"Second\"><table:table-row>" //$NON-NLS-1$
+                + "<table:table-cell office:value-type=\"string\"><text:p>" + TERM_BETA + " " + TERM_ALPHA //$NON-NLS-1$ //$NON-NLS-2$
+                + "</text:p></table:table-cell></table:table-row></table:table>" //$NON-NLS-1$
+                + "</office:spreadsheet>"); //$NON-NLS-1$
+    }
+
+    /** A presentation: the first term on the first slide, the second term on the second. */
+    static String fodp() {
+        String frame = "<draw:frame svg:x=\"2cm\" svg:y=\"2cm\" svg:width=\"20cm\" svg:height=\"3cm\"><draw:text-box>"; //$NON-NLS-1$
+        return document("application/vnd.oasis.opendocument.presentation", "<office:presentation>" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<draw:page draw:name=\"First\">" + frame + "<text:p>" + TERM_ALPHA //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + " on the first slide</text:p></draw:text-box></draw:frame></draw:page>" //$NON-NLS-1$
+                + "<draw:page draw:name=\"Second\">" + frame + "<text:p>" + TERM_BETA //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + " on the second slide</text:p></draw:text-box></draw:frame></draw:page>" //$NON-NLS-1$
+                + "</office:presentation>"); //$NON-NLS-1$
+    }
+
+    /** A file of the parser fixtures of the source tree. */
+    static Path repositoryFile(String name) {
+        Path base = Path.of(System.getProperty("user.dir")).toAbsolutePath(); //$NON-NLS-1$
+        while (base != null) {
+            Path file = base.resolve(TEST_FILES).resolve(name);
+            if (Files.isRegularFile(file)) {
+                return file;
+            }
+            base = base.getParent();
+        }
+        throw new AssertionError("the parser fixture " + name + " is not in the source tree"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Processes {@code evidence} into {@code caseDir} with the release, as a
+     * user of the CLI does, with the default configuration of the release and
+     * a home, a temporary folder and a log of its own (as
+     * {@code GoToChatTest}).
+     */
+    private static void process(Path installRoot, Path evidence, Path caseDir, Path work) throws Exception {
+        Path temp = Files.createDirectories(work.resolve("tmp")); //$NON-NLS-1$
+        Path home = Files.createDirectories(work.resolve("home")); //$NON-NLS-1$
+        Path log = work.resolve("processing.log"); //$NON-NLS-1$
+        String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        Path bundled = installRoot.resolve("jre").resolve("bin").resolve(exe); //$NON-NLS-1$ //$NON-NLS-2$
+        Path java = Files.isRegularFile(bundled) ? bundled : Path.of(System.getProperty("java.home"), "bin", exe); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> command = List.of(java.toString(), "-splash:" + work.resolve("no-splash.png"), //$NON-NLS-1$ //$NON-NLS-2$
+                "-Duser.home=" + home, "-Djava.io.tmpdir=" + temp, "-Djava.security.manager=allow", "-jar", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                installRoot.resolve("iped.jar").toString(), "-d", evidence.toString(), "-o", caseDir.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "-log", log.toString(), "--nogui"); //$NON-NLS-1$ //$NON-NLS-2$
+        ProcessBuilder builder = new ProcessBuilder(command).directory(work.toFile()).redirectErrorStream(true)
+                .redirectOutput(work.resolve("processing-console.log").toFile()); //$NON-NLS-1$
+        for (String variable : List.of("TMP", "TEMP", "TMPDIR")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            builder.environment().put(variable, temp.toString());
+        }
+        builder.environment().put("PYTHONDONTWRITEBYTECODE", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+        Process process = builder.start();
+        List<ProcessHandle> tree = new ArrayList<>();
+        boolean exited;
+        long deadline = System.nanoTime() + PROCESSING_TIMEOUT.toNanos();
+        while (!(exited = process.waitFor(2, TimeUnit.SECONDS)) && System.nanoTime() - deadline < 0) {
+            process.descendants().forEach(tree::add);
+        }
+        if (!exited) {
+            process.descendants().forEach(tree::add);
+            process.destroyForcibly();
+            tree.forEach(ProcessHandle::destroyForcibly);
+            throw new AssertionError("the processing did not end in " + PROCESSING_TIMEOUT + ": " + tail(log)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        for (ProcessHandle handle : tree) {
+            handle.onExit().get(30, TimeUnit.SECONDS);
+        }
+        process.getOutputStream().close();
+        assertEquals("the processing must succeed: " + tail(log), 0, process.exitValue()); //$NON-NLS-1$
+        assertTrue("the processing must create the case", Files.isDirectory(caseDir.resolve(IPEDSource.MODULE_DIR))); //$NON-NLS-1$
+    }
+
+    private static String tail(Path log) {
+        try {
+            List<String> lines = Files.readAllLines(log, StandardCharsets.UTF_8);
+            return String.join("\n", lines.subList(Math.max(0, lines.size() - 30), lines.size())); //$NON-NLS-1$
+        } catch (IOException | RuntimeException e) {
+            return "(no processing log: " + e + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    static void deleteTree(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        List<Path> left = new ArrayList<>();
+        try (Stream<Path> paths = Files.walk(root)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    left.add(path);
+                }
+            });
+        } catch (IOException e) {
+            LOGGER.warn("Could not delete {}", root, e); //$NON-NLS-1$
+        }
+        if (!left.isEmpty()) {
+            LOGGER.warn("T095: {} files under {} were not deleted: {}", left.size(), root, left); //$NON-NLS-1$
+        }
+    }
+}

@@ -29,10 +29,10 @@ import java.util.List;
  * associations of Windows. Items the office version does not know are
  * ignored by it.
  */
-final class OfficeProfile {
+public final class OfficeProfile {
 
     /** The configuration file of the profile, relative to the profile folder. */
-    static final String MODIFICATIONS = "user/registrymodifications.xcu"; //$NON-NLS-1$
+    public static final String MODIFICATIONS = "user/registrymodifications.xcu"; //$NON-NLS-1$
 
     private static final String HEADER = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" //$NON-NLS-1$
             + "<oor:items xmlns:oor=\"http://openoffice.org/2001/registry\"" //$NON-NLS-1$
@@ -74,7 +74,7 @@ final class OfficeProfile {
      * @param temp    the temporary folder of the office
      * @return the configuration file written
      */
-    static Path write(Path profile, Path temp) throws IOException {
+    public static Path write(Path profile, Path temp) throws IOException {
         Path file = profile.resolve(MODIFICATIONS);
         Files.createDirectories(file.getParent());
         Files.writeString(file, xml(items(temp)), StandardCharsets.UTF_8);
