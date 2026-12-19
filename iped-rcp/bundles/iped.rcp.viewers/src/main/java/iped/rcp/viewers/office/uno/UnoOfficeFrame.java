@@ -1,0 +1,235 @@
+package iped.rcp.viewers.office.uno;
+
+import java.io.IOException;
+import java.net.URI;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.sun.star.awt.SystemDependentXWindow;
+import com.sun.star.awt.XSystemDependentWindowPeer;
+import com.sun.star.awt.XWindow;
+import com.sun.star.awt.XWindowPeer;
+import com.sun.star.beans.PropertyValue;
+import com.sun.star.document.MacroExecMode;
+import com.sun.star.document.UpdateDocMode;
+import com.sun.star.frame.XComponentLoader;
+import com.sun.star.frame.XController;
+import com.sun.star.frame.XFrame;
+import com.sun.star.frame.XModel;
+import com.sun.star.frame.XStorable;
+import com.sun.star.lang.SystemDependent;
+import com.sun.star.lang.XComponent;
+import com.sun.star.lang.XServiceInfo;
+import com.sun.star.uno.AnyConverter;
+import com.sun.star.uno.UnoRuntime;
+import com.sun.star.util.XCloseable;
+import com.sun.star.util.XModifiable;
+
+import iped.rcp.viewers.office.OfficeDocumentState;
+import iped.rcp.viewers.office.OfficeDocumentState.Kind;
+import iped.rcp.viewers.office.OfficeFrame;
+
+/**
+ * An office frame embedded in a native window of the UI (task T095), the
+ * {@link OfficeFrame} of {@link UnoOfficeBridge}. Defined by the child-first
+ * {@code UnoClassLoader}, as the bridge.
+ *
+ * <p>
+ * The load descriptor hardens the one of the legacy viewer: NOA's
+ * {@code DocumentDescriptor.DEFAULT}, which the legacy viewer used with
+ * {@code setReadOnly(true)} ({@code LibreOfficeViewer.java:349-351}), set
+ * {@code MacroExecutionMode} 8 ({@code FROM_LIST_AND_SIGNED_NO_WARN}: macros
+ * of trusted locations and signed ones ran without a warning) and no
+ * {@code UpdateDocMode} (the links followed the configuration of the profile);
+ * read with {@code javap} in {@code noa-libre-3.0-20190212.jar} (spike S3,
+ * research R15.11). Here macros never run ({@code NEVER_EXECUTE}) and links
+ * are never updated ({@code NO_UPDATE}).
+ */
+final class UnoOfficeFrame implements OfficeFrame {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(UnoOfficeFrame.class);
+
+    /** The URL of a new, empty Writer document. */
+    static final String BLANK_URL = "private:factory/swriter"; //$NON-NLS-1$
+
+    private static final String SELF = "_self"; //$NON-NLS-1$
+
+    private final XFrame frame;
+    private final XWindow window;
+    private final XWindowPeer peer;
+    private final boolean xEmbed;
+    private final AtomicBoolean disposed = new AtomicBoolean();
+
+    UnoOfficeFrame(XFrame frame, XWindow window, XWindowPeer peer, boolean xEmbed) {
+        this.frame = frame;
+        this.window = window;
+        this.peer = peer;
+        this.xEmbed = xEmbed;
+    }
+
+    @Override
+    public OfficeDocumentState loadReadOnly(URI file) throws IOException {
+        PropertyValue[] descriptor = { property("ReadOnly", Boolean.TRUE), //$NON-NLS-1$
+                property("MacroExecutionMode", Short.valueOf(MacroExecMode.NEVER_EXECUTE)), //$NON-NLS-1$
+                property("UpdateDocMode", Short.valueOf(UpdateDocMode.NO_UPDATE)), //$NON-NLS-1$
+                property("AsTemplate", Boolean.FALSE), //$NON-NLS-1$
+                property("Hidden", Boolean.FALSE) }; //$NON-NLS-1$
+        OfficeDocumentState state = load(file.toASCIIString(), descriptor);
+        window.setVisible(true);
+        return state;
+    }
+
+    @Override
+    public OfficeDocumentState loadBlank() throws IOException {
+        window.setVisible(false);
+        return load(BLANK_URL, new PropertyValue[] { property("Hidden", Boolean.TRUE) }); //$NON-NLS-1$
+    }
+
+    private OfficeDocumentState load(String url, PropertyValue[] descriptor) throws IOException {
+        checkNotDisposed();
+        try {
+            XComponentLoader loader = UnoRuntime.queryInterface(XComponentLoader.class, frame);
+            XComponent component = loader.loadComponentFromURL(url, SELF, 0, descriptor);
+            if (component == null) {
+                throw new IOException("the office loaded nothing from " + url); //$NON-NLS-1$
+            }
+            return stateOf(UnoRuntime.queryInterface(XModel.class, component));
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("the office failed to load " + url + ": " + e, e); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Override
+    public OfficeDocumentState state() {
+        if (disposed.get()) {
+            return null;
+        }
+        try {
+            XController controller = frame.getController();
+            return controller == null ? null : stateOf(controller.getModel());
+        } catch (RuntimeException e) {
+            LOGGER.debug("The state of the office document could not be read: {}", e.toString()); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    @Override
+    public void setVisible(boolean visible) {
+        if (!disposed.get()) {
+            window.setVisible(visible);
+        }
+    }
+
+    @Override
+    public long windowHandle() {
+        try {
+            XSystemDependentWindowPeer system = UnoRuntime.queryInterface(XSystemDependentWindowPeer.class, peer);
+            if (system == null) {
+                return 0;
+            }
+            if (xEmbed) {
+                Object handle = system.getWindowHandle(new byte[0], SystemDependent.SYSTEM_XWINDOW);
+                return handle instanceof SystemDependentXWindow xWindow ? xWindow.WindowHandle : 0;
+            }
+            Object handle = system.getWindowHandle(new byte[0], SystemDependent.SYSTEM_WIN32);
+            return AnyConverter.isVoid(handle) ? 0 : AnyConverter.toLong(handle);
+        } catch (RuntimeException e) {
+            LOGGER.debug("The window handle of the office frame could not be read: {}", e.toString()); //$NON-NLS-1$
+            return 0;
+        }
+    }
+
+    @Override
+    public void dispose() {
+        if (!disposed.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            XCloseable closeable = UnoRuntime.queryInterface(XCloseable.class, frame);
+            if (closeable != null) {
+                closeable.close(true);
+            } else {
+                frame.dispose();
+            }
+        } catch (Exception e) {
+            LOGGER.debug("The office frame failed to close: {}", e.toString()); //$NON-NLS-1$
+            try {
+                frame.dispose();
+            } catch (RuntimeException e2) {
+                LOGGER.debug("The office frame failed to dispose: {}", e2.toString()); //$NON-NLS-1$
+            }
+        }
+    }
+
+    private void checkNotDisposed() throws IOException {
+        if (disposed.get()) {
+            throw new IOException("the office frame was disposed"); //$NON-NLS-1$
+        }
+    }
+
+    /** The state of {@code model}, read over UNO; {@code null} for no model. */
+    static OfficeDocumentState stateOf(XModel model) {
+        if (model == null) {
+            return null;
+        }
+        int macroMode = -1;
+        int updateMode = -1;
+        boolean hidden = false;
+        for (PropertyValue argument : model.getArgs()) {
+            switch (argument.Name) {
+                case "MacroExecutionMode": //$NON-NLS-1$
+                    macroMode = number(argument.Value);
+                    break;
+                case "UpdateDocMode": //$NON-NLS-1$
+                    updateMode = number(argument.Value);
+                    break;
+                case "Hidden": //$NON-NLS-1$
+                    hidden = Boolean.TRUE.equals(argument.Value);
+                    break;
+                default:
+                    break;
+            }
+        }
+        XStorable storable = UnoRuntime.queryInterface(XStorable.class, model);
+        XModifiable modifiable = UnoRuntime.queryInterface(XModifiable.class, model);
+        String url = model.getURL();
+        return new OfficeDocumentState(url == null ? "" : url, kindOf(model), //$NON-NLS-1$
+                storable != null && storable.isReadonly(), macroMode, updateMode, hidden,
+                modifiable != null && modifiable.isModified());
+    }
+
+    private static Kind kindOf(XModel model) {
+        XServiceInfo info = UnoRuntime.queryInterface(XServiceInfo.class, model);
+        if (info == null) {
+            return Kind.OTHER;
+        }
+        if (info.supportsService("com.sun.star.text.TextDocument")) { //$NON-NLS-1$
+            return Kind.TEXT;
+        }
+        if (info.supportsService("com.sun.star.sheet.SpreadsheetDocument")) { //$NON-NLS-1$
+            return Kind.SPREADSHEET;
+        }
+        if (info.supportsService("com.sun.star.presentation.PresentationDocument")) { //$NON-NLS-1$
+            return Kind.PRESENTATION;
+        }
+        if (info.supportsService("com.sun.star.drawing.DrawingDocument")) { //$NON-NLS-1$
+            return Kind.DRAWING;
+        }
+        return Kind.OTHER;
+    }
+
+    private static int number(Object value) {
+        return value instanceof Number n ? n.intValue() : -1;
+    }
+
+    private static PropertyValue property(String name, Object value) {
+        PropertyValue property = new PropertyValue();
+        property.Name = name;
+        property.Value = value;
+        return property;
+    }
+}
