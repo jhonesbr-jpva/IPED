@@ -45,6 +45,14 @@ import iped.rcp.viewers.spi.ViewerInput;
  * {@code pptx} with the content type of a presentation, so the office opens
  * them without running the show, as the legacy {@code preventPPSPlay} and
  * {@code convertToPPTX} did ({@code LibreOfficeViewer.java:496-564}).
+ *
+ * <p>
+ * Spreadsheets (step 3/4): the copy of a spreadsheet of less than 20 MB is
+ * loaded writable, so Calc takes the highlight of the terms, as the legacy
+ * {@code copySpreadsheetToHighlight} copied it and loaded the copy with
+ * {@code setReadOnly(false)} ({@code LibreOfficeViewer.java:362-365,506-508};
+ * {@link OfficeTypes#loadsWritable}); like every copy, it is deleted once
+ * another document replaced it in the frame.
  */
 final class OfficeCopies {
 
@@ -113,10 +121,11 @@ final class OfficeCopies {
             }
             String[] options = OfficeTypes.importOptions(type,
                     OfficeTypes.needsCharsetCheck(type) && startsAsUtf8(copy));
+            boolean writable = OfficeTypes.loadsWritable(type, Files.size(copy));
             done = true;
             return new OfficeDocument(input.stamp(), copy, input.name(), type, input.highlightTerms(),
                     !loadExtension.equals(extension), options == null ? null : options[0],
-                    options == null ? null : options[1]);
+                    options == null ? null : options[1], writable);
         } finally {
             if (!done) {
                 delete(copy);

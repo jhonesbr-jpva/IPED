@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -19,6 +20,8 @@ import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import iped.rcp.viewers.html.HtmlContentViewer;
 
 /**
  * The office of one Office viewer (task T095, step 2/4; decision DS-02 (a) of
@@ -61,6 +64,18 @@ import org.slf4j.LoggerFactory;
  * <b>Copies</b>: the viewer loads copies ({@link OfficeCopies}); the
  * controller deletes a copy when another document or the blank one replaced it
  * in the frame, and every copy left at {@link #close()}.
+ *
+ * <p>
+ * <b>Hits</b> (step 3/4; inventory VW-06 and VW-34): after a document with
+ * highlight terms is loaded, the worker highlights the terms in it and shows
+ * the first hit ({@link OfficeFrame#highlight}, the legacy {@code highlightText},
+ * {@code LibreOfficeViewer.java:636-849}), with the terms in the legacy order
+ * ({@code HtmlContentViewer.legacyTermOrder}); a newer request stops the
+ * highlight between two hits. Previous/next ({@link #nextHit}) move one hit
+ * at a time, without wrapping, as the legacy {@code scrollToNextHit}
+ * ({@code :851-919}): an occurrence in a text, a cell in a spreadsheet, a
+ * slide (and term) in a presentation; the position "N/M" is kept here
+ * ({@link #currentHit()}, {@link #hitCount()}).
  */
 final class OfficeController {
 
@@ -134,6 +149,10 @@ final class OfficeController {
      * the next document ({@link #snapshot()}).
      */
     private volatile boolean snapshotTaken;
+    /** The hits of the document shown (the legacy {@code totalHits}); written by the worker. */
+    private volatile int hitCount;
+    /** The hit shown, from 0, -1 without hits (the legacy {@code currentHit}); written by the worker. */
+    private volatile int currentHit = -1;
 
     // worker thread only
     private OfficeFrame frame;
@@ -231,12 +250,17 @@ final class OfficeController {
     }
 
     /**
-     * Moves to the next or previous hit of the query terms. The highlight and
-     * its hits come in step 3/4 of task T095 ({@code LibreOfficeViewer.java:636-919}):
-     * no hit yet.
+     * Moves to the next or previous hit of the query terms, on the worker, as
+     * the legacy {@code scrollToNextHit} ({@code LibreOfficeViewer.java:851-919}):
+     * one hit at a time, without wrapping. A move asked before a newer document
+     * or a clear was asked is dropped: its hits are gone.
      */
     void nextHit(boolean forward) {
-        LOGGER.debug("No hit to move to in the Office viewer yet (forward: {})", forward); //$NON-NLS-1$
+        if (closed) {
+            return;
+        }
+        long requestGeneration = generation.get();
+        submit(() -> doNextHit(requestGeneration, forward));
     }
 
     /**
@@ -323,15 +347,24 @@ final class OfficeController {
         boolean reload = tries.get() > 0;
         try {
             ensureFrame(parentWindow);
-            OfficeDocumentState state = frame.loadReadOnly(document.file().toUri(), document.filterName(),
-                    document.filterOptions());
+            resetHits();
+            OfficeDocumentState state = frame.load(document.file().toUri(), document.filterName(),
+                    document.filterOptions(), document.writable());
             OfficeLayoutState layout = frame.adjustLayout();
             boolean slideShow = OfficeTypes.isPresentation(document.contentType()) && frame.isSlideShowRunning();
             replaceShown(document);
+            long loaded = System.nanoTime();
+            // the load is done: a newer request stops the highlight between two hits, so
+            // the rescue of a stuck load does not apply to it
+            loadingSince = 0;
+            int hits = highlight(document, requestGeneration);
+            long highlighted = System.nanoTime();
             OfficeLoad load = new OfficeLoad(document, state, layout, slideShow,
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), reload, loads.incrementAndGet());
+                    TimeUnit.NANOSECONDS.toMillis(loaded - started), reload, loads.incrementAndGet(), hits,
+                    TimeUnit.NANOSECONDS.toMillis(highlighted - loaded));
             lastLoad = load;
-            LOGGER.debug("Office document {} loaded in {} ms: {}", document.name(), load.millis(), state); //$NON-NLS-1$
+            LOGGER.debug("Office document {} loaded in {} ms ({} hits highlighted in {} ms): {}", document.name(), //$NON-NLS-1$
+                    load.millis(), hits, load.highlightMillis(), state);
             listener.loaded(load);
         } catch (IOException | RuntimeException e) {
             OfficeRuntime after = runtime;
@@ -357,11 +390,50 @@ final class OfficeController {
         if (closed || requestGeneration != generation.get()) {
             return;
         }
+        resetHits();
         if (restartAfterSnapshot(false)) {
             return; // a new office has no document to blank
         }
         blankFrame();
         replaceShown(null);
+    }
+
+    /**
+     * Highlights the terms of {@code document} in the frame and shows the first
+     * hit; stops between two hits when a newer document or a clear was asked.
+     *
+     * @return the number of hits
+     */
+    private int highlight(OfficeDocument document, long requestGeneration) {
+        List<String> terms = HtmlContentViewer.legacyTermOrder(document.terms());
+        if (terms.isEmpty()) {
+            return 0;
+        }
+        int hits = frame.highlight(terms, () -> closed || requestGeneration != generation.get());
+        hitCount = hits;
+        currentHit = hits > 0 ? 0 : -1;
+        return hits;
+    }
+
+    private void doNextHit(long requestGeneration, boolean forward) {
+        if (closed || requestGeneration != generation.get() || frame == null || shown == null) {
+            return;
+        }
+        int total = hitCount;
+        int target = forward ? currentHit + 1 : currentHit - 1;
+        if (total <= 0 || target < 0 || target >= total) {
+            return; // no wrapping, as the legacy viewer
+        }
+        if (frame.showHit(target)) {
+            currentHit = target;
+            LOGGER.debug("Office hit {}/{}", target + 1, total); //$NON-NLS-1$
+        }
+    }
+
+    /** The hits went with the document. */
+    private void resetHits() {
+        hitCount = 0;
+        currentHit = -1;
     }
 
     /**
@@ -490,6 +562,7 @@ final class OfficeController {
         frameParent = 0;
         frameWindow = 0;
         shown = null;
+        resetHits();
     }
 
     /** A frame embedded in {@code parentWindow}, built again when the native window changed. */
@@ -639,6 +712,43 @@ final class OfficeController {
     /** The copies not deleted yet. */
     Set<Path> copies() {
         return Set.copyOf(copies);
+    }
+
+    /** The hits of the document shown (the M of "N/M"). */
+    int hitCount() {
+        return hitCount;
+    }
+
+    /** The hit shown, from 0 (the N of "N/M" minus one), -1 without hits. */
+    int currentHit() {
+        return currentHit;
+    }
+
+    /** The hits of the document shown with their highlight, read on the worker. */
+    Future<List<OfficeHit>> describeHits() {
+        return onWorker(() -> frame == null || shown == null ? List.of() : frame.describeHits(), List.of());
+    }
+
+    /** What the view of the frame shows, read on the worker; {@code null} without a document. */
+    Future<OfficeView> view() {
+        return onWorker(() -> frame == null || shown == null ? null : frame.view(), null);
+    }
+
+    /** The state of the document of the frame now, read on the worker; {@code null} without one. */
+    Future<OfficeDocumentState> documentState() {
+        return onWorker(() -> frame == null ? null : frame.state(), null);
+    }
+
+    /** {@code read} on the worker, in the order of the requests; {@code closedValue} once the controller is closed. */
+    private <T> Future<T> onWorker(Callable<T> read, T closedValue) {
+        if (closed) {
+            return CompletableFuture.completedFuture(closedValue);
+        }
+        try {
+            return worker.submit(read);
+        } catch (RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(closedValue);
+        }
     }
 
     /** Whether the controller was closed. */

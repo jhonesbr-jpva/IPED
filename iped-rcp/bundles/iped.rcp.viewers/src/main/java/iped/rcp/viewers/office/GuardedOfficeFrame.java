@@ -2,6 +2,8 @@ package iped.rcp.viewers.office;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * The {@link OfficeFrame} that {@link OfficeRuntime#embed} returns: the frame of
@@ -19,9 +21,34 @@ final class GuardedOfficeFrame implements OfficeFrame {
     }
 
     @Override
-    public OfficeDocumentState loadReadOnly(URI file, String filterName, String filterOptions) throws IOException {
+    public OfficeDocumentState load(URI file, String filterName, String filterOptions, boolean writable)
+            throws IOException {
         OfficeUiThread.requireNotUiThread("load an office document"); //$NON-NLS-1$
-        return frame.loadReadOnly(file, filterName, filterOptions);
+        return frame.load(file, filterName, filterOptions, writable);
+    }
+
+    @Override
+    public int highlight(List<String> terms, BooleanSupplier cancelled) {
+        OfficeUiThread.requireNotUiThread("highlight an office document"); //$NON-NLS-1$
+        return frame.highlight(terms, cancelled);
+    }
+
+    @Override
+    public boolean showHit(int index) {
+        OfficeUiThread.requireNotUiThread("show a hit of an office document"); //$NON-NLS-1$
+        return frame.showHit(index);
+    }
+
+    @Override
+    public OfficeView view() {
+        OfficeUiThread.requireNotUiThread("read the view of an office document"); //$NON-NLS-1$
+        return frame.view();
+    }
+
+    @Override
+    public List<OfficeHit> describeHits() {
+        OfficeUiThread.requireNotUiThread("read the hits of an office document"); //$NON-NLS-1$
+        return frame.describeHits();
     }
 
     @Override

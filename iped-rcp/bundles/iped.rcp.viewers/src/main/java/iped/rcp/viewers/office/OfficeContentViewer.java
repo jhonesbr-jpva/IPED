@@ -15,6 +15,9 @@ import org.eclipse.swt.SWTException;
 import org.eclipse.swt.custom.StackLayout;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageLoader;
+import org.eclipse.swt.layout.GridData;
+import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -24,11 +27,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionTempFiles;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
+import iped.rcp.views.common.ExternalOpenUi;
 
 /**
  * The Office viewer of the Preview (task T095, step 2/4; inventory VW-06 and
@@ -67,14 +72,27 @@ import iped.rcp.viewers.spi.ViewerInput;
  * loop meanwhile (never a UNO call on the UI thread); LibreOffice 6.1.5 ends
  * by itself at the next load after such an image, so the controller restarts
  * that office before the next document.</li>
- * <li><b>Hits</b>: the query hits, as the legacy viewer
- * ({@code getHitsSupported() == 0}); the highlight and the navigation come in
- * step 3/4 of the task.</li>
+ * <li><b>Hits</b> (step 3/4): the query hits, as the legacy viewer
+ * ({@code getHitsSupported() == 0}): once a document with highlight terms is
+ * loaded, the controller highlights them and shows the first hit (Writer: the
+ * search of the document, yellow, and the view cursor on the first range;
+ * Calc: yellow cells with the term in red, bold and underlined, the first cell
+ * selected, on the writable copy of a spreadsheet of less than 20 MB; Impress:
+ * the term in red, bold and underlined, the first slide shown), and the
+ * previous/next of the part move one hit at a time — an occurrence, a cell,
+ * a slide — without wrapping, keeping the position "N/M" ({@link #currentHit()},
+ * {@link #hitCount()}).</li>
  * </ul>
  * Without an office the Preview registers {@link OfficeMissingViewer} instead
- * (inventory VW-10). In a native Wayland session, where the composite has no
- * native window, the degraded branch of the viewer comes in step 3/4
- * (divergence DV-83); until then the load fails with a log line.
+ * (inventory VW-10). Where the window of the office cannot be embedded — a
+ * native Wayland session, GDK not on X11 ({@link OfficeEmbedding}; decision
+ * "DS-02 (Wayland)" (a) of the user, 2026-12-08; divergence DV-83) — the
+ * viewer is degraded from its creation (step 3/4): it starts no office, shows
+ * the localized notice {@value #WAYLAND_KEY} with the remedy
+ * ({@code GDK_BACKEND=x11}) and "Open externally" for the item shown, by the
+ * policy of the double click of the case (task T127, {@code ExternalOpenUi.openItem}),
+ * leaves the image types to the image viewer, as without an office, and the
+ * Text part goes on showing the content.
  */
 public final class OfficeContentViewer implements ContentViewer {
 
@@ -98,10 +116,26 @@ public final class OfficeContentViewer implements ContentViewer {
     /** The legacy message of a restart ({@code LibreOfficeViewer.RESTART_MSG}). */
     public static final String RESTARTING_KEY = "LibreOfficeViewer.RestartingViewer"; //$NON-NLS-1$
 
+    /** The notice of the degraded viewer in a native Wayland session (desktop catalogs, no {@code MessageFormat}). */
+    public static final String WAYLAND_KEY = "RcpOffice.WaylandNative"; //$NON-NLS-1$
+
+    /** The legacy label of "Open externally" of the viewer catalog, as the degraded web viewer. */
+    static final String OPEN_KEY = "HtmlViewer.OpenExternally"; //$NON-NLS-1$
+
+    /** SWTBot id of the notice of the degraded viewer. */
+    public static final String DEGRADED_NOTICE_ID = "iped.rcp.viewers.office.degraded.notice"; //$NON-NLS-1$
+
+    /** SWTBot id of the "Open externally" button of the degraded viewer. */
+    public static final String DEGRADED_OPEN_ID = "iped.rcp.viewers.office.degraded.open"; //$NON-NLS-1$
+
+    /** How long a probe waits for the worker of the office. */
+    static final long PROBE_TIMEOUT_MILLIS = 60_000;
+
     /** How long "copy viewer image" waits for the image of the office. */
     static final long SNAPSHOT_TIMEOUT_MILLIS = 10_000;
 
     private final OfficeInstallation installation;
+    private final OfficeEmbedding embedding;
     private final Object preparedLock = new Object();
     private final AtomicInteger restartMessages = new AtomicInteger();
     private final HitNavigator hits = new OfficeHits();
@@ -116,6 +150,10 @@ public final class OfficeContentViewer implements ContentViewer {
     private OfficeWatchdog watchdog;
     private Listener displayListener;
     private volatile boolean shutDown;
+    /** The window of the office cannot be embedded here: the notice of a native Wayland session, no office. */
+    private volatile boolean degraded;
+    private Composite degradedPage;
+    private Button openButton;
     private ViewerInput shown;
     /** The copy of the last {@link #prepare}, until {@link #show} hands it to the controller. */
     private OfficeDocument prepared;
@@ -124,7 +162,18 @@ public final class OfficeContentViewer implements ContentViewer {
      * @param installation the office the viewer runs
      */
     public OfficeContentViewer(OfficeInstallation installation) {
+        this(installation, OfficeEmbedding.current());
+    }
+
+    /**
+     * @param installation the office the viewer runs
+     * @param embedding    whether the window of the office can be embedded
+     *                     here (the platform and the backend of GDK; the tests
+     *                     simulate them)
+     */
+    public OfficeContentViewer(OfficeInstallation installation, OfficeEmbedding embedding) {
         this.installation = installation;
+        this.embedding = embedding;
     }
 
     @Override
@@ -134,7 +183,8 @@ public final class OfficeContentViewer implements ContentViewer {
 
     @Override
     public boolean supports(String mediaType) {
-        return OfficeTypes.isSupported(mediaType);
+        // degraded, the images go to the image viewer, as without an office
+        return degraded ? OfficeTypes.isSupportedWithoutOffice(mediaType) : OfficeTypes.isSupported(mediaType);
     }
 
     @Override
@@ -149,6 +199,14 @@ public final class OfficeContentViewer implements ContentViewer {
         message = new Label(root, SWT.WRAP | SWT.CENTER);
         message.setData(SWTBOT_KEY, MESSAGE_ID);
         stack.topControl = officeHost.control();
+        if (!embedding.supportsEmbedding()) {
+            degraded = true;
+            LOGGER.info("The window of LibreOffice cannot be embedded here (platform {}, GDK backend {}):" //$NON-NLS-1$
+                    + " the Office viewer shows the notice of a native Wayland session and starts no office", //$NON-NLS-1$
+                    embedding.platform(), embedding.gdkBackend());
+            showDegradedPage(null);
+            return root;
+        }
         controller = new OfficeController(installation, SessionTempFiles::folder, new ControllerListener());
         // the office goes before SWT hides and unparents its window (Composite.releaseWidget),
         // which a hung office could not answer
@@ -163,6 +221,9 @@ public final class OfficeContentViewer implements ContentViewer {
 
     @Override
     public void prepare(ViewerInput input, IProgressMonitor monitor) throws Exception {
+        if (degraded) {
+            return; // nothing to load: the notice is the same for every document
+        }
         OfficeDocument document = OfficeCopies.stage(input, SessionTempFiles.folder(), monitor);
         OfficeDocument stale;
         synchronized (preparedLock) {
@@ -181,6 +242,11 @@ public final class OfficeContentViewer implements ContentViewer {
 
     @Override
     public void show(ViewerInput input) {
+        if (degraded) {
+            shown = input;
+            showDegradedPage(input);
+            return;
+        }
         OfficeDocument document;
         synchronized (preparedLock) {
             document = prepared != null && prepared.stamp() == input.stamp() ? prepared : null;
@@ -193,13 +259,29 @@ public final class OfficeContentViewer implements ContentViewer {
             return;
         }
         shown = input;
+        long handle = officeHost.nativeHandle();
+        if (!embedding.canEmbed(handle)) {
+            // no native window to embed in now (no X11 socket): the notice for this document
+            LOGGER.warn("The Office viewer has no native window to embed LibreOffice in (handle {}): {} is not shown", //$NON-NLS-1$
+                    handle, input.name());
+            OfficeCopies.delete(document.file());
+            if (controller != null) {
+                controller.clear();
+            }
+            showDegradedPage(input);
+            return;
+        }
         showDocumentPage();
-        controller.load(document, officeHost.nativeHandle());
+        controller.load(document, handle);
     }
 
     @Override
     public void clear() {
         shown = null;
+        setOpenExternally(null);
+        if (degraded) {
+            return;
+        }
         dropPrepared();
         if (controller != null) {
             controller.clear();
@@ -213,12 +295,13 @@ public final class OfficeContentViewer implements ContentViewer {
 
     @Override
     public HitNavigator hits() {
-        return hits;
+        // degraded, nothing of the document is shown
+        return degraded ? null : hits;
     }
 
     @Override
     public ImageData snapshot() {
-        if (shown == null || controller == null || shutDown) {
+        if (degraded || shown == null || controller == null || shutDown) {
             return null;
         }
         Future<byte[]> image = controller.snapshot();
@@ -291,11 +374,85 @@ public final class OfficeContentViewer implements ContentViewer {
         }
     }
 
-    /** UI thread. */
-    private void showDocumentPage() {
+    /**
+     * Shows the page of the degraded viewer, made the first time, with "Open
+     * externally" for the item of {@code input} ({@code null}: none). UI
+     * thread.
+     */
+    private void showDegradedPage(ViewerInput input) {
         if (root == null || root.isDisposed()) {
             return;
         }
+        if (degradedPage == null) {
+            createDegradedPage();
+        }
+        setOpenExternally(input);
+        if (stack.topControl != degradedPage) {
+            stack.topControl = degradedPage;
+            root.layout(true, true);
+        }
+    }
+
+    /**
+     * The page of the degraded viewer (inventory VW-10; divergence DV-83), as
+     * the degraded web viewer: the warning icon and the notice with the remedy,
+     * then "Open externally". UI thread.
+     */
+    private void createDegradedPage() {
+        degradedPage = new Composite(root, SWT.NONE);
+        GridLayout layout = new GridLayout(2, false);
+        layout.marginWidth = 6;
+        layout.marginHeight = 6;
+        degradedPage.setLayout(layout);
+        Label icon = new Label(degradedPage, SWT.NONE);
+        // a system image of the display: never disposed here
+        icon.setImage(degradedPage.getDisplay().getSystemImage(SWT.ICON_WARNING));
+        icon.setLayoutData(new GridData(SWT.BEGINNING, SWT.BEGINNING, false, false));
+        Label notice = new Label(degradedPage, SWT.WRAP);
+        notice.setText(Messages.getString(WAYLAND_KEY));
+        notice.setData(SWTBOT_KEY, DEGRADED_NOTICE_ID);
+        GridData noticeData = new GridData(SWT.FILL, SWT.BEGINNING, true, false);
+        noticeData.widthHint = 200;
+        notice.setLayoutData(noticeData);
+        openButton = new Button(degradedPage, SWT.PUSH);
+        openButton.setText(Messages.getString(VIEWER_BUNDLE, OPEN_KEY));
+        openButton.setData(SWTBOT_KEY, DEGRADED_OPEN_ID);
+        openButton.setEnabled(false);
+        openButton.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false, 2, 1));
+        openButton.addListener(SWT.Selection, event -> openExternally());
+    }
+
+    /** What "Open externally" of the degraded viewer opens: the item of {@code input}, or nothing. UI thread. */
+    private void setOpenExternally(ViewerInput input) {
+        if (openButton != null && !openButton.isDisposed()) {
+            openButton.setEnabled(input != null && input.itemId() != null);
+        }
+    }
+
+    /**
+     * Opens the item shown outside, as a double click does: the policy of the
+     * case and its confirmation (task T127, {@link ExternalOpenUi#openItem}).
+     * UI thread.
+     */
+    private void openExternally() {
+        ViewerInput input = shown;
+        if (input == null || input.itemId() == null || root == null || root.isDisposed()) {
+            return;
+        }
+        ICaseSessionManager sessions = host == null ? null : host.getService(ICaseSessionManager.class);
+        if (sessions == null) {
+            LOGGER.debug("No case session to open {} externally", input.name()); //$NON-NLS-1$
+            return;
+        }
+        ExternalOpenUi.openItem(root.getShell(), input.itemId(), sessions);
+    }
+
+    /** UI thread. */
+    private void showDocumentPage() {
+        if (root == null || root.isDisposed() || degraded) {
+            return;
+        }
+        setOpenExternally(null);
         if (stack.topControl != officeHost.control()) {
             stack.topControl = officeHost.control();
             root.layout(true, true);
@@ -304,7 +461,7 @@ public final class OfficeContentViewer implements ContentViewer {
 
     /** UI thread. */
     private void showMessage(String text) {
-        if (root == null || root.isDisposed()) {
+        if (root == null || root.isDisposed() || degraded) {
             return;
         }
         message.setText(text);
@@ -365,7 +522,8 @@ public final class OfficeContentViewer implements ContentViewer {
 
     /**
      * The query hits of the shown document (legacy {@code getHitsSupported() == 0}):
-     * the highlight and the navigation come in step 3/4 of task T095.
+     * enabled by the part when the input has highlight terms; each previous/next
+     * moves one hit on the worker of the controller, without wrapping.
      */
     private final class OfficeHits implements HitNavigator {
 
@@ -464,5 +622,52 @@ public final class OfficeContentViewer implements ContentViewer {
     /** Whether the viewer was shut down. Any thread. */
     public boolean isShutDown() {
         return shutDown;
+    }
+
+    /** The hits of the document shown, the M of "N/M" (0 without hits). Any thread. */
+    public int hitCount() {
+        return controller == null ? 0 : controller.hitCount();
+    }
+
+    /** The hit shown, the N of "N/M" (1-based; 0 without hits). Any thread. */
+    public int currentHit() {
+        return controller == null ? 0 : controller.currentHit() + 1;
+    }
+
+    /**
+     * The hits of the document shown, with their highlight read over UNO on the
+     * worker of the office. Never on the UI thread (the worker may wait for it).
+     */
+    public List<OfficeHit> describeHits() throws Exception {
+        OfficeUiThread.requireNotUiThread("wait for the hits of the office"); //$NON-NLS-1$
+        return controller == null ? List.of() : controller.describeHits().get(PROBE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    /** What the view of the office shows, read over UNO on its worker; {@code null} without a document. Never on the UI thread. */
+    public OfficeView view() throws Exception {
+        OfficeUiThread.requireNotUiThread("wait for the view of the office"); //$NON-NLS-1$
+        return controller == null ? null : controller.view().get(PROBE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    /** The state of the document of the office now, read over UNO on its worker. Never on the UI thread. */
+    public OfficeDocumentState documentState() throws Exception {
+        OfficeUiThread.requireNotUiThread("wait for the state of the office document"); //$NON-NLS-1$
+        return controller == null ? null
+                : controller.documentState().get(PROBE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    /** Whether the viewer is degraded (the window of the office cannot be embedded here). Any thread. */
+    public boolean isDegraded() {
+        return degraded;
+    }
+
+    /** The "Open externally" button of the degraded viewer, {@code null} when not degraded. UI thread. */
+    public Button degradedOpenButton() {
+        return openButton;
+    }
+
+    /** The control on top of the viewer: the composite of the office, the message or the degraded page. UI thread. */
+    public Control topControl() {
+        return stack == null ? null : stack.topControl;
     }
 }

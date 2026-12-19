@@ -39,6 +39,13 @@ public final class OfficeTypes {
      */
     static final String DBASE_OPTIONS = "IBM_850"; //$NON-NLS-1$
 
+    /**
+     * The size under which the copy of a spreadsheet is loaded writable, so
+     * Calc takes the highlight of the terms: the legacy
+     * {@code XLS_LENGTH_TO_COPY} ({@code LibreOfficeViewer.java:99,362-365}).
+     */
+    static final long SPREADSHEET_COPY_LIMIT = 20_000_000;
+
     /** The extensions a copy may get: short, plain names only. */
     private static final Pattern SAFE_EXTENSION = Pattern.compile("[A-Za-z0-9]{1,16}"); //$NON-NLS-1$
 
@@ -87,6 +94,20 @@ public final class OfficeTypes {
                 || contentType.startsWith("application/x-tika-msworks-spreadsheet") //$NON-NLS-1$
                 || contentType.startsWith("application/vnd.openxmlformats-officedocument.spreadsheetml") //$NON-NLS-1$
                 || contentType.startsWith("application/vnd.oasis.opendocument.spreadsheet")); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether the copy of a document of {@code contentType} and {@code length}
+     * bytes is loaded writable (task T095, step 3/4): a spreadsheet of less
+     * than {@value #SPREADSHEET_COPY_LIMIT} bytes, as the legacy viewer copied
+     * it and loaded the copy with {@code setReadOnly(false)} to highlight it
+     * ({@code LibreOfficeViewer.java:362-365}) — Calc refuses changes through
+     * the API to a read-only document. Every other copy is loaded read-only.
+     * The copy is the one of the viewer, in the session folder, never the
+     * file of the item (FR-004).
+     */
+    static boolean loadsWritable(String contentType, long length) {
+        return isSpreadsheet(contentType) && length >= 0 && length < SPREADSHEET_COPY_LIMIT;
     }
 
     /**

@@ -2,6 +2,8 @@ package iped.rcp.viewers.office;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * An office frame embedded in a native window of the UI (task T095; see
@@ -32,7 +34,68 @@ public interface OfficeFrame {
      * @return the state of the loaded document
      * @throws IOException when the office cannot load it or the bridge is gone
      */
-    OfficeDocumentState loadReadOnly(URI file, String filterName, String filterOptions) throws IOException;
+    default OfficeDocumentState loadReadOnly(URI file, String filterName, String filterOptions) throws IOException {
+        return load(file, filterName, filterOptions, false);
+    }
+
+    /**
+     * Loads {@code file} as {@link #loadReadOnly(URI, String, String)} does,
+     * writable when {@code writable}: the copy of a spreadsheet of less than
+     * 20 MB, which Calc highlights only when the document can be changed (the
+     * legacy viewer loaded such a copy with {@code setReadOnly(false)},
+     * {@code LibreOfficeViewer.java:362-365}; task T095, step 3/4). The
+     * document that was in the frame is closed without being saved, even when
+     * it was changed (see {@link #highlight}).
+     *
+     * @return the state of the loaded document
+     * @throws IOException when the office cannot load it or the bridge is gone
+     */
+    OfficeDocumentState load(URI file, String filterName, String filterOptions, boolean writable) throws IOException;
+
+    /**
+     * Highlights {@code terms} in the document of the frame and shows the
+     * first hit, with the rules of the legacy {@code highlightText}
+     * ({@code LibreOfficeViewer.java:636-849}; task T095, step 3/4): in a text
+     * (Writer), each range the search of the document finds, with a yellow
+     * background, and the view cursor on the first one; in a spreadsheet
+     * (Calc), each cell the search of each sheet finds, with a yellow
+     * background and the term in red, bold and underlined, and the first cell
+     * selected on its sheet; in a presentation (Impress), the term in red, bold
+     * and underlined, one hit per slide and term, and the first slide shown;
+     * nothing in any other document. The terms are searched one after the other,
+     * in the order given (the legacy order of the terms), case-insensitively and
+     * not as whole words. The hits are kept for {@link #showHit} until another
+     * document is loaded. A failure stops the highlight and keeps the hits found
+     * until then, as in the legacy viewer. The document is left unmodified
+     * ({@code XModifiable.setModified(false)}), so loading the next one never
+     * asks to save the highlight of a writable copy.
+     *
+     * @param terms     the terms, in the legacy order
+     * @param cancelled polled between hits: the highlight stops when it says
+     *                  {@code true} (a newer document waits)
+     * @return the number of hits (the legacy {@code totalHits})
+     */
+    int highlight(List<String> terms, BooleanSupplier cancelled);
+
+    /**
+     * Shows hit {@code index} of the last {@link #highlight}, as the legacy
+     * {@code scrollToNextHit} ({@code LibreOfficeViewer.java:851-919}): the view
+     * cursor on the range of a text, the cell selected on its sheet, the slide
+     * shown.
+     *
+     * @return whether the hit is shown; {@code false} for an index out of the
+     *         hits or when the office failed
+     */
+    boolean showHit(int index);
+
+    /** What the view of the frame shows now, read over UNO (probe of the tests). */
+    OfficeView view();
+
+    /**
+     * The hits of the last {@link #highlight}, in order, with their highlight
+     * read back over UNO (probe of the tests).
+     */
+    List<OfficeHit> describeHits();
 
     /**
      * Replaces the document of the frame by a new, empty, hidden Writer

@@ -26,8 +26,9 @@ import org.slf4j.LoggerFactory;
  * <li>X11 (GTK): the parent is the XID of the {@code GtkSocket} of the
  * composite ({@code Composite.embeddedHandle}, only in the GTK fragment, read
  * by reflection), embedded by XEmbed; in a native Wayland session SWT creates
- * no socket and the handle is 0 (the degraded viewer, DV-83, comes with the
- * viewer). To be checked in the Linux phase (task T154).</li>
+ * no socket and the handle is 0: the viewer is then degraded
+ * ({@link OfficeEmbedding}, divergence DV-83, step 3/4). To be checked in the
+ * Linux phase (task T154).</li>
  * </ul>
  * Everything here runs on the UI thread; the UNO calls run in jobs.
  */

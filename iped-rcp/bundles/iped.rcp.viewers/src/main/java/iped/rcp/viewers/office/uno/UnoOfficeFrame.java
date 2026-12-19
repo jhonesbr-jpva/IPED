@@ -5,6 +5,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,7 +44,9 @@ import com.sun.star.view.XViewSettingsSupplier;
 import iped.rcp.viewers.office.OfficeDocumentState;
 import iped.rcp.viewers.office.OfficeDocumentState.Kind;
 import iped.rcp.viewers.office.OfficeFrame;
+import iped.rcp.viewers.office.OfficeHit;
 import iped.rcp.viewers.office.OfficeLayoutState;
+import iped.rcp.viewers.office.OfficeView;
 
 /**
  * An office frame embedded in a native window of the UI (task T095), the
@@ -59,7 +62,16 @@ import iped.rcp.viewers.office.OfficeLayoutState;
  * {@code UpdateDocMode} (the links followed the configuration of the profile);
  * read with {@code javap} in {@code noa-libre-3.0-20190212.jar} (spike S3,
  * research R15.11). Here macros never run ({@code NEVER_EXECUTE}) and links
- * are never updated ({@code NO_UPDATE}).
+ * are never updated ({@code NO_UPDATE}). The copy of a spreadsheet of less than
+ * 20 MB is loaded writable, as the legacy viewer loaded it, so Calc takes the
+ * highlight (step 3/4).
+ *
+ * <p>
+ * The highlight of the query terms and the navigation of its hits are in
+ * {@link UnoOfficeHits} (step 3/4); the hits belong to the document shown and
+ * are forgotten when another one is loaded. Before another document replaces
+ * the one shown, the latter is marked unmodified, so the frame never asks to
+ * save it.
  */
 final class UnoOfficeFrame implements OfficeFrame {
 
@@ -98,17 +110,20 @@ final class UnoOfficeFrame implements OfficeFrame {
     private final XWindowPeer peer;
     private final boolean xEmbed;
     private final AtomicBoolean disposed = new AtomicBoolean();
+    private final UnoOfficeHits hits;
 
     UnoOfficeFrame(XFrame frame, XWindow window, XWindowPeer peer, boolean xEmbed) {
         this.frame = frame;
         this.window = window;
         this.peer = peer;
         this.xEmbed = xEmbed;
+        this.hits = new UnoOfficeHits(frame);
     }
 
     @Override
-    public OfficeDocumentState loadReadOnly(URI file, String filterName, String filterOptions) throws IOException {
-        List<PropertyValue> properties = new ArrayList<>(List.of(property("ReadOnly", Boolean.TRUE), //$NON-NLS-1$
+    public OfficeDocumentState load(URI file, String filterName, String filterOptions, boolean writable)
+            throws IOException {
+        List<PropertyValue> properties = new ArrayList<>(List.of(property("ReadOnly", Boolean.valueOf(!writable)), //$NON-NLS-1$
                 property("MacroExecutionMode", Short.valueOf(MacroExecMode.NEVER_EXECUTE)), //$NON-NLS-1$
                 property("UpdateDocMode", Short.valueOf(UpdateDocMode.NO_UPDATE)), //$NON-NLS-1$
                 property("AsTemplate", Boolean.FALSE), //$NON-NLS-1$
@@ -133,6 +148,10 @@ final class UnoOfficeFrame implements OfficeFrame {
 
     private OfficeDocumentState load(String url, PropertyValue[] descriptor) throws IOException {
         checkNotDisposed();
+        hits.clear();
+        // a writable copy changed by the highlight (or by the user) would ask to be saved
+        // when the frame replaces it
+        UnoOfficeHits.unmodified(currentModel());
         try {
             XComponentLoader loader = UnoRuntime.queryInterface(XComponentLoader.class, frame);
             XComponent component = loader.loadComponentFromURL(url, SELF, 0, descriptor);
@@ -157,6 +176,42 @@ final class UnoOfficeFrame implements OfficeFrame {
             return controller == null ? null : stateOf(controller.getModel());
         } catch (RuntimeException e) {
             LOGGER.debug("The state of the office document could not be read: {}", e.toString()); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    @Override
+    public int highlight(List<String> terms, BooleanSupplier cancelled) {
+        if (disposed.get()) {
+            return 0;
+        }
+        XModel model = currentModel();
+        return hits.highlight(model, model == null ? Kind.OTHER : kindOf(model), terms, cancelled);
+    }
+
+    @Override
+    public boolean showHit(int index) {
+        return !disposed.get() && hits.show(index);
+    }
+
+    @Override
+    public OfficeView view() {
+        XModel model = disposed.get() ? null : currentModel();
+        return hits.view(model, model == null ? Kind.OTHER : kindOf(model));
+    }
+
+    @Override
+    public List<OfficeHit> describeHits() {
+        return disposed.get() ? List.of() : hits.describe();
+    }
+
+    /** The model of the document of the frame, or {@code null}. */
+    private XModel currentModel() {
+        try {
+            XController controller = frame.getController();
+            return controller == null ? null : controller.getModel();
+        } catch (RuntimeException e) {
+            LOGGER.debug("The model of the office frame could not be read: {}", e.toString()); //$NON-NLS-1$
             return null;
         }
     }
@@ -300,6 +355,7 @@ final class UnoOfficeFrame implements OfficeFrame {
         if (!disposed.compareAndSet(false, true)) {
             return;
         }
+        hits.clear();
         try {
             XCloseable closeable = UnoRuntime.queryInterface(XCloseable.class, frame);
             if (closeable != null) {
