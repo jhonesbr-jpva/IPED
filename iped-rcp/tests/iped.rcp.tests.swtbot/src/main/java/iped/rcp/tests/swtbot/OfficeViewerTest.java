@@ -3,7 +3,6 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -1340,28 +1339,32 @@ public class OfficeViewerTest {
     }
 
     /**
-     * No name in the temporary folder of the system that was not there before
-     * the leg; a name another part of the workbench writes and deletes meanwhile
-     * may come and go: the folder is listed again for a while.
+     * The names LibreOffice and the Office viewer could leave in the temporary
+     * folder of the system (the Aceite of task T095, rel-4 smoke note): the
+     * {@code lu*.tmp} folders and files of the office, its {@code .~lock.*#}
+     * lock files, the copies and folders of the viewer ({@code office-*}) and
+     * the blank document of the legacy viewer ({@code iped<n>.doc}).
+     */
+    private static final java.util.regex.Pattern OFFICE_LEFTOVER = java.util.regex.Pattern
+            .compile("(?i)lu.*\\.tmp|\\.~lock\\..*#|office-.*|iped\\d+\\.doc"); //$NON-NLS-1$
+
+    /**
+     * Nothing of LibreOffice nor of the viewer ({@link #OFFICE_LEFTOVER}) in the
+     * temporary folder of the system that was not there before the leg. Other
+     * new names are only logged: other programs write there meanwhile (the
+     * WebView2 of the help page of the case leaves {@code <uuid>.tmp} files
+     * for a while).
      */
     private static void assertNoNewTempNames(Set<String> before) throws IOException {
-        Set<String> added = new TreeSet<>();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        do {
-            added = new TreeSet<>(tempListing());
-            added.removeAll(before);
-            if (added.isEmpty()) {
-                return;
-            }
-            try {
-                Thread.sleep(500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        } while (System.nanoTime() - deadline < 0);
-        assertNull("the Office leg left names in the temporary folder of the system: " + added, added.isEmpty() ? null
-                : added);
+        Set<String> added = new TreeSet<>(tempListing());
+        added.removeAll(before);
+        Set<String> office = added.stream().filter(name -> OFFICE_LEFTOVER.matcher(name).matches())
+                .collect(Collectors.toCollection(TreeSet::new));
+        if (!added.isEmpty()) {
+            LOGGER.info("T095: new names in the temporary folder of the system during the leg: {}", added); //$NON-NLS-1$
+        }
+        assertEquals("the Office leg left names of LibreOffice or of the viewer in the temporary folder of the system",
+                Set.of(), office);
     }
 
     private static Set<String> toolkitThreads() {
