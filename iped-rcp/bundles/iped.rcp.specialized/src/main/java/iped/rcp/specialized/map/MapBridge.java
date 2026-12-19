@@ -93,10 +93,12 @@ public final class MapBridge {
 
         /**
          * The script of the Maps JavaScript API of the Google mode
-         * ({@code script#mapsapi} of the page, {@link MapPage}) did not load
-         * (task T137 (b)): the map shows no tiles of Google.
+         * ({@code script#mapsapi} of the page, {@link MapPage}) did not load in
+         * the page of generation {@code page}, still the page the bridge serves
+         * (task T137 (b)): the map shows no tiles of Google. The report of a
+         * page replaced in the meantime is dropped.
          */
-        void mapsApiFailed();
+        void mapsApiFailed(long page);
     }
 
     private final Browser browser;
@@ -132,7 +134,13 @@ public final class MapBridge {
         function(NOTE_FUNCTION, this::onNote);
         function(API_FUNCTION, arguments -> {
             if (current(arguments)) {
-                post(listener::mapsApiFailed);
+                long page = generation;
+                post(() -> {
+                    // the page may have been replaced before this runs: its report is then stale
+                    if (page == generation) {
+                        listener.mapsApiFailed(page);
+                    }
+                });
             }
             return null;
         });

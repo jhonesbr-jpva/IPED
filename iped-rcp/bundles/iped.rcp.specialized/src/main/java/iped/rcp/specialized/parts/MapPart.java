@@ -1005,11 +1005,14 @@ public class MapPart {
         }
 
         @Override
-        public void mapsApiFailed() {
+        public void mapsApiFailed(long page) {
             mapsApiFailures++;
-            LOGGER.warn("The Maps JavaScript API did not load in the map page {} (a source of Google Maps): no network " //$NON-NLS-1$
-                    + "to maps.googleapis.com, or a firewall blocks it; the map shows no tiles of Google", //$NON-NLS-1$
-                    bridge == null ? -1 : bridge.generation());
+            // the hosts of Google Maps go direct, outside any proxy (the bypass list of the dead proxy, task
+            // T137 (b); DV-136): a network reached only through a proxy is a cause as well
+            LOGGER.warn("The Maps JavaScript API did not load in the map page {} (a source of Google Maps), so the map " //$NON-NLS-1$
+                    + "shows no tiles of Google: the web engine reaches maps.googleapis.com directly, never through a " //$NON-NLS-1$
+                    + "proxy, and no network, a firewall or a network reached only through a proxy keeps it from loading", //$NON-NLS-1$
+                    page);
         }
     }
 
