@@ -2,6 +2,9 @@ package iped.rcp.core.export;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.ObjectOutputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -10,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import iped.data.IMultiBookmarks;
+import iped.engine.data.ReportInfo;
 
 /**
  * The HTML report generation of the report wizard (tasks T023 and T190,
@@ -51,7 +55,7 @@ public final class ReportCommand {
      *
      * @param output        the folder of the report
      * @param caseInfo      the file of the case information
-     *                      ({@code ReportInfo.writeReportInfoFile})
+     *                      ({@link ReportCommand#writeCaseInfo})
      * @param keywords      the file of the keywords, or blank for none
      * @param noAttachments do not export the attachments of PST/OST e-mails
      * @param noLinkedItems do not export the items linked to chats
@@ -81,6 +85,21 @@ public final class ReportCommand {
             bookmarks.setInReport(entry.getKey(), Boolean.TRUE.equals(entry.getValue()));
         }
         bookmarks.saveState(target);
+    }
+
+    /**
+     * Writes the case information the report reads ({@code -asap}) to
+     * {@code target}, as {@code ReportInfo.writeReportInfoFile} writes it to a
+     * temporary file of its own (the serialized object, which the report
+     * process reads with {@code ReportInfo.readReportInfoFile}): the wizard
+     * gives a file of the session folder (task T229), where the engine method
+     * would write into the {@code java.io.tmpdir} the JVM started with.
+     */
+    public static void writeCaseInfo(ReportInfo info, File target) throws IOException {
+        try (OutputStream file = Files.newOutputStream(target.toPath());
+                ObjectOutputStream out = new ObjectOutputStream(file)) {
+            out.writeObject(info);
+        }
     }
 
     /**

@@ -26,12 +26,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -41,6 +46,9 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
+
+import iped.engine.config.LocalConfig;
+import iped.engine.config.LocalConfig.RunTempFolder;
 
 /**
  * T198 (inventory CI-07): the {@code IPED-SearchApp} shims at the root of a
@@ -72,8 +80,28 @@ import org.w3c.dom.Node;
  * {@code java.class.path} and {@code java.library.path}; other JVM options are
  * not forwarded, and without a readable {@code iped-ui.ini} the line is the
  * one of before.
+ *
+ * <p>
+ * T229 (inventory CI-12): both shims create the run folder of the JVM of the
+ * UI where the engine would create the folder of the session
+ * ({@code iped-temp<n>} under the {@code indexTemp} of the
+ * {@code LocalConfig.txt} of the case, or under the base temporary folder) and
+ * give it after {@code --launcher.appendVmargs -vmargs} as
+ * {@code -Djava.io.tmpdir}, {@code -Djava.io.basetmpdir} and
+ * {@code -Diped.runTempDir}; the reading of the {@code indexTemp} and the
+ * folder are compared with those of {@link LocalConfig}, and a JVM started
+ * with the options of the shim writes its temporary files into the folder,
+ * which its {@code LocalConfig} adopts ({@link RunTempFolderProbe}, the probe
+ * of T213). Without a {@code LocalConfig.txt}, as in the legs of T198 and
+ * T228, no folder: the line of before.
  */
 public class SearchAppLauncherTest {
+
+    /** The name {@code LocalConfig.adoptRunTempFolder} accepts for a run folder. */
+    private static final Pattern RUN_FOLDER_NAME = Pattern.compile("iped-temp-?\\d+");
+
+    /** The name the Linux script gives a run folder (the digits of {@code od}, or of its process id). */
+    private static final Pattern SCRIPT_RUN_FOLDER_NAME = Pattern.compile("iped-temp\\d+");
 
     private static final Path SCRIPT = Path.of("resources", "rcp", "bin", "IPED-SearchApp.sh");
 
@@ -164,6 +192,61 @@ public class SearchAppLauncherTest {
             }
             assertEquals(launcher(root, root.getAbsolutePath(), "--launcher.appendVmargs", "-vmargs",
                     "-Djava.security.manager=allow", "-DenableTriageGui"), command.invoke(null, root, new String[0], jvmArgs));
+
+            // T229: the run folder, from the jar alone
+            Method runFolderOptions = shim.getDeclaredMethod("runFolderOptions", File.class, String[].class, File.class);
+            runFolderOptions.setAccessible(true);
+            Method withRunFolder = shim.getDeclaredMethod("command", File.class, String[].class, List.class, List.class);
+            withRunFolder.setAccessible(true);
+            File indexTemp = new File(tmp.getRoot(), "jar index temp");
+            writeLocalConfig(root, "indexTemp = " + indexTemp.getAbsolutePath() + "\n");
+            File base = tmp.newFolder("jar base");
+            @SuppressWarnings("unchecked")
+            List<String> options = (List<String>) runFolderOptions.invoke(null, root, new String[0], base);
+            assertEquals(options.toString(), 3, options.size());
+            assertEquals(indexTemp.getAbsoluteFile(), SearchAppLauncher.runFolderOf(options).getParentFile());
+            assertEquals(SearchAppLauncher.command(root, new String[0], jvmArgs, options),
+                    withRunFolder.invoke(null, root, new String[0], jvmArgs, options));
+        }
+    }
+
+    /**
+     * T229: the {@code main} of the shim, as launch4j runs it from the jar
+     * alone, deletes the run folder it created for a launcher that cannot
+     * start (none here), and ends with the error; the base folder is the
+     * {@code java.io.tmpdir} of its JVM (the {@code IPED-SearchApp.l4j.ini}
+     * may give one).
+     */
+    @Test
+    public void theShimDeletesItsRunFolderWhenTheLauncherCannotStart() throws Exception {
+        Path classFile = Path.of(SearchAppLauncher.class.getResource("SearchAppLauncher.class").toURI());
+        File caseRoot = tmp.newFolder("processed case");
+        File jar = new File(caseRoot, "iped/lib/iped-searchapp-launcher.jar");
+        assertTrue(jar.getParentFile().mkdirs());
+        try (JarOutputStream out = new JarOutputStream(new FileOutputStream(jar))) {
+            out.putNextEntry(new JarEntry("iped/app/bootstrap/SearchAppLauncher.class"));
+            Files.copy(classFile, out);
+            out.closeEntry();
+        }
+        File base = tmp.newFolder("base");
+        for (String indexTemp : List.of("default", new File(tmp.getRoot(), "index temp").getAbsolutePath())) {
+            writeLocalConfig(caseRoot, "indexTemp = " + indexTemp + "\n");
+            ProcessBuilder builder = new ProcessBuilder(javaExecutable(), "-Djava.io.tmpdir=" + base.getAbsolutePath(),
+                    "-cp", jar.getAbsolutePath(), SearchAppLauncher.class.getName());
+            for (String variable : List.of("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")) {
+                builder.environment().remove(variable);
+            }
+            File output = new File(tmp.getRoot(), "shim-main.txt");
+            Process process = builder.directory(caseRoot).redirectErrorStream(true).redirectOutput(output).start();
+            if (!process.waitFor(120, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new AssertionError("the shim JVM did not end");
+            }
+            String log = Files.readString(output.toPath(), StandardCharsets.UTF_8);
+            assertTrue(log, process.exitValue() != 0);
+            assertTrue(log, log.contains("iped-ui"));
+            assertEquals(indexTemp, List.of(), runFolders(base));
+            assertEquals(indexTemp, List.of(), runFolders(new File(tmp.getRoot(), "index temp")));
         }
     }
 
@@ -444,6 +527,302 @@ public class SearchAppLauncherTest {
     }
 
     /**
+     * T229: the shim reads the {@code indexTemp} of the {@code LocalConfig.txt}
+     * of the case as the engine reads it ({@code UTF8Properties} and
+     * {@link LocalConfig#readIndexTemp}): the byte order mark, CRLF and lone
+     * CR lines, comments, blanks around the key and the value, the escaped
+     * {@code =}, a key without {@code =}, the last line of the key, the case of
+     * the key, an empty value, non-ASCII and malformed UTF-8.
+     */
+    @Test
+    public void theIndexTempOfTheCaseIsReadAsLocalConfigReadsIt() throws IOException {
+        List<byte[]> bodies = new ArrayList<>();
+        for (String body : List.of("indexTemp = C:\\iped\\temp\n", //
+                "\uFEFFindexTemp = /data/temp\r\nnumThreads = 8\r\n", //
+                "# indexTemp = commented\nindexTemp=  spaced value  \n", //
+                "indexTemp = first\nindexTemp = second\n", //
+                " \tindexTemp\t = leading blanks\n", //
+                "#indexTemp = x\n", //
+                "indexTemp\nnumThreads = 2\n", //
+                "indexTemp = a\\=b\\=c\n", //
+                "index\\=Temp = x\n", //
+                "indexTemp\\=x = y\n", //
+                "indexTemp =\n", //
+                "=indexTemp\n", //
+                "indexTemp = default\n", //
+                "IndexTemp = case differs\n", //
+                "indexTemp : colon\n", //
+                "other = 1\rindexTemp = lone cr\r", //
+                "indexTemp = tab\tinside\t\n", //
+                "", //
+                "\n\n", //
+                "indexTemp = no line break at the end", //
+                "indexTemp = \u00e7\u00e3o \u00e9\n")) {
+            bodies.add(body.getBytes(StandardCharsets.UTF_8));
+        }
+        // malformed UTF-8 in the value, and a byte order mark that does not start the file
+        bodies.add(new byte[] { 'i', 'n', 'd', 'e', 'x', 'T', 'e', 'm', 'p', '=', 'a', (byte) 0xC3, '(', 'b', (byte) 0xFF,
+                '\n' });
+        bodies.add("numThreads = 2\n\uFEFFindexTemp = after\n".getBytes(StandardCharsets.UTF_8));
+        for (byte[] body : bodies) {
+            File file = new File(tmp.newFolder(), LocalConfig.CONFIG_FILE);
+            Files.write(file.toPath(), body);
+            String label = new String(body, StandardCharsets.UTF_8).replace("\r", "\\r").replace("\n", "\\n");
+            assertEquals(label, LocalConfig.readIndexTemp(List.of(file.toPath())), SearchAppLauncher.readIndexTemp(file));
+        }
+    }
+
+    /**
+     * T229: the shim creates the run folder where {@link LocalConfig} creates
+     * the folder of a run ({@code createRunTempFolder}): under the
+     * {@code indexTemp} when it is set and can be used, else under the base
+     * folder, with the name {@code LocalConfig.adoptRunTempFolder} accepts and
+     * the {@code -Diped.runTempDir} of the same place; and none when it cannot
+     * be created under either.
+     */
+    @Test
+    public void theRunFolderIsCreatedWhereLocalConfigCreatesIt() throws IOException {
+        File base = tmp.newFolder("base");
+        File indexTemp = new File(tmp.getRoot(), "index temp");
+        File regularFile = tmp.newFile("regular file");
+        for (String value : Arrays.asList(null, "default", "DEFAULT", "", "  ", indexTemp.getAbsolutePath(),
+                "  " + indexTemp.getAbsolutePath() + "  ", new File(indexTemp, "deeper/still").getAbsolutePath(),
+                new File(regularFile, "sub").getAbsolutePath(), regularFile.getAbsolutePath())) {
+            List<String> options = SearchAppLauncher.createRunFolder(value, base);
+            RunTempFolder engine = LocalConfig.createRunTempFolder(value, base, null);
+            try {
+                assertEquals(value, 3, options.size());
+                File folder = SearchAppLauncher.runFolderOf(options);
+                assertTrue(value + ": " + folder, folder.isDirectory());
+                assertTrue(folder.getName(), RUN_FOLDER_NAME.matcher(folder.getName()).matches());
+                assertTrue(folder.isAbsolute());
+                assertEquals(value, engine.folder().getParentFile(), folder.getParentFile());
+                assertEquals(value, List.of("-Djava.io.tmpdir=" + folder.getAbsolutePath(),
+                        "-D" + LocalConfig.SYS_PROP_BASE_TMPDIR + "=" + base.getAbsolutePath(),
+                        "-D" + LocalConfig.SYS_PROP_RUN_TEMP_DIR + "=" + engine.runTempDirValue()), options);
+            } finally {
+                deleteFolder(SearchAppLauncher.runFolderOf(options));
+                deleteFolder(engine.folder());
+            }
+        }
+        // no folder under either parent
+        File noBase = new File(regularFile, "base");
+        assertEquals(List.of(), SearchAppLauncher.createRunFolder("default", noBase));
+        assertEquals(List.of(), SearchAppLauncher.createRunFolder(new File(regularFile, "x").getAbsolutePath(), noBase));
+        assertFalse(LocalConfig.createRunTempFolder("default", noBase, null).folder().isDirectory());
+        // the base temporary folder of the JVM, as LocalConfig.getBaseTempDir gives it
+        assertEquals(base.getAbsoluteFile(), SearchAppLauncher.baseTempDir(base.getPath(), "other"));
+        assertEquals(base.getAbsoluteFile(), SearchAppLauncher.baseTempDir(null, base.getPath()));
+        assertEquals(base.getAbsoluteFile(), SearchAppLauncher.baseTempDir(" ", base.getPath()));
+    }
+
+    /**
+     * T229: the run folder of a case follows its {@code LocalConfig.txt}: no
+     * folder without one (the line of before), under its {@code indexTemp},
+     * or under the base folder when that is {@code default}; and no folder
+     * when the user's own VM arguments or the {@code iped-ui.ini} of the case
+     * define a key of the run folder (their choice wins).
+     */
+    @Test
+    public void theRunFolderOfTheCaseFollowsItsLocalConfig() throws IOException {
+        File caseRoot = tmp.newFolder("case root");
+        File base = tmp.newFolder("base");
+        File indexTemp = new File(tmp.getRoot(), "index temp");
+        assertEquals("no LocalConfig.txt", List.of(), SearchAppLauncher.runFolderOptions(caseRoot, null, base));
+        assertEquals(0, runFolders(base).size());
+
+        writeLocalConfig(caseRoot, "indexTemp = " + indexTemp.getAbsolutePath() + "\r\nnumThreads = default\r\n");
+        List<String> options = SearchAppLauncher.runFolderOptions(caseRoot, new String[] { "--nologfile" }, base);
+        File folder = SearchAppLauncher.runFolderOf(options);
+        assertEquals(indexTemp.getAbsoluteFile(), folder.getParentFile());
+        assertEquals("-Diped.runTempDir=indexTemp", options.get(2));
+        assertEquals("-Djava.io.basetmpdir=" + base.getAbsolutePath(), options.get(1));
+        // with -multicases too: the folder of the case of the shim
+        File multicase = SearchAppLauncher.runFolderOf(SearchAppLauncher.runFolderOptions(caseRoot,
+                new String[] { SearchAppLauncher.MULTICASES_ARG, "list.txt" }, base));
+        assertEquals(indexTemp.getAbsoluteFile(), multicase.getParentFile());
+
+        writeLocalConfig(caseRoot, "indexTemp = Default\n");
+        options = SearchAppLauncher.runFolderOptions(caseRoot, new String[0], base);
+        assertEquals(base.getAbsoluteFile(), SearchAppLauncher.runFolderOf(options).getParentFile());
+        assertEquals("-Diped.runTempDir=base", options.get(2));
+
+        // the user's own VM arguments, or the product, define a key of the run folder: no folder
+        writeLocalConfig(caseRoot, "indexTemp = " + indexTemp.getAbsolutePath() + "\n");
+        int before = runFolders(indexTemp).size();
+        for (String[] args : new String[][] { { "-vmargs", "-Djava.io.tmpdir=D:\\elsewhere" },
+                { "--nologfile", "-VMARGS", "-Xmx2g", "-Djava.io.basetmpdir=x" }, { "-vmargs", "-Diped.runTempDir" } }) {
+            assertEquals(Arrays.toString(args), List.of(), SearchAppLauncher.runFolderOptions(caseRoot, args, base));
+        }
+        assertEquals(before, runFolders(indexTemp).size());
+        // a -D of the user before -vmargs is an application argument
+        assertEquals(3, SearchAppLauncher.runFolderOptions(caseRoot, new String[] { "-Djava.io.tmpdir=x" }, base).size());
+        assertEquals(before + 1, runFolders(indexTemp).size());
+        writeIni(caseRoot, "-Djava.io.tmpdir=D:\\fast");
+        assertEquals("a key of iped-ui.ini", List.of(), SearchAppLauncher.runFolderOptions(caseRoot, null, base));
+        writeIni(caseRoot, PRODUCT_VM_ARGS);
+        assertEquals(3, SearchAppLauncher.runFolderOptions(caseRoot, null, base).size());
+        assertEquals(before + 2, runFolders(indexTemp).size());
+    }
+
+    /**
+     * T229: the options of the run folder go last, after
+     * {@code --launcher.appendVmargs -vmargs} (or after the user's own VM
+     * arguments, without a second {@code -vmargs}) and after the forwarded
+     * properties, which then lose the keys of the run folder (a
+     * {@code -Djava.io.tmpdir} of the {@code IPED-SearchApp.l4j.ini}: it gave
+     * the base folder); without them, the line of before, with that property
+     * forwarded.
+     */
+    @Test
+    public void theRunFolderGoesLastAfterTheForwardedProperties() throws IOException {
+        File caseRoot = tmp.newFolder("case root");
+        String folder = caseRoot.getAbsolutePath();
+        writeIni(caseRoot, PRODUCT_VM_ARGS);
+        List<String> runFolder = List.of("-Djava.io.tmpdir=C:\\iped\\temp\\iped-temp42",
+                "-Djava.io.basetmpdir=C:\\Temp", "-Diped.runTempDir=indexTemp");
+        List<String> head = List.of("--launcher.appendVmargs", "-vmargs");
+
+        assertEquals(concat(concat(launcher(caseRoot, folder), head), runFolder),
+                SearchAppLauncher.command(caseRoot, new String[0], List.of(), runFolder));
+        assertEquals(launcher(caseRoot, folder), SearchAppLauncher.command(caseRoot, new String[0], List.of(), null));
+        assertEquals(launcher(caseRoot, folder), SearchAppLauncher.command(caseRoot, new String[0], List.of(), List.of()));
+        List<String> jvmArgs = List.of("-Djava.security.manager=allow", "-DenableTriageGui", "-Djava.io.tmpdir=D:\\t",
+                "-Djava.io.basetmpdir=D:\\b", "-Diped.runTempDir=base", "-Xmx64m");
+        assertEquals(concat(concat(concat(launcher(caseRoot, folder, "--nologfile"), head), List.of("-DenableTriageGui")),
+                runFolder), SearchAppLauncher.command(caseRoot, new String[] { "--nologfile" }, jvmArgs, runFolder));
+        // without a run folder those properties are forwarded, as before T229
+        assertEquals(concat(concat(launcher(caseRoot, folder), head), List.of("-DenableTriageGui", "-Djava.io.tmpdir=D:\\t",
+                "-Djava.io.basetmpdir=D:\\b", "-Diped.runTempDir=base")),
+                SearchAppLauncher.command(caseRoot, new String[0], jvmArgs, List.of()));
+        // the user's own -vmargs: after the user's VM arguments, without a second one
+        String[] args = { "-VMARGS", "-Xmx8g" };
+        assertEquals(concat(concat(launcher(caseRoot, folder, args), List.of("-DenableTriageGui")), runFolder),
+                SearchAppLauncher.command(caseRoot, args, jvmArgs, runFolder));
+        // -multicases: only the user's arguments, then the properties and the folder
+        String list = new File(tmp.getRoot(), "case list.txt").getAbsolutePath();
+        assertEquals(concat(concat(launcher(caseRoot, SearchAppLauncher.MULTICASES_ARG, list), head), runFolder),
+                SearchAppLauncher.command(caseRoot, new String[] { SearchAppLauncher.MULTICASES_ARG, list }, List.of(),
+                        runFolder));
+    }
+
+    /**
+     * T229: a JVM started with the options of the run folder the shim gives
+     * the UI of a case (the probe of T213, {@link RunTempFolderProbe}, loads
+     * the {@code LocalConfig.txt} of the case as the session of the UI does)
+     * writes the temporary files of {@code File.createTempFile},
+     * {@code Files.createTempFile} and the {@code TemporaryResources} of Tika
+     * into the folder, which its {@code LocalConfig} adopts as the folder of
+     * the session instead of creating another; the base folder is the one the
+     * shim gave, and the JVM does not warn about its temporary folder.
+     */
+    @Test
+    public void aJvmStartedWithTheRunFolderOfTheShimWritesItsTemporaryFilesThere() throws Exception {
+        File caseRoot = tmp.newFolder("processed case");
+        File indexTemp = new File(tmp.getRoot(), "index temp");
+        File localConfig = writeLocalConfig(caseRoot,
+                "indexTemp = " + indexTemp.getAbsolutePath() + "\nindexTempOnSSD = true\n");
+        File base = tmp.newFolder("base");
+        List<String> options = SearchAppLauncher.runFolderOptions(caseRoot, new String[0], base);
+        assertEquals(options.toString(), 3, options.size());
+        File folder = SearchAppLauncher.runFolderOf(options).getCanonicalFile();
+
+        List<String> cmd = new ArrayList<>(List.of(javaExecutable(), "-cp", pathingJar().getAbsolutePath(), "-Xmx256m"));
+        cmd.addAll(options);
+        cmd.add(RunTempFolderProbe.class.getName());
+        cmd.add(localConfig.getAbsolutePath());
+        Map<String, String> values = runProbe(cmd);
+
+        for (String key : List.of("io", "nio", "tika", "indexerTemp", "tmpdir")) {
+            assertEquals(key, folder, new File(values.get(key)).getCanonicalFile());
+        }
+        assertEquals(new File(folder, "index").getCanonicalFile(), new File(values.get("indexTemp")).getCanonicalFile());
+        assertEquals(base.getCanonicalFile(), new File(values.get("basetmpdir")).getCanonicalFile());
+        // the LocalConfig of the JVM adopted the folder: no other one under the indexTemp or the base folder
+        assertEquals(List.of(folder.getName()), runFolders(indexTemp));
+        assertEquals(List.of(), runFolders(base));
+    }
+
+    /**
+     * T229: the Linux shim with the {@code sh} of the machine creates the run
+     * folder under the {@code indexTemp} of the {@code LocalConfig.txt} of the
+     * case (read as the engine reads it: the byte order mark, CRLF, comments,
+     * blanks and the escaped {@code =}), or under the base folder (the
+     * leading {@code -Djava.io.tmpdir}, which it does not forward then) when
+     * that is {@code default}, and gives it after
+     * {@code --launcher.appendVmargs -vmargs}, or after the user's own VM
+     * arguments, without a second {@code -vmargs}; none when the user's own VM
+     * arguments define a key of the run folder, and the folder goes again when
+     * there is no launcher to start. Relative folders, relative to the working
+     * folder of the script, keep the paths of the shell of Git for Windows out
+     * of the comparison; {@code /tmp}, the base folder without a leading
+     * {@code -Djava.io.tmpdir}, is a Linux leg of T154.
+     */
+    @Test
+    public void theLinuxScriptGivesTheRunFolderOfTheCase() throws Exception {
+        assumeTrue("no sh on the PATH", shellAvailable());
+        File caseRoot = tmp.newFolder("case root");
+        File script = new File(caseRoot, "IPED-SearchApp.sh");
+        Files.copy(SCRIPT, script.toPath());
+        File ui = standInLauncher(caseRoot);
+        String marker = UUID.randomUUID().toString();
+        Files.writeString(new File(caseRoot, "case-root-marker.txt").toPath(), marker, StandardCharsets.UTF_8);
+        writeIniCrlf(caseRoot, PRODUCT_VM_ARGS);
+        File work = tmp.newFolder("work folder");
+        File indexTemp = new File(work, "index temp");
+        File base = new File(work, "base dir");
+
+        // without LocalConfig.txt: as before
+        List<String> received = runScriptIn(work, script, ui, "--nologfile");
+        assertEquals(List.of("--nologfile"), received.subList(1, received.size()));
+        assertFalse(indexTemp.exists() || base.exists());
+
+        // under the indexTemp, read as the engine reads it
+        File localConfig = writeLocalConfig(caseRoot,
+                "\uFEFF# indexTemp = commented\r\nindexTemp = wrong\r\n  indexTemp\t=  index temp  \r\nnumThreads = 8\r\n");
+        assertEquals("index temp", LocalConfig.readIndexTemp(List.of(localConfig.toPath())));
+        received = runScriptIn(work, script, ui, "-Djava.io.tmpdir=base dir", "-DenableTriageGui", "--nologfile");
+        assertEquals("the case root first", marker, markerOf(ui));
+        assertEquals(List.of("--nologfile", "--launcher.appendVmargs", "-vmargs", "-DenableTriageGui"),
+                received.subList(1, 5));
+        assertScriptRunFolder(received.subList(5, received.size()), indexTemp, "/index temp/", "/base dir", "indexTemp");
+
+        // an escaped = in the value
+        writeLocalConfig(caseRoot, "indexTemp = index\\=temp\n");
+        File escaped = new File(work, "index=temp");
+        received = runScriptIn(work, script, ui, "-Djava.io.tmpdir=base dir");
+        assertEquals(List.of("--launcher.appendVmargs", "-vmargs"), received.subList(1, 3));
+        assertScriptRunFolder(received.subList(3, received.size()), escaped, "/index=temp/", "/base dir", "indexTemp");
+
+        // default: under the base folder; the user's own -vmargs, without a second one
+        writeLocalConfig(caseRoot, "indexTemp = DEFAULT\n");
+        received = runScriptIn(work, script, ui, "-Djava.io.tmpdir=base dir", "-vmargs", "-Xmx2g");
+        assertEquals(List.of("-vmargs", "-Xmx2g"), received.subList(1, 3));
+        assertScriptRunFolder(received.subList(3, received.size()), base, "/base dir/", "/base dir", "base");
+        // -multicases: only the user's arguments, then the folder
+        String list = "my cases/case list.txt";
+        received = runScriptIn(work, script, ui, "-Djava.io.tmpdir=base dir", "-multicases", list);
+        assertEquals(List.of("-multicases", list, "--launcher.appendVmargs", "-vmargs"), received.subList(0, 4));
+        assertScriptRunFolder(received.subList(4, received.size()), base, "/base dir/", "/base dir", "base");
+        assertFalse("no case root with -multicases", new File(ui, "marker.txt").exists());
+
+        // the user's own VM arguments define a key of the run folder: no folder, the arguments as given
+        writeLocalConfig(caseRoot, "indexTemp = index temp\n");
+        int folders = scriptRunFolders(indexTemp).size();
+        received = runScriptIn(work, script, ui, "--nologfile", "-vmargs", "-Djava.io.tmpdir=elsewhere");
+        assertEquals(List.of("--nologfile", "-vmargs", "-Djava.io.tmpdir=elsewhere"), received.subList(1, received.size()));
+        assertEquals(folders, scriptRunFolders(indexTemp).size());
+
+        // no launcher to start: the folder goes again
+        assertTrue(new File(ui, "iped-ui").delete());
+        Process process = new ProcessBuilder("sh", script.getAbsolutePath().replace('\\', '/')).directory(work)
+                .redirectErrorStream(true).redirectOutput(new File(caseRoot, "sh-missing.log")).start();
+        assertTrue("sh did not end", process.waitFor(60, TimeUnit.SECONDS));
+        assertTrue("the launcher could not start", process.exitValue() != 0);
+        assertEquals("no run folder is left", folders, scriptRunFolders(indexTemp).size());
+    }
+
+    /**
      * T240: the {@code rcp} profile gives the script it copies to
      * {@code release/bin} mode 755, as the {@code chmod-linux-launcher} of the
      * product does with {@code ui/iped-ui}. The resources copy does not keep the
@@ -532,6 +911,123 @@ public class SearchAppLauncherTest {
         assertEquals("the case root first", marker, markerOf(ui));
         received = run(List.of(script.getAbsolutePath(), "--nologfile", "a b"), ui);
         assertEquals(List.of("--nologfile", "a b"), received.subList(1, received.size()));
+    }
+
+    /**
+     * Writes {@code <caseRoot>/iped/LocalConfig.txt} with {@code body} in
+     * UTF-8.
+     */
+    private static File writeLocalConfig(File caseRoot, String body) throws IOException {
+        File file = new File(caseRoot, SearchAppLauncher.LOCAL_CONFIG);
+        file.getParentFile().mkdirs();
+        Files.write(file.toPath(), body.getBytes(StandardCharsets.UTF_8));
+        return file;
+    }
+
+    /** The names of the run folders ({@link #RUN_FOLDER_NAME}) of {@code dir}, sorted. */
+    private static List<String> runFolders(File dir) {
+        return folders(dir, RUN_FOLDER_NAME);
+    }
+
+    /** The names of the run folders the Linux script makes ({@link #SCRIPT_RUN_FOLDER_NAME}) in {@code dir}. */
+    private static List<String> scriptRunFolders(File dir) {
+        return folders(dir, SCRIPT_RUN_FOLDER_NAME);
+    }
+
+    private static List<String> folders(File dir, Pattern name) {
+        String[] names = dir.list((d, n) -> name.matcher(n).matches() && new File(d, n).isDirectory());
+        if (names == null) {
+            return List.of();
+        }
+        Arrays.sort(names);
+        return List.of(names);
+    }
+
+    /**
+     * Checks the three options of the run folder the Linux script gave: the
+     * folder they name, in the form of the paths of the shell, ends with
+     * {@code pathPart} and a name of {@link #SCRIPT_RUN_FOLDER_NAME} that is a
+     * folder of {@code parent}; the base folder ends with {@code basePart}; and
+     * the place is {@code where}.
+     */
+    private static void assertScriptRunFolder(List<String> options, File parent, String pathPart, String basePart,
+            String where) {
+        assertEquals(options.toString(), 3, options.size());
+        String tmpDir = options.get(0);
+        assertTrue(tmpDir, tmpDir.startsWith("-Djava.io.tmpdir=/"));
+        int at = tmpDir.lastIndexOf(pathPart);
+        assertTrue(tmpDir + " in " + pathPart, at > 0);
+        String name = tmpDir.substring(at + pathPart.length());
+        assertTrue(name, SCRIPT_RUN_FOLDER_NAME.matcher(name).matches());
+        assertTrue("the folder " + name + " exists in " + parent, new File(parent, name).isDirectory());
+        assertTrue(options.get(1),
+                options.get(1).startsWith("-Djava.io.basetmpdir=/") && options.get(1).endsWith(basePart));
+        assertEquals("-Diped.runTempDir=" + where, options.get(2));
+    }
+
+    private static void deleteFolder(File folder) {
+        if (folder != null) {
+            folder.delete();
+        }
+    }
+
+    private static String javaExecutable() {
+        boolean windows = System.getProperty("os.name", "").toLowerCase().startsWith("windows");
+        return new File(System.getProperty("java.home"), "bin" + File.separator + (windows ? "java.exe" : "java"))
+                .getAbsolutePath();
+    }
+
+    /**
+     * @return a jar whose manifest puts the class path of this JVM on the
+     *         child's, so the command line stays short (the class path of
+     *         Surefire may be such a jar, whose manifest is followed too), as
+     *         in {@code BootstrapRunTempFolderTest}
+     */
+    private File pathingJar() throws IOException {
+        StringBuilder classPath = new StringBuilder();
+        for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
+            if (!entry.isEmpty()) {
+                classPath.append(new File(entry).getAbsoluteFile().toURI().toURL().toExternalForm()).append(' ');
+            }
+        }
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, classPath.toString().trim());
+        File jar = new File(tmp.newFolder("classpath"), "probe-classpath.jar");
+        try (JarOutputStream out = new JarOutputStream(new FileOutputStream(jar), manifest)) {
+            // the manifest is the whole jar
+        }
+        return jar;
+    }
+
+    /**
+     * Runs {@link RunTempFolderProbe} and returns its {@code key=value} lines;
+     * fails on a warning about the temporary folder.
+     */
+    private static Map<String, String> runProbe(List<String> cmd) throws Exception {
+        ProcessBuilder builder = new ProcessBuilder(cmd).redirectErrorStream(true);
+        for (String variable : List.of("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")) {
+            builder.environment().remove(variable);
+        }
+        Process process = builder.start();
+        byte[] bytes;
+        try (InputStream in = process.getInputStream()) {
+            bytes = in.readAllBytes();
+        }
+        assertTrue("probe JVM did not end", process.waitFor(2, TimeUnit.MINUTES));
+        String output = new String(bytes, StandardCharsets.UTF_8);
+        assertEquals(output, 0, process.exitValue());
+        assertFalse(output, output.contains("java.io.tmpdir directory does not exist"));
+        List<String> keys = List.of("io", "nio", "tika", "indexerTemp", "indexTemp", "tmpdir", "basetmpdir");
+        Map<String, String> values = new HashMap<>();
+        for (String line : output.split("\\R")) {
+            int eq = line.indexOf('=');
+            if (eq > 0 && keys.contains(line.substring(0, eq))) {
+                values.put(line.substring(0, eq), line.substring(eq + 1));
+            }
+        }
+        assertEquals(output, keys.size(), values.size());
+        return values;
     }
 
     /** The launcher of the case, {@code -vm} with its JRE, then {@code rest}. */
@@ -628,18 +1124,37 @@ public class SearchAppLauncherTest {
 
     /** Runs the shim with {@code sh}; returns the arguments the stand-in launcher received. */
     private static List<String> runScript(File script, File ui, String... args) throws Exception {
+        return runScriptIn(null, script, ui, args);
+    }
+
+    /**
+     * Runs the shim with {@code sh} in the working folder {@code dir} (null:
+     * the one of this JVM); returns the arguments the stand-in launcher
+     * received.
+     */
+    private static List<String> runScriptIn(File dir, File script, File ui, String... args) throws Exception {
         List<String> command = new ArrayList<>(List.of("sh", script.getAbsolutePath().replace('\\', '/')));
         command.addAll(Arrays.asList(args));
-        return run(command, ui);
+        return run(dir, command, ui);
     }
 
     /** Runs {@code command}; returns the arguments the stand-in launcher in {@code ui} received. */
     private static List<String> run(List<String> command, File ui) throws Exception {
+        return run(null, command, ui);
+    }
+
+    /**
+     * Runs {@code command} in the working folder {@code dir} (null: the one of
+     * this JVM); returns the arguments the stand-in launcher in {@code ui}
+     * received.
+     */
+    private static List<String> run(File dir, List<String> command, File ui) throws Exception {
         File received = new File(ui, "args.txt");
         Files.deleteIfExists(received.toPath());
         Files.deleteIfExists(new File(ui, "marker.txt").toPath());
         File log = new File(ui.getParentFile(), "sh.log");
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log).start();
+        Process process = new ProcessBuilder(command).directory(dir).redirectErrorStream(true).redirectOutput(log)
+                .start();
         if (!process.waitFor(60, TimeUnit.SECONDS)) {
             process.destroyForcibly();
             throw new AssertionError("sh did not end: " + command);

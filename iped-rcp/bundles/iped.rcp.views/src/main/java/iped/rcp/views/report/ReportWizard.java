@@ -49,6 +49,7 @@ import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
+import iped.rcp.core.session.SessionTempFiles;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.export.ExportPropertiesDialog;
 import iped.utils.LocalizedFormat;
@@ -187,10 +188,15 @@ public class ReportWizard extends Wizard {
                 noContent.add(name);
             }
         }
-        File input = File.createTempFile("report", ".iped");
+        // T229: the two files the report process reads go to the session
+        // folder, with the names of the legacy dialog, not to the temporary
+        // folder the JVM started with (the one of the system without a
+        // launcher of the fork); they go with the session folder
+        File input = SessionTempFiles.createFile("report", ".iped").toFile(); //$NON-NLS-1$ //$NON-NLS-2$
         ReportCommand.writeState(bookmarks, inReport, input);
 
-        File caseInfoFile = caseInfoPage.toReportInfo().writeReportInfoFile();
+        File caseInfoFile = SessionTempFiles.createFile("iped-", ".report").toFile(); //$NON-NLS-1$ //$NON-NLS-2$
+        ReportCommand.writeCaseInfo(caseInfoPage.toReportInfo(), caseInfoFile);
 
         File moduleDir = source.getAtomicSources().get(0).getModuleDir();
         List<String> cmd = ReportCommand.command(moduleDir, input,

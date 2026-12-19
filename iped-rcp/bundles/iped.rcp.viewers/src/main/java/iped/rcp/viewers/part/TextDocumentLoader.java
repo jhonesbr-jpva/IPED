@@ -35,6 +35,7 @@ import iped.engine.data.IPEDSource;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionTempFiles;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.viewers.text.TextDocument;
@@ -185,7 +186,10 @@ final class TextDocumentLoader {
         Progress progress = new Progress(display, parent);
         progress.schedule();
         try {
-            new TextParseJob(input.item(), source, analyzer, input.highlightQuery(), null)
+            // T229: the text goes to the session folder, not to the temporary
+            // folder the JVM started with (the one of the system without a
+            // launcher of the fork)
+            new TextParseJob(input.item(), source, analyzer, input.highlightQuery(), SessionTempFiles.folder())
                     .setTruncatedNotice(AbstractViewerPart.label("ContentViewer.TextTruncated")) //$NON-NLS-1$
                     .setUiExecutor(runnable -> asyncExec(display, runnable))
                     .run(new TextParseJob.Monitor() {

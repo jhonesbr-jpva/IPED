@@ -104,6 +104,14 @@ public class LifeCycle {
         // could not apply; the UI log configuration (T149) goes before this
         reportEarlyStartupProblem();
 
+        // T229: the run folder a launcher of the fork (the IPED-SearchApp shims,
+        // the "open analysis" button of the progress window) created in the
+        // indexTemp and gave this JVM as its java.io.tmpdir goes once the
+        // process ends, with or without a case, before the workspace area is
+        // validated and before any failStartup below; the case open that
+        // adopts it finds it handed over already (T156)
+        EngineTempFolder.deleteRunFolderOfTheLauncherAfterExit();
+
         // T119: the analysis application marker of the legacy AppMain, read by
         // the parsers that log a missing engine plugin
         AnalysisApplication.mark();

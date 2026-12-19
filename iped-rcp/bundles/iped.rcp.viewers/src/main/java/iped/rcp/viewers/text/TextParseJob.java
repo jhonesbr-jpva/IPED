@@ -100,7 +100,7 @@ public final class TextParseJob {
      * @param analyzer analyzer of the case
      * @param query    query whose hits are kept, or {@code null} for none
      * @param directory folder of the temporary file, or {@code null} for the
-     *                 default one
+     *                 session folder ({@code SessionTempFiles}, task T229)
      */
     public TextParseJob(IItem item, IPEDSource source, Analyzer analyzer, Query query, Path directory) {
         this.item = Objects.requireNonNull(item);

@@ -7,9 +7,11 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -63,6 +65,24 @@ import iped.engine.sleuthkit.SleuthkitClient;
  * ended at once without its class, so nothing deleted the folders. A helper
  * that ends while this process still runs is logged as a WARN, with its exit
  * code and the folder that stays.
+ *
+ * <p>
+ * Task T229 (inventory CI-12; research R18): the launchers of the fork that
+ * start the UI of a case (the {@code IPED-SearchApp} shims at the root of the
+ * case and the "open analysis" button of the progress window) create the
+ * folder of the run before the JVM of the UI starts, as the {@code Bootstrap}
+ * does for the processing JVM (task T213), and give it on the command line
+ * ({@code -Djava.io.tmpdir}, {@code -Djava.io.basetmpdir} and
+ * {@value #RUN_TEMP_DIR_PROPERTY}): since JDK 17 the temporary files of the JDK
+ * and of the libraries only go to a folder given there, and the
+ * {@code LocalConfig} of the session adopts it. Nothing else deletes that
+ * folder when the UI ends before a case open loads the engine configuration
+ * (a case path that does not exist, a workspace that is locked, an open that
+ * fails), so the boot of the UI hands it over at once
+ * ({@link #deleteRunFolderOfTheLauncherAfterExit()}), with or without a case.
+ * A folder is handed over once: the case open that adopted it finds it
+ * handed over already, and a folder the engine created in its place (the run
+ * folder was gone) gets a helper of its own.
  */
 public final class EngineTempFolder {
 
@@ -91,10 +111,18 @@ public final class EngineTempFolder {
      */
     static final String WATCHER_THREAD_PREFIX = "iped-rcp-temp-folder-helper-"; //$NON-NLS-1$
 
+    /**
+     * The system property with which a launcher of the fork gives the JVM of
+     * the UI the run folder it created ({@code LocalConfig.SYS_PROP_RUN_TEMP_DIR},
+     * task T213): the folder is then the {@code java.io.tmpdir} of the JVM
+     * (task T229).
+     */
+    static final String RUN_TEMP_DIR_PROPERTY = "iped.runTempDir"; //$NON-NLS-1$
+
     private static final Object LOCK = new Object();
 
-    /** The folder the helper process of this JVM deletes, once it was started. */
-    private static Path handedOver;
+    /** The folders the helper processes of this JVM delete, in the order they were handed over. */
+    private static final Set<Path> HANDED_OVER = new LinkedHashSet<>();
 
     private EngineTempFolder() {
     }
@@ -128,34 +156,103 @@ public final class EngineTempFolder {
     /**
      * Has the engine temporary folder of this JVM deleted once this process
      * ends: starts the helper process that waits for the end and deletes it,
-     * once per process (later calls return the folder already handed over).
-     * No-op while no case open loaded the engine configuration in this JVM.
-     * Called by the case session after each open, and when the UI exits.
+     * once per folder (a later call for a folder already handed over returns
+     * it, without another helper; {@link #deleteAfterExit(Path)}). No-op while
+     * no case open loaded the engine configuration in this JVM. Called by the
+     * case session after each open, and when the UI exits.
      *
      * @return the folder that will be deleted, or empty when there is none or
      *         the helper process could not be started (logged)
      */
     public static Optional<Path> deleteAfterExit() {
+        return ofThisJvm().flatMap(EngineTempFolder::deleteAfterExit);
+    }
+
+    /**
+     * Has {@code folder} deleted once this process ends, as the engine
+     * temporary folder of this JVM (task T229): the run folder a launcher of
+     * the fork created and gave this JVM, which the session adopts as its
+     * engine temporary folder. Starts the helper process that waits for the
+     * end of this process and deletes the folder, once per folder: a later
+     * call for the same folder returns it without another helper.
+     *
+     * @param folder an engine temporary folder ({@code iped-temp<n>}, that
+     *               exists)
+     * @return the folder that will be deleted, or empty when {@code folder} is
+     *         no engine temporary folder or the helper process could not be
+     *         started (logged)
+     */
+    public static Optional<Path> deleteAfterExit(Path folder) {
+        if (folder == null) {
+            return Optional.empty();
+        }
+        Path path = folder.toAbsolutePath().normalize();
         synchronized (LOCK) {
-            if (handedOver != null) {
-                return Optional.of(handedOver);
+            if (HANDED_OVER.contains(path)) {
+                return Optional.of(path);
             }
-            Optional<Path> folder = ofThisJvm();
-            if (folder.isEmpty()) {
-                return folder;
+            if (!isEngineTempFolder(path)) {
+                LOGGER.warn("Not an engine temporary folder, not deleted at exit: {}", path);
+                return Optional.empty();
             }
-            Path path = folder.get();
             try {
                 Process helper = startReaper(ProcessHandle.current().pid(), path);
-                handedOver = path;
+                HANDED_OVER.add(path);
                 LOGGER.info("Engine temporary folder {} is deleted once this process ends (helper process {})", path,
                         helper.pid());
-                return folder;
+                return Optional.of(path);
             } catch (IOException | RuntimeException e) {
                 LOGGER.warn("Engine temporary folder {} will not be deleted: {}", path, e.toString());
                 return Optional.empty();
             }
         }
+    }
+
+    /**
+     * The run folder a launcher of the fork gave this JVM (task T229): its
+     * {@code java.io.tmpdir} when {@value #RUN_TEMP_DIR_PROPERTY} is set and
+     * the folder is named as the engine names its temporary folders
+     * ({@code iped-temp<n>}) and exists, as {@code LocalConfig} adopts it.
+     *
+     * @return the folder, or empty when this JVM was started without one (the
+     *         {@code ui/iped-ui} launcher run directly, the test harness)
+     */
+    public static Optional<Path> runFolderOfTheLauncher() {
+        return runFolderOf(System.getProperty(RUN_TEMP_DIR_PROPERTY), System.getProperty("java.io.tmpdir")); //$NON-NLS-1$
+    }
+
+    /**
+     * {@link #runFolderOfTheLauncher()} for the given values of
+     * {@value #RUN_TEMP_DIR_PROPERTY} and {@code java.io.tmpdir}.
+     */
+    static Optional<Path> runFolderOf(String runTempDir, String tmpDir) {
+        if (runTempDir == null || tmpDir == null || tmpDir.isBlank()) {
+            return Optional.empty();
+        }
+        Path folder;
+        try {
+            folder = Path.of(tmpDir).toAbsolutePath().normalize();
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+        return isEngineTempFolder(folder) ? Optional.of(folder) : Optional.empty();
+    }
+
+    /**
+     * Hands the run folder a launcher of the fork gave this JVM
+     * ({@link #runFolderOfTheLauncher()}) to the helper process that deletes it
+     * once this process ends (task T229). Called first by the boot of the UI,
+     * before anything that can end it: the case open that adopts the folder
+     * would hand it over too, but a boot that ends before the open (a case path
+     * that does not exist, a workspace that is locked, an open that fails
+     * before it loads the engine configuration) would leave it in the
+     * {@code indexTemp}. No-op without such a folder.
+     *
+     * @return the folder that will be deleted, or empty when there is none or
+     *         the helper process could not be started (logged)
+     */
+    public static Optional<Path> deleteRunFolderOfTheLauncherAfterExit() {
+        return runFolderOfTheLauncher().flatMap(EngineTempFolder::deleteAfterExit);
     }
 
     /**

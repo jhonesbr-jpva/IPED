@@ -4,7 +4,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 import java.util.List;
@@ -33,6 +32,7 @@ import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ExternalOpenPolicy;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionTempFiles;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.export.ExportActions;
 import iped.utils.IOUtil;
@@ -157,9 +157,9 @@ public final class ExternalOpenUi {
      * (legacy {@code IOUtil.isToOpenExternally(fileName, Util.getTrueExtension(tmpFile))}),
      * the confirmation naming {@code fileName} when the policy asks, and the
      * program the operating system associates with the copy. The copy goes to
-     * the temporary folder of the process (the folder of the engine once a case
-     * is open, task T156) and is deleted when it exits, as the legacy temporary
-     * file. UI thread; returns at once.
+     * the session folder (the folder of the engine once a case is open, task
+     * T156; {@code SessionTempFiles}, task T229) and is deleted when it exits,
+     * as the legacy temporary file. UI thread; returns at once.
      */
     public static void openContent(Shell shell, String fileName, IStreamSource content) {
         if (content == null || shell == null || shell.isDisposed()) {
@@ -183,9 +183,9 @@ public final class ExternalOpenUi {
 
     private static void openContentInJob(Display display, Shell shell, String fileName, IStreamSource content)
             throws IOException {
-        // the temporary folder of the process now (the one of the engine once a
-        // case is open, task T156), not the one the JVM started with
-        File copy = Files.createTempFile(Path.of(System.getProperty("java.io.tmpdir")), "iped", ".html").toFile(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // the session folder (the one of the engine once a case is open, tasks
+        // T156 and T229), not the temporary folder the JVM started with
+        File copy = SessionTempFiles.createFile("iped", ".html").toFile(); //$NON-NLS-1$ //$NON-NLS-2$
         copy.deleteOnExit();
         try (InputStream in = content.getSeekableInputStream()) {
             Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
@@ -220,9 +220,9 @@ public final class ExternalOpenUi {
      * double-click policy decided on that extension with the confirmation
      * naming the attachment (legacy {@code IOUtil.isToOpenExternally(name, ext)}),
      * and the program the operating system associates with the copy. The copy
-     * goes to the temporary folder of the process (the folder of the engine
-     * once a case is open, task T156) and is deleted when it exits. UI thread;
-     * returns at once.
+     * goes to the session folder (the folder of the engine once a case is
+     * open, task T156; {@code SessionTempFiles}, task T229) and is deleted when
+     * it exits. UI thread; returns at once.
      */
     public static void openAttachment(Shell shell, String attachName, IStreamSource content) {
         if (content == null || shell == null || shell.isDisposed()) {
@@ -250,7 +250,7 @@ public final class ExternalOpenUi {
         if (attachName != null && attachName.lastIndexOf('.') > -1) {
             fileExt = IOUtil.getValidFilename(attachName.substring(attachName.lastIndexOf('.')));
         }
-        File copy = File.createTempFile("attach", fileExt, new File(System.getProperty("java.io.tmpdir"))); //$NON-NLS-1$ //$NON-NLS-2$
+        File copy = SessionTempFiles.createFile("attach", fileExt).toFile(); //$NON-NLS-1$
         copy.deleteOnExit();
         try (InputStream in = content.getSeekableInputStream()) {
             Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
@@ -284,7 +284,8 @@ public final class ExternalOpenUi {
      * {@code luceneQuery} ({@code finder}, which reads the index), the
      * double-click policy decided on its type with the confirmation naming it,
      * the file of the item with the extension of its type
-     * ({@code Util.getFileWithRightExt}) and the program the operating system
+     * ({@link ExternalOpenPolicy#prepareFile}, as the legacy
+     * {@code Util.getFileWithRightExt}) and the program the operating system
      * associates with it; the legacy message {@code HtmlLinkViewer.AttachNotFound}
      * when there is no file (the legacy viewer failed on an item it did not
      * find; here it gets the same message). UI thread; returns at once.

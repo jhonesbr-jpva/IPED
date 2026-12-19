@@ -2,6 +2,10 @@ package iped.rcp.core.items;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 
 import org.slf4j.Logger;
@@ -12,17 +16,17 @@ import iped.data.IItemId;
 import iped.engine.config.AnalysisConfig;
 import iped.engine.config.ConfigurationManager;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.preview.PreviewRepository;
 import iped.engine.preview.PreviewRepositoryManager;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.parsers.mail.win10.Win10MailParser;
-import iped.parsers.util.Util;
 import iped.properties.ExtraProperties;
 import iped.properties.MediaTypes;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.session.SessionTempFiles;
 import iped.utils.IOUtil;
 import iped.utils.IOUtil.ExternalOpenEnum;
-import iped.utils.SeekableFileInputStream;
 import iped.utils.UTF8Properties;
 
 /**
@@ -51,6 +55,9 @@ public final class ExternalOpenPolicy {
 
     /** Catalog of the legacy confirmation text ({@code IOUtil.ConfirmOpening}). */
     public static final String UTILS_BUNDLE = "iped-utils-messages"; //$NON-NLS-1$
+
+    /** Name prefix of the file of a preview ({@code PreviewInputStreamFactory}). */
+    static final String PREVIEW_PREFIX = "preview-"; //$NON-NLS-1$
 
     /** What a double click does with an item. */
     public enum Decision {
@@ -164,13 +171,43 @@ public final class ExternalOpenPolicy {
     }
 
     /**
-     * The file handed to the operating system: the legacy
-     * {@code Util.getFileWithRightExt} (a temporary copy, or the temporary
-     * file renamed, with the extension of the item type). Reads the item:
-     * off the UI thread.
+     * The file handed to the operating system, as the legacy
+     * {@code Util.getFileWithRightExt} prepares it: the file of an item that is
+     * a file of its own (a file of a folder source, an exported file), marked
+     * read-only, when its name has the extension of the item type
+     * ({@link IItem#getType()}); otherwise a copy of the content with that
+     * extension. Reads the item: off the UI thread.
+     *
+     * <p>
+     * Task T229 (inventory CI-12): the copy is written here, in the session
+     * folder ({@link SessionTempFiles}), and goes with it (and at the exit of
+     * the JVM, as the legacy temporary file). The legacy method copies through
+     * {@code IItem.getTempFile} into the {@code java.io.tmpdir} the JVM started
+     * with (the temporary folder of the system when the UI was not started by
+     * a launcher of the fork) and tells its temporary files by the
+     * {@code java.io.tmpdir} of its first call, the session folder: a copy of
+     * the right extension was then taken for a file of the item, marked
+     * read-only and left in the temporary folder of the system after the exit.
      */
     public static File prepareFile(IItem item) throws IOException {
-        return Util.getFileWithRightExt(item);
+        String extension = item.getType() == null ? "" : item.getType(); //$NON-NLS-1$
+        File own = IOUtil.getFile(item);
+        if (own != null && (extension.isEmpty() || own.getName().endsWith("." + extension))) { //$NON-NLS-1$
+            // the legacy method hands over the file itself, read-only, so the
+            // program cannot change it
+            own.setReadOnly();
+            return own;
+        }
+        String suffix = extension.isEmpty() ? ".tmp" : IOUtil.getValidFilename("." + extension); //$NON-NLS-1$ //$NON-NLS-2$
+        Path copy = SessionTempFiles.createFile("iped", suffix); //$NON-NLS-1$
+        try (InputStream in = own != null ? Files.newInputStream(own.toPath()) : item.getSeekableInputStream()) {
+            Files.copy(in, copy, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(copy);
+            throw e;
+        }
+        copy.toFile().deleteOnExit();
+        return copy.toFile();
     }
 
     /**
@@ -186,6 +223,13 @@ public final class ExternalOpenPolicy {
      * repository of its case into a temporary file (legacy
      * {@code MenuListener} "open view file"); {@code null} without either.
      * Off the UI thread.
+     *
+     * <p>
+     * Task T229: the preview is copied here into a file of the session folder
+     * ({@link SessionTempFiles}), with the name and the extension the engine
+     * gives the file of {@code readPreview(item, true)}, which it writes into
+     * the {@code java.io.tmpdir} the JVM started with; it goes with the
+     * session folder (and at the exit of the JVM, as the legacy file).
      */
     public static File viewFile(IItem item, IItemId itemId, IPEDMultiSource source)
             throws IOException, SQLException {
@@ -196,8 +240,21 @@ public final class ExternalOpenPolicy {
             return null;
         }
         File baseFolder = source.getAtomicSourceBySourceId(itemId.getSourceId()).getModuleDir();
-        // not closed, as in the legacy UI: the external program reads the file
-        SeekableFileInputStream stream = PreviewRepositoryManager.get(baseFolder).readPreview(item, true);
-        return stream == null ? null : stream.getFile();
+        PreviewRepository repository = PreviewRepositoryManager.get(baseFolder);
+        Path copy = SessionTempFiles.createFile(PREVIEW_PREFIX, "." + item.getPreviewExt()); //$NON-NLS-1$
+        boolean found;
+        try {
+            found = repository.consumePreview(item,
+                    in -> Files.copy(in, copy, StandardCopyOption.REPLACE_EXISTING));
+        } catch (IOException | SQLException | RuntimeException e) {
+            Files.deleteIfExists(copy);
+            throw e;
+        }
+        if (!found) {
+            Files.deleteIfExists(copy);
+            return null;
+        }
+        copy.toFile().deleteOnExit();
+        return copy.toFile();
     }
 }

@@ -23,6 +23,8 @@ import java.util.function.IntConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.rcp.core.session.SessionTempFiles;
+
 /**
  * The parsed text of one item with its hits (task T129, inventory VW-01): what
  * the Text part shows and the Hits part lists, shared by both for one stamp of
@@ -143,20 +145,28 @@ public final class TextDocument implements AutoCloseable {
         return new TextDocument(null, null, null, 1, State.EMPTY);
     }
 
-    /** A builder writing a new document into a temporary file of {@code directory} ({@code null}: the default). */
+    /**
+     * A builder writing a new document into a temporary file of
+     * {@code directory} ({@code null}: the session folder,
+     * {@link SessionTempFiles#folder()}).
+     */
     public static Builder builder(Path directory) throws IOException {
         return builder(directory, null);
     }
 
     /**
      * A builder writing a new document into a temporary file of
-     * {@code directory} ({@code null}: the default), whose growth is announced
-     * to the viewers through {@code uiExecutor} (runs a task on the UI thread;
-     * {@code null}: no announcement).
+     * {@code directory} ({@code null}: the session folder), whose growth is
+     * announced to the viewers through {@code uiExecutor} (runs a task on the
+     * UI thread; {@code null}: no announcement). Task T229: the default is the
+     * session folder of {@link SessionTempFiles}, never the folder of
+     * {@code Files.createTempFile} without a folder, which is the
+     * {@code java.io.tmpdir} the JVM started with (the temporary folder of the
+     * system when the UI was not started by a launcher of the fork).
      */
     public static Builder builder(Path directory, Executor uiExecutor) throws IOException {
-        Path file = directory == null ? Files.createTempFile("iped-text-", ".tmp") //$NON-NLS-1$ //$NON-NLS-2$
-                : Files.createTempFile(directory, "iped-text-", ".tmp"); //$NON-NLS-1$ //$NON-NLS-2$
+        Path file = Files.createTempFile(directory == null ? SessionTempFiles.folder() : directory, "iped-text-", //$NON-NLS-1$
+                ".tmp"); //$NON-NLS-1$
         try {
             return new Builder(file, FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE),
                     uiExecutor);

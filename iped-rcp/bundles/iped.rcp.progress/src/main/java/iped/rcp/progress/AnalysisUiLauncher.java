@@ -9,6 +9,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.config.Configuration;
+import iped.engine.config.LocalConfig;
+import iped.engine.config.LocalConfig.RunTempFolder;
 
 /**
  * Resolution and launch of the RCP analysis product from the processing JVM
@@ -33,6 +35,24 @@ import iped.engine.config.Configuration;
  * warning and the next one is tried (T240): in a case processed on Linux before
  * T240 the copy of {@code ui/} had no executable bit, and running it failed with
  * "error: 13 (Permission denied)".
+ *
+ * <p>
+ * Task T229 (inventory CI-12; research R18): the JVM of the UI gets the
+ * temporary folder of its run on the command line, as the {@code Bootstrap}
+ * gives it to the processing JVM (task T213). Since JDK 17 the temporary files
+ * of the JDK and of the libraries (the Tika of the viewers, the text of the
+ * Text viewer, the copies opened in the program of the system) go to the
+ * {@code java.io.tmpdir} the JVM started with, and the session of the UI
+ * points the property to its folder only after the start: without the folder
+ * on the command line they went to the temporary folder of the system. The
+ * launch creates the folder as {@code LocalConfig} creates it
+ * ({@code iped-temp<n>} under the {@code indexTemp} of the
+ * {@code LocalConfig.txt} of the case, the one the session of the UI reads, or
+ * under the base temporary folder of this JVM) and passes it with
+ * {@code -Djava.io.tmpdir}, {@code -Djava.io.basetmpdir} and
+ * {@code -Diped.runTempDir} after {@code --launcher.appendVmargs -vmargs}
+ * ({@link #command}); the {@code LocalConfig} of the session adopts it, and the
+ * UI has it deleted once its process ends (task T156).
  */
 public class AnalysisUiLauncher {
 
@@ -41,6 +61,15 @@ public class AnalysisUiLauncher {
 
     /** Environment variable alternative to {@link #UI_HOME_PROP}. */
     public static final String UI_HOME_ENV = "IPED_RCP_UI_HOME";
+
+    /**
+     * The option of the Equinox launcher that appends the VM arguments of the
+     * command line to those of its configuration instead of replacing them.
+     */
+    static final String APPEND_VMARGS_ARG = "--launcher.appendVmargs";
+
+    /** The option of the Equinox launcher after which every argument is a VM argument. */
+    static final String VMARGS_ARG = "-vmargs";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AnalysisUiLauncher.class);
 
@@ -99,12 +128,87 @@ public class AnalysisUiLauncher {
         return null;
     }
 
-    /** Starts the product detached, with the case folder as the argument. */
+    /**
+     * Starts the product detached, with the case folder as the argument and the
+     * run folder of its JVM (task T229, {@link #command}); a folder created for
+     * a launch that fails is deleted again.
+     */
     public static Process launch(File launcher, File caseRoot) throws IOException {
-        ProcessBuilder pb = new ProcessBuilder(launcher.getAbsolutePath(), caseRoot.getAbsolutePath());
+        File baseTempDir = LocalConfig.getBaseTempDir();
+        RunTempFolder runTemp = createRunTempFolder(caseRoot, baseTempDir);
+        ProcessBuilder pb = new ProcessBuilder(command(launcher, caseRoot, runTemp, baseTempDir));
         pb.directory(launcher.getParentFile());
         pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-        return pb.start();
+        try {
+            return pb.start();
+        } catch (IOException | RuntimeException e) {
+            // no UI hands the folder over to be deleted: it goes now, still empty
+            if (runTemp != null && !runTemp.folder().delete()) {
+                LOGGER.warn("Could not delete the run folder {} of the analysis UI", runTemp.folder());
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * The command that starts the product over the case (task T229): the
+     * launcher, the case folder and, with a run folder,
+     * {@code --launcher.appendVmargs -vmargs} followed by
+     * {@code -Djava.io.tmpdir=<run folder>},
+     * {@code -Djava.io.basetmpdir=<base temporary folder>} and
+     * {@code -Diped.runTempDir=<indexTemp|base>}, the options the
+     * {@code Bootstrap} gives the processing JVM (task T213), which make the
+     * {@code LocalConfig} of the session adopt the folder. Without a run
+     * folder, the command of before.
+     *
+     * @param runTemp     the run folder ({@link #createRunTempFolder}), or null
+     * @param baseTempDir the base temporary folder of this JVM, used with
+     *                    {@code runTemp}
+     */
+    static List<String> command(File launcher, File caseRoot, RunTempFolder runTemp, File baseTempDir) {
+        List<String> command = new ArrayList<>(List.of(launcher.getAbsolutePath(), caseRoot.getAbsolutePath()));
+        if (runTemp != null) {
+            command.add(APPEND_VMARGS_ARG);
+            command.add(VMARGS_ARG);
+            command.add("-Djava.io.tmpdir=" + runTemp.folder().getAbsolutePath()); //$NON-NLS-1$
+            command.add("-D" + LocalConfig.SYS_PROP_BASE_TMPDIR + "=" + baseTempDir.getAbsolutePath()); //$NON-NLS-1$ //$NON-NLS-2$
+            command.add("-D" + LocalConfig.SYS_PROP_RUN_TEMP_DIR + "=" + runTemp.runTempDirValue()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return command;
+    }
+
+    /**
+     * Creates the run folder of the JVM of the UI of a case (task T229), as the
+     * {@code Bootstrap} creates the one of the processing JVM (task T213), by
+     * {@code LocalConfig}: {@code iped-temp<n>} under the {@code indexTemp} of
+     * {@code <case>/iped/LocalConfig.txt} (the first {@code LocalConfig.txt}
+     * the session of the UI loads, which decides its folder), or under
+     * {@code baseTempDir} when it is {@code default} or cannot be used.
+     *
+     * @return the folder, or null when the case has no {@code LocalConfig.txt}
+     *         (the UI cannot open it: the command of before), it cannot be read
+     *         or no folder could be created (logged)
+     */
+    static RunTempFolder createRunTempFolder(File caseRoot, File baseTempDir) {
+        File localConfig = new File(caseRoot, "iped" + File.separator + LocalConfig.CONFIG_FILE); //$NON-NLS-1$
+        if (!localConfig.isFile()) {
+            LOGGER.warn("No {}: the analysis UI starts without a run folder", localConfig);
+            return null;
+        }
+        String indexTemp;
+        try {
+            indexTemp = LocalConfig.readIndexTemp(List.of(localConfig.toPath()));
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not read {}: the analysis UI starts without a run folder", localConfig, e);
+            return null;
+        }
+        RunTempFolder runTemp = LocalConfig.createRunTempFolder(indexTemp, baseTempDir, LOGGER);
+        if (!runTemp.folder().isDirectory()) {
+            LOGGER.warn("Could not create a run folder for the analysis UI under {} nor under {}", indexTemp,
+                    baseTempDir);
+            return null;
+        }
+        return runTemp;
     }
 }
