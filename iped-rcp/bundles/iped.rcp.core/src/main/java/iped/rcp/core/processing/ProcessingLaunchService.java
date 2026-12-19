@@ -226,10 +226,13 @@ public class ProcessingLaunchService {
      *         ({@code iped-temp<n>}, deleted at the end of the run) as its
      *         {@code java.io.tmpdir} and its own {@code java.io.tmpdir}, the JVM
      *         default, as its {@code java.io.basetmpdir}, where that log goes
-     *         (T213): the folder this UI started with too. This UI's
-     *         {@code java.io.tmpdir} may no longer be it: opening a case runs
+     *         (T213): the base folder of this UI too. This UI's
+     *         {@code java.io.tmpdir} may not be it: opening a case runs
      *         {@code LocalConfig}, which moves it to an {@code iped-temp<n>}
-     *         subfolder and keeps the original in {@code java.io.basetmpdir}.
+     *         subfolder and keeps the original in {@code java.io.basetmpdir},
+     *         and a launcher of the fork starts this UI with its run folder as
+     *         {@code java.io.tmpdir} and that base folder as
+     *         {@code java.io.basetmpdir} (T229).
      */
     static Path processingTempDir() {
         String base = System.getProperty("java.io.basetmpdir");
