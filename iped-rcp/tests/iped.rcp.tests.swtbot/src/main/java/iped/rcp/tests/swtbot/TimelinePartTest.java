@@ -148,7 +148,7 @@ import iped.rcp.specialized.timeline.TimelineMenus;
  * <li>{@code n_}: with the highlights of the table shown, a selection of the
  * table widens the visible range to the time stamps of its items (TL-08);</li>
  * <li>{@code o_}: the range of an older selection, read after the range of a
- * newer one, widens nothing (TL-08; wave 5 integration);</li>
+ * newer one, is dropped (TL-08; wave 5 integration);</li>
  * <li>{@code p_}: after a search that does not parse, a filter of the chart
  * stays in its slot and opens no dialog (wave 5 integration).</li>
  * </ul>
@@ -874,14 +874,16 @@ public class TimelinePartTest {
 
     /**
      * TL-08 (wave 5 integration, 2026-12-18; finding of the cross-lane audit):
-     * with the highlights of the table shown, the range of the newest selection
-     * wins: the selection of every listed item, whose range takes the longest
-     * to read, and right after it the selection of one item with time stamps
-     * before the visible range. The range of the one item widens the visible
-     * range; the range of every item, read after it, does not.
+     * with the highlights of the table shown, only the range of the newest
+     * selection is applied: the selection of every listed item, whose range
+     * takes the longest to read and is wider than the visible range, and right
+     * after it the selection of one item with time stamps only inside the
+     * visible range, which widens nothing. Once both ranges are read, the
+     * visible range is the one before them: the range of every item, read
+     * after the range of the newer selection, is dropped.
      */
     @Test
-    public void o_theRangeOfAnOlderSelectionReadAfterANewerOneWidensNothing() throws Exception {
+    public void o_theRangeOfAnOlderSelectionReadAfterANewerOneIsDropped() throws Exception {
         long period = busiestDay();
         showRange(period - DAY, period + 2 * DAY);
         long[] narrow = visible();
@@ -896,33 +898,41 @@ public class TimelinePartTest {
             docs[i] = source.getLuceneId(item);
         }
         long[] wide = TimelineAggregator.timeStampRange(source.getLeafReader(), docs);
-        assumeTrue("a listing of many items, with time stamps after the visible range",
-                every.size() >= 10_000 && wide != null && wide[1] > narrow[1] + DAY);
-        StampedItem early = itemBefore(narrow[0]);
-        assumeTrue("an item with time stamps before the visible range", early != null);
+        assumeTrue("a listing of many items, with time stamps outside the visible range",
+                every.size() >= 10_000 && wide != null && (wide[0] < narrow[0] || wide[1] > narrow[1]));
+        StampedItem inside = itemWithin(narrow[0], narrow[1]);
+        assumeTrue("an item with time stamps only inside the visible range", inside != null);
+        SelectionContext one = new SelectionContext(inside.item(), List.of(inside.item()),
+                "iped.rcp.views.results.table");
 
+        // the selection of the one item first, so that showing the highlights widens nothing
+        ui(() -> {
+            application().getContext().set(UiEventTopics.SELECTION_KEY, one);
+            return null;
+        });
         opened.clear();
         clickButton();
         click(lastMenu(), "TimeLineGraph.syncTableSelectionInChartView");
         assertTrue(ui(() -> part.chart().isShowTableHighlights()));
         try {
+            waitFor("the Jobs of the ranges end", () -> !hasJob("timeline-highlights"));
+            ui(() -> null);
+            long[] before = visible();
             ui(() -> {
                 application().getContext().set(UiEventTopics.SELECTION_KEY,
                         new SelectionContext(every.get(0), every, "iped.rcp.views.results.table"));
                 application().getContext().set(UiEventTopics.SELECTION_KEY,
-                        new SelectionContext(early.item(), List.of(early.item()), "iped.rcp.views.results.table"));
+                        new SelectionContext(inside.item(), List.of(inside.item()), "iped.rcp.views.results.table"));
                 return null;
             });
-            long first = early.range()[0];
-            waitFor("the visible range widens to the time stamps of the newer selection",
-                    () -> visible()[0] <= first);
             // both Jobs end, and what they post runs before the check
             waitFor("the Jobs of the ranges end", () -> !hasJob("timeline-highlights"));
             ui(() -> null);
             long[] now = visible();
-            assertTrue("the range of the newer selection stays: " + now[0] + " > " + first, now[0] <= first);
-            assertTrue("the range of the older selection, read after the newer one, widened the visible range to "
-                    + now[1] + " (every item ends at " + wide[1] + ")", now[1] < wide[1]);
+            assertEquals("the range of the older selection, read after the newer one, moved the start of the visible"
+                    + " range (every item starts at " + wide[0] + ")", before[0], now[0]);
+            assertEquals("the range of the older selection, read after the newer one, moved the end of the visible"
+                    + " range (every item ends at " + wide[1] + ")", before[1], now[1]);
         } finally {
             opened.clear();
             clickButton();
@@ -1001,6 +1011,22 @@ public class TimelinePartTest {
             int doc = source.getLuceneId(new iped.engine.data.ItemId(candidate.sourceId(), candidate.id()));
             long[] range = TimelineAggregator.timeStampRange(source.getLeafReader(), new int[] { doc });
             if (range != null && range[1] < before) {
+                return new StampedItem(candidate, range);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * An item of the listing with every time stamp in {@code [from, to]}, with
+     * its range; {@code null} when there is none.
+     */
+    private StampedItem itemWithin(long from, long to) {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        for (ItemId candidate : listedItems((p, e) -> p >= from && p <= to)) {
+            int doc = source.getLuceneId(new iped.engine.data.ItemId(candidate.sourceId(), candidate.id()));
+            long[] range = TimelineAggregator.timeStampRange(source.getLeafReader(), new int[] { doc });
+            if (range != null && range[0] >= from && range[1] <= to) {
                 return new StampedItem(candidate, range);
             }
         }
