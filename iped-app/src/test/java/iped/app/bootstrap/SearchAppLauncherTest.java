@@ -281,13 +281,14 @@ public class SearchAppLauncherTest {
         List<String> jvmArgs = List.of("-DenableTriageGui", "-Duser.language=en", "-Duser.country=US");
         for (String vmargs : List.of("-vmargs", "-VMARGS", "-VmArgs")) {
             String[] args = { "--nologfile", vmargs, "-Xmx8g", "-Duser.language=pt" };
-            assertEquals(vmargs, concat(launcher(caseRoot, folder, args), List.of("-DenableTriageGui", "-Duser.country=US")),
+            assertEquals(vmargs, concat(concat(launcher(caseRoot, folder), Arrays.asList(args)),
+                    List.of("-DenableTriageGui", "-Duser.country=US")),
                     SearchAppLauncher.command(caseRoot, args, jvmArgs));
         }
         // a -D of the user before -vmargs is an application argument, not a VM argument
         String[] args = { "-Duser.language=pt", "-vmargs", "-Xmx8g" };
-        assertEquals(concat(launcher(caseRoot, folder, args), List.of("-DenableTriageGui", "-Duser.language=en",
-                "-Duser.country=US")), SearchAppLauncher.command(caseRoot, args, jvmArgs));
+        assertEquals(concat(concat(launcher(caseRoot, folder), Arrays.asList(args)), List.of("-DenableTriageGui",
+                "-Duser.language=en", "-Duser.country=US")), SearchAppLauncher.command(caseRoot, args, jvmArgs));
     }
 
     /**
