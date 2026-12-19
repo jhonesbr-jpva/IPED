@@ -169,24 +169,24 @@ public class SearchAppLauncher {
         if (properties.isEmpty()) {
             return properties;
         }
-        Set<String> kept = iniPropertyKeys(new File(caseRoot, LAUNCHER_INI));
-        if (kept == null) {
+        Set<String> excluded = iniPropertyKeys(new File(caseRoot, LAUNCHER_INI));
+        if (excluded == null) {
             // without the keys of the product, a forwarded property could override one of them
             return new ArrayList<>();
         }
-        kept.addAll(LAUNCH_CHAIN_PROPERTIES);
+        excluded.addAll(LAUNCH_CHAIN_PROPERTIES);
         int vmargs = vmargsIndex(userArgs);
         if (vmargs >= 0) {
             for (String arg : userArgs.subList(vmargs + 1, userArgs.size())) {
                 String key = propertyKey(arg);
                 if (key != null) {
-                    kept.add(key);
+                    excluded.add(key);
                 }
             }
         }
         List<String> forwarded = new ArrayList<>();
         for (String property : properties) {
-            if (!kept.contains(propertyKey(property))) {
+            if (!excluded.contains(propertyKey(property))) {
                 forwarded.add(property);
             }
         }
