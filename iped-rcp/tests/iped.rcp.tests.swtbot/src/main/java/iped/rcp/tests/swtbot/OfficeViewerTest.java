@@ -273,8 +273,8 @@ public class OfficeViewerTest {
     private static final List<String> HIT_DOCUMENTS = List.of(OfficeFixtures.TEXT_DOCX, OfficeFixtures.SHEETS_XLSX,
             OfficeFixtures.SHEETS_ODS, OfficeFixtures.TABLE_CSV, OfficeFixtures.SLIDES_PPTX, OfficeFixtures.SLIDES_PPS);
 
-    /** {@code FontWeight.ULTRABOLD} and {@code FontUnderline.BOLD} of UNO, the legacy highlight of a term. */
-    private static final float ULTRABOLD = 200f;
+    /** {@code FontWeight.ULTRABOLD} (175; {@code BLACK} is 200) and {@code FontUnderline.BOLD} of UNO, the legacy highlight of a term. */
+    private static final float ULTRABOLD = 175f;
     private static final int BOLD_UNDERLINE = 12;
 
     /** The yellow background and the colors of the legacy highlight. */
