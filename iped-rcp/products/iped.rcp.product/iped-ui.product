@@ -43,7 +43,16 @@
        case stored in MinIO (the MinIO client of the engine) and the BFAC
        client of task T114. The web engine of the Browser does not follow
        it (the dead proxy of T128 (c); the Google mode of the map goes
-       direct, T137 (b), DV-136). -->
+       direct, T137 (b), DV-136).
+     - programArgs: -nosplash (below) and, since T228, the launcher option
+       appendVmargs (two leading hyphens, which an XML comment cannot hold):
+       the VM arguments of a -vmargs on the command line (the user's own,
+       such as -Xmx, and the -D the case shims IPED-SearchApp forward) are
+       appended to the vmArgs here instead of replacing them all (the boot
+       delegation, the security manager, the add-opens and add-exports, the
+       Edge default, the bundle file limit, the default instance area). The
+       command line comes after them, and the last value of a key wins: the
+       shims never forward a key this file defines. -->
 
 <product name="IPED Analysis" uid="iped.rcp.product" id="iped.rcp.app.product" application="org.eclipse.e4.ui.workbench.swt.E4Application" version="4.4.0.qualifier" useFeatures="true" includeLaunchers="true">
 
@@ -59,7 +68,8 @@
            splash is 100% reliable; the <splash> element below is kept only as
            the (now unused) resource anchor. Diagnose a hang with jstack: main
            stuck at _update_splash/setStartLevel = the splash race. -->
-      <programArgs>-nosplash</programArgs>
+      <programArgs>-nosplash
+--launcher.appendVmargs</programArgs>
       <vmArgs>--add-opens=java.base/java.util=ALL-UNNAMED
 --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
 --add-opens=java.base/java.lang=ALL-UNNAMED

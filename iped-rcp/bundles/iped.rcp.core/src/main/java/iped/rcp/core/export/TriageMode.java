@@ -17,8 +17,13 @@ import org.slf4j.LoggerFactory;
  * {@value #PROPERTY} exists, whatever its value ({@code App.triageGui},
  * {@code App.java:199}); no launcher of the release sets it, so it is set by
  * hand: for the RCP, a {@code -DenableTriageGui} line after {@code -vmargs} in
- * {@code ui/iped-ui.ini}, or on the command line of the launcher. In the
- * mode:
+ * {@code ui/iped-ui.ini}, on the command line of the launcher (after
+ * {@code -vmargs}; the product appends it to its own VM arguments since task
+ * T228), or, since T228, a line of the {@code IPED-SearchApp.l4j.ini} next to
+ * the {@code IPED-SearchApp.exe} of a case (a leading argument of
+ * {@code IPED-SearchApp.sh} on Linux): the case shims forward the system
+ * properties given to them to the JVM of the UI, as the legacy
+ * {@code BootstrapUI} does. In the mode:
  * <ul>
  * <li>the search bar shows the button "Export checked items to ZIP"
  * ({@code App.ExportZip}), the "Export checked file tree to ZIP" of the whole
