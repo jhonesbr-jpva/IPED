@@ -145,6 +145,51 @@ class OfficeCopiesTest {
     }
 
     @Test
+    void csvAndDbaseGetImportOptionsSoTheOfficeAsksNothing() throws Exception {
+        assertArrayEquals(new String[] { OfficeTypes.CSV_FILTER, "44/59/9,34,76,1" }, //$NON-NLS-1$
+                OfficeTypes.importOptions("text/csv", true)); //$NON-NLS-1$
+        assertArrayEquals(new String[] { OfficeTypes.CSV_FILTER, "44/59/9,34,0,1" }, //$NON-NLS-1$
+                OfficeTypes.importOptions("text/csv", false)); //$NON-NLS-1$
+        assertArrayEquals(new String[] { OfficeTypes.DBASE_FILTER, "IBM_850" }, //$NON-NLS-1$
+                OfficeTypes.importOptions("application/x-dbf", false)); //$NON-NLS-1$
+        assertEquals(null, OfficeTypes.importOptions(DOCX_TYPE, true));
+        assertTrue(OfficeTypes.needsCharsetCheck("text/csv")); //$NON-NLS-1$
+        assertFalse(OfficeTypes.needsCharsetCheck("application/x-dbf")); //$NON-NLS-1$
+
+        Path session = Files.createDirectories(temp.resolve("session")); //$NON-NLS-1$
+        Path utf8 = Files.write(temp.resolve("utf8.csv"), "nome,valor\r\nação,1\r\n".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$ //$NON-NLS-2$
+        OfficeDocument document = OfficeCopies.stage(input(utf8, "text/csv", Set.of()), session, new NullProgressMonitor()); //$NON-NLS-1$
+        assertEquals(OfficeTypes.CSV_FILTER, document.filterName());
+        assertEquals("44/59/9,34,76,1", document.filterOptions()); //$NON-NLS-1$
+        assertTrue(document.file().getFileName().toString().endsWith(".csv"), document.toString()); //$NON-NLS-1$
+        Path latin = Files.write(temp.resolve("latin.csv"), "nome,valor\r\nação,1\r\n".getBytes(StandardCharsets.ISO_8859_1)); //$NON-NLS-1$ //$NON-NLS-2$
+        OfficeDocument other = OfficeCopies.stage(input(latin, "text/csv", Set.of()), session, new NullProgressMonitor()); //$NON-NLS-1$
+        assertEquals("44/59/9,34,0,1", other.filterOptions()); //$NON-NLS-1$
+        OfficeDocument text = OfficeCopies.stage(input(utf8, DOCX_TYPE, Set.of()), session, new NullProgressMonitor());
+        assertEquals(null, text.filterName());
+        assertEquals(null, text.filterOptions());
+        for (OfficeDocument each : List.of(document, other, text)) {
+            OfficeCopies.delete(each.file());
+        }
+    }
+
+    @Test
+    void theStartOfTheContentTellsUtf8() throws Exception {
+        assertTrue(OfficeCopies.startsAsUtf8(Files.write(temp.resolve("ascii"), "plain".getBytes(StandardCharsets.US_ASCII)))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(OfficeCopies.startsAsUtf8(Files.write(temp.resolve("utf8"), "ação".getBytes(StandardCharsets.UTF_8)))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(OfficeCopies.startsAsUtf8(Files.write(temp.resolve("latin"), "ação".getBytes(StandardCharsets.ISO_8859_1)))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(OfficeCopies.startsAsUtf8(Files.write(temp.resolve("empty"), new byte[0]))); //$NON-NLS-1$
+        // a two-byte sequence cut by the end of the window is not an error
+        byte[] cut = new byte[OfficeCopies.CHARSET_WINDOW + 1];
+        java.util.Arrays.fill(cut, (byte) 'a');
+        cut[OfficeCopies.CHARSET_WINDOW - 1] = (byte) 0xC3;
+        cut[OfficeCopies.CHARSET_WINDOW] = (byte) 0xA7;
+        assertTrue(OfficeCopies.startsAsUtf8(Files.write(temp.resolve("cut"), cut))); //$NON-NLS-1$
+        // but at the end of a short file it is
+        assertFalse(OfficeCopies.startsAsUtf8(Files.write(temp.resolve("truncated"), new byte[] { 'a', (byte) 0xC3 }))); //$NON-NLS-1$
+    }
+
+    @Test
     void theFirstOccurrenceOfEachLineIsReplacedAndTheLineEndsStay() {
         assertEquals("B-a-a\r\nB\n\nB a", OfficeCopies.replaceFirstPerLine("a-a-a\r\na\n\na a", "a", "B")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertEquals("", OfficeCopies.replaceFirstPerLine("", "a", "b")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$

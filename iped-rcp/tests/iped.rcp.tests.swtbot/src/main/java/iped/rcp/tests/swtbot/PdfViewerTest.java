@@ -63,6 +63,7 @@ import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.SwtMultiViewer;
+import iped.rcp.viewers.office.OfficeContentViewer;
 import iped.rcp.viewers.part.LegacyPreviewFallbackViewer;
 import iped.rcp.viewers.part.PreviewViewerPart;
 import iped.rcp.viewers.pdf.PdfJsContentViewer;
@@ -876,11 +877,14 @@ public class PdfViewerTest {
 
     /**
      * Whether a composite under {@code control} is {@code SWT.EMBEDDED} (the
-     * AWT frame of {@code SwtAwtBridgeHost}), the web engines left aside: the
-     * {@code Browser} of Edge is an embedded composite too.
+     * AWT frame of {@code SwtAwtBridgeHost}), the web engines and the Office
+     * viewer left aside: the {@code Browser} of Edge is an embedded composite
+     * too, and so is the composite that holds the window of LibreOffice (task
+     * T095, {@code OfficeContentViewer.HOST_ID}).
      */
     private static boolean embeddedUnder(Control control) {
-        if (control == null || control.isDisposed() || control instanceof Browser) {
+        if (control == null || control.isDisposed() || control instanceof Browser
+                || OfficeContentViewer.HOST_ID.equals(control.getData("org.eclipse.swtbot.widget.key"))) { //$NON-NLS-1$
             return false;
         }
         if (control instanceof Composite composite) {
