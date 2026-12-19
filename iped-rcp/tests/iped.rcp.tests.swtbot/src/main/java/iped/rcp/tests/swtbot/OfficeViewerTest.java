@@ -84,7 +84,9 @@ import iped.rcp.viewers.office.OfficeRuntime;
  * created and the documents load;</li>
  * <li>after the close, no process of the launched tree runs, the profile and
  * the temporary folder of the office (in the session folder) are gone, and the
- * temporary folder of the system lists the same names as before;</li>
+ * temporary folder of the system has no name it did not have before (a name
+ * that goes is only logged: other parts of the workbench may release their
+ * copies meanwhile);</li>
  * <li>no NOA {@code LocalOfficeApplication} nor {@code NativeView} nor
  * officebean class ({@code com.sun.star.comp.beans}) is loaded
  * ({@code target/swtbot-class-load.log}, from {@code -Xlog:class+load}), the
@@ -362,8 +364,11 @@ public class OfficeViewerTest {
         added.removeAll(tempBefore);
         Set<String> removed = new TreeSet<>(tempBefore);
         removed.removeAll(tempAfter);
-        assertTrue("the temporary folder of the system changed: added " + added + ", removed " + removed,
-                added.isEmpty() && removed.isEmpty());
+        if (!removed.isEmpty()) {
+            // a removal is never a leftover: other parts of the workbench may release their copies meanwhile
+            LOGGER.info("T095: names gone from the temporary folder of the system during the leg: {}", removed); //$NON-NLS-1$
+        }
+        assertTrue("the Office leg left names in the temporary folder of the system: " + added, added.isEmpty());
         Set<String> toolkitAfter = toolkitThreads();
         toolkitAfter.removeAll(toolkitBefore);
         assertTrue("the Office leg started toolkit threads: " + toolkitAfter, toolkitAfter.isEmpty());
