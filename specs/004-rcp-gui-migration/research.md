@@ -1379,6 +1379,18 @@ com os do Tika e do engine no temp do sistema (divergência a registrar no T229)
 Swing, a mesma correção no `BootstrapUI` é a proposta T219 (FR-028), pendente de aprovação
 do usuário.
 
+**Nota (2026-12-19, T229, passo 3 da lane A da onda 6)**: no código. Os lançadores do fork
+criam a pasta da execução da JVM da UI antes de subi-la, como o `Bootstrap` do T213: o
+`SearchAppLauncher` (o shim do `IPED-SearchApp.exe`, só do JDK) e o `IPED-SearchApp.sh` leem o
+`indexTemp` do `<caso>/iped/LocalConfig.txt` e nomeiam a pasta como o `LocalConfig` (o
+`SearchAppLauncherTest` compara os dois), e o `AnalysisUiLauncher` do "Abrir análise" usa o próprio
+`LocalConfig`; a pasta vai depois de `--launcher.appendVmargs -vmargs` como `-Djava.io.tmpdir`,
+`-Djava.io.basetmpdir` e `-Diped.runTempDir`, o `LocalConfig` da sessão a adota, e o `LifeCycle`
+a entrega ao auxiliar do T156 no boot, com ou sem caso. Os temporários da própria RCP vão para a
+pasta da sessão (`SessionTempFiles`), nunca para a pasta do `createTempFile` sem pasta; pelo
+`ui/iped-ui` aberto direto, os do Tika e do engine ficam no temp do sistema (DV-138, a aprovar no
+T058). Faltam a perna Windows no release `rel-6` e a Linux (T154).
+
 ---
 
 ## Resumo dos NEEDS CLARIFICATION resolvidos

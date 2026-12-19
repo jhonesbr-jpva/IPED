@@ -18,7 +18,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -330,7 +329,7 @@ class UiRunTempFolderTest {
         }
 
         private static void print(PrintStream out, String key, Object value) {
-            out.println(PREFIX + key + "=" + (value instanceof Optional<?> optional ? optional.orElse("") : value));
+            out.println(PREFIX + key + "=" + value);
         }
 
         /** The content of an item that is no file of its own (a TSK image, a container). */
