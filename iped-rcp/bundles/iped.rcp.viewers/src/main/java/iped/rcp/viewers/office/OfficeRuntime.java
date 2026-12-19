@@ -134,23 +134,23 @@ public final class OfficeRuntime implements AutoCloseable {
         OfficeUiThread.requireNotUiThread("start the office"); //$NON-NLS-1$
         long started = System.nanoTime();
         Path folder = newFolder(Files.createDirectories(parent));
-        Path profile = Files.createDirectories(folder.resolve(PROFILE_DIR));
-        if (profile.toAbsolutePath().toString().length() + 1 + PROFILE_DEPTH > MAX_OFFICE_PATH) {
-            LOGGER.warn("The profile folder of LibreOffice {} is too deep for its files (more than {} characters): the" //$NON-NLS-1$
-                    + " office may hang at its start; use a shorter indexTemp in LocalConfig.txt", profile, //$NON-NLS-1$
-                    MAX_OFFICE_PATH);
-        }
-        Path temp = Files.createDirectories(folder.resolve(TEMP_DIR));
-        OfficeProfile.write(profile, temp);
         String pipe = OfficeCommand.newPipeName();
-        List<String> command = OfficeCommand.command(launcherFor(installation), pipe, profile.toUri());
-        ProcessBuilder builder = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD);
-        builder.environment().putAll(OfficeCommand.environment(temp, OfficeInstallation.isWindows()));
         Process process;
         try {
+            Path profile = Files.createDirectories(folder.resolve(PROFILE_DIR));
+            if (profile.toAbsolutePath().toString().length() + 1 + PROFILE_DEPTH > MAX_OFFICE_PATH) {
+                LOGGER.warn("The profile folder of LibreOffice {} is too deep for its files (more than {} characters):" //$NON-NLS-1$
+                        + " the office may hang at its start; use a shorter indexTemp in LocalConfig.txt", profile, //$NON-NLS-1$
+                        MAX_OFFICE_PATH);
+            }
+            Path temp = Files.createDirectories(folder.resolve(TEMP_DIR));
+            OfficeProfile.write(profile, temp);
+            List<String> command = OfficeCommand.command(launcherFor(installation), pipe, profile.toUri());
+            ProcessBuilder builder = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD);
+            builder.environment().putAll(OfficeCommand.environment(temp, OfficeInstallation.isWindows()));
             process = builder.start();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             deleteTree(folder);
             throw e;
         }
