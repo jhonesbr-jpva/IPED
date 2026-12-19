@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -49,6 +50,13 @@ import iped.viewers.util.DefaultPolicy;
  * {@code indexTemp} of a case processed on Windows), and a helper that ends
  * while the process it waits for still runs is logged as a WARN, with its exit
  * code and the folder that stays.
+ *
+ * <p>
+ * T229: a run folder a launcher of the fork gave the JVM of the UI is handed
+ * over by its path ({@link EngineTempFolder#deleteAfterExit(Path)}), once per
+ * folder, only when it is named as the engine names its folders; the boot of
+ * the UI finds it by {@code iped.runTempDir} and {@code java.io.tmpdir}
+ * ({@link EngineTempFolder#runFolderOfTheLauncher()}).
  */
 class EngineTempFolderTest {
 
@@ -149,6 +157,109 @@ class EngineTempFolderTest {
     @Test
     void aFolderThatIsGoneIsDeleted() {
         assertTrue(TempFolderReaper.deleteFolder(base.resolve("iped-temp6161")));
+    }
+
+    /**
+     * T229: the run folder of a launcher is the {@code java.io.tmpdir} of the
+     * JVM when {@code iped.runTempDir} is set and the folder is named as the
+     * engine names its folders and exists, as {@code LocalConfig} adopts it.
+     */
+    @Test
+    void theRunFolderOfALauncherIsTheTemporaryFolderOfTheJvmNamedAsTheEngineNamesIt() throws IOException {
+        Path folder = Files.createDirectory(base.resolve("iped-temp-9876543210"));
+        Path other = Files.createDirectory(base.resolve("not a run folder"));
+        assertEquals(Optional.of(folder.toAbsolutePath().normalize()),
+                EngineTempFolder.runFolderOf("indexTemp", folder.toString()));
+        assertEquals(Optional.of(folder.toAbsolutePath().normalize()), EngineTempFolder.runFolderOf("base",
+                folder.toString() + File.separator + "." + File.separator));
+        assertEquals(Optional.empty(), EngineTempFolder.runFolderOf(null, folder.toString()), "no iped.runTempDir");
+        assertEquals(Optional.empty(), EngineTempFolder.runFolderOf("indexTemp", other.toString()));
+        assertEquals(Optional.empty(), EngineTempFolder.runFolderOf("indexTemp", base.resolve("iped-temp1").toString()),
+                "a folder that is not there");
+        assertEquals(Optional.empty(), EngineTempFolder.runFolderOf("indexTemp", null));
+        assertEquals(Optional.empty(), EngineTempFolder.runFolderOf("indexTemp", " "));
+        // the JVM of the tests was not started by a launcher of the fork
+        assertEquals(Optional.empty(), EngineTempFolder.runFolderOfTheLauncher());
+    }
+
+    /**
+     * T229: in a JVM, {@link EngineTempFolder#deleteAfterExit(Path)} starts the
+     * helper for a folder named as the engine names its folders, once (a
+     * second call returns it without another helper: one folder of a helper
+     * class), refuses another folder, and the folder goes once the JVM ended;
+     * another engine folder and the refused one stay. The boot of the UI hands
+     * the folder of the launcher over the same way.
+     */
+    @Test
+    void aRunFolderHandedOverByItsPathGoesOnceTheJvmEnded() throws Exception {
+        Path folder = Files.createDirectory(base.resolve("iped-temp2929"));
+        Files.writeString(folder.resolve("apache-tika-1.tmp"), "tika", StandardCharsets.UTF_8);
+        Path launcherFolder = Files.createDirectory(base.resolve("iped-temp3030"));
+        Path refused = Files.createDirectory(base.resolve("refused"));
+        Path decoy = Files.createDirectory(base.resolve("iped-temp3131"));
+
+        String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows") ? "java.exe"
+                : "java";
+        ProcessBuilder builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", exe).toString(),
+                "-Xmx64m", "-Diped.runTempDir=indexTemp", "-Djava.io.tmpdir=" + launcherFolder,
+                HandOverChild.class.getName(), folder.toString(), refused.toString());
+        builder.redirectErrorStream(true);
+        File output = base.resolve("child.txt").toFile();
+        builder.redirectOutput(output);
+        Process child = ChildClassPath.start(builder);
+        assertTrue(child.waitFor(120, TimeUnit.SECONDS), "the child ends");
+        List<String> lines = Files.readAllLines(output.toPath(), StandardCharsets.UTF_8);
+        assertEquals(0, child.exitValue(), lines.toString());
+        String path = folder.toAbsolutePath().normalize().toString();
+        assertTrue(lines.contains("first=" + path), lines.toString());
+        assertTrue(lines.contains("second=" + path), lines.toString());
+        assertTrue(lines.contains("refused="), lines.toString());
+        assertTrue(lines.contains("launcher=" + launcherFolder.toAbsolutePath().normalize()), lines.toString());
+        assertTrue(lines.contains("helpers=2"), "one helper per folder: " + lines);
+
+        long deadline = System.currentTimeMillis() + 90_000;
+        while ((Files.exists(folder) || Files.exists(launcherFolder) || !reaperFolders().isEmpty())
+                && System.currentTimeMillis() < deadline) {
+            Thread.sleep(250);
+        }
+        assertFalse(Files.exists(folder), "the folder goes once the JVM ended");
+        assertFalse(Files.exists(launcherFolder), "the folder of the launcher goes once the JVM ended");
+        assertEquals(List.of(), reaperFolders(), "the folders of the helper classes go too");
+        assertTrue(Files.isDirectory(refused), "a folder not named as the engine names them stays");
+        assertTrue(Files.isDirectory(decoy), "another engine folder stays");
+    }
+
+    private List<Path> reaperFolders() throws IOException {
+        try (Stream<Path> children = Files.list(base)) {
+            return children.filter(path -> path.getFileName().toString().startsWith(EngineTempFolder.REAPER_DIR_PREFIX))
+                    .toList();
+        }
+    }
+
+    /**
+     * Main class of {@link #aRunFolderHandedOverByItsPathGoesOnceTheJvmEnded}:
+     * hands {@code args[0]} over twice, {@code args[1]} once, and the folder of
+     * the launcher of its command line, and prints the results and the number
+     * of folders of helper classes next to them.
+     */
+    static final class HandOverChild {
+
+        public static void main(String[] args) throws IOException {
+            Path folder = Path.of(args[0]);
+            System.out.println("first=" + EngineTempFolder.deleteAfterExit(folder).map(Path::toString).orElse(""));
+            System.out.println("second=" + EngineTempFolder.deleteAfterExit(folder).map(Path::toString).orElse(""));
+            System.out.println(
+                    "refused=" + EngineTempFolder.deleteAfterExit(Path.of(args[1])).map(Path::toString).orElse(""));
+            System.out.println("launcher="
+                    + EngineTempFolder.deleteRunFolderOfTheLauncherAfterExit().map(Path::toString).orElse(""));
+            System.out.println("launcherAgain="
+                    + EngineTempFolder.deleteRunFolderOfTheLauncherAfterExit().map(Path::toString).orElse(""));
+            try (Stream<Path> children = Files.list(folder.getParent())) {
+                System.out.println("helpers=" + children
+                        .filter(path -> path.getFileName().toString().startsWith(EngineTempFolder.REAPER_DIR_PREFIX))
+                        .count());
+            }
+        }
     }
 
     /**

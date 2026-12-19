@@ -388,10 +388,12 @@ public class MailViewerTest {
             Browser browser = probe.browser();
             HtmlViewerTest.waitPage(browser, input.stamp());
             // the call of the link the legacy generator writes for a partial attachment found in the case
+            Set<String> tempBefore = SystemTemp.names();
             ui(() -> browser.execute("app.open(true,'hash:" + target.getHash() + "');")); //$NON-NLS-1$ //$NON-NLS-2$
             waitFor("the query opens the item of the case outside", () -> !launched.isEmpty(), LOAD_TIMEOUT_MS);
             Path opened = Path.of(launched.get(0));
             assertEquals("the file of the item found by its hash", target.getLength().longValue(), Files.size(opened));
+            SystemTemp.assertCopyInTheSessionFolder(opened, tempBefore);
 
             launched.clear();
             ui(() -> browser.execute("app.open(true,'hash:00000000000000000000000000000000');")); //$NON-NLS-1$

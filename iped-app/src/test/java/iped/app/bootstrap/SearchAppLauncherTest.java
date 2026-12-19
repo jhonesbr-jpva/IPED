@@ -242,7 +242,8 @@ public class SearchAppLauncherTest {
                 process.destroyForcibly();
                 throw new AssertionError("the shim JVM did not end");
             }
-            String log = Files.readString(output.toPath(), StandardCharsets.UTF_8);
+            // the message of the system is in its own code page: read byte by byte
+            String log = new String(Files.readAllBytes(output.toPath()), StandardCharsets.ISO_8859_1);
             assertTrue(log, process.exitValue() != 0);
             assertTrue(log, log.contains("iped-ui"));
             assertEquals(indexTemp, List.of(), runFolders(base));
@@ -697,7 +698,7 @@ public class SearchAppLauncherTest {
                 SearchAppLauncher.command(caseRoot, new String[0], jvmArgs, List.of()));
         // the user's own -vmargs: after the user's VM arguments, without a second one
         String[] args = { "-VMARGS", "-Xmx8g" };
-        assertEquals(concat(concat(launcher(caseRoot, folder, args), List.of("-DenableTriageGui")), runFolder),
+        assertEquals(concat(concat(concat(launcher(caseRoot, folder), Arrays.asList(args)), List.of("-DenableTriageGui")), runFolder),
                 SearchAppLauncher.command(caseRoot, args, jvmArgs, runFolder));
         // -multicases: only the user's arguments, then the properties and the folder
         String list = new File(tmp.getRoot(), "case list.txt").getAbsolutePath();

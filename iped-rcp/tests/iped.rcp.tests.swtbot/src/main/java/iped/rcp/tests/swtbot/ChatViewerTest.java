@@ -367,10 +367,12 @@ public class ChatViewerTest {
             Browser browser = probe.browser();
             HtmlViewerTest.waitPage(browser, input.stamp());
             waitSynced(browser);
+            Set<String> tempBefore = SystemTemp.names();
             ui(() -> browser.execute("document.querySelectorAll('a[onclick]')[0].click();")); //$NON-NLS-1$
             waitFor("the link opens the item of the case outside", () -> !launched.isEmpty(), LOAD_TIMEOUT_MS);
             Path opened = Path.of(launched.get(0));
             assertEquals("the file of the item found by its hash", a.item().getLength().longValue(), Files.size(opened));
+            SystemTemp.assertCopyInTheSessionFolder(opened, tempBefore);
             Thread.sleep(QUIET_MS);
             assertEquals("the page of the chat stays (the link to the exported file does not navigate)",
                     input.stamp(), ui(() -> probe.viewer.shownInput().stamp()).longValue());
@@ -392,7 +394,7 @@ public class ChatViewerTest {
                     () -> dialog(ExternalOpenUi.NOT_FOUND_DIALOG_ID) != null, LOAD_TIMEOUT_MS);
             dialog(ExternalOpenUi.NOT_FOUND_DIALOG_ID).bot().button(IDialogConstants.OK_LABEL).click();
             assertTrue("nothing opens for a query that finds nothing", launched.isEmpty());
-            // the file of a case item is the item's own (temporary, or the evidence itself): never deleted here
+            // the copy of the item is in the session folder, which goes once the process ends (T229)
         } finally {
             ExternalOpenUi.setLauncher(savedLauncher);
             restorePolicy(analysis, savedPolicy);
@@ -527,10 +529,12 @@ public class ChatViewerTest {
             });
             waitFor("next moves through the transcription", () -> current(browser) == 1, 10_000);
 
+            Set<String> tempBefore = SystemTemp.names();
             ui(() -> browser.execute("document.querySelector('a.play').click();")); //$NON-NLS-1$
             waitFor("the play button opens the item outside", () -> !launched.isEmpty(), LOAD_TIMEOUT_MS);
             Path opened = Path.of(launched.get(0));
             assertEquals("the file of the item of the hash", a.item().getLength().longValue(), Files.size(opened));
+            SystemTemp.assertCopyInTheSessionFolder(opened, tempBefore);
         } finally {
             ExternalOpenUi.setLauncher(savedLauncher);
             restorePolicy(analysis, savedPolicy);

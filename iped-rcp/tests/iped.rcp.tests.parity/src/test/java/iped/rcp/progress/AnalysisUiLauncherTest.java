@@ -1,7 +1,10 @@
 package iped.rcp.progress;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -15,6 +18,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -25,6 +30,9 @@ import org.apache.logging.log4j.core.config.LoggerConfig;
 import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import iped.engine.config.LocalConfig;
+import iped.engine.config.LocalConfig.RunTempFolder;
 
 /**
  * T240 (inventory CI-14 and PG-09): the launcher that the "open analysis"
@@ -37,8 +45,19 @@ import org.junit.jupiter.api.io.TempDir;
  * launchers that can run, the order of T040 holds: the override, the case, the
  * installation. The legs with permissions need a POSIX file system and are
  * skipped elsewhere; the others take the rule of each system as a parameter.
+ *
+ * <p>
+ * T229 (inventory CI-12): the launch gives the JVM of the UI the run folder it
+ * creates by {@code LocalConfig} from the {@code LocalConfig.txt} of the case,
+ * after {@code --launcher.appendVmargs -vmargs}, as {@code -Djava.io.tmpdir},
+ * {@code -Djava.io.basetmpdir} and {@code -Diped.runTempDir}; without a
+ * {@code LocalConfig.txt}, the command of before; and a launch that fails
+ * deletes the folder again. A JVM started with these options is
+ * {@code UiRunTempFolderTest}.
  */
 class AnalysisUiLauncherTest {
+
+    private static final Pattern RUN_FOLDER_NAME = Pattern.compile("iped-temp-?\\d+");
 
     private static final String NOT_EXECUTABLE = " is not executable; trying the next location";
 
@@ -126,6 +145,69 @@ class AnalysisUiLauncherTest {
             // a blank override and an unknown installation are no candidates
             assertEquals(caseLauncher, AnalysisUiLauncher.resolveLauncher(caseRoot, " ", null, windows));
             assertNull(AnalysisUiLauncher.resolveLauncher(null, null, null, windows));
+        }
+    }
+
+    @Test
+    void theUiGetsTheRunFolderOfTheCaseAfterAppendVmargs() throws IOException {
+        File caseRoot = folder.resolve("case").toFile();
+        File launcher = launcher(new File(caseRoot, "iped/ui"), "iped-ui.exe", "rwxr-xr-x");
+        File base = Files.createDirectories(folder.resolve("system temp")).toFile();
+        File indexTemp = folder.resolve("index temp").toFile();
+
+        // without LocalConfig.txt: no folder, the command of before
+        assertNull(AnalysisUiLauncher.createRunTempFolder(caseRoot, base));
+        assertEquals(List.of(launcher.getAbsolutePath(), caseRoot.getAbsolutePath()),
+                AnalysisUiLauncher.command(launcher, caseRoot, null, base));
+        assertEquals(List.of(), runFolders(base));
+
+        // under the indexTemp of the LocalConfig.txt of the case, the one the session of the UI reads
+        localConfig(caseRoot, "indexTemp = " + indexTemp.getAbsolutePath() + "\r\nnumThreads = default\r\n");
+        RunTempFolder runTemp = AnalysisUiLauncher.createRunTempFolder(caseRoot, base);
+        assertNotNull(runTemp);
+        assertTrue(runTemp.onIndexTemp());
+        assertEquals(indexTemp.getAbsoluteFile(), runTemp.folder().getParentFile());
+        assertTrue(RUN_FOLDER_NAME.matcher(runTemp.folder().getName()).matches(), runTemp.folder().getName());
+        assertEquals(List.of(launcher.getAbsolutePath(), caseRoot.getAbsolutePath(), "--launcher.appendVmargs",
+                "-vmargs", "-Djava.io.tmpdir=" + runTemp.folder().getAbsolutePath(),
+                "-Djava.io.basetmpdir=" + base.getAbsolutePath(), "-Diped.runTempDir=indexTemp"),
+                AnalysisUiLauncher.command(launcher, caseRoot, runTemp, base));
+        assertEquals(LocalConfig.SYS_PROP_BASE_TMPDIR, "java.io.basetmpdir");
+        assertEquals(LocalConfig.SYS_PROP_RUN_TEMP_DIR, "iped.runTempDir");
+
+        // default: under the base folder
+        localConfig(caseRoot, "indexTemp = default\n");
+        runTemp = AnalysisUiLauncher.createRunTempFolder(caseRoot, base);
+        assertFalse(runTemp.onIndexTemp());
+        assertEquals(base.getAbsoluteFile(), runTemp.folder().getParentFile());
+        assertEquals("-Diped.runTempDir=base", AnalysisUiLauncher.command(launcher, caseRoot, runTemp, base).get(6));
+    }
+
+    @Test
+    void aLaunchThatFailsDeletesTheRunFolder() throws IOException {
+        File caseRoot = folder.resolve("case").toFile();
+        File indexTemp = folder.resolve("index temp").toFile();
+        localConfig(caseRoot, "indexTemp = " + indexTemp.getAbsolutePath() + "\n");
+        File missing = folder.resolve("no product").resolve("iped-ui.exe").toFile();
+
+        assertThrows(IOException.class, () -> AnalysisUiLauncher.launch(missing, caseRoot));
+        assertTrue(indexTemp.isDirectory(), "the folder was made under the indexTemp");
+        assertEquals(List.of(), runFolders(indexTemp), "and deleted again");
+    }
+
+    private static void localConfig(File caseRoot, String body) throws IOException {
+        File file = new File(caseRoot, "iped/" + LocalConfig.CONFIG_FILE);
+        assertTrue(file.getParentFile().isDirectory() || file.getParentFile().mkdirs());
+        Files.writeString(file.toPath(), body, StandardCharsets.UTF_8);
+    }
+
+    private static List<String> runFolders(File dir) throws IOException {
+        if (!dir.isDirectory()) {
+            return List.of();
+        }
+        try (Stream<Path> children = Files.list(dir.toPath())) {
+            return children.map(path -> path.getFileName().toString())
+                    .filter(name -> RUN_FOLDER_NAME.matcher(name).matches()).sorted().toList();
         }
     }
 
