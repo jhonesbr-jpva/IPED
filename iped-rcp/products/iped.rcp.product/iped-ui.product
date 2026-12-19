@@ -33,7 +33,17 @@
        SWT.NONE use Edge WebView2 too. The engine is a prerequisite of the
        system, not shipped (user decision DS-03 (a)). Its data folder
        (org.eclipse.swt.browser.EdgeDataDir = ~/.iped/webview, decision
-       DS-06(d)) is set by the e4 life cycle at startup, not here. -->
+       DS-06(d)) is set by the e4 life cycle at startup, not here.
+     - -Djava.net.useSystemProxies=true (T266): the default ProxySelector of
+       the UI JVM follows the proxy configured in the system, as in the JVM
+       of the legacy Swing UI (Bootstrap gives it to every child JVM it
+       starts, Bootstrap.java:270, upstream #1446). It is what the Java
+       network stack of the UI JVM uses: the tiles of the URL-template
+       sources of the map (MapTileServer), the content of the items of a
+       case stored in MinIO (the MinIO client of the engine) and the BFAC
+       client of task T114. The web engine of the Browser does not follow
+       it (the dead proxy of T128 (c); the Google mode of the map goes
+       direct, T137 (b), DV-136). -->
 
 <product name="IPED Analysis" uid="iped.rcp.product" id="iped.rcp.app.product" application="org.eclipse.e4.ui.workbench.swt.E4Application" version="4.4.0.qualifier" useFeatures="true" includeLaunchers="true">
 
@@ -64,6 +74,7 @@
 -Djava.security.manager=allow
 -Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
 -Dfile.encoding=UTF-8
+-Djava.net.useSystemProxies=true
 -Dosgi.bundlefile.limit=2000
 -Dosgi.instance.area.default=@user.home/.iped/ui-workspaces/default
       </vmArgs>

@@ -1,0 +1,59 @@
+package iped.rcp.tests.parity;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The launcher configuration of the product, the {@code iped-ui.ini} of every
+ * materialized platform ({@link MaterializedProduct}; the release copies the
+ * product as {@code ui/}, and the processing copies it into each case):
+ * <ul>
+ * <li>task T266 (inventory MP-12): the JVM of the UI starts with
+ * {@code -Djava.net.useSystemProxies=true}, once, among the VM arguments
+ * (after {@code -vmargs}), as the legacy {@code Bootstrap} starts the JVM of
+ * the Swing UI ({@code Bootstrap.java:270}, upstream #1446): its default
+ * {@code ProxySelector}, which the tile delivery of the map takes
+ * ({@code MapTileServerTest}), follows the proxy configured in the
+ * system.</li>
+ * </ul>
+ */
+class LauncherIniProductTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LauncherIniProductTest.class);
+
+    private static final String VMARGS = "-vmargs";
+    private static final String SYSTEM_PROXIES = "-Djava.net.useSystemProxies=true";
+
+    @Test
+    void theUiJvmFollowsTheProxyOfTheSystem() throws IOException {
+        Path root = MaterializedProduct.root();
+        assumeTrue(root != null, "the product of the reactor build is not materialized, skipping");
+        List<Path> folders = MaterializedProduct.pluginFolders(root);
+        assumeFalse(folders.isEmpty(), "no materialized platform");
+        for (Path plugins : folders) {
+            Path ini = plugins.getParent().resolve("iped-ui.ini");
+            assertTrue(Files.isRegularFile(ini), "launcher configuration " + ini);
+            String platform = root.relativize(plugins).getName(0).toString();
+            List<String> lines = Files.readAllLines(ini, StandardCharsets.UTF_8).stream().map(String::strip).toList();
+            int vmargs = lines.indexOf(VMARGS);
+            assertTrue(vmargs > 0, platform + ": no " + VMARGS + " in " + ini + ": " + lines);
+            List<String> vm = lines.subList(vmargs + 1, lines.size());
+            assertTrue(vm.contains(SYSTEM_PROXIES), platform + ": no " + SYSTEM_PROXIES + " among the VM arguments: " + vm);
+            assertEquals(1, lines.stream().filter(l -> l.startsWith("-Djava.net.useSystemProxies")).count(),
+                    platform + ": one java.net.useSystemProxies in " + lines);
+            LOGGER.info("T266 launcher of {}: {}", platform, SYSTEM_PROXIES);
+        }
+    }
+}

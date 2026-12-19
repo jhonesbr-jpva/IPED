@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -11,6 +12,9 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -57,6 +61,10 @@ import iped.rcp.core.geo.MapTileSettings.TileSource;
  * HEAD only.</li>
  * <li>The three sources of the legacy {@code GEOConfig.txt} give an image
  * through the delivery (needs network: skipped by assumption without it).</li>
+ * <li>Task T266: the fetcher of the application follows the default
+ * {@link ProxySelector} of the JVM, the one {@code -Djava.net.useSystemProxies=true}
+ * of the product points at the proxy of the system: with a proxy, the tile
+ * comes through it; without one, direct, as before.</li>
  * </ul>
  */
 class MapTileServerTest {
@@ -332,6 +340,105 @@ class MapTileServerTest {
             assertNull(headers.get("Referer"), headers.toString());
         }
         assertTrue(MapTileServer.USER_AGENT.startsWith("IPED/"));
+    }
+
+    /**
+     * T266: the fetcher of the application ({@link MapTileServer.HttpFetcher})
+     * takes the default {@link ProxySelector} of the JVM, which the product
+     * points at the proxy of the system ({@code -Djava.net.useSystemProxies=true}
+     * in the {@code vmArgs} of {@code iped-ui.product}, as the legacy
+     * {@code Bootstrap} starts the JVM of the Swing UI). A test selector set as
+     * the default stands for the proxy of the system (the tests never change a
+     * system setting): with it pointing at a recording proxy on the loopback,
+     * the tile of a source of a host that does not exist ({@code .invalid}, never
+     * resolved: the client hands it to the proxy) comes through that proxy, as
+     * a proxy request with the URL of the tile and the {@code User-Agent} of
+     * IPED; with a selector without proxy (no proxy in the system), the tile of
+     * a loopback tile server comes direct, as before, and the proxy sees
+     * nothing. Each fetcher is built under its selector (the client takes the
+     * default at the first fetch); the default of the JVM is restored at the
+     * end.
+     */
+    @Test
+    void theJavaFetcherFollowsTheDefaultProxySelectorOfTheJvm() throws Exception {
+        List<String> proxied = Collections.synchronizedList(new ArrayList<>());
+        HttpServer proxy = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 8);
+        proxy.createContext("/", exchange -> {
+            proxied.add(exchange.getRequestMethod() + " " + exchange.getRequestURI() + " Host="
+                    + exchange.getRequestHeaders().getFirst("Host") + " UA="
+                    + exchange.getRequestHeaders().getFirst("User-Agent"));
+            exchange.getResponseHeaders().set("Cache-Control", "max-age=600");
+            send(exchange, 200, PNG, "image/png");
+        });
+        proxy.start();
+        servers.add(proxy);
+        List<String> direct = Collections.synchronizedList(new ArrayList<>());
+        HttpServer tiles = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 8);
+        tiles.createContext("/", exchange -> {
+            direct.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            send(exchange, 200, PNG, "image/png");
+        });
+        tiles.start();
+        servers.add(tiles);
+
+        RecordingSelector systemProxy = new RecordingSelector(
+                new Proxy(Proxy.Type.HTTP, new InetSocketAddress(InetAddress.getLoopbackAddress(), proxy.getAddress().getPort())));
+        RecordingSelector noProxy = new RecordingSelector(Proxy.NO_PROXY);
+        String remoteTile = "http://tiles.t266.invalid/5/10/12.png";
+        String localTile = "http://127.0.0.1:" + tiles.getAddress().getPort() + "/5/10/12.png";
+        ProxySelector previous = ProxySelector.getDefault();
+        try {
+            ProxySelector.setDefault(systemProxy);
+            MapTileServer behindProxy = new MapTileServer(new MapTileServer.HttpFetcher());
+            long stamp = behindProxy.openStamp(new TileSource("http://tiles.t266.invalid/{z}/{x}/{y}.png"));
+            MapTileServer.Resolved through = behindProxy.resolve(segments(stamp, remoteTile), null);
+            assertEquals(200, through.status(), "the tile through the proxy of the JVM: " + proxied);
+            assertArrayEquals(PNG, through.body());
+            assertEquals(List.of(URI.create(remoteTile)), systemProxy.asked);
+            assertEquals(List.of(), systemProxy.failed, "no connection to the proxy failed");
+            assertEquals(List.of("GET " + remoteTile + " Host=tiles.t266.invalid UA=" + MapTileServer.USER_AGENT), proxied);
+
+            ProxySelector.setDefault(noProxy);
+            MapTileServer withoutProxy = new MapTileServer(new MapTileServer.HttpFetcher());
+            long local = withoutProxy.openStamp(new TileSource("http://127.0.0.1:" + tiles.getAddress().getPort()
+                    + "/{z}/{x}/{y}.png"));
+            MapTileServer.Resolved straight = withoutProxy.resolve(segments(local, localTile), null);
+            assertEquals(200, straight.status(), "the tile without a proxy: " + direct);
+            assertArrayEquals(PNG, straight.body());
+            assertEquals(List.of(URI.create(localTile)), noProxy.asked);
+            assertEquals(List.of("GET /5/10/12.png"), direct);
+            assertEquals(1, proxied.size(), "the proxy saw the direct fetch: " + proxied);
+        } finally {
+            ProxySelector.setDefault(previous);
+        }
+        assertSame(previous, ProxySelector.getDefault(), "the default selector of the JVM is restored");
+    }
+
+    /**
+     * A selector that stands for the proxy configuration of the system: it
+     * answers {@code proxy} for every URI and records the URIs it is asked for
+     * and the connections that failed.
+     */
+    private static final class RecordingSelector extends ProxySelector {
+
+        final List<URI> asked = Collections.synchronizedList(new ArrayList<>());
+        final List<String> failed = Collections.synchronizedList(new ArrayList<>());
+        private final Proxy proxy;
+
+        RecordingSelector(Proxy proxy) {
+            this.proxy = proxy;
+        }
+
+        @Override
+        public List<Proxy> select(URI uri) {
+            asked.add(uri);
+            return List.of(proxy);
+        }
+
+        @Override
+        public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+            failed.add(uri + " " + address + " " + failure);
+        }
     }
 
     /**

@@ -86,8 +86,10 @@ import iped.rcp.core.geo.MapTileSettings.TileSource;
  * <li>no redirect is followed (an answer 3xx is a failure), no cookie is sent
  * or kept (no cookie handler), no credential is sent (no authenticator, no
  * template with a user); the proxy is the one of the Java runtime
- * ({@link ProxySelector#getDefault()}, as the legacy JavaFX map used it); the
- * {@code User-Agent} names IPED;</li>
+ * ({@link ProxySelector#getDefault()}, as the legacy JavaFX map used it),
+ * which follows the proxy configured in the system: the JVM of the UI starts
+ * with {@code -Djava.net.useSystemProxies=true} (task T266, see
+ * {@link HttpFetcher}); the {@code User-Agent} names IPED;</li>
  * <li>only an image comes back ({@code image/*}), at most
  * {@value #MAX_TILE_BYTES} bytes, with {@code Cache-Control: no-store}: the
  * tiles, which say where the investigated items are, are kept in memory only
@@ -582,9 +584,32 @@ public final class MapTileServer {
 
     /**
      * The fetcher of the application: the HTTP client of the JDK, without
-     * redirects, cookies nor authenticator, with the proxy of the Java runtime.
+     * redirects, cookies nor authenticator, with the proxy of the Java runtime:
+     * the default {@link ProxySelector} of the JVM, taken when the client is
+     * built, at the first fetch, and asked for every tile URL.
+     *
+     * <p>
+     * Since task T266 the JVM of the UI starts with
+     * {@code -Djava.net.useSystemProxies=true} (the {@code vmArgs} of
+     * {@code iped-ui.product}, which the launcher {@code iped-ui} and the case
+     * shims {@code IPED-SearchApp} use), as the legacy {@code Bootstrap} starts
+     * the JVM of the Swing UI ({@code Bootstrap.java:270}, upstream #1446): the
+     * default selector then follows the proxy configured in the system, so
+     * behind a mandatory proxy the tiles of the URL-template sources come
+     * through it, and without a proxy in the system they go direct, as before.
+     * The other users of the network stack of Java in the JVM of the UI follow
+     * the same selector: the content of the items of a case stored in MinIO
+     * (the MinIO client of the engine, over OkHttp) and the BFAC client of task
+     * T114 (the HTTP client of the JDK that {@code iped-bfac} builds). The web
+     * engine of the {@code Browser} does not: it keeps the dead proxy of task
+     * T128 (c), and the Google mode of the map goes direct to the hosts of its
+     * bypass list (task T137 (b), divergence DV-136).
+     *
+     * <p>
+     * Package-private for the unit test of T266 ({@code MapTileServerTest}),
+     * which builds a fresh one under a default selector of its own.
      */
-    private static final class HttpFetcher implements Fetcher {
+    static final class HttpFetcher implements Fetcher {
 
         private volatile HttpClient client;
 
