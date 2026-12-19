@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 import org.neo4j.configuration.GraphDatabaseSettings;
 import org.neo4j.dbms.api.DatabaseManagementService;
 import org.neo4j.dbms.api.DatabaseManagementServiceBuilder;
+import org.neo4j.dbms.api.Neo4jDatabaseManagementServiceBuilder;
 import org.neo4j.graphdb.GraphDatabaseService;
 import org.neo4j.graphdb.Label;
 import org.neo4j.graphdb.Node;
@@ -28,6 +29,10 @@ import org.neo4j.graphdb.Transaction;
  * <p>
  * Arguments: {@code <dbHome> <dbName> <defaultRelationship> <postGenStatementsFile>}. The statements
  * file holds the config post-generation Cypher statements, one per line.
+ * </p>
+ *
+ * <p>
+ * The embedded DBMS sends no usage reports to Neo4j ({@link #configure}).
  * </p>
  */
 public class GraphPostImport {
@@ -57,9 +62,7 @@ public class GraphPostImport {
                 ? Files.readAllLines(statementsFile.toPath(), StandardCharsets.UTF_8)
                 : Collections.emptyList();
 
-        DatabaseManagementService dms = new DatabaseManagementServiceBuilder(dbHome.toPath())
-                .setConfig(GraphDatabaseSettings.initial_default_database, dbName)
-                .setConfig(GraphDatabaseSettings.auth_enabled, false)
+        DatabaseManagementService dms = configure(new DatabaseManagementServiceBuilder(dbHome.toPath()), dbName)
                 .build();
         try {
             GraphDatabaseService db = dms.database(dbName);
@@ -71,6 +74,19 @@ public class GraphPostImport {
         } finally {
             dms.shutdown();
         }
+    }
+
+    /**
+     * The configuration of the embedded DBMS of the post-import, applied to {@code builder}: the
+     * imported store as the default database, no authentication, no Bolt, and no usage reports
+     * to Neo4j ({@link GraphDatabaseSettings#udc_enabled} off, as in
+     * {@link GraphServer#configure}; task T247 of feature 004).
+     */
+    static Neo4jDatabaseManagementServiceBuilder configure(Neo4jDatabaseManagementServiceBuilder builder,
+            String dbName) {
+        return builder.setConfig(GraphDatabaseSettings.initial_default_database, dbName)
+                .setConfig(GraphDatabaseSettings.auth_enabled, false)
+                .setConfig(GraphDatabaseSettings.udc_enabled, false);
     }
 
     private void runPostGenerationStatements(GraphDatabaseService graphDB, List<String> statements) {

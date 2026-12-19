@@ -40,6 +40,16 @@
                     <groupId>commons-logging</groupId>
                     <artifactId>commons-logging</artifactId>
                 </exclusion>
+                <!-- No usage reports to Neo4j (task T247 of feature 004, approved by the user
+                     on 2026-12-14, as the upstream PR #3036 does): the extension of this jar
+                     posts statistics of the DBMS and of its databases to udc.neo4j.com. No
+                     other jar of lib/neo4j names its package org.neo4j.udc, and
+                     GraphServer and GraphPostImport also turn dbms.usage_report.enabled
+                     off. UsageReportsOffTest checks both. -->
+                <exclusion>
+                    <groupId>org.neo4j</groupId>
+                    <artifactId>neo4j-udc</artifactId>
+                </exclusion>
             </exclusions>
         </dependency>
     </dependencies>

@@ -12,6 +12,7 @@ import org.neo4j.configuration.connectors.BoltConnector;
 import org.neo4j.configuration.helpers.SocketAddress;
 import org.neo4j.dbms.api.DatabaseManagementService;
 import org.neo4j.dbms.api.DatabaseManagementServiceBuilder;
+import org.neo4j.dbms.api.Neo4jDatabaseManagementServiceBuilder;
 import org.neo4j.graphdb.GraphDatabaseService;
 
 /**
@@ -40,6 +41,10 @@ import org.neo4j.graphdb.GraphDatabaseService;
  * Arguments: {@code <dbHome> <dbName> [port]}. When {@code port} is omitted or 0, a
  * free ephemeral port is chosen and reported back via {@code BOLT_PORT=}.
  * </p>
+ *
+ * <p>
+ * The DBMS sends no usage reports to Neo4j ({@link #configure}).
+ * </p>
  */
 public class GraphServer {
 
@@ -60,14 +65,7 @@ public class GraphServer {
             port = findFreePort();
         }
 
-        // The store was created by "neo4j-admin database import full <dbName>" under
-        // dbHome/data/databases/<dbName>. Neo4j Community starts a single user database:
-        // make <dbName> the default so the imported store is the one that comes up.
-        DatabaseManagementService dms = new DatabaseManagementServiceBuilder(dbHome.toPath())
-                .setConfig(GraphDatabaseSettings.initial_default_database, dbName)
-                .setConfig(GraphDatabaseSettings.auth_enabled, false)
-                .setConfig(BoltConnector.enabled, true)
-                .setConfig(BoltConnector.listen_address, new SocketAddress("127.0.0.1", port))
+        DatabaseManagementService dms = configure(new DatabaseManagementServiceBuilder(dbHome.toPath()), dbName, port)
                 .build();
 
         Runtime.getRuntime().addShutdownHook(new Thread(dms::shutdown));
@@ -82,6 +80,35 @@ public class GraphServer {
         waitForStop();
 
         dms.shutdown();
+    }
+
+    /**
+     * The configuration of the DBMS of the graph server, applied to {@code builder}.
+     *
+     * <p>
+     * The store was created by "neo4j-admin database import full <dbName>" under
+     * dbHome/data/databases/<dbName>. Neo4j Community starts a single user database: make
+     * {@code dbName} the default so the imported store is the one that comes up. No
+     * authentication, and Bolt bound to 127.0.0.1 only.
+     * </p>
+     *
+     * <p>
+     * No usage reports (task T247 of feature 004, approved by the user on 2026-12-14, as the
+     * upstream PR #3036 does): with {@code dbms.usage_report.enabled}
+     * ({@link GraphDatabaseSettings#udc_enabled}) on, its default, the extension of the
+     * {@code neo4j-udc} jar posts statistics of the DBMS and of its databases to
+     * {@code https://udc.neo4j.com/server}, 10 minutes after the DBMS starts and then once a
+     * day. The setting is off here and in {@link GraphPostImport#configure}, and the
+     * {@code pom.xml} of this module leaves the {@code neo4j-udc} jar out of {@code lib/neo4j}.
+     * </p>
+     */
+    static Neo4jDatabaseManagementServiceBuilder configure(Neo4jDatabaseManagementServiceBuilder builder,
+            String dbName, int port) {
+        return builder.setConfig(GraphDatabaseSettings.initial_default_database, dbName)
+                .setConfig(GraphDatabaseSettings.auth_enabled, false)
+                .setConfig(GraphDatabaseSettings.udc_enabled, false)
+                .setConfig(BoltConnector.enabled, true)
+                .setConfig(BoltConnector.listen_address, new SocketAddress("127.0.0.1", port));
     }
 
     private static void waitForStop() throws IOException {

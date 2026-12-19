@@ -12,14 +12,16 @@
 
 ```
 iped-graph-server/
-├── pom.xml                         # depende só de org.neo4j:neo4j 5.26.0 (+ deps herdadas do parent)
+├── pom.xml                         # depende só de org.neo4j:neo4j 5.26.0, sem o neo4j-udc (T247) (+ deps herdadas do parent)
 ├── src/assembly/neo4j.xml          # assembly "neo4j": zip com este jar + todas as deps runtime sob neo4j/
-└── src/main/java/iped/engine/graph/server/
-    ├── GraphServer.java            # main: banco embarcado + conector Bolt; controle por stdio
-    └── GraphPostImport.java        # main: post-generation statements + agrupamento de contatos (sem Bolt)
+├── src/main/java/iped/engine/graph/server/
+│   ├── GraphServer.java            # main: banco embarcado + conector Bolt; controle por stdio
+│   └── GraphPostImport.java        # main: post-generation statements + agrupamento de contatos (sem Bolt)
+└── src/test/java/iped/engine/graph/server/
+    └── UsageReportsOffTest.java    # T247: estatísticas de uso desligadas nos dois builders; neo4j-udc fora do class path
 ```
 
-Não há `src/test`. O pacote `iped.engine.graph.server` é só um nome: o módulo **não** depende do `iped-engine`, nem o engine dele.
+O único teste, `UsageReportsOffTest` (T247 da 004, integração da onda 5, 2026-12-19), confere o desligamento das estatísticas de uso do Neo4j nos dois builders e que o `neo4j-udc` não está no class path de runtime do módulo, de onde sai o zip `neo4j` (JUnit 4.13.2 e Hamcrest 3.0 vêm do parent, nos `<dependencies>` de escopo `test`: nada a declarar no `pom.xml`). O pacote `iped.engine.graph.server` é só um nome: o módulo **não** depende do `iped-engine`, nem o engine dele.
 
 ## 3. Como o engine o lança
 
@@ -40,7 +42,7 @@ Todos os filhos usam `Neo4jChildLauncher.baseCommand()` (`iped-engine`): `<java.
 
 **Controle (stdio do `GraphServer`)**:
 - Args `<dbHome> <dbName> [port]`; porta omitida ou `0` → porta livre efêmera (`new ServerSocket(0)`).
-- Sobe um `DatabaseManagementService` em `dbHome` com `initial_default_database=<dbName>` (o Community sobe um único banco de usuário: o store importado), `auth_enabled=false` e Bolt habilitado em `127.0.0.1:<porta>`; espera `db.isAvailable(30000)`.
+- Sobe um `DatabaseManagementService` em `dbHome` com `initial_default_database=<dbName>` (o Community sobe um único banco de usuário: o store importado), `auth_enabled=false`, Bolt habilitado em `127.0.0.1:<porta>` e `dbms.usage_report.enabled=false` (sem estatísticas de uso ao Neo4j, T247), tudo no `GraphServer.configure`; espera `db.isAvailable(30000)`.
 - Imprime `BOLT_PORT=<porta>` e `GRAPH_SERVER_READY` no stdout; depois lê o stdin até `STOP` ou EOF (pai encerrado) e chama `dms.shutdown()` (há também um shutdown hook).
 - O engine lê o stdout até `GRAPH_SERVER_READY` (outras linhas viram DEBUG) e deixa uma thread daemon `graph-server-output` drenando o resto. Sem porta → `IOException("Could not start neo4j graph server (no Bolt port reported).")`.
 
@@ -48,7 +50,7 @@ Todos os filhos usam `Neo4jChildLauncher.baseCommand()` (`iped-engine`): `<java.
 - Ida: Cypher como string + parâmetros simples (`Long`, `String`, listas, maps — ex.: `id(n) IN $param`). As queries de vínculos vêm dos `.cypher` do `iped-engine` (`links/`, via `searchPaths`).
 - Volta: `Record`s com nós, relacionamentos, paths e valores. O `GraphServiceImpl` converte para `BoltNode`/`BoltRelationship`/`BoltPath` (snapshots read-only das interfaces `org.neo4j.graphdb`, no `iped-engine`), então a UI do grafo não muda. O grau do nó viaja como coluna (`COUNT { (n)--() } as deg`); queries de aresta devolvem também `startNode(r)`/`endNode(r)` (`sn`/`en`).
 - Escrita explícita só em `deleteRelationshipsFromDatasource` (`executeWrite`, usado pelo `-remove`); `advancedSearch` executa como está o Cypher digitado pelo usuário.
-- O `GraphPostImport` não abre Bolt: executa Cypher embarcado direto.
+- O `GraphPostImport` não abre Bolt: executa Cypher embarcado direto, num DBMS com `initial_default_database=<dbName>`, `auth_enabled=false` e `dbms.usage_report.enabled=false` (`GraphPostImport.configure`, T247).
 
 ## 5. Build e empacotamento
 
@@ -66,8 +68,8 @@ O jar não tem `Main-Class`: os filhos sobem com `-cp lib/neo4j/* <classe>`.
 
 | Lib | Versão | Observação |
 |---|---|---|
-| `org.neo4j:neo4j` | 5.26.0 | Engine embarcado completo (Cypher + antlr4-runtime 4.13.x, kernel, Bolt, `neo4j-admin`/import tool). Exclusões: `org.slf4j:slf4j-nop`, `javax.xml.bind:jaxb-api`, `commons-logging:commons-logging`. |
-| Herdadas do parent | log4j 2.17.1 (`log4j-api`, `log4j-core`, `log4j-web`, `log4j-slf4j-impl`), slf4j 1.7.25 (`slf4j-api`, `jul-to-slf4j`); junit 4.13.2 / hamcrest 3.0 em `test` | Como dependências diretas, vencem (nearest-wins) as versões transitivas do Neo4j e entram no zip. |
+| `org.neo4j:neo4j` | 5.26.0 | Engine embarcado completo (Cypher + antlr4-runtime 4.13.x, kernel, Bolt, `neo4j-admin`/import tool). Exclusões: `org.slf4j:slf4j-nop`, `javax.xml.bind:jaxb-api`, `commons-logging:commons-logging` e, desde a T247 da 004 (2026-12-19), `org.neo4j:neo4j-udc`, o coletor de estatísticas de uso (a exclusão vale para a árvore inteira do `org.neo4j:neo4j`, a única dependência própria do módulo; as dependências do `neo4j-udc` seguem por outros caminhos, e nenhum outro jar nomeia o pacote `org.neo4j.udc`). |
+| Herdadas do parent | log4j 2.26.1 (`log4j-api`, `log4j-core`, `log4j-web`, `log4j-slf4j-impl`), slf4j 1.7.25 (`slf4j-api`, `jul-to-slf4j`); junit 4.13.2 / hamcrest 3.0 em `test` | Como dependências diretas, vencem (nearest-wins) as versões transitivas do Neo4j e entram no zip. |
 
 Lado do engine: `org.neo4j:neo4j-graphdb-api` 5.26.0 + `org.neo4j.driver:neo4j-java-driver` 5.26.0 em `iped-engine/pom.xml`. Nenhuma das três versões vem de property — estão fixas nos dois POMs.
 
@@ -89,14 +91,15 @@ Lado do engine: `org.neo4j:neo4j-graphdb-api` 5.26.0 + `org.neo4j.driver:neo4j-j
 | Segurança | Bolt **sem autenticação**, preso a `127.0.0.1`. Não mude o `listen_address` sem ligar `auth_enabled`. |
 | Porta | `findFreePort()` fecha o `ServerSocket` antes do bind do Neo4j: há uma pequena janela de corrida. |
 | Versões | `neo4j` (aqui), `neo4j-graphdb-api` e `neo4j-java-driver` (engine) estão fixos em 5.26.0: atualize juntos e revalide as flags do CLI no `GraphImportRunner` e as queries Cypher (inclusive os `post-generation-statements` do `GraphConfig.json`, que precisam ser Cypher 5). |
-| Logging | O parent força log4j 2.17.1 no zip, mas jars de logging que só o Neo4j traz ficam na versão dele — confira o conteúdo do zip ao mexer em logging. |
+| Logging | O parent força log4j 2.26.1 (desde o merge do upstream de 2026-11-29; antes 2.17.1) no zip, mas jars de logging que só o Neo4j traz ficam na versão dele — confira o conteúdo do zip ao mexer em logging. |
 | Nomes parecidos | `lib/neo4j/` (jars, classpath) ≠ `<caso>/iped/neo4j/` (home do banco: `csv/` + `data/`). |
-| Estatísticas de uso do Neo4j (2026-12-14) | Hoje ligadas (lido no código e nos jars em 2026-12-14; o tráfego não foi observado): o `lib/neo4j/` do release traz o `neo4j-udc-5.26.0.jar`, cuja extensão se registra pelo `META-INF/services/org.neo4j.kernel.extension.ExtensionFactory` e manda por POST a `https://udc.neo4j.com/server` a versão, a edição, o empacotamento, o número de processadores, a memória total, o heap, o tamanho do cluster, um id da instalação (o id externo do store do banco `system`), um contador de envios e, somados sobre todos os bancos (o do grafo do caso inclusive), as estimativas de nós, relações e rótulos e o tamanho do store, e o número de bancos de usuário (`UserDataCollector.ping` e `getDatabaseEntityCount`, lidos com `javap`); o `dbms.usage_report.enabled` (`GraphDatabaseSettings.udc_enabled`) é `true` por padrão — o primeiro envio 10 minutos depois da subida do DBMS, depois um por dia —, e nem o `GraphServer` (`:66-71`) nem o `GraphPostImport` (`:60-63`) o desligam, nem o `pom.xml` (`:26-44`) exclui o `neo4j-udc`: um banco aberto por mais de 10 minutos (o grafo da UI Swing, o da RCP até o T206, uma importação longa do processamento, cujo pós-import sobe o banco embarcado) pode mandá-las. O T247 da 004, aprovado pelo usuário em 2026-12-14 como exceção ao FR-028 e ao alcance da DS-08, as desliga — `udc_enabled` em `false` nos dois builders e o `org.neo4j:neo4j-udc` excluído do `org.neo4j:neo4j` —, planejado para a integração da onda 5; ao fazê-lo, atualize este arquivo (§2, que hoje diz "Não há `src/test`", §4, §6, o checklist do §9 e esta linha). |
+| Estatísticas de uso do Neo4j (2026-12-14; desligadas em 2026-12-19) | Desligadas desde a T247 da 004 (aprovada pelo usuário em 2026-12-14 como exceção ao FR-028 e ao alcance da DS-08; feita na integração da onda 5, como o upstream no PR #3036): `GraphDatabaseSettings.udc_enabled` (`dbms.usage_report.enabled`, `true` por padrão) em `false` nos builders do `GraphServer` e do `GraphPostImport` — os métodos `configure`, que recebem a interface `Neo4jDatabaseManagementServiceBuilder` (a classe `DatabaseManagementServiceBuilder` é final) — e o `org.neo4j:neo4j-udc` excluído do `org.neo4j:neo4j` no `pom.xml`, então o `lib/neo4j/` do release fica sem o `neo4j-udc-5.26.0.jar`. Antes, a extensão dele se registrava pelo `META-INF/services/org.neo4j.kernel.extension.ExtensionFactory` e mandava por POST a `https://udc.neo4j.com/server`, 10 minutos depois da subida do DBMS e depois uma vez por dia, a versão, a edição, o empacotamento, o número de processadores, a memória total, o heap, o tamanho do cluster, um id da instalação (o id externo do store do banco `system`), um contador de envios e, somados sobre todos os bancos (o do grafo do caso inclusive), as estimativas de nós, relações e rótulos e o tamanho do store, e o número de bancos de usuário (`UserDataCollector.ping` e `getDatabaseEntityCount`, lidos com `javap` em 2026-12-14), e o `debug.log` do banco (`<home>/logs/debug.log`) registrava `Anonymous Usage Data is being sent to Neo4j` a cada subida do coletor. A setting é declarada no `neo4j-configuration`, e não no jar excluído: segue válida sem ele. O `UsageReportsOffTest` confere os dois builders e o class path; numa atualização do Neo4j, confira que o coletor (o `neo4j-udc` ou o que o substituir) segue fora do zip e a setting segue desligada. |
 
 ## 9. Checklist de PR
 
 - [ ] Mudou args ou protocolo do `GraphServer`/`GraphPostImport`? Atualize as strings em `GraphServiceImpl`/`GraphGenerator` no mesmo PR.
 - [ ] Bump do Neo4j feito nos dois POMs (`iped-graph-server` + `iped-engine`), com CLI de import e Cypher revalidados.
+- [ ] Mudou o builder do `GraphServer`/`GraphPostImport` ou a versão do Neo4j? O `dbms.usage_report.enabled` segue em `false` nos dois `configure` e o `neo4j-udc` segue excluído (o `UsageReportsOffTest` confere; no release, o `lib/neo4j/` sem jar `neo4j-udc`) — T247 da 004.
 - [ ] O `lib/` do release continua sem `antlr4-runtime` 4.13.x nem `neo4j-cypher*`; o `lib/neo4j/` contém o jar deste módulo.
 - [ ] Testado ponta a ponta: processar um caso com `enableGraphGeneration = true` e abrir a aba de grafo da UI Swing (a GUI RCP deste release não tem grafo, DS-08).
 - [ ] Docs atualizadas: este arquivo, [iped-engine/CLAUDE.md §23](../iped-engine/CLAUDE.md) e [iped-app/CLAUDE.md](../iped-app/CLAUDE.md) (empacotamento).
