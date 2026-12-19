@@ -3,11 +3,14 @@ package iped.rcp.viewers.office;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URL;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,11 +30,16 @@ import org.slf4j.LoggerFactory;
  * R15.11), without any toolkit: no AWT, no NOA, no officebean (FR-031).
  *
  * <ul>
- * <li><b>Folder</b>: a new {@value #FOLDER_PREFIX}{@code <n>} folder in the
- * folder given at the start (the session folder of the UI, the engine
- * temporary folder of task T156), with the profile of the process
+ * <li><b>Folder</b>: a new {@value #FOLDER_PREFIX}{@code <8 hex digits>}
+ * folder in the folder given at the start (the session folder of the UI, the
+ * engine temporary folder of task T156), with the profile of the process
  * ({@link OfficeProfile}) and the temporary folder of the office, deleted by
- * {@link #close()}; whatever is left goes with the session folder.</li>
+ * {@link #close()}; whatever is left goes with the session folder. The names
+ * are short on purpose: LibreOffice 6.1 does not handle paths of more than
+ * 260 characters, the files of a profile reach about
+ * {@value #PROFILE_DEPTH} characters under the profile folder, and with a
+ * longer path the office hangs at its first start (spike S3, research
+ * R15.11); a start with a deeper folder is logged as a WARN.</li>
  * <li><b>Process</b>: {@code soffice} by {@link ProcessBuilder}
  * ({@link OfficeCommand}); the office restarts itself once on the first start
  * of a new profile (exit code {@value #RESTART_EXIT_CODE}, which the launcher
@@ -57,13 +65,23 @@ public final class OfficeRuntime implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(OfficeRuntime.class);
 
     /** The prefix of the folder of a runtime. */
-    public static final String FOLDER_PREFIX = "iped-office-"; //$NON-NLS-1$
+    public static final String FOLDER_PREFIX = "office-"; //$NON-NLS-1$
 
-    /** The name of the profile folder in the folder of a runtime. */
-    public static final String PROFILE_DIR = "profile"; //$NON-NLS-1$
+    /** The name of the profile folder (the user installation) in the folder of a runtime. */
+    public static final String PROFILE_DIR = "u"; //$NON-NLS-1$
 
     /** The name of the temporary folder of the office in the folder of a runtime. */
-    public static final String TEMP_DIR = "tmp"; //$NON-NLS-1$
+    public static final String TEMP_DIR = "t"; //$NON-NLS-1$
+
+    /**
+     * The length of the deepest path of a profile of LibreOffice 6.1 under its
+     * folder, with a margin (118 characters measured in the spike S3: the cache
+     * files of the OpenCL kernels and of the shaders).
+     */
+    static final int PROFILE_DEPTH = 125;
+
+    /** The longest path LibreOffice 6.1 handles ({@code MAX_PATH} less the terminator). */
+    static final int MAX_OFFICE_PATH = 259;
 
     /** How long {@link #start} waits for the office to accept the connection, by default. */
     public static final long DEFAULT_START_TIMEOUT_MILLIS = 60_000;
@@ -80,6 +98,7 @@ public final class OfficeRuntime implements AutoCloseable {
     /** The class file of the UNO runtime, which gives the UNO runtime jar of the wrapper. */
     static final String UNO_RUNTIME_CLASS_FILE = "com/sun/star/uno/UnoRuntime.class"; //$NON-NLS-1$
 
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final Set<OfficeRuntime> OPEN = ConcurrentHashMap.newKeySet();
     private static final Object LOADER_LOCK = new Object();
     private static UnoClassLoader unoLoader;
@@ -114,8 +133,13 @@ public final class OfficeRuntime implements AutoCloseable {
             throws IOException, InterruptedException {
         OfficeUiThread.requireNotUiThread("start the office"); //$NON-NLS-1$
         long started = System.nanoTime();
-        Path folder = Files.createTempDirectory(Files.createDirectories(parent), FOLDER_PREFIX);
+        Path folder = newFolder(Files.createDirectories(parent));
         Path profile = Files.createDirectories(folder.resolve(PROFILE_DIR));
+        if (profile.toAbsolutePath().toString().length() + 1 + PROFILE_DEPTH > MAX_OFFICE_PATH) {
+            LOGGER.warn("The profile folder of LibreOffice {} is too deep for its files (more than {} characters): the" //$NON-NLS-1$
+                    + " office may hang at its start; use a shorter indexTemp in LocalConfig.txt", profile, //$NON-NLS-1$
+                    MAX_OFFICE_PATH);
+        }
         Path temp = Files.createDirectories(folder.resolve(TEMP_DIR));
         OfficeProfile.write(profile, temp);
         String pipe = OfficeCommand.newPipeName();
@@ -147,6 +171,20 @@ public final class OfficeRuntime implements AutoCloseable {
         } finally {
             if (!connected) {
                 runtime.close();
+            }
+        }
+    }
+
+    /** A new folder {@value #FOLDER_PREFIX}{@code <8 hex digits>} in {@code parent}. */
+    private static Path newFolder(Path parent) throws IOException {
+        for (int attempt = 0;; attempt++) {
+            Path folder = parent.resolve(FOLDER_PREFIX + HexFormat.of().toHexDigits(RANDOM.nextInt()));
+            try {
+                return Files.createDirectory(folder);
+            } catch (FileAlreadyExistsException e) {
+                if (attempt > 100) {
+                    throw e;
+                }
             }
         }
     }
@@ -306,7 +344,7 @@ public final class OfficeRuntime implements AutoCloseable {
             throw new IOException("the office runtime is closed"); //$NON-NLS-1$
         }
         remember();
-        return current.embed(parentWindow, xEmbed);
+        return new GuardedOfficeFrame(current.embed(parentWindow, xEmbed));
     }
 
     /**

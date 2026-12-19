@@ -22,6 +22,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.engine.data.IPEDSource;
+import iped.rcp.core.session.EngineTempFolder;
 import iped.rcp.viewers.office.OfficeInstallation;
 import iped.rcp.viewers.office.OfficeProfile;
 
@@ -38,9 +39,12 @@ import iped.rcp.viewers.office.OfficeProfile;
  * with two slides, with the terms {@value #TERM_ALPHA} and {@value #TERM_BETA}),
  * written as XML with the JDK, converted by the office of the legs
  * ({@code -DlibreOfficePath}) in headless mode into DOCX, XLSX, ODS, PPTX,
- * PPS and PPSX, with a throwaway profile under {@code target/} (the hardened
- * profile of the viewer: no lock files, no macros, a dead proxy); the test
- * stops the process tree of each conversion and deletes its folders.</li>
+ * PPS and PPSX, with a throwaway profile (the hardened profile of the viewer:
+ * no lock files, no macros, a dead proxy) in the engine temporary folder of
+ * the harness, a short path (under {@code target/} the files of the profile
+ * pass the 260 characters LibreOffice 6.1 handles, and its first start
+ * hangs); the test stops the process tree of each conversion and deletes its
+ * folders.</li>
  * <li>A hand-written CSV.</li>
  * <li>{@code test_mockDoc1.docx} and {@code test_dbf.dbf} of the parser fixtures
  * ({@code iped-parsers-impl/src/test/resources/test-files}).</li>
@@ -75,7 +79,7 @@ final class OfficeFixtures {
     private static final String TEST_FILES = "iped-parsers/iped-parsers-impl/src/test/resources/test-files"; //$NON-NLS-1$
 
     private static final Duration PROCESSING_TIMEOUT = Duration.ofMinutes(20);
-    private static final Duration CONVERSION_TIMEOUT = Duration.ofMinutes(3);
+    private static final Duration CONVERSION_TIMEOUT = Duration.ofMinutes(2);
 
     private OfficeFixtures() {
     }
@@ -118,8 +122,13 @@ final class OfficeFixtures {
         deleteTree(folder);
         Files.createDirectories(folder);
         Path evidence = Files.createDirectories(folder.resolve("evidence")); //$NON-NLS-1$
+        // the profile of the conversions in a short folder: under target/ the paths of a profile of
+        // LibreOffice 6.1 pass 260 characters, and the office hangs at its first start (spike S3)
+        Path session = EngineTempFolder.ofThisJvm().orElse(null);
+        assertTrue("no engine temporary folder in this JVM for the profile of the conversions", session != null);
+        Path convert = session.resolve("office-conv-" + Long.toHexString(System.nanoTime())); //$NON-NLS-1$
         long start = System.nanoTime();
-        generate(office, evidence, folder.resolve("convert")); //$NON-NLS-1$
+        generate(office, evidence, folder.resolve("sources"), convert); //$NON-NLS-1$
         long generated = System.nanoTime();
         process(installRoot, evidence, caseDir, Files.createDirectories(folder.resolve("processing"))); //$NON-NLS-1$
         Files.writeString(marker, VERSION, StandardCharsets.UTF_8);
@@ -129,9 +138,14 @@ final class OfficeFixtures {
         return caseDir;
     }
 
-    /** Writes the documents of known content into {@code evidence}. */
-    static void generate(OfficeInstallation office, Path evidence, Path convert) throws Exception {
-        Path sources = Files.createDirectories(convert.resolve("sources")); //$NON-NLS-1$
+    /**
+     * Writes the documents of known content into {@code evidence}: the flat ODF
+     * sources in {@code sources}, converted with the profile and the temporary
+     * folder of the office in {@code convert} (a short folder, deleted at the
+     * end).
+     */
+    static void generate(OfficeInstallation office, Path evidence, Path sources, Path convert) throws Exception {
+        Files.createDirectories(sources);
         Path text = write(sources.resolve("office-text.fodt"), fodt()); //$NON-NLS-1$
         Path sheets = write(sources.resolve("office-sheets.fods"), fods()); //$NON-NLS-1$
         Path slides = write(sources.resolve("office-slides.fodp"), fodp()); //$NON-NLS-1$
@@ -142,8 +156,8 @@ final class OfficeFixtures {
         conversions.put("pptx", slides); //$NON-NLS-1$
         conversions.put("pps", slides); //$NON-NLS-1$
         conversions.put("ppsx", slides); //$NON-NLS-1$
-        Path profile = convert.resolve("profile"); //$NON-NLS-1$
-        Path temp = Files.createDirectories(convert.resolve("tmp")); //$NON-NLS-1$
+        Path profile = convert.resolve("u"); //$NON-NLS-1$
+        Path temp = Files.createDirectories(convert.resolve("t")); //$NON-NLS-1$
         OfficeProfile.write(profile, temp);
         try {
             for (Map.Entry<String, Path> conversion : conversions.entrySet()) {

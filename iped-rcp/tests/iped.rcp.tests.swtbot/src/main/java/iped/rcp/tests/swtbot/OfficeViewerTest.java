@@ -307,6 +307,16 @@ public class OfficeViewerTest {
             long held;
             try (UiThreadHold hold = new UiThreadHold(display)) {
                 frame = runtime.embed(handle, OfficeHost.isXEmbed());
+                OfficeFrame embedded = frame;
+                String uiCall = ui(() -> {
+                    try {
+                        embedded.state();
+                        return "no exception"; //$NON-NLS-1$
+                    } catch (IllegalStateException e) {
+                        return null;
+                    }
+                });
+                assertEquals("a UNO call of a frame on the UI thread must be refused", null, uiCall);
                 for (Path file : files) {
                     long load = System.nanoTime();
                     OfficeDocumentState state = frame.loadReadOnly(file.toUri());
