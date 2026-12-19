@@ -337,22 +337,39 @@ class MapTileServerTest {
     /**
      * The three sources of the legacy {@code GEOConfig.txt} give an image
      * through the delivery, with the URLs the page makes (Bing by its quad
-     * key, as {@code L.KML.js:12-27} makes it). Needs network: skipped by
-     * assumption when the tile servers cannot be reached.
+     * key, as {@code L.KML.js:12-27} makes it). Needs network: each source is
+     * fetched only when its own host and port can be reached (Bing on port 80,
+     * the others on 443), and the leg is skipped by assumption when none can
+     * (wave 5 integration, 2026-12-18: before, one host stood for the three, and
+     * a network that filters one of them failed the leg).
      */
     @Test
     void theLegacySourcesGiveTilesThroughTheDelivery() throws Exception {
-        assumeTrue(reachable("tile.openstreetmap.org", 443), "no network to the tile servers");
-        delivery = MapTileServer.get();
         Map<String, String> sources = Map.of( //
                 "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", "https://a.tile.openstreetmap.org/5/10/12.png", //
                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/5/12/10", //
                 "http://r{s}.ortho.tiles.virtualearth.net/tiles/r{quad}.png?g=1",
                 "http://r1.ortho.tiles.virtualearth.net/tiles/r0231.png?g=1");
+        Map<String, String> reachable = new java.util.TreeMap<>();
+        List<String> unreachable = new ArrayList<>();
+        for (Map.Entry<String, String> source : sources.entrySet()) {
+            URI tile = URI.create(source.getValue());
+            int port = tile.getPort() >= 0 ? tile.getPort() : "https".equals(tile.getScheme()) ? 443 : 80;
+            if (reachable(tile.getHost(), port)) {
+                reachable.put(source.getKey(), source.getValue());
+            } else {
+                unreachable.add(tile.getHost() + ":" + port);
+            }
+        }
+        assumeTrue(!reachable.isEmpty(), "no network to the tile servers " + unreachable);
+        if (!unreachable.isEmpty()) {
+            System.out.println("T137 tile servers not reached, their sources not fetched: " + unreachable);
+        }
+        delivery = MapTileServer.get();
         HttpClient client = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
         List<String> failures = new ArrayList<>();
-        for (Map.Entry<String, String> source : sources.entrySet()) {
+        for (Map.Entry<String, String> source : reachable.entrySet()) {
             long stamp = delivery.openStamp(new TileSource(source.getKey()));
             try {
                 HttpResponse<byte[]> answer = client.send(HttpRequest.newBuilder(URI.create(delivery.tileBase(stamp)

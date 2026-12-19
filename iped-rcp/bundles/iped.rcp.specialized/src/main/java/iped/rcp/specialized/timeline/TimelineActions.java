@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -98,6 +99,12 @@ public final class TimelineActions {
     private final IEclipseContext applicationContext;
     private final Supplier<Shell> shell;
 
+    /** The number of the newest request of {@link #rangeOf}: an older one applies nothing. */
+    private final AtomicLong rangeRequests = new AtomicLong();
+
+    /** The Job of the newest {@link #rangeOf}, canceled by the next request. UI thread. */
+    private Job rangeJob;
+
     /**
      * @param filters the filter service, {@code null} when the workbench has
      *                none (the chart then cannot filter)
@@ -133,6 +140,17 @@ public final class TimelineActions {
      * case session open when the user acted: a session closed or replaced
      * before the Job runs, or while it puts the filter, gets no filter
      * ({@link TimelineState#publishFor}).
+     *
+     * <p>
+     * Only a failure to put the filter is the chart's own: a filter of the
+     * chart that does not parse ({@code TimelineQueries.filterQuery}). A
+     * listing that fails after the filter is in its slot is not: the query of
+     * the listings, the newest search of the bar (task T222), may not parse.
+     * The filter of the chart then stays in its slot, as the filters of the
+     * other filterers do, and no dialog opens, as the legacy listings show none
+     * ({@code AppListener.updateFileListing}); one WARN with the message of the
+     * parser (wave 5 integration, 2026-12-18; the empty listing of such a
+     * query is task T257).
      */
     public void listAgain() {
         if (filters == null) {
@@ -148,8 +166,6 @@ public final class TimelineActions {
                 if (!state().publishFor(sessions, session, filters, slotLabel())) {
                     return Status.CANCEL_STATUS;
                 }
-                search.refresh();
-                return Status.OK_STATUS;
             } catch (SessionClosedException e) {
                 LOGGER.debug("Time chart filter not applied: {}", e.getMessage());
                 return Status.CANCEL_STATUS;
@@ -159,6 +175,20 @@ public final class TimelineActions {
                 return Status.error(e.getMessage(), e);
             } catch (RuntimeException e) {
                 LOGGER.error("Error applying the filter of the time chart", e);
+                return Status.error(String.valueOf(e.getMessage()), e);
+            }
+            try {
+                search.refresh();
+                return Status.OK_STATUS;
+            } catch (SessionClosedException e) {
+                LOGGER.debug("Listing after the filter of the time chart not done: {}", e.getMessage());
+                return Status.CANCEL_STATUS;
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("Listing after the filter of the time chart not done: the query of the listings does not"
+                        + " parse: {}", e.getMessage());
+                return Status.CANCEL_STATUS;
+            } catch (RuntimeException e) {
+                LOGGER.error("Error listing the results after the filter of the time chart", e);
                 return Status.error(String.valueOf(e.getMessage()), e);
             }
         });
@@ -418,32 +448,49 @@ public final class TimelineActions {
 
     /**
      * The range of the time stamps of the items of {@code shown}, given to
-     * {@code then} on the UI thread (legacy {@code showSelection}), in a Job.
+     * {@code then} on the UI thread (legacy {@code showSelection}), in a Job,
+     * for the case session open when the selection came. Only the newest
+     * selection widens the range (wave 5 integration, 2026-12-18): each call
+     * cancels the Job of the call before, which stops reading, and a range
+     * read for an older selection, or for a session closed or replaced
+     * meanwhile, is dropped, so a slow Job of a large selection (Ctrl+A) that
+     * ends after the Job of a newer one applies nothing. UI thread.
      */
     public void rangeOf(SelectionContext shown, Display display, Consumer<long[]> then) {
+        long request = nextRangeRequest();
         List<ItemId> items = shown.selectedItems();
-        if (items.isEmpty()) {
+        CaseSession session = sessions.getSession();
+        if (items.isEmpty() || session == null) {
             return;
         }
         Job job = Job.create("timeline-highlights", monitor -> {
-            CaseSession session = sessions.getSession();
-            if (session == null) {
+            if (!isCurrentRange(request, session)) {
                 return Status.CANCEL_STATUS;
             }
             try {
                 IPEDMultiSource source = session.getSource();
                 int[] docs = new int[items.size()];
                 for (int i = 0; i < docs.length; i++) {
+                    if ((i & 4095) == 0 && (monitor.isCanceled() || !isCurrentRange(request, session))) {
+                        return Status.CANCEL_STATUS;
+                    }
                     ItemId item = items.get(i);
                     docs[i] = source.getLuceneId(new iped.engine.data.ItemId(item.sourceId(), item.id()));
                 }
+                if (monitor.isCanceled() || !isCurrentRange(request, session)) {
+                    return Status.CANCEL_STATUS;
+                }
                 long[] range = TimelineAggregator.timeStampRange(source.getLeafReader(), docs);
                 if (range != null && !display.isDisposed()) {
-                    display.asyncExec(() -> then.accept(range));
+                    display.asyncExec(() -> {
+                        if (isCurrentRange(request, session)) {
+                            then.accept(range);
+                        }
+                    });
                 }
                 return Status.OK_STATUS;
             } catch (RuntimeException e) {
-                if (sessions.getSession() != session) {
+                if (!isCurrentRange(request, session)) {
                     return Status.CANCEL_STATUS;
                 }
                 LOGGER.warn("Could not read the time stamps of the highlighted items", e);
@@ -451,7 +498,33 @@ public final class TimelineActions {
             }
         });
         job.setSystem(true);
+        rangeJob = job;
         job.schedule();
+    }
+
+    /**
+     * Drops the range {@link #rangeOf} still reads for an older selection: a
+     * newer selection came that widens nothing (no item, the chart's own
+     * highlights, or the highlights of the table not shown). UI thread.
+     */
+    public void cancelRange() {
+        nextRangeRequest();
+    }
+
+    /** A new request of the range: the Job of the one before is canceled, and its range is dropped. UI thread. */
+    private long nextRangeRequest() {
+        long request = rangeRequests.incrementAndGet();
+        Job previous = rangeJob;
+        rangeJob = null;
+        if (previous != null) {
+            previous.cancel();
+        }
+        return request;
+    }
+
+    /** Whether {@code request} is still the newest request of the range, of the session open now. Any thread. */
+    private boolean isCurrentRange(long request, CaseSession session) {
+        return rangeRequests.get() == request && sessions.getSession() == session;
     }
 
     // ------------------------------------------------------------------

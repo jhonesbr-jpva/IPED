@@ -263,6 +263,14 @@ public final class EngineTempFolder {
      * relative to it (task T241): no class path separator in the path of that
      * folder can split it. A helper that ends while process {@code pid} still
      * runs is logged as a WARN ({@link #warnIfEndsFirst}).
+     *
+     * <p>
+     * {@code BrowserDataFolder.startReaper} of {@code iped.rcp.core.web} starts
+     * the helper of the data of the web engine (task T208) the same way, with
+     * copies of {@link #warnIfEndsFirst} and {@link #javaExecutable}: a fix to
+     * how one starts or watches its helper goes to the other too (the class
+     * path separator and the early end have legs for both, in
+     * {@code EngineTempFolderTest} and {@code BrowserDataCleanupTest}).
      */
     static Process startReaper(long pid, Path folder) throws IOException {
         if (!isEngineTempFolder(folder)) {

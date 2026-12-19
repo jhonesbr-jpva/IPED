@@ -216,8 +216,13 @@ public class TimelinePart {
 
     private void showTableHighlights() {
         SelectionContext selection = lastSelection;
-        if (canvas == null || canvas.isDisposed() || selection == null || !chart.isShowTableHighlights()
+        if (canvas == null || canvas.isDisposed()) {
+            return;
+        }
+        if (selection == null || !chart.isShowTableHighlights()
                 || TimelineActions.ORIGIN.equals(selection.originPartId()) || selection.selectedItems().isEmpty()) {
+            // a newer selection that widens nothing: the range of an older one, still being read, is dropped
+            actions.cancelRange();
             return;
         }
         actions.rangeOf(selection, canvas.getDisplay(), range -> {

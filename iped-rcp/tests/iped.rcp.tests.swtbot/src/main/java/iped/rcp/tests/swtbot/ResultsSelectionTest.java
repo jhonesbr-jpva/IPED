@@ -65,7 +65,8 @@ import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
-import iped.rcp.specialized.bridge.LegacyUiBridge;
+import iped.rcp.specialized.parts.MapPart;
+import iped.rcp.specialized.timeline.TimelineActions;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ViewerInput;
 import iped.rcp.views.ResultsTablePart;
@@ -407,7 +408,11 @@ public class ResultsSelectionTest {
      * map publishes a clear and then the marker): the table highlights the
      * rows of the newer one, also when the older one takes longer to resolve.
      * Here the older one is the item of the last row, found after a scan of
-     * every row, and the newer one the item of the first row.
+     * every row, published by the time chart, and the newer one the item of
+     * the first row, published by the map: the origins the table follows
+     * ({@link TimelineActions#ORIGIN}, {@link MapPart#ORIGIN}; until the wave 5
+     * integration, 2026-12-18, the origin of the bridge, which no part
+     * publishes since T137 (2/2) and T141).
      */
     @Test
     public void theNewerSelectionOfTheSpecializedViewsWins() {
@@ -422,9 +427,9 @@ public class ResultsSelectionTest {
             UIThreadRunnable.syncExec((VoidResult) () -> {
                 IEclipseContext application = mainWindowModel().getContext().get(MApplication.class).getContext();
                 application.set(UiEventTopics.SELECTION_KEY,
-                        new SelectionContext(last, List.of(last), LegacyUiBridge.ORIGIN_ID));
+                        new SelectionContext(last, List.of(last), TimelineActions.ORIGIN));
                 application.set(UiEventTopics.SELECTION_KEY,
-                        new SelectionContext(first, List.of(first), LegacyUiBridge.ORIGIN_ID));
+                        new SelectionContext(first, List.of(first), MapPart.ORIGIN));
             });
             waitUntil("the table must highlight the first row, of the newer selection",
                     () -> Arrays.equals(new int[] { 0 }, highlightedRows(table)), WAIT_MS);

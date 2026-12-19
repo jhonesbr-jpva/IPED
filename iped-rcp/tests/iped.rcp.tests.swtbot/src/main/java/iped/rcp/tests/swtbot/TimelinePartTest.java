@@ -30,6 +30,7 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.apache.lucene.search.Query;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.ui.css.swt.theme.ITheme;
 import org.eclipse.e4.ui.css.swt.theme.IThemeEngine;
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -145,7 +146,11 @@ import iped.rcp.specialized.timeline.TimelineMenus;
  * (AN-06);</li>
  * <li>{@code m_}: a near-live reload and a case switch count again (TL-13);</li>
  * <li>{@code n_}: with the highlights of the table shown, a selection of the
- * table widens the visible range to the time stamps of its items (TL-08).</li>
+ * table widens the visible range to the time stamps of its items (TL-08);</li>
+ * <li>{@code o_}: the range of an older selection, read after the range of a
+ * newer one, widens nothing (TL-08; wave 5 integration);</li>
+ * <li>{@code p_}: after a search that does not parse, a filter of the chart
+ * stays in its slot and opens no dialog (wave 5 integration).</li>
  * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -828,33 +833,20 @@ public class TimelinePartTest {
         showRange(period - DAY, period + 2 * DAY);
         long[] narrow = visible();
         // an item of the listing with time stamps only long before the visible range
-        CaseSession session = sessions.getSession();
-        IPEDMultiSource source = session.getSource();
-        Set<ItemId> early = listedItems((p, e) -> p < narrow[0] - 60 * DAY);
-        ItemId item = null;
-        long[] stamps = null;
-        for (ItemId candidate : early) {
-            int doc = source.getLuceneId(new iped.engine.data.ItemId(candidate.sourceId(), candidate.id()));
-            long[] range = TimelineAggregator.timeStampRange(source.getLeafReader(), new int[] { doc });
-            if (range != null && range[1] < narrow[0]) {
-                item = candidate;
-                stamps = range;
-                break;
-            }
-        }
-        assumeTrue("an item with time stamps before the visible range", item != null);
+        StampedItem early = itemBefore(narrow[0]);
+        assumeTrue("an item with time stamps before the visible range", early != null);
 
         opened.clear();
         clickButton();
         click(lastMenu(), "TimeLineGraph.syncTableSelectionInChartView");
         assertTrue(ui(() -> part.chart().isShowTableHighlights()));
-        ItemId selected = item;
+        ItemId selected = early.item();
         ui(() -> {
             application().getContext().set(UiEventTopics.SELECTION_KEY,
                     new SelectionContext(selected, List.of(selected), "iped.rcp.views.results.table"));
             return null;
         });
-        long first = stamps[0];
+        long first = early.range()[0];
         waitFor("the visible range widens to the time stamps of the highlighted item", () -> {
             long[] now = visible();
             return now[0] <= first && now[1] >= narrow[1];
@@ -878,10 +870,151 @@ public class TimelinePartTest {
     }
 
     // ------------------------------------------------------------------
+    // o_
+
+    /**
+     * TL-08 (wave 5 integration, 2026-12-18; finding of the cross-lane audit):
+     * with the highlights of the table shown, the range of the newest selection
+     * wins: the selection of every listed item, whose range takes the longest
+     * to read, and right after it the selection of one item with time stamps
+     * before the visible range. The range of the one item widens the visible
+     * range; the range of every item, read after it, does not.
+     */
+    @Test
+    public void o_theRangeOfAnOlderSelectionReadAfterANewerOneWidensNothing() throws Exception {
+        long period = busiestDay();
+        showRange(period - DAY, period + 2 * DAY);
+        long[] narrow = visible();
+        CaseSession session = sessions.getSession();
+        IPEDMultiSource source = session.getSource();
+        ResultSet listing = search.getCurrent();
+        List<ItemId> every = new ArrayList<>(listing.size());
+        int[] docs = new int[listing.size()];
+        for (int i = 0; i < listing.size(); i++) {
+            IItemId item = listing.result().getItem(i);
+            every.add(new ItemId(item.getSourceId(), item.getId()));
+            docs[i] = source.getLuceneId(item);
+        }
+        long[] wide = TimelineAggregator.timeStampRange(source.getLeafReader(), docs);
+        assumeTrue("a listing of many items, with time stamps after the visible range",
+                every.size() >= 10_000 && wide != null && wide[1] > narrow[1] + DAY);
+        StampedItem early = itemBefore(narrow[0]);
+        assumeTrue("an item with time stamps before the visible range", early != null);
+
+        opened.clear();
+        clickButton();
+        click(lastMenu(), "TimeLineGraph.syncTableSelectionInChartView");
+        assertTrue(ui(() -> part.chart().isShowTableHighlights()));
+        try {
+            ui(() -> {
+                application().getContext().set(UiEventTopics.SELECTION_KEY,
+                        new SelectionContext(every.get(0), every, "iped.rcp.views.results.table"));
+                application().getContext().set(UiEventTopics.SELECTION_KEY,
+                        new SelectionContext(early.item(), List.of(early.item()), "iped.rcp.views.results.table"));
+                return null;
+            });
+            long first = early.range()[0];
+            waitFor("the visible range widens to the time stamps of the newer selection",
+                    () -> visible()[0] <= first);
+            // both Jobs end, and what they post runs before the check
+            waitFor("the Jobs of the ranges end", () -> !hasJob("timeline-highlights"));
+            ui(() -> null);
+            long[] now = visible();
+            assertTrue("the range of the newer selection stays: " + now[0] + " > " + first, now[0] <= first);
+            assertTrue("the range of the older selection, read after the newer one, widened the visible range to "
+                    + now[1] + " (every item ends at " + wide[1] + ")", now[1] < wide[1]);
+        } finally {
+            opened.clear();
+            clickButton();
+            click(lastMenu(), "TimeLineGraph.syncTableSelectionInChartView");
+            assertFalse(ui(() -> part.chart().isShowTableHighlights()));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // p_
+
+    /**
+     * A search of the bar that does not parse stays the query of the listings
+     * (task T222), so the listing after a filter of the chart fails: the
+     * filter of the chart stays in its slot, as the filters of the other
+     * filterers do, and no dialog of the chart opens, as the legacy listings
+     * show none (wave 5 integration, 2026-12-18; finding of the cross-lane
+     * audit; the empty listing of such a query is task T257).
+     */
+    @Test
+    public void p_aSearchThatDoesNotParseLeavesTheFilterOfTheChartInItsSlotWithoutADialog() throws Exception {
+        long period = busiestDay();
+        String errorTitle = Messages.getString("TimeLineGraph.errorTitle");
+        try {
+            // the search of the bar, without the bar (its own dialog is DV-135): the service takes the query as
+            // the query of the listings before it fails
+            try {
+                search.runSearch("type:pdf AND (");
+                throw new AssertionError("the search was expected not to parse");
+            } catch (IllegalArgumentException expected) {
+                // the query does not parse
+            }
+            ui(() -> {
+                state().addInterval(Interval.of(period, period + DAY - 1));
+                part.actions().filterIntervals();
+                return null;
+            });
+            waitFor("the filter of the chart is put in its slot",
+                    () -> ui(() -> filters.getActiveFilters().containsKey(TimelineState.SLOT)));
+            waitFor("the Job of the filter of the chart ends", () -> !hasJob("timeline-filter"));
+            ui(() -> null);
+            assertEquals("no dialog of the chart", null, ui(() -> findShell(errorTitle)));
+            assertTrue("the filter of the chart stays in its slot",
+                    ui(() -> filters.getActiveFilters().containsKey(TimelineState.SLOT)));
+        } finally {
+            ui(() -> {
+                Shell dialog = findShell(errorTitle);
+                if (dialog != null) {
+                    dialog.close();
+                }
+                return null;
+            });
+            // the query of the listings back to the empty one before the filters are cleared
+            search.runSearch("");
+        }
+    }
+
+    // ------------------------------------------------------------------
     // helpers: the chart
 
     private TimelineState state() {
         return part.chart().state();
+    }
+
+    /** An item of the listing and the range of its time stamps. */
+    private record StampedItem(ItemId item, long[] range) {
+    }
+
+    /**
+     * An item of the listing with time stamps only long before {@code before}
+     * (more than 60 days), with its range; {@code null} when there is none.
+     */
+    private StampedItem itemBefore(long before) {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        for (ItemId candidate : listedItems((p, e) -> p < before - 60 * DAY)) {
+            int doc = source.getLuceneId(new iped.engine.data.ItemId(candidate.sourceId(), candidate.id()));
+            long[] range = TimelineAggregator.timeStampRange(source.getLeafReader(), new int[] { doc });
+            if (range != null && range[1] < before) {
+                return new StampedItem(candidate, range);
+            }
+        }
+        return null;
+    }
+
+    /** Whether a Job named {@code name} is waiting, sleeping or running. */
+    private static boolean hasJob(String name) {
+        for (Job job : Job.getJobManager().find(null)) {
+            if (name.equals(job.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The start of the period of the most items in the visible counts. */

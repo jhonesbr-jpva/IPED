@@ -85,7 +85,7 @@ import iped.viewers.api.IResultSetFilter;
 @TestInstance(Lifecycle.PER_CLASS)
 class FilterParityTest {
 
-    private ICaseSessionManager manager;
+    ICaseSessionManager manager;
     CaseSession session;
     IPEDMultiSource source;
     FilterStateService filterState;

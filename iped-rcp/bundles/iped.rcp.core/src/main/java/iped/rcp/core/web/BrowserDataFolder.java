@@ -899,6 +899,14 @@ public final class BrowserDataFolder {
      * helper of the engine temporary folder, task T241: no class path
      * separator in the path of that folder can split it). A helper that ends
      * while process {@code pid} still runs is logged as a WARN.
+     *
+     * <p>
+     * A copy of the launcher of {@code EngineTempFolder.startReaper}
+     * ({@code iped.rcp.core.session}), with copies of its
+     * {@code warnIfEndsFirst} and {@code javaExecutable}: a fix to how one
+     * starts or watches its helper goes to the other too (the class path
+     * separator and the early end have legs for both, in
+     * {@code EngineTempFolderTest} and {@code BrowserDataCleanupTest}).
      */
     static Process startReaper(long pid, Path lockFile, List<Path> folders) throws IOException {
         if (!BrowserDataReaper.isLockFile(lockFile)) {

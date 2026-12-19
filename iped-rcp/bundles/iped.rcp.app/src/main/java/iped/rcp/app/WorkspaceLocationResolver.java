@@ -122,7 +122,8 @@ public final class WorkspaceLocationResolver {
      * release (T206); the persisted models and their snippet of the default
      * arrangement still list it, and its class is gone. In the same generation
      * (wave 5, no release in between, decision of 2026-12-08 to join the bumps
-     * of one wave), the View ▸ "Clear browser data on exit" check item (T208).
+     * of one wave), the View ▸ "Clear browser data on exit" check item (T208)
+     * and the Help ▸ Help menu item with its command and handler (T127).
      */
     public static final String LAYOUT_VERSION = "10";
 

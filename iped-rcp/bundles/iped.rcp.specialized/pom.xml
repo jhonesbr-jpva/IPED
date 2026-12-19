@@ -10,14 +10,18 @@
     </parent>
 
     <!-- US3 specialized views (tasks T034-T036, FR-012, research R4): the
-         legacy map (iped-geo) and timeline (IpedChartsPanel / JFreeChart)
-         hosted inside e4 parts through SWT_AWT - the legacy views are NOT
-         rewritten (FR-028). Selection stays bidirectionally in sync with the
-         workbench through a hidden mirror JTable that reproduces the
-         shared-results-table discipline of the legacy Swing App. The
-         communications graph (AppGraphAnalytics / Kharon) left the RCP GUI
-         of this release with its part in task T206 (decision DS-08 of the
-         user, 2026-12-08); it comes back later as an optional plugin. -->
+         map and the time chart of the timeline, in SWT/JFace since T137 (2/2)
+         and T141 (FR-031): the map a page of the SWT Browser over the core
+         iped.rcp.core.geo, the time chart a Canvas over the core
+         iped.rcp.core.timeline, both following the shared selection of the
+         workbench and publishing theirs with their own origins, which the
+         results table follows. The SWT_AWT bridge classes of this bundle
+         (bridge/ and AbstractBridgedPart, which hosted the legacy map of
+         iped-geo and the legacy IpedChartsPanel with a hidden mirror JTable)
+         stay unused until T143. The communications graph (AppGraphAnalytics /
+         Kharon) left the RCP GUI of this release with its part in task T206
+         (decision DS-08 of the user, 2026-12-08); it comes back later as an
+         optional plugin. -->
     <artifactId>iped.rcp.specialized</artifactId>
     <packaging>eclipse-plugin</packaging>
 

@@ -117,7 +117,7 @@ public class LifeCycle {
         // for an installed product; this reuses the RCP resolver (T009).
         Messages.exportEngineLocalizationDir();
 
-        // Wire the bundled ImageMagick for the bridged image viewer/gallery
+        // Wire the bundled ImageMagick for the image viewer and the gallery
         // BEFORE the content viewers initialize (the preview viewer part builds
         // the ExternalImageConverter on its init thread at startup, before any
         // case opens, and the converter freezes its command line on first

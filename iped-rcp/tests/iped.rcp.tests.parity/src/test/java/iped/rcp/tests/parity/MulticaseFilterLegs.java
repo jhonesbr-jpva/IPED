@@ -6,10 +6,16 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.DayOfWeek;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +26,11 @@ import iped.engine.search.MultiSearchResult;
 import iped.rcp.core.filters.BookmarkFilters;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.search.ResultSet;
+import iped.rcp.core.timeline.TimePeriodUnit;
+import iped.rcp.core.timeline.TimelineAggregator;
+import iped.rcp.core.timeline.TimelineAggregator.Base;
+import iped.rcp.core.timeline.TimelineAggregator.Counts;
+import iped.rcp.core.timeline.TimelineAggregator.Request;
 
 /**
  * Multicase filter parity legs (task T158, FR-002, inventory BU-05): every leg
@@ -27,8 +38,9 @@ import iped.rcp.core.search.ResultSet;
  * like {@code iped-ui -multicases} opens them ({@code -Dcase.dir} first, then
  * {@code -Dcase.dir2}), against the engine code paths of the current UI over
  * the same {@code IPEDMultiSource}. The legs below check what is specific to a
- * multicase: both cases are in the session, in the given order, and a filter
- * keeps items of both of them.
+ * multicase: both cases are in the session, in the given order, a filter
+ * keeps items of both of them, and the time chart of the SWT timeline counts
+ * the items of both of them.
  *
  * <p>
  * Not a surefire test class (its name matches no surefire pattern):
@@ -122,5 +134,56 @@ class MulticaseFilterLegs extends FilterParityTest {
         } finally {
             source.getMultiBookmarks().delBookmark(name);
         }
+    }
+
+    /**
+     * The counts of the time chart of the SWT timeline over the multicase
+     * (task T141; wave 5 integration, 2026-12-18, finding of the cross-lane
+     * audit): the core ({@link TimelineAggregator}) reads the events of the
+     * items through the leaf reader of the multicase, with the ords of every
+     * case merged, and the documents of the items through {@code getLuceneId};
+     * for one request its counts are the sum of the brute-force counts of each
+     * case over its own index ({@link TimelineOracle}).
+     */
+    @Test
+    void theTimeChartCountsTheItemsOfBothCases() throws Exception {
+        searchService.runSearch("");
+        Base base = TimelineAggregator.base(manager, searchService, filterState);
+        TimelineAggregator aggregator = new TimelineAggregator(manager);
+        Counts counts;
+        try {
+            counts = aggregator.count(base,
+                    Request.of(TimePeriodUnit.DAY, ZoneId.of("UTC"), Locale.forLanguageTag("pt-BR"), null), null);
+        } finally {
+            aggregator.dispose();
+        }
+        assumeTrue(!counts.isEmpty(), "the cases have no item with a time stamp");
+
+        // each case: the documents of its items in the listing, in its own index
+        List<IPEDSource> cases = source.getAtomicSources();
+        BitSet[] docs = new BitSet[cases.size()];
+        for (int sourceId = 0; sourceId < docs.length; sourceId++) {
+            docs[sourceId] = new BitSet();
+        }
+        MultiSearchResult rows = base.result();
+        for (int i = 0; i < rows.getLength(); i++) {
+            IItemId item = rows.getItem(i);
+            docs[item.getSourceId()].set(cases.get(item.getSourceId()).getLuceneId(item.getId()));
+        }
+        Map<String, Map<Long, Integer>> expected = new TreeMap<>();
+        for (int sourceId = 0; sourceId < docs.length; sourceId++) {
+            assertTrue(docs[sourceId].cardinality() > 0, "case " + sourceId + " has no item in the listing");
+            Map<String, Map<Long, Integer>> alone = TimelineOracle.Values
+                    .of(cases.get(sourceId).getLeafReader(), docs[sourceId])
+                    .counts(TimePeriodUnit.DAY, ZoneId.of("UTC"), DayOfWeek.SUNDAY, Long.MIN_VALUE, Long.MAX_VALUE);
+            alone.forEach((event, periods) -> periods.forEach((period, count) -> expected
+                    .computeIfAbsent(event, e -> new TreeMap<>()).merge(period, count, Integer::sum)));
+        }
+        Map<String, Map<Long, Integer>> counted = new TreeMap<>();
+        counts.byEvent().forEach((event, periods) -> counted.put(event, new TreeMap<>(periods)));
+        assertEquals(expected, counted,
+                "the counts of the time chart over the multicase must be the sum of the counts of each case");
+        System.out.println("T141 multicase: the counts of Day over " + counts.items() + " items of "
+                + cases.size() + " cases equal the sum of the counts of each case alone");
     }
 }

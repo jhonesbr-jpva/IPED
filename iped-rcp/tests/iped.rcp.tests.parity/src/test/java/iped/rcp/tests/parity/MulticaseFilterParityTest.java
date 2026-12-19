@@ -68,7 +68,7 @@ class MulticaseFilterParityTest {
 
     /** The legs that only a multicase has (see {@link MulticaseFilterLegs}). */
     private static final List<String> MULTICASE_LEGS = List.of("theSessionListsTheItemsOfBothCases()",
-            "bookmarkSelectionKeepsTheItemsOfBothCases()");
+            "bookmarkSelectionKeepsTheItemsOfBothCases()", "theTimeChartCountsTheItemsOfBothCases()");
 
     @Test
     void everyFilterLegHoldsOnAMulticaseOpenedFirst() throws Exception {

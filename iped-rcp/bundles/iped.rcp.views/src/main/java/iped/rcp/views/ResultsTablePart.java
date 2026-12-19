@@ -1508,10 +1508,12 @@ public class ResultsTablePart {
     }
 
     /**
-     * Follows selections made on the bridged specialized views (map marker
-     * click, timeline highlight - US3/T033, FR-012). Only selections with the
-     * specialized-bridge origin are consumed: the table stays the selection
-     * SOURCE for every other part (no echo loops, gallery sync unchanged).
+     * Follows selections made on the specialized views, the SWT map and time
+     * chart (map marker click, timeline highlight - US3/T033, FR-012). Only
+     * selections with an origin of the specialized views
+     * ({@code iped.rcp.specialized.*}) are consumed: the table stays the
+     * selection SOURCE for every other part (no echo loops, gallery sync
+     * unchanged).
      * The newest shared selection wins: the rows of one are highlighted only
      * if no other shared selection came while they were resolved.
      */

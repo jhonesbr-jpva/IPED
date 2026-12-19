@@ -179,7 +179,11 @@
                          source of the map tiles and the key of the Google
                          Maps API (MapTileSettings.TILE_SERVER_FILE_PROP and
                          GOOGLE_KEY_FILE_PROP, T137): no test reads or writes
-                         ~/.iped/last_tileserver.txt nor ~/.iped/googleApi.key. -->
+                         ~/.iped/last_tileserver.txt nor ~/.iped/googleApi.key.
+                         The harness writes that file before the tests (the
+                         execution harness-tile-source below), so the first
+                         display of the map has a source on the loopback and
+                         the UI suite fetches no tile from the internet. -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -212,6 +216,42 @@
                         --add-exports=java.desktop/sun.awt.image=ALL-UNNAMED
                         ${ui.log4j.arg}</argLine>
                 </configuration>
+            </plugin>
+            <plugin>
+                <!-- The source of tiles of the first display of the map
+                     (wave 5 integration, 2026-12-18): the harness points
+                     MapTileSettings.TILE_SERVER_FILE_PROP at
+                     target/last_tileserver.txt (argLine above) and writes it
+                     here, after clean and before the tests, with a template on
+                     a closed port of the loopback, so the map of every leg
+                     starts without the default source of the case copy (the
+                     Bing of its GEOConfig.txt, fetched from the internet by
+                     MapTileServer): the UI suite fetches no tile from the
+                     internet, and the legs that need tiles apply sources of
+                     their own (MapPartTest). Real tile servers are reached
+                     only by the network leg of MapTileServerTest (parity),
+                     which skips by assumption without them. The path differs
+                     from the source of MapPartTest.l_, which must be a new
+                     source when it is applied. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>harness-tile-source</id>
+                        <phase>pre-integration-test</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${skipUiTests}</skip>
+                            <target>
+                                <echo file="${project.build.directory}/last_tileserver.txt" encoding="UTF-8"
+                                      message="http://127.0.0.1:1/harness/{z}/{x}/{y}.png"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

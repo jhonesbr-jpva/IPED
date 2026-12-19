@@ -105,8 +105,8 @@ import iped.rcp.core.session.SessionState;
  * reads with its bytes within a bound (a Swing dialog of the engine would block
  * the read), with no thread inside the Swing dialog of the engine and no AWT
  * dialog showing (the probe; the headless probe of task T145 runs in the child
- * JVMs of {@code MovedDataSourceCaseTest}, since this JVM still runs the AWT
- * event thread of the bridged parts); opened again, the case is not asked.</li>
+ * JVMs of {@code MovedDataSourceCaseTest}, since this JVM is not headless until
+ * task T145); opened again, the case is not asked.</li>
  * </ul>
  * Each leg closes the reference case (Recent Cases closes the open case before
  * it opens another), and {@link #leaveReferenceCaseOpen()} opens it again,
@@ -414,10 +414,9 @@ public class MovedDataSourceDialogTest {
     }
 
     /**
-     * The probe of the Swing dialog of the engine in this JVM, which still
-     * runs the AWT event thread of the bridged parts until task T143 (the
-     * headless probe of task T145 is in the child JVMs of
-     * {@code MovedDataSourceCaseTest}): no thread inside
+     * The probe of the Swing dialog of the engine in this JVM, which is not
+     * headless until task T145 (the headless probe of task T145 is in the
+     * child JVMs of {@code MovedDataSourceCaseTest}): no thread inside
      * {@code SelectImagePathWithDialog} and no AWT dialog showing.
      */
     private static void assertNoSwingDialog() {

@@ -31,17 +31,19 @@
             <artifactId>iped-engine</artifactId>
             <version>${project.version}</version>
         </dependency>
-        <!-- US3 (T034-T036): the bridged specialized views live in iped-app
+        <!-- US3 (T034-T036): the legacy specialized views live in iped-app
              (timelinegraph/) and iped-geo (map). They are embedded
              into the SAME single class space (research R3) so the legacy
-             code keeps its flat-classpath assumptions; the RCP parts only
-             host them through SWT_AWT (FR-028 - no rewrite). Brings the
-             UI-only transitive deps (kharon, jfreechart(extensions),
-             jcalendar, iped-geo). The graph/ of iped-app, out of the RCP GUI
-             since T206 (decision DS-08), and Kharon stay embedded and unused
-             until T144 (RcpGraphFreeProductTest and its baseline). Removed at
-             cut-over together with the retirement plan of T059 (bridged
-             packages relocate then). -->
+             code keeps its flat-classpath assumptions; the RCP parts hosted
+             them through SWT_AWT until the map (T137 (2/2)) and the time
+             chart (T141) became SWT/JFace, and their UI classes stay embedded
+             and unused until T143/T144 (the RCP still reads classes of
+             iped-geo without toolkit). Brings the UI-only transitive deps
+             (kharon, jfreechart(extensions), jcalendar, iped-geo). The graph/
+             of iped-app, out of the RCP GUI since T206 (decision DS-08), and
+             Kharon stay embedded and unused until T144 (RcpGraphFreeProductTest
+             and its baseline). Removed at cut-over together with the
+             retirement plan of T059 (bridged packages relocate then). -->
         <dependency>
             <groupId>iped</groupId>
             <artifactId>iped-app</artifactId>
@@ -110,9 +112,10 @@
                              ItemAccessService/viewers parts (T020/US1). -->
                         <!-- bibliothek.*: DockingFrames is part of the legacy
                              ResultSetViewer contract (setDockableContainer);
-                             the US3 bridge parts subclass
+                             the US3 bridge parts subclassed
                              DefaultSingleCDockable to adapt part visibility
-                             (T034/T036). -->
+                             (T034/T036). No part is bridged since T137 (2/2)
+                             and T141; the export leaves in T143. -->
                         <!-- All re-exports are x-internal (T049, ui-extension-api
                              contract): the wrapper is internal plumbing for the
                              first-party RCP bundles. Third parties compile against
@@ -151,13 +154,24 @@
                              (org.apache.commons.io.*) and the subpackages of
                              commons-lang3 (org.apache.commons.lang3.*, which
                              also matches org.apache.commons.lang3, exported
-                             before for the Sleuthkit datamodel). -->
+                             before for the Sleuthkit datamodel). The commons-io
+                             packages are exported with the version of the
+                             embedded jar, 2.16.1 (wave 5 integration,
+                             2026-12-18): bnd took 1.4.9999, the compatibility
+                             version of the manifest of commons-io, which
+                             matched the [1.4,2) imports of the platform bundle
+                             org.apache.xmlgraphics (the CSS stack of e4), so p2
+                             left the commons-io bundle of the platform out of
+                             the product and wired that bundle to this wrapper;
+                             with 2.16.1 the product ships it again, as before
+                             T135, and the RCP bundles still read commons-io
+                             from this wrapper (Require-Bundle). -->
                         <!-- T136: PDFBox (org.apache.pdfbox.*), for the degraded
                              mode of the PDF viewer of the preview: the first
                              page rendered by the headless boundary of the RCP
                              (iped.rcp.core.awt.AwtPdfPages) when the system has
                              no web engine or pdf.js does not run in it. -->
-                        <Export-Package>iped.*;x-internal:=true,org.slf4j;x-internal:=true,org.apache.lucene.*;x-internal:=true,org.apache.tika.*;x-internal:=true,bibliothek.*;x-internal:=true,org.exbin.deltahex.*;x-internal:=true,org.sqlite;x-internal:=true,com.google.common.*;x-internal:=true,com.google.gson.*;x-internal:=true,com.mchange.v2.c3p0;x-internal:=true,com.zaxxer.sparsebits;x-internal:=true,org.apache.commons.lang3.*;x-internal:=true,org.joda.time;x-internal:=true,org.postgresql.util;x-internal:=true,org.apache.commons.compress.archivers;x-internal:=true,org.apache.commons.compress.archivers.zip;x-internal:=true,org.apache.james.mime4j.*;x-internal:=true,org.apache.poi.hsmf.*;x-internal:=true,org.apache.poi.hmef.*;x-internal:=true,org.apache.poi.util;x-internal:=true,org.bbottema.rtftohtml.*;x-internal:=true,org.apache.commons.io.*;x-internal:=true,org.apache.pdfbox.*;x-internal:=true</Export-Package>
+                        <Export-Package>iped.*;x-internal:=true,org.slf4j;x-internal:=true,org.apache.lucene.*;x-internal:=true,org.apache.tika.*;x-internal:=true,bibliothek.*;x-internal:=true,org.exbin.deltahex.*;x-internal:=true,org.sqlite;x-internal:=true,com.google.common.*;x-internal:=true,com.google.gson.*;x-internal:=true,com.mchange.v2.c3p0;x-internal:=true,com.zaxxer.sparsebits;x-internal:=true,org.apache.commons.lang3.*;x-internal:=true,org.joda.time;x-internal:=true,org.postgresql.util;x-internal:=true,org.apache.commons.compress.archivers;x-internal:=true,org.apache.commons.compress.archivers.zip;x-internal:=true,org.apache.james.mime4j.*;x-internal:=true,org.apache.poi.hsmf.*;x-internal:=true,org.apache.poi.hmef.*;x-internal:=true,org.apache.poi.util;x-internal:=true,org.bbottema.rtftohtml.*;x-internal:=true,org.apache.commons.io.*;version="2.16.1";x-internal:=true,org.apache.pdfbox.*;x-internal:=true</Export-Package>
                         <!-- Self-contained: never wire engine internals to other
                              bundles; JDK packages come from the boot delegation. -->
                         <Import-Package>!*</Import-Package>
