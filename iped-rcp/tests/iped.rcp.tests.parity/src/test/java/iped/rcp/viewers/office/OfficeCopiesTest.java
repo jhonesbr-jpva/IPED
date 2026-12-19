@@ -121,6 +121,7 @@ class OfficeCopiesTest {
         Path pps = Files.write(temp.resolve("slides.pps"), new byte[] { (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0 }); //$NON-NLS-1$
         Path session = Files.createDirectories(temp.resolve("session")); //$NON-NLS-1$
         Item item = new Item();
+        item.setName("slides.pps"); //$NON-NLS-1$
         item.setType("pps"); //$NON-NLS-1$
         OfficeDocument document = OfficeCopies.stage(new ViewerInput(8, null, null, null, new ItemFile(item, pps),
                 "application/vnd.ms-powerpoint", "application/vnd.ms-powerpoint", Set.of(), null, null, null, //$NON-NLS-1$ //$NON-NLS-2$

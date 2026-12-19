@@ -39,7 +39,8 @@ import iped.rcp.viewers.office.OfficeProfile;
  * with two slides, with the terms {@value #TERM_ALPHA} and {@value #TERM_BETA}),
  * written as XML with the JDK, converted by the office of the legs
  * ({@code -DlibreOfficePath}) in headless mode into DOCX, XLSX, ODS, PPTX,
- * PPS and PPSX, with a throwaway profile (the hardened profile of the viewer:
+ * PPS and PPSX (since step 2/4 the PPSX gets the content type of a slide show,
+ * which LibreOffice 6.1 does not write), with a throwaway profile (the hardened profile of the viewer:
  * no lock files, no macros, a dead proxy) in the engine temporary folder of
  * the harness, a short path (under {@code target/} the files of the profile
  * pass the 260 characters LibreOffice 6.1 handles, and its first start
@@ -61,7 +62,7 @@ final class OfficeFixtures {
     private static final Logger LOGGER = LoggerFactory.getLogger(OfficeFixtures.class);
 
     /** The version of the fixture list: change it when the list changes, so the case is processed again. */
-    static final String VERSION = "T095-2"; //$NON-NLS-1$
+    static final String VERSION = "T095-2b"; //$NON-NLS-1$
 
     /** A term of every known-content document. */
     static final String TERM_ALPHA = "ipedofficealpha"; //$NON-NLS-1$
@@ -183,6 +184,10 @@ final class OfficeFixtures {
         } finally {
             deleteTree(convert);
         }
+        // LibreOffice 6.1 writes its PPSX with the content type of a presentation, which the
+        // processing types as a PPTX: the fixture gets the content type of a slide show, as
+        // PowerPoint writes it (step 2/4)
+        makeSlideShow(evidence.resolve(SLIDES_PPSX));
         Files.writeString(evidence.resolve("office-table.csv"), "name,value\r\n" + TERM_ALPHA + ",1\r\n" //$NON-NLS-1$ //$NON-NLS-2$
                 + TERM_BETA + ",2\r\n", StandardCharsets.UTF_8); //$NON-NLS-1$
         Files.copy(repositoryFile("test_mockDoc1.docx"), evidence.resolve(MOCK_DOCX), //$NON-NLS-1$
@@ -288,6 +293,20 @@ final class OfficeFixtures {
                 + "<draw:page draw:name=\"Second\">" + frame + "<text:p>" + TERM_BETA //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " on the second slide</text:p></draw:text-box></draw:frame></draw:page>" //$NON-NLS-1$
                 + "</office:presentation>"); //$NON-NLS-1$
+    }
+
+    /**
+     * Gives a PPSX the content type of the main part of a slide show
+     * ({@code presentationml.slideshow.main+xml}), in place.
+     */
+    static void makeSlideShow(Path ppsx) throws IOException {
+        try (java.nio.file.FileSystem zip = java.nio.file.FileSystems.newFileSystem(ppsx, (ClassLoader) null)) {
+            Path types = zip.getPath("/[Content_Types].xml"); //$NON-NLS-1$
+            String text = new String(Files.readAllBytes(types), StandardCharsets.UTF_8);
+            String show = text.replace("presentationml.presentation.main+xml", "presentationml.slideshow.main+xml"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("the PPSX of the office has the main part of a presentation: " + text, !show.equals(text));
+            Files.write(types, show.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     /**
