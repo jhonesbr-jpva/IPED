@@ -64,7 +64,9 @@ import iped.rcp.viewers.spi.ViewerInput;
  * window of the office through UNO on the worker of the controller
  * ({@code XDevice.createBitmap} and {@code getDIB}, legacy {@code copyScreen})
  * and decodes the BMP with the {@code ImageLoader} of SWT, running the event
- * loop meanwhile (never a UNO call on the UI thread).</li>
+ * loop meanwhile (never a UNO call on the UI thread); LibreOffice 6.1.5 ends
+ * by itself at the next load after such an image, so the controller restarts
+ * that office before the next document.</li>
  * <li><b>Hits</b>: the query hits, as the legacy viewer
  * ({@code getHitsSupported() == 0}); the highlight and the navigation come in
  * step 3/4 of the task.</li>
@@ -391,6 +393,11 @@ public final class OfficeContentViewer implements ContentViewer {
     /** The documents loaded. Any thread. */
     public int loads() {
         return controller == null ? 0 : controller.loads();
+    }
+
+    /** The offices that ended by themselves (not killed by the viewer). Any thread. */
+    public int deaths() {
+        return controller == null ? 0 : controller.deaths();
     }
 
     /** The restarts of the office. Any thread. */

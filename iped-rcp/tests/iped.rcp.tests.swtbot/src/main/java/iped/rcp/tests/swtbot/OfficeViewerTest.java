@@ -369,6 +369,7 @@ public class OfficeViewerTest {
         Set<String> tempBefore = tempListing();
         Set<String> toolkitBefore = toolkitThreads();
         Path session = SessionTempFiles.folder();
+        int deaths = office.deaths();
         long held;
         List<String> latencies = new ArrayList<>();
         Path previousCopy = null;
@@ -416,6 +417,7 @@ public class OfficeViewerTest {
         System.out.println("T095 (2/4) loads in the Preview: " + latencies + "; longest UI thread hold " + held + " ms"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue("the UI thread was held " + held + " ms", held <= MAX_UI_HOLD_MS);
         assertTrue("at most the copy shown is left: " + office.copies(), office.copies().size() <= 1);
+        assertEquals("no office ended by itself during the loads", deaths, office.deaths());
         assertNoNewTempNames(tempBefore);
         Set<String> toolkitAfter = toolkitThreads();
         toolkitAfter.removeAll(toolkitBefore);
@@ -460,13 +462,22 @@ public class OfficeViewerTest {
         assertEquals("only the copy asked last may stay", Set.of(), office.copies());
     }
 
-    /** "Copy viewer image" gives the image of the window of the office. */
+    /**
+     * "Copy viewer image" gives the image of the window of the office; the
+     * office an image was taken from is restarted before the next document
+     * (LibreOffice 6.1.5 ends by itself at the next load after such an image),
+     * so the next load does not fail.
+     */
     @Test
     public void f_aSnapshotOfTheShownDocumentIsNotEmpty() throws Exception {
         openTheSyntheticCase();
         PreviewViewerPart preview = showThePreview();
         OfficeContentViewer office = officeViewer(preview);
-        selectAndWaitLoaded(preview, office, syntheticItems().get(OfficeFixtures.TEXT_DOCX));
+        Map<String, ItemId> items = syntheticItems();
+        selectAndWaitLoaded(preview, office, items.get(OfficeFixtures.TEXT_DOCX));
+        int deaths = office.deaths();
+        int restarts = office.restarts();
+        int messages = office.restartMessages();
         ImageData image = ui(office::snapshot);
         assertNotNull("an image of the office window", image);
         assertTrue("a non-empty image: " + image.width + "x" + image.height, image.width > 0 && image.height > 0);
@@ -485,6 +496,15 @@ public class OfficeViewerTest {
             assertEquals("the image has the size of the window of the office", host[2], image.width);
             assertEquals(host[3], image.height);
         }
+        // the next document: a planned restart, with the legacy message, and no office that ends by itself
+        OfficeLoad next = selectAndWaitLoaded(preview, office, items.get(OfficeFixtures.SHEETS_ODS));
+        assertEquals(Kind.SPREADSHEET, next.state().kind());
+        assertFalse("the next document is not a reload", next.reload());
+        assertEquals("the office of the image was restarted once before the next document", restarts + 1,
+                office.restarts());
+        assertTrue("with the legacy restart message", office.restartMessages() > messages);
+        Thread.sleep(2_000);
+        assertEquals("no office ended by itself", deaths, office.deaths());
     }
 
     /**

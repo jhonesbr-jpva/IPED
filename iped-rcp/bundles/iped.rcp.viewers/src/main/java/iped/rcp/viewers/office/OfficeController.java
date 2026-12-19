@@ -112,6 +112,7 @@ final class OfficeController {
     private final AtomicInteger restarts = new AtomicInteger();
     private final AtomicInteger reloads = new AtomicInteger();
     private final AtomicInteger loads = new AtomicInteger();
+    private final AtomicInteger deaths = new AtomicInteger();
     private final List<Long> startMillis = new CopyOnWriteArrayList<>();
     /** The copies not deleted yet. */
     private final Set<Path> copies = ConcurrentHashMap.newKeySet();
@@ -128,6 +129,11 @@ final class OfficeController {
     private volatile long frameWindow;
     /** {@code System.nanoTime()} of the last start that failed, 0 after a start that worked. */
     private volatile long startFailedAt;
+    /**
+     * An image of the window was taken from this office: it is replaced before
+     * the next document ({@link #snapshot()}).
+     */
+    private volatile boolean snapshotTaken;
 
     // worker thread only
     private OfficeFrame frame;
@@ -197,13 +203,28 @@ final class OfficeController {
         submit(() -> doBlank(requestGeneration));
     }
 
-    /** An image of the shown document (BMP bytes), or {@code null}; taken on the worker thread. */
+    /**
+     * An image of the shown document (BMP bytes), or {@code null}; taken on the
+     * worker thread. The image of the window of LibreOffice 6.1.5
+     * ({@code XDevice.createBitmap}) leaves the office to end by itself at the
+     * next load, also with the sequence of the legacy viewer (spike S3, step
+     * 2/4, research R15.11): the office of a snapshot is restarted before the
+     * next document ({@link #restartAfterSnapshot}), with the legacy message,
+     * so the next load does not fail into the restart of a dead office.
+     */
     Future<byte[]> snapshot() {
         if (closed) {
             return CompletableFuture.completedFuture(null);
         }
         try {
-            return worker.submit(() -> frame == null || shown == null ? null : frame.snapshot());
+            return worker.submit(() -> {
+                if (frame == null || shown == null) {
+                    return null;
+                }
+                byte[] image = frame.snapshot();
+                snapshotTaken = true;
+                return image;
+            });
         } catch (RejectedExecutionException e) {
             return CompletableFuture.completedFuture(null);
         }
@@ -291,6 +312,7 @@ final class OfficeController {
         if (document == shown && frame != null && current != null && current.isAlive()) {
             return; // already shown: loaded again by a restart
         }
+        restartAfterSnapshot(true);
         if (!ensureRuntime()) {
             listener.unavailable();
             return;
@@ -335,8 +357,39 @@ final class OfficeController {
         if (closed || requestGeneration != generation.get()) {
             return;
         }
+        if (restartAfterSnapshot(false)) {
+            return; // a new office has no document to blank
+        }
         blankFrame();
         replaceShown(null);
+    }
+
+    /**
+     * Replaces the office an image was taken from (see {@link #snapshot()}):
+     * kills it and starts a new one, with the legacy restart message when a
+     * document will show.
+     *
+     * @param message whether to show the restart message (a document is asked)
+     * @return whether the office was replaced
+     */
+    private boolean restartAfterSnapshot(boolean message) {
+        OfficeRuntime current = runtime;
+        if (!snapshotTaken || current == null) {
+            return false;
+        }
+        snapshotTaken = false;
+        LOGGER.info("The office an image was taken from is restarted before it loads another document"); //$NON-NLS-1$
+        restarts.incrementAndGet();
+        if (message) {
+            listener.restarting();
+        }
+        current.close();
+        dropFrame();
+        boolean started = startRuntime();
+        if (message && started) {
+            listener.ready();
+        }
+        return true;
     }
 
     /** The blank document in the frame, when there is a frame of a running office. */
@@ -485,6 +538,7 @@ final class OfficeController {
         if (closed || dead.isClosed()) {
             return; // stopped on purpose: whoever stopped it restarts it
         }
+        deaths.incrementAndGet();
         LOGGER.warn("The office of the Office viewer ended by itself: it is restarted"); //$NON-NLS-1$
         submit(() -> doRestart(dead, true));
     }
@@ -554,6 +608,11 @@ final class OfficeController {
     /** The documents loaded. */
     int loads() {
         return loads.get();
+    }
+
+    /** The offices that ended by themselves (not killed by the viewer). */
+    int deaths() {
+        return deaths.get();
     }
 
     /** How long each start of the office took, in order (the first one is the cold start). */
