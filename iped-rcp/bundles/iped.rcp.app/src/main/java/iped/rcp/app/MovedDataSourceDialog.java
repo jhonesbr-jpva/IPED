@@ -24,7 +24,9 @@ import iped.rcp.core.session.MovedDataSources;
 
 /**
  * The SWT question about a moved data source container (task T125, inventory
- * CI-01, decision DS-11 (b) of the user, 2026-12-08), registered as the
+ * CI-01, decision DS-11 (b) of the user, 2026-12-08) and about a moved
+ * Sleuthkit image, for a file only (task T209, inventory CI-09, decision CI-09
+ * (a) of the user, 2026-12-08), registered as the
  * {@link IMovedDataSourceResolver} OSGi service the case session asks while it
  * opens a case: at startup ({@code LifeCycle}), from Open Case and Recent
  * Cases and in the open offered after the New Case wizard ({@code CaseOpener}).

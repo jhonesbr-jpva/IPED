@@ -17,7 +17,8 @@ Require-Bundle: iped.rcp.api,
 Import-Package: jakarta.annotation,
  org.osgi.framework,
  org.osgi.framework.wiring,
- org.osgi.service.event
+ org.osgi.service.event,
+ org.sleuthkit.datamodel
 Export-Package: iped.rcp.core.awt;x-internal:=true,
  iped.rcp.core.bookmarks;x-internal:=true,
  iped.rcp.core.events;x-internal:=true,

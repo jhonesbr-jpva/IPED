@@ -362,6 +362,53 @@ class CaseOpenMessagesTest {
         }
     }
 
+    /**
+     * Task T209 (divergence DV-141): a case refused because its Sleuthkit
+     * image is missing and was not relocated is explained in the UI language,
+     * in pt-BR and in English: without a resolver, the text of before (the
+     * engine's label of a missing image and the path it named); the question
+     * cancelled, the missing-evidence text naming the image with the line of
+     * the question; read-only media, the text that says why the new paths
+     * cannot be recorded; a missing segment of the file chosen, the
+     * missing-evidence text with the engine's label of a missing segment
+     * ({@code IPEDSource.ImgFragNotFound}) and the segment.
+     */
+    @Test
+    void aMovedImageThatWasNotRelocatedIsExplainedInTheUiLanguage(@TempDir Path tmp) throws Throwable {
+        File caseDir = Files.createDirectories(tmp.resolve("case")).toFile();
+        String recorded = tmp.resolve("evidence").resolve(".").resolve("t209.001").toString();
+        Path shown = Path.of(recorded).toAbsolutePath().normalize();
+        RuntimeException engine = new RuntimeException(CaseSessionService.ENGINE_IMAGE_NOT_FOUND + recorded);
+        MissingImageException noResolver = new MissingImageException(caseDir, engine);
+        CaseOpenException cancelled = new CaseOpenException(Reason.EVIDENCE_NOT_FOUND, shown,
+                "Sleuthkit image not found and not relocated (CANCELLED): " + recorded,
+                new MovedDataSources.NotRelocated(MovedDataSources.NotRelocated.Why.CANCELLED, engine));
+        CaseOpenException readOnly = new CaseOpenException(Reason.EVIDENCE_NOT_FOUND, shown,
+                "Sleuthkit image not found and not relocated (NOT_RECORDABLE): " + recorded,
+                new MovedDataSources.NotRelocated(MovedDataSources.NotRelocated.Why.NOT_RECORDABLE, engine));
+        Path segment = tmp.resolve("moved").resolve("t209-renamed.002");
+        CaseOpenException segmentMissing = new CaseOpenException(Reason.EVIDENCE_NOT_FOUND, segment,
+                "Sleuthkit image " + recorded + " not relocated: Image segment not found: " + segment,
+                new MovedDataSources.NotRelocated(MovedDataSources.NotRelocated.Why.SEGMENT_MISSING, null));
+
+        for (Locale locale : List.of(Locale.forLanguageTag("pt-BR"), Locale.ENGLISH)) {
+            UiLocale.run(locale, () -> {
+                Properties desktop = UiLocale.catalog(Messages.DESKTOP_BUNDLE, locale);
+                Properties engineCatalog = UiLocale.catalog("iped-engine-messages", locale);
+                String before = engineCatalog.getProperty("IPEDSource.ImageNotFound") + Path.of(recorded);
+                assertDescribed(UiLocale.format(desktop, "OpenCase.error.evidenceNotFound", before), noResolver);
+                String line = UiLocale.catalog("iped-utils-messages", locale).getProperty("SelectImage.ImageNotFound")
+                        + shown;
+                assertDescribed(UiLocale.format(desktop, "OpenCase.error.evidenceNotFound", line), cancelled);
+                assertDescribed(UiLocale.format(desktop, "OpenCase.error.movedSourceReadOnly", line), readOnly);
+                String segmentLine = engineCatalog.getProperty("IPEDSource.ImgFragNotFound") + segment;
+                assertDescribed(UiLocale.format(desktop, "OpenCase.error.evidenceNotFound", segmentLine),
+                        segmentMissing);
+                assertEquals(segmentLine, MovedDataSources.segmentText(segment));
+            });
+        }
+    }
+
     private static void assertDescribed(String expected, Throwable error) {
         String text = CaseOpenMessages.describe(error);
         assertEquals(expected, text, "text shown for " + error);

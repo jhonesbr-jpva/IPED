@@ -14,9 +14,10 @@ import iped.rcp.core.i18n.Messages;
  * other failure gets a localized generic text followed by the summary of the
  * underlying failure ({@link ErrorSummary}: its most specific message, without
  * exception class names), unless the text already says it. Toolkit-free, so
- * the parity harness checks it headlessly. A data source container that is
- * missing and was not relocated (task T125) names the container with the text
- * of the question the user answered.
+ * the parity harness checks it headlessly. A data source container or a
+ * Sleuthkit image that is missing and was not relocated (tasks T125 and T209)
+ * is named with the text of the question the user answered, and a missing
+ * segment of the image chosen (task T209) with the engine's own label.
  */
 public final class CaseOpenMessages {
 
@@ -77,30 +78,38 @@ public final class CaseOpenMessages {
                     : Messages.getString("OpenCase.error.invalidCaseFile", (Object) shown);
             case UNREADABLE_CASE_LIST -> shown == null ? null
                     : withCause(Messages.getString("OpenCase.error.unreadableList", (Object) shown), cause);
-            // a moved data source container without a new location (T125, DV-109)
+            // a moved data source container or Sleuthkit image without a new
+            // location (T125, DV-109; T209, DV-141)
             case EVIDENCE_NOT_FOUND -> cause instanceof MovedDataSources.NotRelocated moved
-                    ? containerNotRelocated(path, moved)
+                    ? notRelocated(path, moved)
                     : evidenceNotFound(path, cause);
             case LOAD_FAILED -> null;
         };
     }
 
     /**
-     * The text of a case refused because a data source container is missing
-     * and was not relocated (task T125, divergence DV-109): the missing-evidence
-     * text, whose line naming the container is the one of the question the
-     * user just answered ({@code SelectImage.ImageNotFound} and the path); on
+     * The text of a case refused because a data source container or a
+     * Sleuthkit image is missing and was not relocated (tasks T125 and T209,
+     * divergences DV-109 and DV-141): the missing-evidence text, whose line
+     * naming the container or the image is the one of the question the user
+     * just answered ({@code SelectImage.ImageNotFound} and the path); on
      * read-only media, its own text, which says why the new location cannot
-     * be recorded and what to do.
+     * be recorded and what to do; for a segment of the image chosen that is
+     * not there, the line of the engine's label of a missing segment
+     * ({@code IPEDSource.ImgFragNotFound}) and the segment.
      */
-    private static String containerNotRelocated(Path container, MovedDataSources.NotRelocated moved) {
-        if (container == null) {
+    private static String notRelocated(Path path, MovedDataSources.NotRelocated moved) {
+        if (path == null) {
             return null;
         }
-        String key = moved.why() == MovedDataSources.NotRelocated.Why.NOT_RECORDABLE
-                ? "OpenCase.error.movedSourceReadOnly"
-                : "OpenCase.error.evidenceNotFound";
-        return Messages.getString(key, (Object) MovedDataSources.warningText(container));
+        return switch (moved.why()) {
+            case NOT_RECORDABLE -> Messages.getString("OpenCase.error.movedSourceReadOnly",
+                    (Object) MovedDataSources.warningText(path));
+            case SEGMENT_MISSING -> Messages.getString("OpenCase.error.evidenceNotFound",
+                    (Object) MovedDataSources.segmentText(path));
+            case CANCELLED, NO_RESOLVER -> Messages.getString("OpenCase.error.evidenceNotFound",
+                    (Object) MovedDataSources.warningText(path));
+        };
     }
 
     /**

@@ -56,8 +56,18 @@ import iped.utils.IOUtil;
  * deliberate:
  * <ul>
  * <li>cases are always opened with {@code askImagePathIfNotFound=false} — a
- * service must never pop the engine's Swing dialog; missing images surface
- * as a {@link CaseOpenException} for the UI layer to handle;</li>
+ * service must never pop the engine's Swing dialog ({@code
+ * SelectImagePathWithDialog}). A Sleuthkit image that the engine can neither
+ * find nor relocate ({@code fixImagePathsToLocalEnvironment}) fails the
+ * constructor, and the open then asks for it through the
+ * {@link IMovedDataSourceResolver} (a file only), derives its segments as the
+ * legacy {@code askNewImagePath} does, writes the new paths to the
+ * {@code sleuth.db} of the case as the legacy UI does and opens the cases
+ * again, one missing image at a time ({@link MovedDataSources.ImageQuestions},
+ * task T209, decision CI-09 (a) of the user, 2026-12-08). Without a new
+ * location (no resolver, the question cancelled, a segment missing, read-only
+ * media) the case is refused with a {@link CaseOpenException} for the UI layer
+ * to handle; the near-live reloads never ask;</li>
  * <li>the containers of the sources that are not Sleuthkit images (UFDR, AD1,
  * folders...) are checked before the session is READY, where the legacy UI
  * asks on the first load of an item of the source: a missing one is asked for
@@ -176,14 +186,17 @@ public class CaseSessionService implements ICaseSessionManager {
 
     /**
      * Opens the engine sources of the case folders of a session: by default
-     * {@link #openMultiSource}. The seam of the unit test of the failures the
-     * engine throws while it opens a case (task T239).
+     * {@link #openMultiSource}. The seam of the unit tests of the failures the
+     * engine throws while it opens a case (tasks T239 and T209).
      */
     interface SourcesOpener {
 
         /**
          * @param caseDirs the case folders, not empty
          * @return the source over them
+         * @throws CaseOpenException a {@link MissingImageException} when the
+         *                           engine could neither find nor relocate a
+         *                           Sleuthkit image of a case (task T209)
          */
         IPEDMultiSource open(List<File> caseDirs) throws CaseOpenException;
     }
@@ -247,7 +260,9 @@ public class CaseSessionService implements ICaseSessionManager {
                 interactive |= isStillProcessing(caseDir);
             }
 
-            source = sourcesOpener.open(caseDirs);
+            // a Sleuthkit image the engine cannot find is asked for, and the
+            // cases opened again with its new paths (task T209)
+            source = openSources(caseDirs);
             try {
                 // Same post-open validation as the current UI: fail fast if
                 // evidence images referenced by the TSK DB are gone.
@@ -337,6 +352,34 @@ public class CaseSessionService implements ICaseSessionManager {
             // way the process ends deletes it (T156, review of the wave 3
             // integration); once per process
             EngineTempFolder.deleteAfterExit();
+        }
+    }
+
+    /**
+     * Opens the sources of the case folders of {@link #open} (task T209,
+     * decision CI-09 (a) of the user, 2026-12-08): when the engine can neither
+     * find nor relocate a Sleuthkit image of a case (for a multicase, of the
+     * case whose loading failed), the image is asked for through the
+     * {@link IMovedDataSourceResolver}, its new paths are written to the
+     * {@code sleuth.db} of the case ({@link MovedDataSources.ImageQuestions})
+     * and the cases are opened again, one missing image at a time, until they
+     * open or one is refused. Runs in the thread that opens the case, without
+     * the lock of the session: the resolver shows its dialogs on the UI thread.
+     * The near-live reloads call the opener directly and never ask.
+     *
+     * @throws CaseOpenException the failure of the opener, or the refusal of a
+     *                           missing image without a new location
+     */
+    private IPEDMultiSource openSources(List<File> caseDirs) throws CaseOpenException {
+        MovedDataSources.ImageQuestions questions = new MovedDataSources.ImageQuestions();
+        while (true) {
+            try {
+                return sourcesOpener.open(caseDirs);
+            } catch (MissingImageException missing) {
+                // throws the refusal when the image gets no new location
+                questions.relocate(missing, movedDataSourceResolver.get());
+                LOGGER.info("Opening {} again with the new paths of its Sleuthkit image", missing.caseDir());
+            }
         }
     }
 
@@ -759,7 +802,12 @@ public class CaseSessionService implements ICaseSessionManager {
      * {@code sleuth.db} is not the one kept for the process (task T220), and,
      * outside Windows, the native library of the Sleuthkit of the jar of
      * {@code tskJarPath} joins the class space of the datamodel
-     * ({@link SleuthkitNativeLibrary}, task T239).
+     * ({@link SleuthkitNativeLibrary}, task T239). A Sleuthkit image the engine
+     * can neither find nor relocate fails as a {@link MissingImageException}
+     * naming the case ({@link #openCase}, task T209); a multicase that fails
+     * waits for its other cases and closes the ones that opened, so the open
+     * that asks for the image and opens the cases again leaves none open
+     * behind.
      */
     private IPEDMultiSource openMultiSource(List<File> caseDirs) throws CaseOpenException {
         if (caseDirs.size() == 1) {
@@ -772,7 +820,7 @@ public class CaseSessionService implements ICaseSessionManager {
                 SleuthkitNativeLibrary.prepareConfigured();
             }
             RobustImageReading.process().beforeCase(caseDirs.get(0));
-            return new IPEDMultiSource(new IPEDSource(caseDirs.get(0), null, false));
+            return new IPEDMultiSource(openCase(caseDirs.get(0)));
         }
         loadConfigurationBeforeOpen(caseDirs.get(0));
         // before the cases open their sleuth.db in parallel (task T239; nothing on Windows)
@@ -786,23 +834,56 @@ public class CaseSessionService implements ICaseSessionManager {
             for (File caseDir : caseDirs) {
                 futures.add(executor.submit(() -> {
                     LOGGER.info("Loading {}", caseDir.getAbsolutePath());
-                    return new IPEDSource(caseDir, null, false);
+                    return openCase(caseDir);
                 }));
             }
+            // every case ends before the open goes on or fails: a case that
+            // opened after another one failed would otherwise stay open (its
+            // index readers), once more at each question of task T209; the
+            // failure reported is the one of the first case in the list
+            Throwable failure = null;
             for (Future<IPEDSource> future : futures) {
-                sources.add(future.get());
+                try {
+                    sources.add(future.get());
+                } catch (ExecutionException e) {
+                    if (failure == null) {
+                        failure = e.getCause() != null ? e.getCause() : e;
+                    }
+                }
+            }
+            if (failure != null) {
+                closeAllQuietly(sources);
+                throw failure instanceof CaseOpenException open ? open : openFailure(failure);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             closeAllQuietly(sources);
             throw new CaseOpenException("Case opening interrupted", e);
-        } catch (ExecutionException e) {
-            closeAllQuietly(sources);
-            throw openFailure(e.getCause() != null ? e.getCause() : e);
         } finally {
             executor.shutdownNow();
         }
         return new IPEDMultiSource(sources);
+    }
+
+    /**
+     * Opens one case on the engine, without its Swing dialog
+     * ({@code askImagePathIfNotFound=false}). The failure of a Sleuthkit image
+     * that the engine can neither find nor relocate is a
+     * {@link MissingImageException} that names the case (task T209); any other
+     * failure is thrown as the engine threw it.
+     *
+     * @param caseDir the case folder
+     * @return the case opened
+     */
+    private static IPEDSource openCase(File caseDir) throws MissingImageException {
+        try {
+            return new IPEDSource(caseDir, null, false);
+        } catch (RuntimeException e) {
+            if (missingImage(e) != null) {
+                throw new MissingImageException(caseDir, e);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -836,8 +917,10 @@ public class CaseSessionService implements ICaseSessionManager {
      * Wraps a failure of the engine while it loads a case. The image of an
      * evidence that is gone (moved, or on a drive or share that is offline)
      * becomes {@link CaseOpenException.Reason#EVIDENCE_NOT_FOUND} with that
-     * image as the path, so the UI explains it in the user's language; any
-     * other failure is {@link CaseOpenException.Reason#LOAD_FAILED}.
+     * image as the path, so the UI explains it in the user's language (since
+     * task T209 the opener throws it as a {@link MissingImageException}, the
+     * same failure with the case it is about, and the open asks for the image
+     * first); any other failure is {@link CaseOpenException.Reason#LOAD_FAILED}.
      * Package-visible for the tests.
      *
      * @param failure what the engine threw (for a multicase, the failure of
@@ -854,14 +937,19 @@ public class CaseSessionService implements ICaseSessionManager {
 
     /**
      * The image named by the failure of the {@code IPEDSource} constructor
-     * when it cannot find an evidence image of the case's Sleuthkit database
-     * nor relocate it next to the case ({@code updateImagePathsToAbsolute}):
+     * when it can neither find an evidence image of the case's Sleuthkit
+     * database nor relocate it ({@code fixImagePathsToLocalEnvironment}: the
+     * relative path on a Windows share, the drive letter of the case, the tail
+     * of the recorded path under each folder above the {@code sleuth.db}):
      * with {@code askImagePathIfNotFound=false} it throws a plain
      * {@link RuntimeException} whose message is {@value #ENGINE_IMAGE_NOT_FOUND}
-     * followed by the image path, in English whatever the locale. This is the
-     * usual failure of an evidence drive that is unplugged; the localized
-     * {@code checkImagePaths} check after a successful load only sees the
-     * images the constructor did not fail on.
+     * followed by the first path of the image, in English whatever the locale,
+     * where the legacy UI asks through the Swing {@code SelectImagePathWithDialog}.
+     * This is the usual failure of an evidence drive that is unplugged or of an
+     * image that was moved; the open then asks for the image through the
+     * {@link IMovedDataSourceResolver} (task T209, {@link MovedDataSources.ImageQuestions}).
+     * The localized {@code checkImagePaths} check after a successful load only
+     * sees the images the constructor did not fail on.
      *
      * @return the missing image, or {@code null} for any other failure
      */

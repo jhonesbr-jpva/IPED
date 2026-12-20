@@ -39,7 +39,10 @@ public interface ICaseSessionManager extends ICaseSessionService {
      * its recorded location is asked for before the session is READY, and a
      * container without a new location fails as
      * {@link CaseOpenException.Reason#EVIDENCE_NOT_FOUND}, naming it (task
-     * T125, {@link MovedDataSources}).
+     * T125, {@link MovedDataSources}). So does a Sleuthkit image the engine
+     * can neither find nor relocate, which is asked for first, a file only,
+     * and whose new paths are written to the {@code sleuth.db} of its case
+     * before the cases open again (task T209).
      *
      * @return the session, already in {@link SessionState#READY}
      * @throws CaseOpenException if validation or loading fails; the service
