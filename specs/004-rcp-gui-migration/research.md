@@ -149,7 +149,7 @@ Camadas:
 | Mapa: `MapViewer`/`AppMapPanel`/`MapCanvasOpenStreet` (JavaFX WebView, Swing) | `Browser` com o mesmo `main.html` + shim `window.app` + `BrowserFunction`, com o Leaflet 1.9.4 e o GoogleMutant 0.15.0 embutidos (DS-06(a), 2026-12-08) | recursos web do `iped-geo` (`main.html`, `L.KML.js`, plugins, `toolbar.html`, ícones), `iped.geo.localization.Messages`, `MapPanelConfig` | lotes de marcadores, KML, regras de seleção, arquivos das fontes de tiles (~300 linhas); correções dos defeitos D-1..D-5, D-8 e D-9 (DS-06(e)) | T137 |
 | Grafo: `AppGraphAnalytics` + Kharon | **fora deste release** (decisão do usuário DS-08, 2026-12-08); volta como plugin opcional da RCP (Draw2D 3.16, PRJ-1 (b)) | — | — | T206 (T138 e T139 superados) |
 | Timeline: `IpedChartsPanel` (JFreeChart, jcalendar) | `Canvas` SWT próprio + núcleo `iped.rcp.core.timeline` | `TimelineResults`, `QueryBuilder`, `LoadIndexFields`, `MultiBitmapBookmarks` | contagem por período/evento (doc values), eixo de datas, regras de zoom, consultas de intervalo | T140, T141 |
-| BFAC: `BfacDialog` | JFace (T114 (a′), decisão do usuário de 2026-12-12) | `BfacApiClient` + DTOs, `BfacConfig`, `FileUploadTask`, `FileUploadResult`, `Messages` | `SubmissionWorker` | T114 |
+| BFAC: `BfacDialog` | JFace (`iped.rcp.views.bfac.BfacDialog` e as páginas de login, submissão e progresso; T114 (a′), decisão do usuário de 2026-12-12; no código desde 2026-12-20) | `BfacApiClient` + DTOs, `BfacConfig` (pelo `BfacHome`), `FileUploadTask`, `FileUploadResult`, `Messages` | `SubmissionWorker` (`iped.rcp.core.bfac.BfacSubmissionJob`, com o fim do log de um cancelamento da DV-143), `BfacDialog` e `BfacBackendSync` (a janela, a checagem de alcance, a sessão guardada, as cargas), `ui/{LoginPanel,SubmissionPanel,BookmarkSelectionPanel,UploadProgressPanel}` (as páginas; o `BookmarkColorIcon` pelo `BookmarkIcons` das views), `BfacDialog.confirmApplicationClose` (`iped.rcp.app.ExitConfirmation`, no File ▸ Exit e no `IWindowCloseHandler`) | T114 |
 | Galeria/ícones: `SwtImages` (`Graphics2D`) | `SwtImageData` (puro Java) + fronteira `iped.rcp.core.awt` | APIs de imagem do engine (headless) | — | T122 |
 | `ProgressWindow` (sonda `GraphicsEnvironment`) | sonda SWT de display | — | — | T123 |
 | `UiScale` (`iped-app`) | leitor/gravador próprio | — | formato de `~/.iped/UiScale.txt` | T124 |
@@ -212,7 +212,13 @@ estilo T090 confere estes arquivos; mudança em qualquer um exige porte manual n
   casamento das sequências: uma mudança nesse formato exige mudar o leitor, que o
   `MetadataRowsParityTest` acusa — DS-10 (b));
 - `iped-bfac/src/main/java/iped/bfac/SubmissionWorker.java` (portado para o
-  `BfacSubmissionJob` do T114, opção (a′), decisão do usuário de 2026-12-12);
+  `BfacSubmissionJob` do T114, opção (a′), decisão do usuário de 2026-12-12) e, desde o
+  porte (2026-12-20), `BfacDialog.java`, `BfacBackendSync.java` e
+  `ui/{LoginPanel,SubmissionPanel,BookmarkSelectionPanel,UploadProgressPanel,BookmarkColorIcon}.java`
+  do mesmo módulo (portados para o `iped.rcp.views.bfac` e, a pergunta de saída, para o
+  `iped.rcp.app.ExitConfirmation`), e o item legado do menu de contexto e a pergunta da
+  janela principal (`iped-app`: `MenuClass.java:337-343`, `MenuListener.java:445-455`,
+  `App.java:1553-1558`; no `ResultMenu` e no `ExitConfirmation`);
 - recursos copiados do `iped-app` para o `iped.rcp.core` (`icons/legacy/`; decisão
   PRJ-2 (a) do usuário, 2026-12-08; T207 e as tarefas que passarem a usar ícone legado
   depois dele): `iped/app/icon/search*.png`, `iped/app/ui/cat/*`,
