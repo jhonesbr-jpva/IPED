@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -83,6 +84,7 @@ import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.DefinedFilter;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.items.CellText;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -1248,7 +1250,6 @@ public class TimelinePartTest {
         Menu menu = lastMenu();
         long start = System.nanoTime();
         UiThreadHold hold = new UiThreadHold(Display.getDefault());
-        UiThreadSampler sampler = new UiThreadSampler(ui(Thread::currentThread), "busiest day " + rows.length);
         try {
             click(menu, "TimeLineGraph.highlightItensOnPeriod");
             waitFor("the shared selection is the highlight of the chart", () -> {
@@ -1262,7 +1263,6 @@ public class TimelinePartTest {
                             && ui(table::getSelectionCount) == rows.length);
         } finally {
             hold.close();
-            sampler.close();
         }
         long millis = (System.nanoTime() - start) / 1_000_000;
         SelectionContext context = (SelectionContext) ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY));
@@ -1276,7 +1276,37 @@ public class TimelinePartTest {
         LOGGER.info("T263 highlight of the busiest day ({}): {} items, {} rows of {}, highlighted in {} ms; the UI"
                 + " thread was held for {} ms at most", Instant.ofEpochMilli(period), expected.size(), rows.length,
                 listing.size(), millis, hold.longestMs());
+        // SWT asks the data of the rows whose highlight changes (on Windows): the table left them while it
+        // highlighted them and has them asked again, so they show their data
+        for (int row : sample(rows, listing.size())) {
+            assertEquals("row " + row + " shows its data after the highlight", CellText.rowNumber(row),
+                    ui(() -> table.getItem(row).getText(0)));
+        }
         return new DayHighlight(expected, rows, highlighted, hold.longestMs(), millis);
+    }
+
+    /**
+     * Rows of a listing of {@code count} rows to read after a highlight of the
+     * ascending {@code rows}: the first, middle and last of them and of the
+     * rows left out (task T263).
+     */
+    private static Set<Integer> sample(int[] rows, int count) {
+        Set<Integer> sample = new TreeSet<>();
+        if (rows.length > 0) {
+            sample.add(rows[0]);
+            sample.add(rows[rows.length / 2]);
+            sample.add(rows[rows.length - 1]);
+        }
+        BitSet in = new BitSet(count);
+        for (int row : rows) {
+            in.set(row);
+        }
+        for (int row : new int[] { in.nextClearBit(0), in.nextClearBit(count / 2), in.previousClearBit(count - 1) }) {
+            if (row >= 0 && row < count) {
+                sample.add(row);
+            }
+        }
+        return sample;
     }
 
     /** The rows of {@code listing} that show one of {@code items}, ascending (several per item in the timeline view). */

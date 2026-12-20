@@ -279,11 +279,15 @@ public class ResultsTablePart {
     /**
      * A slice of {@link SpecializedHighlight} is giving rows to the widget on
      * Windows (task T263): SWT asks the data of each row it has not shown yet
-     * while the row is highlighted, and {@link #fillRow} leaves it to the
-     * clear that follows, so the row is asked again when it is painted. UI
-     * thread.
+     * while the row is highlighted, and {@link #fillRow} leaves it, in
+     * {@link #leftRows}, to the clear that follows, so the row is asked again
+     * when it is painted. UI thread.
      */
     private boolean highlightingRows;
+
+    /** The rows {@link #fillRow} left while {@link #highlightingRows}: the first {@link #leftCount}. UI thread. */
+    private int[] leftRows = new int[SPECIALIZED_STEP];
+    private int leftCount;
 
     /**
      * Count of the shared selections this part was given
@@ -781,6 +785,10 @@ public class ResultsTablePart {
         if (highlightingRows) {
             // a row SWT asks while a slice highlights it (T263): cleared next,
             // and asked again when painted
+            if (leftCount == leftRows.length) {
+                leftRows = Arrays.copyOf(leftRows, leftCount * 2);
+            }
+            leftRows[leftCount++] = event.index;
             return;
         }
         TableItem item = (TableItem) event.item;
@@ -1694,35 +1702,46 @@ public class ResultsTablePart {
      * The highlight of the rows of a selection of the specialized views (task
      * T263; legacy {@code BitSetHighlightWorker}, which highlights each row
      * between {@code setValueIsAdjusting} calls behind a cancelable progress
-     * dialog). The widget highlights a given row with a window message of its
-     * own on Windows (and an item and a call of GTK per row there), so many
-     * rows cannot be highlighted at once: the rows go to the widget in slices
-     * of the UI thread of at most {@link #SPECIALIZED_SLICE_NANOS}, the next
-     * slice posted to the UI thread after the events waiting there (a paint,
-     * a click, a key), so the UI thread is never held near 1 s, which a day of
-     * the time chart of hundreds of thousands of items took several times
-     * over when the rows went in a single call (about 30 s for 224,131 items
-     * of the case copy, the finding of T141). Each slice runs with the redraw
-     * of the table off and gives the widget {@link #SPECIALIZED_STEP} rows at
-     * a time, in their order; on Windows it also takes away the listeners of
-     * the owner drawn cells for its length ({@link #detachOwnerDraw}). Over
-     * the 502,283 rows of the case copy on Windows (SWT 3.126, measured on
-     * 2026-12-20 with 20,000 rows, the table shown and hidden), one call of
-     * {@code select(int[])} cost 10 to 82 µs a row with scattered rows and 6
-     * to 37 µs with contiguous ones; the redraw off, about 12 and 7 µs; the
-     * owner drawn cells off too, about 7.5 and 4.3 µs; and the steps of 256
-     * rows in their order, 4.2 to 4.5 µs with scattered rows too (one call
-     * gives the widget the rows from the last one, which costs more with
-     * scattered rows); the ranges of contiguous rows by
-     * {@code select(int, int)} measured the same as the steps, since SWT
-     * highlights a range row by row too (in a message per row on Windows and
-     * a call per row on GTK). More than half of the rows are highlighted as
-     * every row less the others ({@link #highlight}). The highlight is given
-     * up when the table lists another result set, when a newer shared
-     * selection comes, when something else changed the highlighted rows
-     * between two slices (a click or a key in the table, the gallery) or when
-     * the table goes; the item selection and the gallery follow at once, as
-     * before. UI thread.
+     * dialog). SWT highlights the rows of a table one by one (a window message
+     * per row on Windows, an item and a call of GTK per row there; also the
+     * ranges of {@code select(int, int)}, and only "every row" at once), and on
+     * Windows the list view reads each row whose highlight changes, so SWT
+     * creates its item and asks its data ({@code LVN_GETDISPINFO},
+     * {@code SWT.SetData}) when the row was never shown: filling a row
+     * ({@link #fillRow}: its document, the texts of its cells, its icon) cost
+     * 130 to 210 µs, and a day of the time chart of hundreds of thousands of
+     * items held the UI thread for tens of seconds (about 30 s for the 224,154
+     * items of the busiest day of the case copy, the finding of T141, and 89 s
+     * for the 532,834 rows of those items in the timeline view, as 422,692
+     * others taken out of every row, measured on 2026-12-20 with the slices
+     * below and the rows filled). So the rows go
+     * to the widget in slices of the UI thread of at most
+     * {@link #SPECIALIZED_SLICE_NANOS}, the next slice posted to the UI thread
+     * after the events waiting there (a paint, a click, a key), so the UI
+     * thread is never held near 1 s; each slice runs with the redraw of the
+     * table off and gives the widget {@link #SPECIALIZED_STEP} rows at a time,
+     * in their order; and on Windows {@link #fillRow} leaves the rows a slice
+     * highlights ({@link #highlightingRows}), which {@code Table.clear} sets
+     * back to be asked when painted (no message with the redraw off), and the
+     * listeners of the owner drawn cells are taken away for the length of the
+     * slice ({@link #detachOwnerDraw}). Over rows already shown on Windows (SWT
+     * 3.126, 20,000 rows of the case copy, the table shown and hidden, measured
+     * on 2026-12-20), one call of {@code select(int[])} cost about 10 µs a row
+     * with scattered rows and 6 to 9 µs with contiguous ones; the redraw off,
+     * about 12 and 7 µs; the owner drawn cells off too, about 7.5 and 4.3 µs;
+     * and the steps of 256 rows in their order, 4.2 to 4.5 µs with scattered
+     * rows too (one call gives the widget its rows from the last one); the
+     * ranges of contiguous rows by {@code select(int, int)}, the same as the
+     * steps. With all of it, the busiest day of the copy took 7 slices, 1.4 s
+     * of the UI thread and 2.4 s in all, and its rows in the timeline view 33
+     * slices, 6.7 s and 7.8 s (an item created and styled by the CSS engine of
+     * e4 for each row), with the UI thread held for at most about 0.3 s. More
+     * than half of the rows are highlighted as every row less the others (as
+     * {@link #highlight}). The highlight is given up when the table lists
+     * another result set, when a newer shared selection comes, when something
+     * else changed the highlighted rows between two slices (a click or a key in
+     * the table, the gallery) or when the table goes; the item selection and
+     * the gallery follow at once, as before. UI thread.
      */
     private final class SpecializedHighlight implements Runnable {
 
@@ -1811,6 +1830,7 @@ public class ResultsTablePart {
                     int end = Math.min(work.length, next + SPECIALIZED_STEP);
                     int[] step = Arrays.copyOfRange(work, next, end);
                     highlightingRows = WIN32;
+                    leftCount = 0;
                     try {
                         if (inverse) {
                             table.deselect(step);
@@ -1820,10 +1840,11 @@ public class ResultsTablePart {
                     } finally {
                         highlightingRows = false;
                     }
-                    if (WIN32) {
+                    if (leftCount > 0) {
                         // the rows SWT asked while highlighting them are asked
                         // again when painted (no message with the redraw off)
-                        table.clear(step);
+                        table.clear(Arrays.copyOf(leftRows, leftCount));
+                        leftCount = 0;
                     }
                     next = end;
                     if (System.nanoTime() - deadline >= 0) {
