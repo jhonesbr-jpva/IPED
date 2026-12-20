@@ -424,8 +424,9 @@ public class SpecializedViewsTest {
             long[] now = ui(() -> timeline.chart().state().getVisibleRange());
             return now[0] <= Math.min(outside.range()[0], narrow[0]) && now[1] >= Math.max(outside.range()[1], narrow[1]);
         });
-        LOGGER.info("T142 chart <-> table: a day of {} items highlighted in the table; row {} widened the chart to {}",
-                expected.size(), outside.row(), outside.range());
+        LOGGER.info("T142 chart <-> table: a day of {} items highlighted in the table; row {} widened the chart to"
+                + " [{}, {}]", expected.size(), outside.row(), java.time.Instant.ofEpochMilli(outside.range()[0]),
+                java.time.Instant.ofEpochMilli(outside.range()[1]));
     }
 
     // ------------------------------------------------------------------
@@ -604,22 +605,30 @@ public class SpecializedViewsTest {
     }
 
     /**
-     * The first row of the 20 first rows of the listing whose item has every
-     * time stamp before {@code from} or after {@code to}, with that range;
-     * {@code null} when none has.
+     * The first row of the 50 first rows of the listing whose item has every
+     * time stamp before {@code from} or after {@code to}, with that range,
+     * preferring an item with real dates (after the first 30 days of the
+     * epoch, which hold the items without a real date); {@code null} when none
+     * has.
      */
     private RowOutside rowOutside(long from, long to) {
         IPEDMultiSource source = sessions.getSession().getSource();
         ResultSet listing = search.getCurrent();
-        for (int row = 0; row < Math.min(20, listing.size()); row++) {
+        RowOutside epoch = null;
+        for (int row = 0; row < Math.min(50, listing.size()); row++) {
             IItemId item = listing.result().getItem(row);
             long[] range = TimelineAggregator.timeStampRange(source.getLeafReader(),
                     new int[] { source.getLuceneId(item) });
             if (range != null && (range[1] < from || range[0] > to)) {
-                return new RowOutside(row, range, from, to);
+                if (range[0] > 30 * DAY) {
+                    return new RowOutside(row, range, from, to);
+                }
+                if (epoch == null) {
+                    epoch = new RowOutside(row, range, from, to);
+                }
             }
         }
-        return null;
+        return epoch;
     }
 
     /** The items the table lists with a stamp in the bars drawn from {@code periodStart} to one day later. */

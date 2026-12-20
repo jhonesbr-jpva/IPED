@@ -318,6 +318,8 @@ public class ViewerStackTest {
         List<Object[]> legs = new ArrayList<>();
         legs.add(new Object[] { "image (PNG)", named(items, OfficeFixtures.IMAGE_PNG), "image" }); //$NON-NLS-1$ //$NON-NLS-2$
         legs.add(new Object[] { "image (JPEG)", named(items, OfficeFixtures.IMAGE_JPEG), "image" }); //$NON-NLS-1$ //$NON-NLS-2$
+        // an animated GIF: its view is the JPEG mosaic of its frames the processing makes (VideoThumbTask), which
+        // types the view, as the legacy updateViewType
         legs.add(new Object[] { "image (GIF)", named(items, OfficeFixtures.IMAGE_GIF), "image" }); //$NON-NLS-1$ //$NON-NLS-2$
         legs.add(new Object[] { "TIFF", named(items, OfficeFixtures.IMAGE_TIFF), "tiff" }); //$NON-NLS-1$ //$NON-NLS-2$
         legs.add(new Object[] { "CAD (DWG)", named(items, OfficeFixtures.CAD_DWG), CadContentViewer.ID }); //$NON-NLS-1$
@@ -464,11 +466,13 @@ public class ViewerStackTest {
     // ------------------------------------------------------------------
     // the election
 
-    /** What the Preview shows for an item. */
-    private record Shown(String name, String viewType, String viewer, String redirectedTo) {
+    /** What the Preview shows for an item: its type, the type of its view content and the viewer on top. */
+    private record Shown(String name, String mediaType, String viewType, String viewer, String redirectedTo) {
         @Override
         public String toString() {
-            return name + " [" + viewType + "] -> " + viewer //$NON-NLS-1$ //$NON-NLS-2$
+            String types = java.util.Objects.equals(mediaType, viewType) ? viewType
+                    : mediaType + ", view " + viewType; //$NON-NLS-1$
+            return name + " [" + types + "] -> " + viewer //$NON-NLS-1$ //$NON-NLS-2$
                     + (redirectedTo == null ? "" : " (the content of " + redirectedTo + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
     }
@@ -509,7 +513,7 @@ public class ViewerStackTest {
                 expected = legacyElection(legacy, content.viewType());
             }
             String viewer = current == null ? null : current.id();
-            Shown shown = new Shown(input.name(), input.viewType(), viewer, redirectedTo);
+            Shown shown = new Shown(input.name(), input.mediaType(), input.viewType(), viewer, redirectedTo);
             assertEquals(family + ": the viewer the legacy elects for " + shown, expected, viewer);
             return shown;
         });
