@@ -229,6 +229,18 @@ if [ -n "$run" ]; then
         rmdir "$run" 2>/dev/null
     fi
 fi
+# T095 (option (a) of the user decision "DS-02 (Wayland)" of 2026-12-08): in
+# a Wayland session with XWayland (WAYLAND_DISPLAY and DISPLAY set), the UI
+# runs on X11 through XWayland, as the Swing UI does, so the Office preview
+# can embed the window of LibreOffice (a native Wayland session cannot embed
+# the window of another process). A GDK_BACKEND the user set is kept; an empty
+# one counts as unset (GDK opens no display with it). Without XWayland
+# (DISPLAY unset) nothing changes, and the Office preview degrades with a
+# notice (divergence DV-83).
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "${DISPLAY:-}" ] && [ -z "${GDK_BACKEND:-}" ]; then
+    GDK_BACKEND=x11
+    export GDK_BACKEND
+fi
 if [ "$multicases" = 1 ]; then
     exec "$UI" "$@"
 fi

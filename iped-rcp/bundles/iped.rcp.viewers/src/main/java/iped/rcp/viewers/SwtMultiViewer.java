@@ -24,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.properties.MediaTypes;
+import iped.rcp.viewers.spi.ContentRedirect;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.ViewerHost;
 import iped.rcp.viewers.spi.ViewerInput;
@@ -61,6 +62,21 @@ import iped.rcp.viewers.spi.ViewerInput;
  * hidden by the part chrome ({@link #setToolbarVisible}).
  *
  * <p>
+ * Redirections (task T095): an elected viewer that is a {@link ContentRedirect}
+ * (the referenced file viewer) may give back, in the load Job, the input of
+ * another item to show instead; it is elected and prepared in place of the
+ * original input, under the same stamp, and shown by the viewer elected for it,
+ * as the legacy {@code ReferencedFileViewer} loaded the referenced content into
+ * the {@code MultiViewer} that held it ({@code ReferencedFileViewer.java:138-146}).
+ * The legacy recursion is followed — a referenced item that is itself a
+ * reference is redirected again — up to {@link #MAX_REDIRECTS} times: only a
+ * cycle of references makes a longer chain, which shows nothing, with a
+ * warning (the legacy recursion overflowed its stack). Every input given back
+ * goes back to its viewer ({@link ContentRedirect#released}) once it is no
+ * longer shown or when its load is dropped. {@link #shownInput()} stays the
+ * original input; {@link #shownContent()} is what the current viewer shows.
+ *
+ * <p>
  * All public methods run on the UI thread.
  */
 public final class SwtMultiViewer {
@@ -94,6 +110,16 @@ public final class SwtMultiViewer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SwtMultiViewer.class);
 
+    /**
+     * The longest chain of redirections followed for one input (task T095):
+     * only a cycle of references between items makes a longer one.
+     */
+    public static final int MAX_REDIRECTS = 16;
+
+    /** An input a {@link ContentRedirect} gave back for a load. */
+    private record Redirect(ContentRedirect viewer, ViewerInput input) {
+    }
+
     private final Composite stack;
     private final StackLayout stackLayout = new StackLayout();
     private final Composite blankPage;
@@ -107,6 +133,10 @@ public final class SwtMultiViewer {
     /** Page showing {@link #shownInput}; {@code null} while blank. */
     private Page currentPage;
     private ViewerInput shownInput;
+    /** What the current page shows: {@link #shownInput}, or the input a redirection gave back for it. */
+    private ViewerInput shownContent;
+    /** The redirections of the shown input, released once it is no longer shown. */
+    private List<Redirect> shownRedirects = List.of();
     /** Stamp of the last {@link #load}; -1 after {@link #blank}. */
     private long loadStamp = -1;
     private Job loadJob;
@@ -247,23 +277,49 @@ public final class SwtMultiViewer {
         cancelLoad();
         loadStamp = -1;
         clearPages(null);
+        releaseShownRedirects();
         showBlank();
         shownInput = null;
     }
 
     private IStatus runLoad(ViewerInput input, List<Page> candidates, IProgressMonitor monitor) {
         Page page;
+        ViewerInput content = input;
+        List<Redirect> redirects = new ArrayList<>();
         try {
             page = elect(candidates, typeOf(input));
+            // task T095: a viewer may show the content of another item instead
+            while (page != null && page.viewer instanceof ContentRedirect redirector) {
+                if (monitor.isCanceled()) {
+                    release(redirects);
+                    return Status.CANCEL_STATUS;
+                }
+                if (redirects.size() == MAX_REDIRECTS) {
+                    LOGGER.warn("More than {} references followed from '{}': nothing is shown", MAX_REDIRECTS, //$NON-NLS-1$
+                            input.name());
+                    page = null;
+                    break;
+                }
+                ViewerInput target = redirector.redirect(content, type -> elect(candidates, type) != null, monitor);
+                if (target == null) {
+                    break; // shown by the redirecting viewer itself
+                }
+                redirects.add(new Redirect(redirector, target));
+                content = target;
+                page = elect(candidates, typeOf(content));
+            }
             if (monitor.isCanceled()) {
+                release(redirects);
                 return Status.CANCEL_STATUS;
             }
             if (page != null) {
-                page.viewer.prepare(input, monitor);
+                page.viewer.prepare(content, monitor);
             }
         } catch (OperationCanceledException e) {
+            release(redirects);
             return Status.CANCEL_STATUS;
         } catch (Exception | LinkageError e) {
+            release(redirects);
             if (monitor.isCanceled()) {
                 // a superseded load failing while it is abandoned (its item
                 // released, the part disposed...) is not a load failure
@@ -272,39 +328,60 @@ public final class SwtMultiViewer {
             }
             LOGGER.warn("Could not load '{}' ({}) in the viewers", input.name(), typeOf(input), e);
             page = null;
+            content = input;
+            redirects = List.of();
         }
         if (monitor.isCanceled()) {
+            release(redirects);
             return Status.CANCEL_STATUS;
         }
         Page shown = page;
+        ViewerInput shownContentOfInput = content;
+        List<Redirect> shownRedirectsOfInput = List.copyOf(redirects);
         Display display = host.getDisplay();
-        if (!display.isDisposed()) {
-            display.asyncExec(() -> finish(input, shown));
+        if (display.isDisposed()) {
+            release(shownRedirectsOfInput);
+            return Status.OK_STATUS;
+        }
+        try {
+            display.asyncExec(() -> finish(input, shownContentOfInput, shown, shownRedirectsOfInput));
+        } catch (RuntimeException e) {
+            // the display went meanwhile
+            release(shownRedirectsOfInput);
         }
         return Status.OK_STATUS;
     }
 
-    private void finish(ViewerInput input, Page page) {
-        if (disposed || stack.isDisposed() || input.stamp() != loadStamp || !owner.isCurrent(input)) {
+    private void finish(ViewerInput input, ViewerInput content, Page page, List<Redirect> redirects) {
+        if (disposed || stack.isDisposed() || input.stamp() != loadStamp || !owner.isCurrent(input)
+                || (page != null && !pages.contains(page))) {
+            release(redirects);
             return; // superseded: a newer load or selection owns the stack
         }
         loadJob = null;
         clearPages(page);
         if (page == null) {
+            release(redirects);
             showNothing(input);
             return;
         }
         try {
-            page.viewer.show(input);
+            page.viewer.show(content);
         } catch (RuntimeException e) {
             LOGGER.warn("Viewer {} could not show '{}'", page.viewer.id(), input.name(), e);
             clearPage(page);
+            release(redirects);
             showNothing(input);
             return;
         }
         page.hasContent = true;
         currentPage = page;
         shownInput = input;
+        // what the redirections of the previous input resolved goes once the
+        // viewers moved to this input
+        releaseShownRedirects();
+        shownContent = content;
+        shownRedirects = redirects;
         stackLayout.topControl = page.composite;
         stack.layout(true, true);
         owner.shown(input, page.viewer);
@@ -312,9 +389,29 @@ public final class SwtMultiViewer {
 
     private void showNothing(ViewerInput input) {
         clearPages(null);
+        releaseShownRedirects();
         showBlank();
         shownInput = input;
         owner.shown(input, null);
+    }
+
+    /** Releases the redirections of the input shown until now. UI thread. */
+    private void releaseShownRedirects() {
+        List<Redirect> previous = shownRedirects;
+        shownRedirects = List.of();
+        shownContent = null;
+        release(previous);
+    }
+
+    /** Hands the inputs given back to their viewers ({@link ContentRedirect#released}). Any thread. */
+    private static void release(List<Redirect> redirects) {
+        for (Redirect redirect : redirects) {
+            try {
+                redirect.viewer().released(redirect.input());
+            } catch (RuntimeException e) {
+                LOGGER.warn("A viewer could not release the content of '{}'", redirect.input().name(), e); //$NON-NLS-1$
+            }
+        }
     }
 
     private void showBlank() {
@@ -408,6 +505,15 @@ public final class SwtMultiViewer {
         return shownInput;
     }
 
+    /**
+     * What the current viewer shows: {@link #shownInput()}, or the input a
+     * redirection gave back for it (task T095, the referenced file viewer);
+     * {@code null} while blank.
+     */
+    public ViewerInput shownContent() {
+        return currentPage == null ? null : shownContent;
+    }
+
     /** Whether the blank page is on top. */
     public boolean isBlank() {
         return currentPage == null;
@@ -459,6 +565,7 @@ public final class SwtMultiViewer {
         }
         disposed = true;
         cancelLoad();
+        releaseShownRedirects();
         for (Page page : pages) {
             try {
                 page.viewer.dispose();

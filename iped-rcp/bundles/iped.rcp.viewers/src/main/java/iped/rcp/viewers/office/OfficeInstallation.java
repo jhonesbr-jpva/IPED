@@ -14,6 +14,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.utils.IOUtil;
 import iped.viewers.util.LibreOfficeFinder;
 import iped.viewers.util.UNOLibFinder;
 
@@ -53,6 +54,13 @@ public final class OfficeInstallation {
 
     /** The AWT bean of the office, which {@code UNOLibFinder.addUNOJars} adds. */
     static final String OFFICEBEAN_JAR = "officebean.jar"; //$NON-NLS-1$
+
+    /**
+     * The number of files of a complete extraction of the office zip: the
+     * legacy {@code LOExtractor.numSubitens}, under which the extraction folder
+     * is deleted and extracted again.
+     */
+    static final int EXTRACTED_FILES = 2876;
 
     private final Path home;
     private final boolean windows;
@@ -102,6 +110,53 @@ public final class OfficeInstallation {
             LOGGER.info("No LibreOffice found (installation root {}): the Office viewer is not registered", root); //$NON-NLS-1$
         }
         return found;
+    }
+
+    /**
+     * Whether {@link #find()} extracts the office zip first (task T095, step
+     * 4/4: the Preview shows the legacy label of the extraction meanwhile,
+     * {@link OfficeLookupViewer}): on Windows, without {@code -DlibreOfficePath}
+     * (which the finder also sets once it found an office), with the zip in the
+     * installation and without a complete extraction in the folder of the
+     * legacy finder, as {@code LibreOfficeFinder.getLOPath} and
+     * {@code LOExtractor.decompressLO} decide ({@code LibreOfficeFinder.java:26-33,61-67},
+     * {@code LOExtractor.java:37-46}). Counts the files of the extraction
+     * folder: never on the UI thread.
+     */
+    static boolean willExtract() {
+        return willExtract(isWindows(), System.getProperty(PATH_PROP), installRoot(),
+                System.getProperty("user.home")); //$NON-NLS-1$
+    }
+
+    /**
+     * @param windows  whether the system is Windows
+     * @param explicit the {@code libreOfficePath} property, or {@code null}
+     * @param root     the root of the IPED installation
+     * @param userHome the home folder of the user
+     * @return whether the lookup extracts the office zip of {@code root}
+     */
+    static boolean willExtract(boolean windows, String explicit, File root, String userHome) {
+        if (!windows || (explicit != null && !explicit.isBlank()) || root == null || userHome == null) {
+            return false;
+        }
+        if (!new File(root, OFFICE_ZIP).isFile()) {
+            return false;
+        }
+        File target = extractionFolder(userHome);
+        return !(target.exists() && IOUtil.countSubFiles(target) >= EXTRACTED_FILES);
+    }
+
+    /**
+     * The folder the legacy finder extracts the office into:
+     * {@code ~/.iped/libreoffice6}, or {@code ~/AppData/Local/iped/libreoffice6}
+     * when the former does not exist ({@code LibreOfficeFinder.getWinLOTarget}).
+     */
+    static File extractionFolder(String userHome) {
+        File path = new File(userHome + "/.iped/libreoffice6"); //$NON-NLS-1$
+        if (!path.exists()) {
+            path = new File(userHome + "/AppData/Local/iped/libreoffice6"); //$NON-NLS-1$
+        }
+        return path;
     }
 
     /**

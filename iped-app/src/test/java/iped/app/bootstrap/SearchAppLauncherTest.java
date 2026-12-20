@@ -95,6 +95,11 @@ import iped.engine.config.LocalConfig.RunTempFolder;
  * which its {@code LocalConfig} adopts ({@link RunTempFolderProbe}, the probe
  * of T213). Without a {@code LocalConfig.txt}, as in the legs of T198 and
  * T228, no folder: the line of before.
+ *
+ * <p>
+ * T095 (option (a) of the user decision "DS-02 (Wayland)"): in a Wayland
+ * session with XWayland the Linux script exports {@code GDK_BACKEND=x11}
+ * unless the user set one.
  */
 public class SearchAppLauncherTest {
 
@@ -553,6 +558,64 @@ public class SearchAppLauncherTest {
         // a -D after another argument is an application argument, as before
         received = runScript(script, ui, "--nologfile", "-DenableTriageGui");
         assertEquals(List.of("--nologfile", "-DenableTriageGui"), received.subList(1, received.size()));
+    }
+
+    /**
+     * T095 (option (a) of the user decision "DS-02 (Wayland)"): the Linux shim
+     * with the {@code sh} of the machine exports {@code GDK_BACKEND=x11} in a
+     * Wayland session with XWayland ({@code WAYLAND_DISPLAY} and
+     * {@code DISPLAY} set) when {@code GDK_BACKEND} is not set (an empty one
+     * counts as unset), so the UI runs on X11 through XWayland and the Office
+     * preview embeds the window of LibreOffice; a {@code GDK_BACKEND} the user
+     * set is kept, and without XWayland (no {@code DISPLAY}), in an X11 session
+     * (no {@code WAYLAND_DISPLAY}) or with neither, nothing is exported. The
+     * arguments are those of before, with and without {@code -multicases}.
+     */
+    @Test
+    public void theLinuxScriptExportsGdkBackendX11UnderXWayland() throws Exception {
+        assumeTrue("no sh on the PATH", shellAvailable());
+        File caseRoot = tmp.newFolder("case root");
+        File script = new File(caseRoot, "IPED-SearchApp.sh");
+        Files.copy(SCRIPT, script.toPath());
+        File ui = standInLauncher(caseRoot);
+        String marker = UUID.randomUUID().toString();
+        Files.writeString(new File(caseRoot, "case-root-marker.txt").toPath(), marker, StandardCharsets.UTF_8);
+        String list = new File(tmp.getRoot(), "my cases" + File.separator + "case list.txt").getAbsolutePath();
+        String[] args = { "--nologfile", "a b" };
+        List<String> expected = runScriptWithEnvironment(script, ui, Map.of(), args);
+        assertEquals("the case root first", marker, markerOf(ui));
+        assertEquals("unset", gdkBackendOf(ui));
+
+        Map<String, String> xwayland = Map.of("WAYLAND_DISPLAY", "wayland-0", "DISPLAY", ":0");
+        assertEquals(expected, runScriptWithEnvironment(script, ui, xwayland, args));
+        assertEquals("the UI runs on X11 through XWayland", "set:x11", gdkBackendOf(ui));
+        assertEquals("the case root first", marker, markerOf(ui));
+        // the same with -multicases, which only passes the user's arguments
+        assertEquals(List.of("-multicases", list), runScriptWithEnvironment(script, ui, xwayland, "-multicases", list));
+        assertEquals("set:x11", gdkBackendOf(ui));
+        assertNull("no case root with -multicases", markerOf(ui));
+
+        // a GDK_BACKEND the user set is kept
+        for (String backend : List.of("wayland", "x11", "wayland,x11")) {
+            Map<String, String> environment = new HashMap<>(xwayland);
+            environment.put("GDK_BACKEND", backend);
+            assertEquals(expected, runScriptWithEnvironment(script, ui, environment, args));
+            assertEquals("the GDK_BACKEND of the user is kept", "set:" + backend, gdkBackendOf(ui));
+        }
+        // an empty GDK_BACKEND counts as unset (GDK opens no display with it)
+        Map<String, String> empty = new HashMap<>(xwayland);
+        empty.put("GDK_BACKEND", "");
+        assertEquals(expected, runScriptWithEnvironment(script, ui, empty, args));
+        assertEquals("set:x11", gdkBackendOf(ui));
+
+        // a native Wayland session without XWayland, an X11 session: nothing exported
+        assertEquals(expected, runScriptWithEnvironment(script, ui, Map.of("WAYLAND_DISPLAY", "wayland-0"), args));
+        assertEquals("no XWayland: the UI stays on Wayland (DV-83)", "unset", gdkBackendOf(ui));
+        assertEquals(expected, runScriptWithEnvironment(script, ui, Map.of("DISPLAY", ":0"), args));
+        assertEquals("an X11 session needs nothing", "unset", gdkBackendOf(ui));
+        Map<String, String> emptyWayland = Map.of("WAYLAND_DISPLAY", "", "DISPLAY", ":0");
+        assertEquals(expected, runScriptWithEnvironment(script, ui, emptyWayland, args));
+        assertEquals("an empty WAYLAND_DISPLAY is no Wayland session", "unset", gdkBackendOf(ui));
     }
 
     /**
@@ -1132,9 +1195,10 @@ public class SearchAppLauncherTest {
 
     /**
      * The stand-in launcher {@code <caseRoot>/iped/ui/iped-ui}, executable: it
-     * records its arguments in {@code args.txt} and, when its first argument is a
+     * records its arguments in {@code args.txt}, when its first argument is a
      * folder holding the marker of the case root, that marker in
-     * {@code marker.txt}.
+     * {@code marker.txt}, and its {@code GDK_BACKEND} in {@code gdk.txt}
+     * ({@code set:<value>} or {@code unset}; T095).
      *
      * @return the folder of the launcher
      */
@@ -1145,7 +1209,9 @@ public class SearchAppLauncherTest {
         Files.writeString(launcher.toPath(), "#!/bin/sh\n" //
                 + "dir=\"$(dirname \"$0\")\"\n" //
                 + "for a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$dir/args.txt\"\n" //
-                + "if [ -f \"$1/case-root-marker.txt\" ]; then cat \"$1/case-root-marker.txt\" > \"$dir/marker.txt\"; fi\n",
+                + "if [ -f \"$1/case-root-marker.txt\" ]; then cat \"$1/case-root-marker.txt\" > \"$dir/marker.txt\"; fi\n"
+                + "if [ -n \"${GDK_BACKEND+x}\" ]; then printf 'set:%s\\n' \"$GDK_BACKEND\"; else printf 'unset\\n'; fi"
+                + " > \"$dir/gdk.txt\"\n",
                 StandardCharsets.UTF_8);
         launcher.setExecutable(true);
         return ui;
@@ -1154,6 +1220,45 @@ public class SearchAppLauncherTest {
     /** Runs the shim with {@code sh}; returns the arguments the stand-in launcher received. */
     private static List<String> runScript(File script, File ui, String... args) throws Exception {
         return runScriptIn(null, script, ui, args);
+    }
+
+    /**
+     * Runs the shim with {@code sh} with the display variables of
+     * {@code environment} ({@code WAYLAND_DISPLAY}, {@code DISPLAY} and
+     * {@code GDK_BACKEND}; the ones it does not name are removed); returns the
+     * arguments the stand-in launcher received (T095).
+     */
+    private static List<String> runScriptWithEnvironment(File script, File ui, Map<String, String> environment,
+            String... args) throws Exception {
+        List<String> command = new ArrayList<>(List.of("sh", script.getAbsolutePath().replace('\\', '/')));
+        command.addAll(Arrays.asList(args));
+        File received = new File(ui, "args.txt");
+        Files.deleteIfExists(received.toPath());
+        Files.deleteIfExists(new File(ui, "marker.txt").toPath());
+        Files.deleteIfExists(new File(ui, "gdk.txt").toPath());
+        File log = new File(ui.getParentFile(), "sh.log");
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log);
+        Map<String, String> env = builder.environment();
+        for (String variable : List.of("WAYLAND_DISPLAY", "DISPLAY", "GDK_BACKEND")) {
+            env.remove(variable);
+        }
+        env.putAll(environment);
+        Process process = builder.start();
+        if (!process.waitFor(60, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("sh did not end: " + command);
+        }
+        String output = Files.readString(log.toPath(), StandardCharsets.UTF_8);
+        assertEquals(command + " " + environment + ": " + output, 0, process.exitValue());
+        assertTrue(command + ": the launcher was not started: " + output, received.isFile());
+        return Files.readAllLines(received.toPath(), StandardCharsets.UTF_8);
+    }
+
+    /** The {@code GDK_BACKEND} the stand-in launcher had: {@code set:<value>} or {@code unset}. */
+    private static String gdkBackendOf(File ui) throws IOException {
+        File gdk = new File(ui, "gdk.txt");
+        assertTrue("the stand-in launcher recorded no GDK_BACKEND", gdk.isFile());
+        return Files.readString(gdk.toPath(), StandardCharsets.UTF_8).trim();
     }
 
     /**
