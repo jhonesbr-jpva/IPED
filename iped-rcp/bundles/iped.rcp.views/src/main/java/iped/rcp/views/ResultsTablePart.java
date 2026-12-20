@@ -1652,7 +1652,13 @@ public class ResultsTablePart {
                     highlighted.complete(null);
                     return;
                 }
-                new SpecializedHighlight(current, sequence, resolved, selection, highlighted, stop).start();
+                try {
+                    new SpecializedHighlight(current, sequence, resolved, selection, highlighted, stop).start();
+                } catch (RuntimeException | Error e) {
+                    // this Job does not wait for a highlight that failed
+                    highlighted.complete(null);
+                    throw e;
+                }
             });
         } catch (SWTException e) {
             // the display went away
@@ -1810,6 +1816,16 @@ public class ResultsTablePart {
         /** One slice; the next one is posted while rows remain. */
         @Override
         public void run() {
+            try {
+                slice();
+            } catch (RuntimeException | Error e) {
+                // the Job waiting for the highlight does not wait for a failed one
+                done.complete(null);
+                throw e;
+            }
+        }
+
+        private void slice() {
             if (stop.get() || table.isDisposed() || rendered != shown || sharedSelections.get() != sequence
                     || table.getSelectionCount() != expected) {
                 // another result set, a newer shared selection or another
@@ -1840,12 +1856,14 @@ public class ResultsTablePart {
                         }
                     } finally {
                         highlightingRows = false;
-                    }
-                    if (leftCount > 0) {
-                        // the rows SWT asked while highlighting them are asked
-                        // again when painted (no message with the redraw off)
-                        table.clear(Arrays.copyOf(leftRows, leftCount));
-                        leftCount = 0;
+                        if (leftCount > 0 && !table.isDisposed()) {
+                            // the rows SWT asked while highlighting them are
+                            // asked again when painted (no message with the
+                            // redraw off)
+                            int[] left = Arrays.copyOf(leftRows, leftCount);
+                            leftCount = 0;
+                            table.clear(left);
+                        }
                     }
                     next = end;
                     if (System.nanoTime() - deadline >= 0) {
@@ -1854,12 +1872,14 @@ public class ResultsTablePart {
                 }
             } finally {
                 attachOwnerDraw(ownerDraw);
-                table.setRedraw(true);
+                if (!table.isDisposed()) {
+                    table.setRedraw(true);
+                }
             }
-            long slice = System.nanoTime() - sliceStart;
+            long took = System.nanoTime() - sliceStart;
             slices++;
-            busyNanos += slice;
-            longestNanos = Math.max(longestNanos, slice);
+            busyNanos += took;
+            longestNanos = Math.max(longestNanos, took);
             expected = inverse ? count - next : next;
             if (next < work.length) {
                 table.getDisplay().asyncExec(this);
