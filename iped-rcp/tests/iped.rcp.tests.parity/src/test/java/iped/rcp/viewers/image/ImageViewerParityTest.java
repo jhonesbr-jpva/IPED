@@ -108,9 +108,11 @@ import iped.viewers.util.ImageMetadataUtil;
  * The fixtures are generated (JPEG, PNG, BMP, GIF, gray, translucent, RGBA
  * without transparency, large, the EXIF orientations, CMYK through the
  * external converter, multi-page TIFF with and without compression, mosaic)
- * or taken from the repository (PSD, TIFF, the Lena images, JPEG 2000 through
- * the external converter) and from the test resources (WebP). With
- * {@code -Dcase.dir}, the images and TIFFs of the case are compared too.
+ * or taken from the repository (PSD and JPEG 2000 through the external
+ * converter, TIFF, the Lena images) and from the test resources (WebP). The
+ * fixtures only the external converter decodes are required only when it is
+ * configured (with {@code -Diped.install.dir}, the ImageMagick of a release).
+ * With {@code -Dcase.dir}, the images and TIFFs of the case are compared too.
  *
  * <p>
  * Where the legacy viewer cannot rotate an image (its rotation creates the
@@ -556,8 +558,14 @@ class ImageViewerParityTest {
             }
         }
         if (root != null) {
-            for (String name : new String[] { "test_OCR.psd", "test_lenaJpeg.jpg", "test_lenaPng.png",
-                    "test_lenaBmp.bmp", "test_horseGif.gif" }) {
+            // PSD: the legacy viewer decodes it only through the external converter, like the CMYK JPEG,
+            // so a build without the ImageMagick of a release does not require it (T132)
+            Path psd = root.resolve(TEST_FILES + "test_OCR.psd");
+            if (Files.isRegularFile(psd)) {
+                files.add(new Fixture(psd, converter));
+            }
+            for (String name : new String[] { "test_lenaJpeg.jpg", "test_lenaPng.png", "test_lenaBmp.bmp",
+                    "test_horseGif.gif" }) {
                 Path file = root.resolve(TEST_FILES + name);
                 if (Files.isRegularFile(file)) {
                     files.add(new Fixture(file, true));
