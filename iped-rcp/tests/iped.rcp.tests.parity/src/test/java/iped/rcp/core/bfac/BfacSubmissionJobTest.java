@@ -14,6 +14,7 @@ import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -74,8 +75,10 @@ import iped.engine.data.ItemId;
 class BfacSubmissionJobTest {
 
     private static final long TIMEOUT_MS = 60_000;
+    private static final String HOSTNAME_PROPERTY = "jdk.internal.httpclient.disableHostnameVerification";
 
     private static FakeBfacServer server;
+    private static String hostnamePropertyBefore;
     private static Path realHome;
     private static Map<String, String> realHomeBefore;
 
@@ -87,6 +90,16 @@ class BfacSubmissionJobTest {
 
     @BeforeAll
     static void startTheServer() throws Exception {
+        // the JDK HTTP client stack of this JVM is set up before the client
+        // class loads: the JDK reads the JVM-wide property of the static
+        // initializer of BfacApiClient once, when that stack is first used, so
+        // the property then turns off the host name checks of no other test of
+        // this JVM, which the parity tests share (the clients here only reach
+        // the loopback over plain HTTP)
+        hostnamePropertyBefore = System.getProperty(HOSTNAME_PROPERTY);
+        try (HttpClient warmUp = HttpClient.newHttpClient()) {
+            assertNotNull(warmUp);
+        }
         String testHome = System.getProperty(BfacHome.HOME_PROP);
         assertNotNull(testHome, "the harness must give the BFAC client a test home (-D" + BfacHome.HOME_PROP + ")");
         realHome = Path.of(System.getProperty("user.home"), ".bfac");
@@ -105,6 +118,11 @@ class BfacSubmissionJobTest {
     static void stopTheServer() throws Exception {
         if (server != null) {
             server.close();
+        }
+        if (hostnamePropertyBefore == null) {
+            System.clearProperty(HOSTNAME_PROPERTY);
+        } else {
+            System.setProperty(HOSTNAME_PROPERTY, hostnamePropertyBefore);
         }
         if (realHome != null) {
             assertEquals(realHomeBefore, snapshot(realHome), "the real ~/.bfac of the user is untouched");
