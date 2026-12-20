@@ -50,7 +50,9 @@ import org.slf4j.LoggerFactory;
  * export no package of the bridge, and the wrapper {@value #WRAPPER} exports
  * neither DockingFrames ({@code bibliothek.*}) nor DeltaHex
  * ({@code org.exbin.deltahex.*}): no RCP class uses them since the bridge and
- * the bridged hex viewer left (the jars stay embedded until task T144).</li>
+ * the bridged hex viewer left (the DockingFrames and DeltaHex Swing jars left
+ * the wrapper in task T144, {@link WrapperPruneProductTest}; deltahex-core and
+ * deltahex-delta stay, dormant).</li>
  * </ul>
  * Without the materialized product (a run outside the reactor build) the
  * product leg is skipped; the fixture leg always runs and shows that the guard

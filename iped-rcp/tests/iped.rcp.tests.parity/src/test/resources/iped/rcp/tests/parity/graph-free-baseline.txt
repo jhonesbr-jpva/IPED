@@ -17,10 +17,12 @@
 #   reason  why it is still there, in English, without ';'
 #
 # The baseline only shrinks: an entry that matches no jar fails the test, like the allowlist of the
-# toolkit guard (T121), and so does a graph jar without an entry. It starts with the Neo4j, server and
-# Kharon jars the wrapper embeds today; task T144 shrinks it to neo4j-graphdb-api and its dependencies,
-# which stay dormant in iped.rcp.libs until feature 010 (variant A of DS-08 and the row "DS-08 (jar da
-# API)": the case configuration instantiates GraphTask in the UI JVM too).
+# toolkit guard (T121), and so does a graph jar without an entry. It started (T206) with the Neo4j,
+# server and Kharon jars the wrapper embedded then; task T144 (2026-12-20) shrank it to neo4j-graphdb-api
+# and its dependencies, which stay dormant in iped.rcp.libs until feature 010 (variant A of DS-08 and
+# the row "DS-08 (jar da API)": the case configuration instantiates GraphTask in the UI JVM too). The
+# Bolt client (neo4j-java-driver), the zip of the Neo4j server stack (iped-graph-server-*, through the
+# iped-app classes jar) and Kharon left the wrapper in T144: the name rules still find them.
 
 iped.rcp.libs -> org.neo4j:neo4j-graphdb-api ; graph API of the engine, linked when the case configuration instantiates GraphTask in the UI JVM, dormant until feature 010
 iped.rcp.libs -> org.neo4j:annotations ; dependency of neo4j-graphdb-api, which stays with it until feature 010
@@ -29,6 +31,3 @@ iped.rcp.libs -> org.neo4j:neo4j-resource ; dependency of neo4j-graphdb-api, whi
 iped.rcp.libs -> org.neo4j:neo4j-collections ; dependency of neo4j-graphdb-api, which stays with it until feature 010
 iped.rcp.libs -> org.neo4j:neo4j-gql-status ; dependency of neo4j-common, which stays with neo4j-graphdb-api until feature 010
 iped.rcp.libs -> org.neo4j:neo4j-unsafe ; dependency of neo4j-collections, which stays with neo4j-graphdb-api until feature 010
-iped.rcp.libs -> org.neo4j.driver:neo4j-java-driver ; Bolt client of the engine graph service, used only by the graph UI, which T144 takes out of the wrapper
-iped.rcp.libs -> iped-graph-server-* ; zip of the Neo4j server stack, embedded through the iped-app classes jar dependency, which T144 takes out with that jar
-iped.rcp.libs -> kharon-* ; Swing graph library of the legacy graph UI of iped-app, embedded through the iped-app classes jar, which T144 takes out of the wrapper

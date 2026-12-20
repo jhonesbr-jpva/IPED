@@ -14,6 +14,15 @@
       see LICENSE.txt in the repository root).
    </license>
 
+   <!-- iped.rcp.sleuthkit and iped.rcp.libs reach the product as folders
+        (task T204): the Eclipse-BundleShape: dir header that the
+        maven-bundle-plugin writes into their manifests (the bnd instructions
+        of bundles/iped.rcp.sleuthkit/pom.xml and bundles/iped.rcp.libs/pom.xml)
+        decides the shape, and the p2 publisher of Tycho marks their units
+        zipped=true. The unpack="false" of the two lines below has no effect on
+        the shape; it stays so that the p2 metadata of the feature does not
+        change (task T155, the part without a decision). WrapperBundleShapeTest
+        checks the folders of the materialized product. -->
    <plugin id="iped.rcp.sleuthkit" download-size="0" install-size="0" version="0.0.0" unpack="false"/>
    <plugin id="iped.rcp.libs" download-size="0" install-size="0" version="0.0.0" unpack="false"/>
    <plugin id="iped.rcp.api" download-size="0" install-size="0" version="0.0.0" unpack="false"/>

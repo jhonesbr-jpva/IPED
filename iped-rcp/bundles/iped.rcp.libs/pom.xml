@@ -10,7 +10,9 @@
     </parent>
 
     <!-- Wrapper bundle encapsulating iped-engine and its full (non-OSGi)
-         dependency tree as a single OSGi class space (T006, research R3).
+         dependency tree as a single OSGi class space (T006, research R3),
+         with iped-geo and iped-bfac and without the jars of the exclusions
+         below (T144).
          The engine keeps running on a flat classpath inside this bundle —
          no dependency is converted individually (FR-028). Built with the
          Felix maven-bundle-plugin (not Tycho) and consumed by the Tycho
@@ -25,33 +27,178 @@
     <artifactId>iped.rcp.libs</artifactId>
     <packaging>bundle</packaging>
 
+    <!-- T144 (decisions PRJ-2 (a), INT-9 (a), DS-02 (a) and DS-08 of the
+         user, 2026-12-08): the wrapper embeds iped-engine, iped-geo and
+         iped-bfac with their dependency trees, no longer the "classes" jar of
+         iped-app. That jar carried the whole legacy Swing UI (ui/, graph/,
+         timelinegraph/) into this class space, with the UI-only jars that
+         came only through it: Kharon, JFreeChart and jfreechartextensions,
+         jcalendar, jcommander and the zip of the Neo4j server stack
+         (iped-graph-server-*-neo4j). No RCP bundle has read a class or a
+         resource of iped-app since T143 (bridge deleted) and T207 (copies of
+         the legacy icons in iped.rcp.core). The parity harness keeps the
+         classes jar as a test dependency of its own, for the legacy oracles.
+
+         The classes of the modules the engine depends on stay embedded,
+         dormant, Swing and JavaFX ones included (INT-9 (a)): iped-viewers-api
+         and -impl, iped-utils, iped-geo (the GeofileParser of
+         ParserConfig.xml and the map resources) and iped-bfac (the BFAC
+         client that T114 ports to SWT/JFace, decision T114 (a') of
+         2026-12-12, with its Swing classes dormant).
+
+         The exclusions below take out the jars that only the legacy Swing
+         UI, the NOA office bean or the processing use, so that no UI JVM
+         path needs them (checked on the class load record of the whole
+         SWTBot suite before the prune):
+         - DockingFrames (common and core), the IcePDF viewer and the DeltaHex
+           Swing components: Swing only; icepdf-core stays (PDF text and
+           thumbnails), and so do deltahex-core, deltahex-delta and
+           exbin-binary_data, which are not Swing;
+         - org.eclipse:swt 4.527 and officebean, the window and AWT bean of
+           NOA (the SWT signatures of IDesktopService and
+           LocalOfficeConnectionGhost): the Office viewer of the RCP embeds
+           LibreOffice through UNO without NOA (DS-02 (a)). The UNO runtime
+           libreoffice-7.2.2.jar stays: the child-first UnoClassLoader of
+           iped.rcp.viewers reads it as a file of this folder bundle
+           (lib/libreoffice-7.2.2.jar, spike S3), and so do noa-libre and
+           com.ice:registry, whose ApplicationAssistant is how
+           iped.viewers.util.LibreOfficeFinder finds the LibreOffice of the
+           system on Linux;
+         - the JavaCPP FFmpeg with its natives: only the VideoThumbsMaker of
+           the processing uses it (video thumbnails come from the case);
+         - junit 4.10 and hamcrest-core 1.1, test libraries that json-simple
+           declares at compile scope;
+         - the Bolt client of Neo4j (neo4j-java-driver) and what only it
+           brings (reactive-streams, reactor-core, netty-*,
+           netty-tcnative-classes): the RCP GUI has no graph in this release
+           (DS-08, T206). The graph API (neo4j-graphdb-api) stays dormant with
+           its closure, eclipse-collections included (BitmapBookmarks): the
+           case configuration instantiates GraphTask in the UI JVM too, and
+           linking it resolves org.neo4j.graphdb.Label, until feature 010
+           (row "DS-08 (jar da API)"). RcpGraphFreeProductTest and its
+           baseline guard the graph jars.
+         iped-geo repeats the exclusions: it declares DockingFrames itself and
+         shares iped-viewers-api and iped-parsers-impl with iped-engine (Maven
+         keeps the first of two declarations at the same depth), so the list
+         does not depend on the order of the declarations. iped-bfac brings
+         none of these jars outside its own iped-engine, which the direct one
+         replaces. WrapperPruneProductTest checks the Bundle-ClassPath of the
+         materialized product and the artifact of this module. -->
     <dependencies>
         <dependency>
             <groupId>iped</groupId>
             <artifactId>iped-engine</artifactId>
             <version>${project.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.dockingframes</groupId>
+                    <artifactId>docking-frames-common</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.dockingframes</groupId>
+                    <artifactId>docking-frames-core</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>com.github.pcorless.icepdf</groupId>
+                    <artifactId>icepdf-viewer</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.exbin.deltahex</groupId>
+                    <artifactId>deltahex-swing</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.exbin.deltahex</groupId>
+                    <artifactId>deltahex-highlight-swing</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.eclipse</groupId>
+                    <artifactId>swt</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.libreoffice</groupId>
+                    <artifactId>officebean</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>ffmpeg</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>javacpp</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>junit</groupId>
+                    <artifactId>junit</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.hamcrest</groupId>
+                    <artifactId>hamcrest-core</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.neo4j.driver</groupId>
+                    <artifactId>neo4j-java-driver</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
-        <!-- US3 (T034-T036): the legacy specialized views live in iped-app
-             (timelinegraph/) and iped-geo (map). They are embedded
-             into the SAME single class space (research R3) so the legacy
-             code keeps its flat-classpath assumptions; the RCP parts hosted
-             them through SWT_AWT until the map (T137 (2/2)) and the time
-             chart (T141) became SWT/JFace; the bridge classes of the RCP left
-             in T143, and the legacy UI classes stay embedded and unused until
-             T144 (the RCP still reads classes of iped-geo without toolkit). Brings the UI-only transitive deps
-             (kharon, jfreechart(extensions), jcalendar, iped-geo). The graph/
-             of iped-app, out of the RCP GUI since T206 (decision DS-08), and
-             Kharon stay embedded and unused until T144 (RcpGraphFreeProductTest
-             and its baseline). Removed at cut-over together with the
-             retirement plan of T059 (bridged packages relocate then). -->
         <dependency>
             <groupId>iped</groupId>
-            <artifactId>iped-app</artifactId>
+            <artifactId>iped-geo</artifactId>
             <version>${project.version}</version>
-            <!-- the classifierless iped-app jar is the hashdb subset (its
-                 jar executions overwrite the main artifact); the full
-                 classes live in the attached "classes" jar -->
-            <classifier>classes</classifier>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.dockingframes</groupId>
+                    <artifactId>docking-frames-common</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.dockingframes</groupId>
+                    <artifactId>docking-frames-core</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>com.github.pcorless.icepdf</groupId>
+                    <artifactId>icepdf-viewer</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.exbin.deltahex</groupId>
+                    <artifactId>deltahex-swing</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.exbin.deltahex</groupId>
+                    <artifactId>deltahex-highlight-swing</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.eclipse</groupId>
+                    <artifactId>swt</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.libreoffice</groupId>
+                    <artifactId>officebean</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>ffmpeg</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>javacpp</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>junit</groupId>
+                    <artifactId>junit</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.hamcrest</groupId>
+                    <artifactId>hamcrest-core</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.neo4j.driver</groupId>
+                    <artifactId>neo4j-java-driver</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>iped</groupId>
+            <artifactId>iped-bfac</artifactId>
+            <version>${project.version}</version>
         </dependency>
     </dependencies>
 
@@ -115,7 +262,7 @@
                              parts adapted to the part visibility, T034/T036)
                              is no longer exported since T143, which deleted
                              the bridge: no part was bridged since T137 (2/2)
-                             and T141. The jars stay embedded until T144. -->
+                             and T141. The jars left the wrapper in T144. -->
                         <!-- All re-exports are x-internal (T049, ui-extension-api
                              contract): the wrapper is internal plumbing for the
                              first-party RCP bundles. Third parties compile against
@@ -177,10 +324,10 @@
                              scripting); let unresolved loads fall through. -->
                         <DynamicImport-Package>*</DynamicImport-Package>
                         <_nouses>true</_nouses>
-                        <!-- Some legacy UI jars embedded via iped-app (US3)
-                             reference classes living in the default package;
-                             bnd flags that as an Import-Package error, but
-                             this bundle imports nothing (!*) so the finding
+                        <!-- Some legacy UI jars embedded via iped-app (US3,
+                             until T144) referenced classes living in the default
+                             package; bnd flags that as an Import-Package error,
+                             but this bundle imports nothing (!*) so the finding
                              is irrelevant - downgrade ONLY that message. -->
                         <_fixupmessages>"The default package*";is:=warning</_fixupmessages>
                         <!-- Do not turn the OSGi bundle annotations of embedded
@@ -193,10 +340,12 @@
                              This does not cover the packages that embedded jars
                              annotate with @Export: bnd exports them anyway, and a
                              negation in Export-Package does not remove them.
-                             That already happened to netty's shaded jctools, and
-                             since the upstream merge also to log4j 2.26.1 (api,
-                             core, web, its org.slf4j.impl binding) and javacpp.
-                             Nothing in the product imports those packages. -->
+                             That happened to netty's shaded jctools and, since
+                             the upstream merge, to log4j 2.26.1 (api, core, web,
+                             its org.slf4j.impl binding) and javacpp; netty and
+                             javacpp left the wrapper in T144, and only the log4j
+                             packages remain. Nothing in the product imports
+                             them. -->
                         <_bundleannotations>!*</_bundleannotations>
                         <_failok>false</_failok>
                     </instructions>

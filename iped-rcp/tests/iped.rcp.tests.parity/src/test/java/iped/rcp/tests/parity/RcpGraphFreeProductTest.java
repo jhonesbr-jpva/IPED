@@ -55,10 +55,11 @@ import org.slf4j.LoggerFactory;
  * </ul>
  * The baseline only shrinks, like the allowlist of the toolkit guard
  * ({@link RcpToolkitFreeBytecodeTest}, T121): an entry that matches no jar of
- * a platform fails the test. It starts with the Neo4j, server and Kharon jars
- * the wrapper embeds today, and task T144 shrinks it to
+ * a platform fails the test. It started with the Neo4j, server and Kharon jars
+ * the wrapper embedded then, and task T144 shrank it to
  * {@code neo4j-graphdb-api} and its dependencies, which stay dormant in the
- * wrapper until feature 010 (variant A of DS-08).
+ * wrapper until feature 010 (variant A of DS-08); the Bolt client, the server
+ * zip and Kharon left the wrapper with it ({@link WrapperPruneProductTest}).
  *
  * <p>
  * Without the materialized product (a run outside the reactor build) the
