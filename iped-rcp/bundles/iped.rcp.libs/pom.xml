@@ -32,9 +32,13 @@
          iped-bfac with their dependency trees, no longer the "classes" jar of
          iped-app. That jar carried the whole legacy Swing UI (ui/, graph/,
          timelinegraph/) into this class space, with the UI-only jars that
-         came only through it: Kharon, JFreeChart and jfreechartextensions,
-         jcalendar, jcommander and the zip of the Neo4j server stack
-         (iped-graph-server-*-neo4j). No RCP bundle has read a class or a
+         came only through it (Kharon, JFreeChart and jfreechartextensions,
+         jcalendar) and the zip of the Neo4j server stack
+         (iped-graph-server-*-neo4j); its jcommander 1.72 gives way to the
+         1.82 of zxing javase, and RoaringBitmap/shims and
+         error_prone_annotations take the versions of the release lib/
+         (0.9.45 and 2.38.0), now that iped-geo and iped-bfac are one level
+         up in the tree. No RCP bundle has read a class or a
          resource of iped-app since T143 (bridge deleted) and T207 (copies of
          the legacy icons in iped.rcp.core). The parity harness keeps the
          classes jar as a test dependency of its own, for the legacy oracles.
