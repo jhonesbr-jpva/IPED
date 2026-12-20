@@ -61,18 +61,36 @@ import iped.rcp.viewers.office.OfficeProfile;
  * ({@code application/x-emule-known-met-entry}) reference files by an
  * {@code edonkey} hash the processing does not compute: references the case
  * does not have.</li>
+ * <li>Since task T142, one item of every family of the viewers of the Preview
+ * that the shared case did not have, for {@code ViewerStackTest}: the images of
+ * the parser fixtures (PNG, JPEG, GIF and TIFF), a hand-written HTML page
+ * ({@value #HTML_PAGE}: the terms {@value #TERM_HTML} and
+ * {@value #TERM_HTML_SECOND} on a page that a green block fills), a generated
+ * WAV of one second of silence ({@value #AUDIO_WAV}), an e-mail
+ * ({@code test_rfc822}), an Outlook message ({@code test_msgSample.msg}), a PDF
+ * ({@code test_pdfResumes.pdf}), a plain text no viewer takes
+ * ({@value #PLAIN_TEXT}) and the chat databases of the parser fixtures under
+ * the names their parsers expect: WhatsApp ({@code msgstore.db} and
+ * {@code wa.db}), Telegram ({@code cache4.db} with its {@code userconfing.xml})
+ * and Skype ({@code main.db}).</li>
  * </ul>
- * The processing runs as in {@code GoToChatTest}, with the default
- * configuration of the release and a home, a temporary folder and a log of its
- * own, so the {@code ~/.iped} of the user is not written. Never POI here: the
- * wrapper exports only POI {@code hsmf}, {@code hmef} and {@code util}.
+ * Without an office ({@code null}) the conversions are skipped, and the case
+ * has everything else (its version marker says so, so a run with an office
+ * processes it again). The processing runs as in {@code GoToChatTest}, with
+ * the default configuration of the release and a home, a temporary folder and
+ * a log of its own, so the {@code ~/.iped} of the user is not written. Never
+ * POI here: the wrapper exports only POI {@code hsmf}, {@code hmef} and
+ * {@code util}.
  */
 final class OfficeFixtures {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(OfficeFixtures.class);
 
     /** The version of the fixture list: change it when the list changes, so the case is processed again. */
-    static final String VERSION = "T095-4"; //$NON-NLS-1$
+    static final String VERSION = "T142-1"; //$NON-NLS-1$
+
+    /** The suffix of the version of a case processed without an office (no converted documents). */
+    private static final String NO_OFFICE = "-no-office"; //$NON-NLS-1$
 
     /** A term of every known-content document. */
     static final String TERM_ALPHA = "ipedofficealpha"; //$NON-NLS-1$
@@ -113,6 +131,38 @@ final class OfficeFixtures {
     /** The type of the entries of an eMule known.met list, which the referenced file viewer takes. */
     static final String KNOWN_MET_ENTRY = "application/x-emule-known-met-entry"; //$NON-NLS-1$
 
+    /** The images of the parser fixtures (task T142), in the evidence. */
+    static final String IMAGE_PNG = "image.png"; //$NON-NLS-1$
+    static final String IMAGE_JPEG = "image.jpg"; //$NON-NLS-1$
+    static final String IMAGE_GIF = "image.gif"; //$NON-NLS-1$
+    static final String IMAGE_TIFF = "image.tiff"; //$NON-NLS-1$
+
+    /** The hand-written HTML page (task T142), in the evidence. */
+    static final String HTML_PAGE = "stack-page.html"; //$NON-NLS-1$
+
+    /** A term of the HTML page: three times in its text. */
+    static final String TERM_HTML = "ipedstackgamma"; //$NON-NLS-1$
+
+    /** A second term of the HTML page: once. */
+    static final String TERM_HTML_SECOND = "ipedstackdelta"; //$NON-NLS-1$
+
+    /** The green of the block that fills the HTML page (the render check of VW-14). */
+    static final int[] HTML_GREEN = { 0, 180, 0 };
+
+    /** The generated WAV (task T142), in the evidence. */
+    static final String AUDIO_WAV = "audio.wav"; //$NON-NLS-1$
+
+    /** The e-mail, the Outlook message and the PDF of the parser fixtures (task T142), in the evidence. */
+    static final String MAIL_EML = "mail.eml"; //$NON-NLS-1$
+    static final String OUTLOOK_MSG = "outlook.msg"; //$NON-NLS-1$
+    static final String DOCUMENT_PDF = "document.pdf"; //$NON-NLS-1$
+
+    /** A plain text, which no viewer of the Preview takes (task T142), in the evidence. */
+    static final String PLAIN_TEXT = "notes.txt"; //$NON-NLS-1$
+
+    /** The chat databases of the parser fixtures (task T142), by their names in the evidence. */
+    static final Map<String, String> CHAT_DATABASES = chatDatabases();
+
     private static final String TEST_FILES = "iped-parsers/iped-parsers-impl/src/test/resources/test-files"; //$NON-NLS-1$
 
     private static final Duration PROCESSING_TIMEOUT = Duration.ofMinutes(20);
@@ -143,7 +193,9 @@ final class OfficeFixtures {
      * The synthetic case, processed now when the cache does not have this
      * version of it.
      *
-     * @param office      the office of the legs, for the conversions
+     * @param office      the office of the legs, for the conversions, or
+     *                    {@code null}: the case without the converted
+     *                    documents (task T142)
      * @param installRoot the release that processes the case
      * @return the case folder
      */
@@ -152,7 +204,8 @@ final class OfficeFixtures {
         assertTrue("the harness points no file into target/ (-Diped.rcp.recentcases.file)", folder != null);
         Path caseDir = folder.resolve("case"); //$NON-NLS-1$
         Path marker = folder.resolve("case.ready"); //$NON-NLS-1$
-        if (Files.isRegularFile(marker) && VERSION.equals(Files.readString(marker, StandardCharsets.UTF_8).trim())
+        String version = office == null ? VERSION + NO_OFFICE : VERSION;
+        if (Files.isRegularFile(marker) && version.equals(Files.readString(marker, StandardCharsets.UTF_8).trim())
                 && Files.isDirectory(caseDir.resolve(IPEDSource.MODULE_DIR))) {
             return caseDir;
         }
@@ -168,7 +221,7 @@ final class OfficeFixtures {
         generate(office, evidence, folder.resolve("sources"), convert); //$NON-NLS-1$
         long generated = System.nanoTime();
         process(installRoot, evidence, caseDir, Files.createDirectories(folder.resolve("processing"))); //$NON-NLS-1$
-        Files.writeString(marker, VERSION, StandardCharsets.UTF_8);
+        Files.writeString(marker, version, StandardCharsets.UTF_8);
         LOGGER.info("T095: Office fixtures generated in {} s and processed by the release into {} in {} s", //$NON-NLS-1$
                 TimeUnit.NANOSECONDS.toSeconds(generated - start), caseDir,
                 TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - generated));
@@ -179,34 +232,36 @@ final class OfficeFixtures {
      * Writes the documents of known content into {@code evidence}: the flat ODF
      * sources in {@code sources}, converted with the profile and the temporary
      * folder of the office in {@code convert} (a short folder, deleted at the
-     * end).
+     * end; no conversion without an office), and the other fixtures.
      */
     static void generate(OfficeInstallation office, Path evidence, Path sources, Path convert) throws Exception {
         Files.createDirectories(sources);
         Path text = write(sources.resolve("office-text.fodt"), fodt()); //$NON-NLS-1$
         Path sheets = write(sources.resolve("office-sheets.fods"), fods()); //$NON-NLS-1$
         Path slides = write(sources.resolve("office-slides.fodp"), fodp()); //$NON-NLS-1$
-        Map<String, Path> conversions = new LinkedHashMap<>();
-        conversions.put("docx", text); //$NON-NLS-1$
-        conversions.put("xlsx", sheets); //$NON-NLS-1$
-        conversions.put("ods", sheets); //$NON-NLS-1$
-        conversions.put("pptx", slides); //$NON-NLS-1$
-        conversions.put("pps", slides); //$NON-NLS-1$
-        conversions.put("ppsx", slides); //$NON-NLS-1$
-        Path profile = convert.resolve("u"); //$NON-NLS-1$
-        Path temp = Files.createDirectories(convert.resolve("t")); //$NON-NLS-1$
-        OfficeProfile.write(profile, temp);
-        try {
-            for (Map.Entry<String, Path> conversion : conversions.entrySet()) {
-                convert(office, profile, temp, conversion.getValue(), conversion.getKey(), evidence);
+        if (office != null) {
+            Map<String, Path> conversions = new LinkedHashMap<>();
+            conversions.put("docx", text); //$NON-NLS-1$
+            conversions.put("xlsx", sheets); //$NON-NLS-1$
+            conversions.put("ods", sheets); //$NON-NLS-1$
+            conversions.put("pptx", slides); //$NON-NLS-1$
+            conversions.put("pps", slides); //$NON-NLS-1$
+            conversions.put("ppsx", slides); //$NON-NLS-1$
+            Path profile = convert.resolve("u"); //$NON-NLS-1$
+            Path temp = Files.createDirectories(convert.resolve("t")); //$NON-NLS-1$
+            OfficeProfile.write(profile, temp);
+            try {
+                for (Map.Entry<String, Path> conversion : conversions.entrySet()) {
+                    convert(office, profile, temp, conversion.getValue(), conversion.getKey(), evidence);
+                }
+            } finally {
+                deleteTree(convert);
             }
-        } finally {
-            deleteTree(convert);
+            // LibreOffice 6.1 writes its PPSX with the content type of a presentation, which the
+            // processing types as a PPTX: the fixture gets the content type of a slide show, as
+            // PowerPoint writes it (step 2/4)
+            makeSlideShow(evidence.resolve(SLIDES_PPSX));
         }
-        // LibreOffice 6.1 writes its PPSX with the content type of a presentation, which the
-        // processing types as a PPTX: the fixture gets the content type of a slide show, as
-        // PowerPoint writes it (step 2/4)
-        makeSlideShow(evidence.resolve(SLIDES_PPSX));
         Files.writeString(evidence.resolve(TABLE_CSV), CSV, StandardCharsets.UTF_8);
         Files.copy(repositoryFile("test_mockDoc1.docx"), evidence.resolve(MOCK_DOCX), //$NON-NLS-1$
                 StandardCopyOption.REPLACE_EXISTING);
@@ -220,8 +275,74 @@ final class OfficeFixtures {
         Files.write(evidence.resolve(CAD_DWG), dwg());
         Files.copy(repositoryFile("test_known.met"), evidence.resolve(KNOWN_MET), //$NON-NLS-1$
                 StandardCopyOption.REPLACE_EXISTING);
-        assertTrue("the office must convert the text into " + TEXT_DOCX,
-                Files.isRegularFile(evidence.resolve(TEXT_DOCX)));
+        // task T142: an item of every family of the viewers of the Preview the case did not have
+        copy("test_lenaPng.png", evidence.resolve(IMAGE_PNG)); //$NON-NLS-1$
+        copy("test_lenaJpeg.jpg", evidence.resolve(IMAGE_JPEG)); //$NON-NLS-1$
+        copy("test_horseGif.gif", evidence.resolve(IMAGE_GIF)); //$NON-NLS-1$
+        copy("test_lenaTiff.tiff", evidence.resolve(IMAGE_TIFF)); //$NON-NLS-1$
+        Files.writeString(evidence.resolve(HTML_PAGE), htmlPage(), StandardCharsets.UTF_8);
+        Files.write(evidence.resolve(AUDIO_WAV), wav());
+        copy("test_rfc822", evidence.resolve(MAIL_EML)); //$NON-NLS-1$
+        copy("test_msgSample.msg", evidence.resolve(OUTLOOK_MSG)); //$NON-NLS-1$
+        copy("test_pdfResumes.pdf", evidence.resolve(DOCUMENT_PDF)); //$NON-NLS-1$
+        Files.writeString(evidence.resolve(PLAIN_TEXT), "Plain notes of the IPED viewer stack fixture.\r\n", //$NON-NLS-1$
+                StandardCharsets.UTF_8);
+        for (Map.Entry<String, String> database : CHAT_DATABASES.entrySet()) {
+            copy(database.getValue(), evidence.resolve(database.getKey()));
+        }
+        if (office != null) {
+            assertTrue("the office must convert the text into " + TEXT_DOCX,
+                    Files.isRegularFile(evidence.resolve(TEXT_DOCX)));
+        }
+    }
+
+    private static void copy(String fixture, Path target) throws IOException {
+        Files.copy(repositoryFile(fixture), target, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /** The chat databases of the parser fixtures, by the names their parsers expect. */
+    private static Map<String, String> chatDatabases() {
+        Map<String, String> databases = new LinkedHashMap<>();
+        databases.put("msgstore.db", "test_whatsAppMsgStore.db"); //$NON-NLS-1$ //$NON-NLS-2$
+        databases.put("wa.db", "test_whatsApp.db"); //$NON-NLS-1$ //$NON-NLS-2$
+        databases.put("cache4.db", "test_telegramCache4.db"); //$NON-NLS-1$ //$NON-NLS-2$
+        databases.put("userconfing.xml", "test_telegramUserConfing.xml"); //$NON-NLS-1$ //$NON-NLS-2$
+        databases.put("main.db", "test_skypeMain.db"); //$NON-NLS-1$ //$NON-NLS-2$
+        return databases;
+    }
+
+    /**
+     * The hand-written HTML page: a green block that fills the page holds three
+     * paragraphs with {@value #TERM_HTML} three times and
+     * {@value #TERM_HTML_SECOND} once.
+     */
+    static String htmlPage() {
+        return "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>IPED viewer stack</title>\n" //$NON-NLS-1$
+                + "<style>html,body{margin:0;padding:0;height:100%}" //$NON-NLS-1$
+                + "#block{position:fixed;left:0;top:0;right:0;bottom:0;background:rgb(" + HTML_GREEN[0] + "," //$NON-NLS-1$ //$NON-NLS-2$
+                + HTML_GREEN[1] + "," + HTML_GREEN[2] + ");color:#000;font-size:12px}</style></head>\n" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<body><div id=\"block\"><p>The first " + TERM_HTML + " paragraph of the stack page.</p>\n" //$NON-NLS-1$ //$NON-NLS-2$
+                + "<p>The second has " + TERM_HTML + " and " + TERM_HTML_SECOND + ".</p>\n" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "<p>The last " + TERM_HTML + ".</p></div></body></html>\n"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * One second of silence as a WAV of 8 kHz, 8 bits, mono: the header of a
+     * RIFF file and its samples, written by hand (no {@code javax.sound}).
+     */
+    static byte[] wav() {
+        int rate = 8_000;
+        int samples = rate;
+        java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(44 + samples).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        out.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + samples); //$NON-NLS-1$
+        out.put("WAVE".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
+        out.put("fmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1); //$NON-NLS-1$
+        out.putInt(rate).putInt(rate).putShort((short) 1).putShort((short) 8);
+        out.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(samples); //$NON-NLS-1$
+        for (int i = 0; i < samples; i++) {
+            out.put((byte) 0x80);
+        }
+        return out.array();
     }
 
     /**
