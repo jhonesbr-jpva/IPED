@@ -1,5 +1,6 @@
 package iped.rcp.tests.swtbot;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -16,13 +17,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.ui.css.swt.theme.ITheme;
 import org.eclipse.e4.ui.css.swt.theme.IThemeEngine;
 import org.eclipse.e4.ui.model.application.MApplication;
@@ -30,11 +35,15 @@ import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
+import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
@@ -53,6 +62,7 @@ import org.slf4j.LoggerFactory;
 import com.sun.net.httpserver.HttpServer;
 
 import iped.data.IItemId;
+import iped.engine.search.TimelineResults.TimeItemId;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -76,6 +86,7 @@ import iped.rcp.core.session.SourceSnapshot;
 import iped.rcp.specialized.map.KmlExportAction;
 import iped.rcp.specialized.map.MapTileServer;
 import iped.rcp.specialized.parts.MapPart;
+import iped.rcp.views.ResultsTablePart;
 
 /**
  * SWTBot flow of the SWT map (task T137 2/2; inventories MP-01, MP-03,
@@ -128,7 +139,11 @@ import iped.rcp.specialized.parts.MapPart;
  * key mounts it again, another type of the same key does not, and a template
  * source takes them away (DS-06(b), D-4);</li>
  * <li>{@code n_}: a near-live reload builds the index of the new source, and a
- * case switch mounts a new page for the new session (MP-13).</li>
+ * case switch mounts a new page for the new session (MP-13);</li>
+ * <li>{@code o_}: in the timeline view of the table, a selection by area of
+ * {@value #MANY_ITEMS} items highlights in the table every row of each of them,
+ * with the UI thread held at most 1 s (task T263, MP-08 and TB-08; the probe of
+ * T168, {@link UiThreadHold}).</li>
  * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -141,6 +156,12 @@ public class MapPartTest {
     private static final String FX_THREAD = "JavaFX Application Thread";
     private static final long TIMEOUT_MS = 120_000;
     private static final long OPEN_TIMEOUT_MS = 300_000;
+
+    /** Items of the selection by area of {@code o_} (task T263). */
+    private static final int MANY_ITEMS = 10_000;
+
+    /** Longest the UI thread may be held while the table highlights a selection of the map (the Aceite of T263). */
+    private static final long MAX_HOLD_MS = 1_000;
 
     private final SWTBot bot = MainWindow.bot();
     private final List<HttpServer> tileServers = new ArrayList<>();
@@ -645,6 +666,154 @@ public class MapPartTest {
                 && part.bridge().isReady() && part.index() != null && part.index().session() == sessions.getSession()
                 && sessions.getSession() != previous && !part.isBusy()));
         synthetic = false;
+    }
+
+    // ------------------------------------------------------------------
+    // o_
+
+    /**
+     * Task T263 (inventories MP-08 and TB-08): in the timeline view of the
+     * table, where an item has a row per time stamp and event, a selection by
+     * area of {@value #MANY_ITEMS} plotted items highlights in the table every
+     * row of each of them (until T263 the table stopped after as many rows as
+     * the selection had items), with the UI thread held at most
+     * {@value #MAX_HOLD_MS} ms from the pick until the table highlighted the
+     * last row (the probe of T168).
+     */
+    @Test
+    public void o_anAreaOfManyItemsHighlightsEveryRowOfEachInTheTimelineViewWithTheUiThreadHeldAtMostOneSecond()
+            throws Exception {
+        Table table = (Table) MainWindow.control(TriageFlowTest.RESULTS_TABLE_ID);
+        assertNotNull("the results table has its widget id", table);
+        ResultSet listed = search.getCurrent();
+        search.setTimelineView(true);
+        try {
+            ResultSet view = waitTableListing(table, listed);
+            assertTrue("the table lists the rows of its timeline view",
+                    view.size() > 0 && view.result().getItem(0) instanceof TimeItemId);
+            long plotStart = System.nanoTime();
+            List<GeoItem> items = installMany(view, MANY_ITEMS);
+            long plotMillis = (System.nanoTime() - plotStart) / 1_000_000;
+            // nothing highlighted before: the area adds its items to an empty selection
+            unhighlight(table);
+            waitIdle();
+            Set<ItemId> picked = new HashSet<>();
+            List<String> pageIds = new ArrayList<>();
+            for (GeoItem item : items) {
+                picked.add(item.itemId());
+                pageIds.addAll(item.pageIds());
+            }
+            int[] rows = rowsOf(view, picked);
+            long start = System.nanoTime();
+            UiThreadHold hold = new UiThreadHold(Display.getDefault());
+            try {
+                execute("window.app.selectMarkerBF(" + json(pageIds) + ");");
+                waitFor("the map publishes the items of the area", () -> ui(() -> {
+                    SelectionContext selection = part.lastSelection();
+                    return selection != null && MapPart.ORIGIN.equals(selection.originPartId())
+                            && selection.selectedItems().size() == picked.size();
+                }));
+                waitFor("the table highlights every row of each item of the area (" + rows.length + " rows)",
+                        () -> Job.getJobManager().find(ResultsTablePart.SPECIALIZED_SELECTION_FAMILY).length == 0
+                                && ui(table::getSelectionCount) == rows.length);
+            } finally {
+                hold.close();
+            }
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            assertEquals("the selection of the map is the items of the area", picked,
+                    new HashSet<>(ui(part::lastSelection).selectedItems()));
+            int[] highlighted = ui(() -> {
+                int[] indices = table.getSelectionIndices();
+                Arrays.sort(indices);
+                return indices;
+            });
+            LOGGER.info("T263 area of {} items of the map (plotted in {} ms) in the timeline view: {} rows of {},"
+                    + " highlighted in {} ms; the UI thread was held for {} ms at most", picked.size(), plotMillis,
+                    rows.length, view.size(), millis, hold.longestMs());
+            assertTrue("the items of the area have more rows than items in the timeline view (" + rows.length
+                    + " rows, " + picked.size() + " items)", rows.length > picked.size());
+            assertArrayEquals("every row of each item of the area is highlighted", rows, highlighted);
+            assertTrue("the UI thread was held for " + hold.longestMs() + " ms (at most " + MAX_HOLD_MS + " ms)",
+                    hold.longestMs() <= MAX_HOLD_MS);
+        } finally {
+            unhighlight(table);
+            if (search.isTimelineView()) {
+                ResultSet view = search.getCurrent();
+                search.setTimelineView(false);
+                waitTableListing(table, view);
+            }
+        }
+    }
+
+    /**
+     * {@code count} distinct items of {@code listing}, taken across it, each
+     * with a location of its own on a grid, installed as the geo index and
+     * plotted (task T263).
+     */
+    private List<GeoItem> installMany(ResultSet listing, int count) throws Exception {
+        List<GeoItem> items = new ArrayList<>();
+        Set<ItemId> seen = new HashSet<>();
+        int stride = Math.max(1, listing.size() / (count * 2));
+        for (int row = 0; row < listing.size() && items.size() < count; row += stride) {
+            IItemId id = listing.result().getItem(row);
+            if (seen.add(new ItemId(id.getSourceId(), id.getId()))) {
+                int k = items.size();
+                items.add(new GeoItem(id.getSourceId(), id.getId(), "geo-many-" + k,
+                        List.of(new Location(-30f + (k / 100) * 0.25f, -60f + (k % 100) * 0.25f))));
+            }
+        }
+        assertEquals("the listing has " + count + " distinct items across it", count, items.size());
+        GeoIndex index = GeoIndex.of(SourceSnapshot.current(sessions), items);
+        long plots = ui(part::plots);
+        ui(() -> {
+            part.installIndexForTest(index);
+            return null;
+        });
+        synthetic = true;
+        waitPlot(plots);
+        return items;
+    }
+
+    /** The rows of {@code listing} that show one of {@code items}, ascending (several per item in the timeline view). */
+    private static int[] rowsOf(ResultSet listing, Set<ItemId> items) {
+        int[] rows = new int[listing.size()];
+        int found = 0;
+        for (int i = 0; i < listing.size(); i++) {
+            IItemId item = listing.result().getItem(i);
+            if (items.contains(new ItemId(item.getSourceId(), item.getId()))) {
+                rows[found++] = i;
+            }
+        }
+        return Arrays.copyOf(rows, found);
+    }
+
+    /**
+     * Takes every highlight of the results table away with one selection
+     * event, which shares the empty selection of the table (SWTBot's unselect
+     * costs a message per row).
+     */
+    private static void unhighlight(Table table) {
+        if (table == null) {
+            return;
+        }
+        ui(() -> {
+            if (!table.isDisposed()) {
+                table.deselectAll();
+                table.notifyListeners(SWT.Selection, new Event());
+            }
+            return null;
+        });
+    }
+
+    /** The listing after {@code before}, once the results table lists it with its columns settled. */
+    private ResultSet waitTableListing(Table table, ResultSet before) {
+        waitFor("the listing did not change", () -> {
+            ResultSet current = search.getCurrent();
+            return current != null && current != before && ui(() -> table.getItemCount() == current.size()
+                    && table.getData(SearchBarDriver.COLUMNS_GENERATION_KEY) instanceof Long settled
+                    && settled >= current.generation());
+        });
+        return search.getCurrent();
     }
 
     // ------------------------------------------------------------------

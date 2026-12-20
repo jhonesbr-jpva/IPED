@@ -1,5 +1,6 @@
 package iped.rcp.tests.swtbot;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -14,6 +15,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Calendar;
 import java.util.HashSet;
@@ -72,6 +74,7 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
+import iped.engine.search.TimelineResults.TimeItemId;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -101,6 +104,7 @@ import iped.rcp.specialized.timeline.TimelineCanvas;
 import iped.rcp.specialized.timeline.TimelineCanvas.Bar;
 import iped.rcp.specialized.timeline.TimelineActions;
 import iped.rcp.specialized.timeline.TimelineMenus;
+import iped.rcp.views.ResultsTablePart;
 
 /**
  * SWTBot flow of the SWT time chart of the timeline (task T141;
@@ -155,7 +159,14 @@ import iped.rcp.specialized.timeline.TimelineMenus;
  * (TL-02; task T142): a Shift+drag started inside an interval extends it, one
  * from right to left defines nothing, the menu of the interval highlights its
  * items and deletes it, and two intervals filter the table with the OR of
- * their ranges.</li>
+ * their ranges;</li>
+ * <li>{@code r_}: "highlight items in range" of a bar of the busiest day of the
+ * copy (some hundreds of thousands of items) highlights in the table every row
+ * of the items of the bars drawn in that day, with the UI thread held at most
+ * 1 s (task T263, TL-06; the probe of T168, {@link UiThreadHold});</li>
+ * <li>{@code s_}: the same in the timeline view of the table, where an item has
+ * a row per time stamp and event: every row of each of those items (task T263,
+ * TB-08).</li>
  * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -169,6 +180,9 @@ public class TimelinePartTest {
     private static final long OPEN_TIMEOUT_MS = 300_000;
     private static final long DAY = 86_400_000L;
     private static final long HOUR = 3_600_000L;
+
+    /** Longest the UI thread may be held while the table highlights a day of the chart (the Aceite of T263). */
+    private static final long MAX_HOLD_MS = 1_000;
 
     private final SWTBot bot = MainWindow.bot();
     private final List<Menu> opened = new CopyOnWriteArrayList<>();
@@ -675,7 +689,7 @@ public class TimelinePartTest {
 
     @Test
     public void j_highlightingTheRangeOfABarHighlightsTheItemsOfTheBarsDrawnInADay() throws Exception {
-        // a day of some hundreds of items: the table highlights each row of the selection
+        // a day of some hundreds of items (the busiest day is the leg r_, task T263)
         long period = dayOf(200, 5_000);
         showRange(period - 3 * DAY, period + 4 * DAY);
         Bar bar = tallestBar();
@@ -1118,6 +1132,181 @@ public class TimelinePartTest {
             }
         }
         return math.floor(period - 2 * DAY + 10 * HOUR);
+    }
+
+    // ------------------------------------------------------------------
+    // r_ and s_ (task T263)
+
+    /**
+     * Task T263 (inventory TL-06): "highlight items in range" of a bar of the
+     * busiest day of the copy, a day of some hundreds of thousands of items,
+     * highlights in the table every row of the items of the bars drawn in that
+     * day (one row per item), with the UI thread held at most
+     * {@value #MAX_HOLD_MS} ms from the click on the item of the menu until
+     * the table highlighted the last row (until T263 the table highlighted
+     * them in one call on the UI thread, about 30 s for 224,131 items).
+     */
+    @Test
+    public void r_highlightingTheBusiestDayHighlightsEveryRowOfItsItemsWithTheUiThreadHeldAtMostOneSecond()
+            throws Exception {
+        assertFalse("the table lists items, not the rows of its timeline view", search.isTimelineView());
+        try {
+            DayHighlight day = highlightTheBusiestDay();
+            assertEquals("one row per item", day.items().size(), day.rows().length);
+            assertArrayEquals("every row of the items of the day is highlighted", day.rows(), day.highlighted());
+            assertTrue("the UI thread was held for " + day.holdMs() + " ms (at most " + MAX_HOLD_MS + " ms)",
+                    day.holdMs() <= MAX_HOLD_MS);
+        } finally {
+            unhighlight();
+        }
+    }
+
+    /**
+     * Task T263 (inventory TB-08): in the timeline view of the table, where an
+     * item has a row per time stamp and event, the highlight of the busiest
+     * day from the chart highlights every row of each of its items (until
+     * T263 the table stopped after as many rows as the highlight had items,
+     * so the rows of the first items took the places of the others), with the
+     * UI thread held at most {@value #MAX_HOLD_MS} ms.
+     */
+    @Test
+    public void s_inTheTimelineViewTheBusiestDayHighlightsEveryRowOfItsItemsWithTheUiThreadHeldAtMostOneSecond()
+            throws Exception {
+        ResultSet listed = search.getCurrent();
+        search.setTimelineView(true);
+        try {
+            ResultSet view = waitListing(listed);
+            assertTrue("the table lists the rows of its timeline view",
+                    view.size() > 0 && view.result().getItem(0) instanceof TimeItemId);
+            try {
+                DayHighlight day = highlightTheBusiestDay();
+                assertTrue("the items of the day have more rows than items in the timeline view ("
+                        + day.rows().length + " rows, " + day.items().size() + " items)",
+                        day.rows().length > day.items().size());
+                assertArrayEquals("every row of each item of the day is highlighted", day.rows(), day.highlighted());
+                assertTrue("the UI thread was held for " + day.holdMs() + " ms (at most " + MAX_HOLD_MS + " ms)",
+                        day.holdMs() <= MAX_HOLD_MS);
+            } finally {
+                unhighlight();
+            }
+        } finally {
+            if (search.isTimelineView()) {
+                ResultSet view = search.getCurrent();
+                search.setTimelineView(false);
+                waitListing(view);
+            }
+        }
+    }
+
+    /**
+     * What "highlight items in range" of a bar of the busiest day gave (task
+     * T263): the items of the oracle of {@code j_}, the rows of the listing
+     * that show them, the rows the table highlighted, both ascending, the
+     * longest hold of the UI thread and the milliseconds it all took.
+     */
+    private record DayHighlight(Set<ItemId> items, int[] rows, int[] highlighted, long holdMs, long millis) {
+    }
+
+    /**
+     * Highlights from the tallest bar of the busiest day of the listing the
+     * items of the bars drawn in that day ({@code TimeLineGraph.highlightItensOnPeriod},
+     * DS-07(c)/(d)), with nothing highlighted before, and times the UI thread
+     * with the probe of T168 from the click on the item of the menu until the
+     * Job of the table ended with the rows highlighted.
+     */
+    private DayHighlight highlightTheBusiestDay() throws Exception {
+        long period = busiestDay();
+        showRange(period - 3 * DAY, period + 4 * DAY);
+        Bar bar = ui(() -> {
+            canvas.render();
+            Bar tallest = null;
+            for (Bar candidate : canvas.bars()) {
+                if (candidate.periodStart() == period
+                        && (tallest == null || candidate.bounds().height > tallest.bounds().height)) {
+                    tallest = candidate;
+                }
+            }
+            return tallest;
+        });
+        assertNotNull("the busiest day has a bar", bar);
+        // the oracle of j_: items of the listing with a stamp of a shown event in a period that starts in
+        // [bar, bar + 1 day] and meets the visible range (DS-07(c)/(d))
+        long[] range = visible();
+        long dayLater = Instant.ofEpochMilli(bar.periodStart()).atZone(zone).plusDays(1).toInstant().toEpochMilli();
+        Set<String> hiddenEvents = ui(() -> state().getHiddenEvents());
+        PeriodMath math = ui(() -> state().periodMath());
+        Set<ItemId> expected = listedItems((p, e) -> p >= bar.periodStart() && p <= dayLater
+                && !hiddenEvents.contains(e) && p <= range[1] && math.lastMillisecond(p) >= range[0]);
+        ResultSet listing = search.getCurrent();
+        int[] rows = rowsOf(listing, expected);
+        Table table = (Table) MainWindow.control(TriageFlowTest.RESULTS_TABLE_ID);
+        assertNotNull("the results table has its widget id", table);
+        // nothing highlighted before, and the empty selection of the table shared
+        unhighlight();
+        opened.clear();
+        clickAt(bar.bounds().x + bar.bounds().width / 2, bar.bounds().y + bar.bounds().height - 1, 1, 0);
+        Menu menu = lastMenu();
+        long start = System.nanoTime();
+        UiThreadHold hold = new UiThreadHold(Display.getDefault());
+        try {
+            click(menu, "TimeLineGraph.highlightItensOnPeriod");
+            waitFor("the shared selection is the highlight of the chart", () -> {
+                Object selection = ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY));
+                return selection instanceof SelectionContext context
+                        && TimelineActions.ORIGIN.equals(context.originPartId())
+                        && context.selectedItems().size() == expected.size();
+            });
+            waitFor("the table highlights every row of the items of the day ("
+                    + rows.length + " rows)", () -> Job.getJobManager().find(ResultsTablePart.SPECIALIZED_SELECTION_FAMILY).length == 0
+                            && ui(table::getSelectionCount) == rows.length);
+        } finally {
+            hold.close();
+        }
+        long millis = (System.nanoTime() - start) / 1_000_000;
+        SelectionContext context = (SelectionContext) ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY));
+        assertEquals("the highlight is the items of the bars drawn in the day", expected,
+                new HashSet<>(context.selectedItems()));
+        int[] highlighted = ui(() -> {
+            int[] indices = table.getSelectionIndices();
+            Arrays.sort(indices);
+            return indices;
+        });
+        LOGGER.info("T263 highlight of the busiest day ({}): {} items, {} rows of {}, highlighted in {} ms; the UI"
+                + " thread was held for {} ms at most", Instant.ofEpochMilli(period), expected.size(), rows.length,
+                listing.size(), millis, hold.longestMs());
+        return new DayHighlight(expected, rows, highlighted, hold.longestMs(), millis);
+    }
+
+    /** The rows of {@code listing} that show one of {@code items}, ascending (several per item in the timeline view). */
+    private static int[] rowsOf(ResultSet listing, Set<ItemId> items) {
+        int[] rows = new int[listing.size()];
+        int found = 0;
+        for (int i = 0; i < listing.size(); i++) {
+            IItemId item = listing.result().getItem(i);
+            if (items.contains(new ItemId(item.getSourceId(), item.getId()))) {
+                rows[found++] = i;
+            }
+        }
+        return Arrays.copyOf(rows, found);
+    }
+
+    /**
+     * Takes every highlight of the results table away with one selection
+     * event, which shares the empty selection of the table (the way of
+     * {@code ResultsSelectionTest}: SWTBot's unselect costs a message per row).
+     */
+    private static void unhighlight() {
+        Table table = (Table) MainWindow.control(TriageFlowTest.RESULTS_TABLE_ID);
+        if (table == null) {
+            return;
+        }
+        ui(() -> {
+            if (!table.isDisposed()) {
+                table.deselectAll();
+                table.notifyListeners(SWT.Selection, new Event());
+            }
+            return null;
+        });
     }
 
     // ------------------------------------------------------------------

@@ -10,6 +10,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.lucene.analysis.Analyzer;
@@ -28,6 +33,7 @@ import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTException;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
@@ -43,6 +49,7 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Listener;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
@@ -127,7 +134,10 @@ import jakarta.inject.Inject;
  * context menu ({@link CellValueMenu}), and the right button on the header of
  * a column the list of its values with their counts and a search
  * ({@link ColumnHeaderFilters}); both filters go to the column filters of the
- * table, and the header of each filtered column shows the filter icon.
+ * table, and the header of each filtered column shows the filter icon. Since
+ * task T263 a selection of the time chart or of the map highlights every row
+ * of its items, the rows of the timeline view included, in slices of the UI
+ * thread ({@link #onExternalSelection}).
  */
 public class ResultsTablePart {
 
@@ -171,9 +181,29 @@ public class ResultsTablePart {
     /**
      * Family of the Jobs that resolve the rows of a selection of the
      * specialized views ({@link #onExternalSelection}): the SWTBot tests wait
-     * for them (review of the wave 3 integration).
+     * for them (review of the wave 3 integration). Since task T263 such a Job
+     * lasts until the table highlighted the rows (or gave the highlight up),
+     * so waiting for the family waits for the highlight too.
      */
     public static final Object SPECIALIZED_SELECTION_FAMILY = new Object();
+
+    /**
+     * Longest time a slice of the highlight of a selection of the specialized
+     * views takes on the UI thread (task T263, {@link SpecializedHighlight}):
+     * the slices leave the UI thread to the events waiting between them, so
+     * it is never held near the limit of 1 s of the task.
+     */
+    private static final long SPECIALIZED_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
+
+    /**
+     * Rows a slice of that highlight gives the widget in one call, between two
+     * looks at the clock (task T263): in the order of the rows, a few at a
+     * time, which measured best on Windows (see {@link SpecializedHighlight}).
+     */
+    private static final int SPECIALIZED_STEP = 256;
+
+    /** Whether SWT runs on Windows, where the highlight of a row has the cost {@link SpecializedHighlight} avoids. */
+    private static final boolean WIN32 = "win32".equals(SWT.getPlatform());
 
     /** Width of the row number column, which also holds the check box. */
     private static final int ROW_COLUMN_WIDTH = 70;
@@ -1515,7 +1545,10 @@ public class ResultsTablePart {
      * selection SOURCE for every other part (no echo loops, gallery sync
      * unchanged).
      * The newest shared selection wins: the rows of one are highlighted only
-     * if no other shared selection came while they were resolved.
+     * if no other shared selection came while they were resolved. Since task
+     * T263 every row of each item is highlighted (the timeline view of the
+     * table lists an item once per time stamp and event), in slices of the UI
+     * thread ({@link SpecializedHighlight}).
      */
     @Inject
     @Optional
@@ -1532,10 +1565,11 @@ public class ResultsTablePart {
             return;
         }
         List<ItemId> items = selection.selectedItems();
+        Display display = table.getDisplay();
         Job job = new Job("sync-specialized-selection") {
             @Override
             protected IStatus run(IProgressMonitor monitor) {
-                return resolveSpecializedSelection(selection, items, current, sequence);
+                return resolveSpecializedSelection(selection, items, current, sequence, display, monitor);
             }
 
             @Override
@@ -1550,41 +1584,269 @@ public class ResultsTablePart {
     /**
      * The rows of {@code current} of the items of a selection of the
      * specialized views, highlighted on the UI thread unless the table lists
-     * another result set or a newer shared selection came. Job thread.
+     * another result set or a newer shared selection came. Every row of each
+     * item (task T263), as the legacy highlight of the time chart takes every
+     * row whose item is in the set, the rows of its timeline view included
+     * ({@code BitSetHighlightWorker.java:138-196}): until T263 the scan
+     * stopped after as many rows as the selection had items, and in the
+     * timeline view the rows of the first items took the places of the
+     * others. The scan gives up when a newer shared selection comes, and the
+     * Job lasts until the table highlighted the rows, or gave the highlight
+     * up ({@link SpecializedHighlight}). Job thread.
      */
     private IStatus resolveSpecializedSelection(SelectionContext selection, List<ItemId> items, ResultSet current,
-            long sequence) {
+            long sequence, Display display, IProgressMonitor monitor) {
         Set<Long> wanted = new HashSet<>(items.size() * 2);
         for (ItemId item : items) {
-            wanted.add((((long) item.sourceId()) << 32) | (item.id() & 0xFFFFFFFFL));
+            wanted.add(itemKey(item.sourceId(), item.id()));
         }
-        int[] rows = new int[items.size()];
+        MultiSearchResult result = current.result();
+        int size = current.size();
+        int[] rows = new int[Math.min(size, Math.max(16, items.size()))];
         int found = 0;
-        for (int i = 0; i < current.size() && found < rows.length; i++) {
-            IItemId itemId = current.result().getItem(i);
-            if (wanted.contains((((long) itemId.getSourceId()) << 32) | (itemId.getId() & 0xFFFFFFFFL))) {
+        for (int i = 0; i < size; i++) {
+            if ((i & 0xFFFF) == 0 && (monitor.isCanceled() || sharedSelections.get() != sequence)) {
+                // a newer shared selection: its own Job highlights it
+                return Status.CANCEL_STATUS;
+            }
+            IItemId itemId = result.getItem(i);
+            if (wanted.contains(itemKey(itemId.getSourceId(), itemId.getId()))) {
+                if (found == rows.length) {
+                    rows = Arrays.copyOf(rows, Math.min(size, rows.length * 2));
+                }
                 rows[found++] = i;
             }
         }
         int[] resolved = found == rows.length ? rows : Arrays.copyOf(rows, found);
-        uiSync.asyncExec(() -> {
-            if (table.isDisposed() || rendered != current || sharedSelections.get() != sequence) {
-                // result swapped, or a newer shared selection, while resolving
-                return;
+        CompletableFuture<Void> highlighted = new CompletableFuture<>();
+        AtomicBoolean stop = new AtomicBoolean();
+        try {
+            uiSync.asyncExec(() -> {
+                if (table.isDisposed() || rendered != current || sharedSelections.get() != sequence) {
+                    // result swapped, or a newer shared selection, while resolving
+                    highlighted.complete(null);
+                    return;
+                }
+                new SpecializedHighlight(current, sequence, resolved, selection, highlighted, stop).start();
+            });
+        } catch (SWTException e) {
+            // the display went away
+            return Status.CANCEL_STATUS;
+        }
+        if (!awaitHighlight(highlighted, display, monitor)) {
+            stop.set(true);
+            return Status.CANCEL_STATUS;
+        }
+        return Status.OK_STATUS;
+    }
+
+    /** The key of an item in the sets of {@link #resolveSpecializedSelection}. */
+    private static long itemKey(int sourceId, int id) {
+        return (((long) sourceId) << 32) | (id & 0xFFFFFFFFL);
+    }
+
+    /**
+     * Waits until {@code highlighted} completes: the rows of a selection of
+     * the specialized views highlighted, or the highlight given up (task
+     * T263). Job thread.
+     *
+     * @return {@code false} when the waiting was given up first: the Job
+     *         canceled, the thread interrupted or the display gone
+     */
+    private static boolean awaitHighlight(CompletableFuture<Void> highlighted, Display display,
+            IProgressMonitor monitor) {
+        while (true) {
+            if (monitor.isCanceled() || display.isDisposed()) {
+                return highlighted.isDone();
             }
+            try {
+                highlighted.get(100, TimeUnit.MILLISECONDS);
+                return true;
+            } catch (TimeoutException e) {
+                // still highlighting: look again
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (ExecutionException e) {
+                return true;
+            }
+        }
+    }
+
+    /**
+     * The highlight of the rows of a selection of the specialized views (task
+     * T263; legacy {@code BitSetHighlightWorker}, which highlights each row
+     * between {@code setValueIsAdjusting} calls behind a cancelable progress
+     * dialog). The widget highlights a given row with a window message of its
+     * own on Windows (and an item and a call of GTK per row there), so many
+     * rows cannot be highlighted at once: the rows go to the widget in slices
+     * of the UI thread of at most {@link #SPECIALIZED_SLICE_NANOS}, the next
+     * slice posted to the UI thread after the events waiting there (a paint,
+     * a click, a key), so the UI thread is never held near 1 s, which a day of
+     * the time chart of hundreds of thousands of items took several times
+     * over when the rows went in a single call (about 30 s for 224,131 items
+     * of the case copy, the finding of T141). Each slice runs with the redraw
+     * of the table off and gives the widget {@link #SPECIALIZED_STEP} rows at
+     * a time, in their order; on Windows it also takes away the listeners of
+     * the owner drawn cells for its length ({@link #detachOwnerDraw}). Over
+     * the 502,283 rows of the case copy on Windows (SWT 3.126, measured on
+     * 2026-12-20 with 20,000 rows, the table shown and hidden), one call of
+     * {@code select(int[])} cost 10 to 82 µs a row with scattered rows and 6
+     * to 37 µs with contiguous ones; the redraw off, about 12 and 7 µs; the
+     * owner drawn cells off too, about 7.5 and 4.3 µs; and the steps of 256
+     * rows in their order, 4.2 to 4.5 µs with scattered rows too (one call
+     * gives the widget the rows from the last one, which costs more with
+     * scattered rows); the ranges of contiguous rows by
+     * {@code select(int, int)} measured the same as the steps, since SWT
+     * highlights a range row by row too (in a message per row on Windows and
+     * a call per row on GTK). More than half of the rows are highlighted as
+     * every row less the others ({@link #highlight}). The highlight is given
+     * up when the table lists another result set, when a newer shared
+     * selection comes, when something else changed the highlighted rows
+     * between two slices (a click or a key in the table, the gallery) or when
+     * the table goes; the item selection and the gallery follow at once, as
+     * before. UI thread.
+     */
+    private final class SpecializedHighlight implements Runnable {
+
+        private final ResultSet shown;
+        private final long sequence;
+        private final int[] rows;
+        private final SelectionContext selection;
+        private final CompletableFuture<Void> done;
+        private final AtomicBoolean stop;
+
+        /** The row count of the table when the highlight started. */
+        private int count;
+
+        /** More than half of the rows highlighted: every row, and the others taken out. */
+        private boolean inverse;
+
+        /** The rows the slices give the widget: {@link #rows}, or the others when {@link #inverse}. */
+        private int[] work;
+
+        /** The next position in {@link #work}. */
+        private int next;
+
+        /** How many rows the slices left highlighted. */
+        private int expected;
+
+        SpecializedHighlight(ResultSet shown, long sequence, int[] rows, SelectionContext selection,
+                CompletableFuture<Void> done, AtomicBoolean stop) {
+            this.shown = shown;
+            this.sequence = sequence;
+            this.rows = rows;
+            this.selection = selection;
+            this.done = done;
+            this.stop = stop;
+        }
+
+        /** Clears the highlight, has the item selection and the gallery follow and runs the first slice. */
+        void start() {
+            count = table.getItemCount();
+            inverse = rows.length > count / 2;
+            work = inverse ? SelectionCarry.complement(rows, count) : rows;
             // programmatic selection: no SWT.Selection event, no republish
             table.deselectAll();
-            if (resolved.length > 0) {
-                table.select(resolved);
-                table.showSelection();
+            if (inverse) {
+                table.selectAll();
             }
+            expected = inverse ? count : 0;
             // the part keeps the followed selection (e4 replays it when the
             // part is activated), and the gallery follows the table, as in
             // the legacy UI (T106)
             setPartSelection(selection);
-            linkSelection(resolved, resolved.length > 0 ? resolved[0] : -1, selection);
-        });
-        return Status.OK_STATUS;
+            linkSelection(rows, rows.length > 0 ? rows[0] : -1, selection);
+            run();
+            if (rows.length > 0 && !table.isDisposed() && rendered == shown) {
+                table.showItem(table.getItem(rows[0]));
+            }
+        }
+
+        /** One slice; the next one is posted while rows remain. */
+        @Override
+        public void run() {
+            if (stop.get() || table.isDisposed() || rendered != shown || sharedSelections.get() != sequence
+                    || table.getSelectionCount() != expected) {
+                // another result set, a newer shared selection or another
+                // change of the highlighted rows: the highlight is given up
+                done.complete(null);
+                return;
+            }
+            if (next >= work.length) {
+                // nothing (left) to give the widget
+                done.complete(null);
+                return;
+            }
+            long deadline = System.nanoTime() + SPECIALIZED_SLICE_NANOS;
+            table.setRedraw(false);
+            Listener[][] ownerDraw = detachOwnerDraw();
+            try {
+                while (next < work.length) {
+                    int end = Math.min(work.length, next + SPECIALIZED_STEP);
+                    int[] step = Arrays.copyOfRange(work, next, end);
+                    if (inverse) {
+                        table.deselect(step);
+                    } else {
+                        table.select(step);
+                    }
+                    next = end;
+                    if (System.nanoTime() - deadline >= 0) {
+                        break;
+                    }
+                }
+            } finally {
+                attachOwnerDraw(ownerDraw);
+                table.setRedraw(true);
+            }
+            expected = inverse ? count - next : next;
+            if (next < work.length) {
+                table.getDisplay().asyncExec(this);
+            } else {
+                done.complete(null);
+            }
+        }
+    }
+
+    /**
+     * Takes the listeners of the owner drawn cells away from the table for a
+     * slice of {@link SpecializedHighlight} on Windows (task T263): there SWT
+     * answers each change of the highlight of a row of a table with such
+     * listeners by asking the row and the header for their bounds and
+     * invalidating the row ({@code Table.wmNotifyChild}, {@code LVN_ITEMCHANGED},
+     * SWT 3.126), five window messages more per row, of no use with the
+     * redraw off. {@link #attachOwnerDraw} gives them back, in their order,
+     * before the redraw is turned on in the same task of the UI thread, so no
+     * paint runs without them. Elsewhere nothing is taken away. UI thread.
+     *
+     * @return the listeners taken away, or {@code null}
+     */
+    private Listener[][] detachOwnerDraw() {
+        if (!WIN32) {
+            return null;
+        }
+        Listener[] erase = table.getListeners(SWT.EraseItem);
+        Listener[] paint = table.getListeners(SWT.PaintItem);
+        for (Listener listener : erase) {
+            table.removeListener(SWT.EraseItem, listener);
+        }
+        for (Listener listener : paint) {
+            table.removeListener(SWT.PaintItem, listener);
+        }
+        return new Listener[][] { erase, paint };
+    }
+
+    /** Gives back the listeners {@link #detachOwnerDraw} took away. UI thread. */
+    private void attachOwnerDraw(Listener[][] ownerDraw) {
+        if (ownerDraw == null || table.isDisposed()) {
+            return;
+        }
+        for (Listener listener : ownerDraw[0]) {
+            table.addListener(SWT.EraseItem, listener);
+        }
+        for (Listener listener : ownerDraw[1]) {
+            table.addListener(SWT.PaintItem, listener);
+        }
     }
 
     /**
