@@ -277,6 +277,15 @@ public class ResultsTablePart {
     private ResultSelectionLink.LinkedRows pendingLink;
 
     /**
+     * A slice of {@link SpecializedHighlight} is giving rows to the widget on
+     * Windows (task T263): SWT asks the data of each row it has not shown yet
+     * while the row is highlighted, and {@link #fillRow} leaves it to the
+     * clear that follows, so the row is asked again when it is painted. UI
+     * thread.
+     */
+    private boolean highlightingRows;
+
+    /**
      * Count of the shared selections this part was given
      * ({@link #onExternalSelection}): the rows of a selection of the
      * specialized views are highlighted only while no newer shared selection
@@ -769,6 +778,11 @@ public class ResultsTablePart {
     }
 
     private void fillRow(Event event) {
+        if (highlightingRows) {
+            // a row SWT asks while a slice highlights it (T263): cleared next,
+            // and asked again when painted
+            return;
+        }
         TableItem item = (TableItem) event.item;
         int row = event.index;
         // clearing a row keeps its keyed data: drop the cell data of the
@@ -1796,10 +1810,20 @@ public class ResultsTablePart {
                 while (next < work.length) {
                     int end = Math.min(work.length, next + SPECIALIZED_STEP);
                     int[] step = Arrays.copyOfRange(work, next, end);
-                    if (inverse) {
-                        table.deselect(step);
-                    } else {
-                        table.select(step);
+                    highlightingRows = WIN32;
+                    try {
+                        if (inverse) {
+                            table.deselect(step);
+                        } else {
+                            table.select(step);
+                        }
+                    } finally {
+                        highlightingRows = false;
+                    }
+                    if (WIN32) {
+                        // the rows SWT asked while highlighting them are asked
+                        // again when painted (no message with the redraw off)
+                        table.clear(step);
                     }
                     next = end;
                     if (System.nanoTime() - deadline >= 0) {
