@@ -1126,6 +1126,10 @@ public class BfacClientTest {
         java.util.Set<String> uploadNames = new java.util.HashSet<>();
         for (int luceneId = 0; luceneId < max && (hashItems.size() < HASH_ITEMS || large.size() < 3); luceneId++) {
             IItemId id = source.getItemId(luceneId);
+            if (id == null || id.getId() < 0) {
+                // a document that is not an item of the case
+                continue;
+            }
             IItem item = source.getItemByItemId(id);
             if (item == null || item.isDir() || item.getName() == null || item.getName().isBlank()
                     || item.getLength() == null || item.getLength() <= 0 || !hasHash(item)) {
