@@ -58,7 +58,7 @@ public final class OfficeLookupJob extends Job {
     private final CompletableFuture<Optional<OfficeInstallation>> found = new CompletableFuture<>();
     private final List<Listener> listeners = new ArrayList<>();
     private volatile Optional<OfficeInstallation> result = Optional.empty();
-    /** The lookup extracts the office now; guarded by {@code this}. */
+    /** The lookup extracts the office now; guarded by {@link #listeners}. */
     private boolean extracting;
 
     public OfficeLookupJob() {
@@ -87,7 +87,7 @@ public final class OfficeLookupJob extends Job {
 
     private void add(Listener listener) {
         boolean extractingNow;
-        synchronized (this) {
+        synchronized (listeners) {
             listeners.add(listener);
             extractingNow = extracting && !found.isDone();
         }
@@ -110,7 +110,7 @@ public final class OfficeLookupJob extends Job {
             if (extract) {
                 LOGGER.info("Extracting LibreOffice for the Office viewer (first run of this user)"); //$NON-NLS-1$
                 List<Listener> current;
-                synchronized (this) {
+                synchronized (listeners) {
                     extracting = true;
                     current = List.copyOf(listeners);
                 }

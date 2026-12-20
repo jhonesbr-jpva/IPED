@@ -565,7 +565,6 @@ public final class SwtMultiViewer {
         }
         disposed = true;
         cancelLoad();
-        releaseShownRedirects();
         for (Page page : pages) {
             try {
                 page.viewer.dispose();
@@ -574,6 +573,8 @@ public final class SwtMultiViewer {
             }
             page.toolbar.dispose();
         }
+        // after the viewers: what a redirection resolved goes at once
+        releaseShownRedirects();
         currentPage = null;
     }
 }
