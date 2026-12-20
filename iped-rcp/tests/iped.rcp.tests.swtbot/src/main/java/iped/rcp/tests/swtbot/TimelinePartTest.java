@@ -150,7 +150,12 @@ import iped.rcp.specialized.timeline.TimelineMenus;
  * <li>{@code o_}: the range of an older selection, read after the range of a
  * newer one, is dropped (TL-08; wave 5 integration);</li>
  * <li>{@code p_}: after a search that does not parse, a filter of the chart
- * stays in its slot and opens no dialog (wave 5 integration).</li>
+ * stays in its slot and opens no dialog (wave 5 integration);</li>
+ * <li>{@code q_}: the gestures of the intervals the inventory marked manual
+ * (TL-02; task T142): a Shift+drag started inside an interval extends it, one
+ * from right to left defines nothing, the menu of the interval highlights its
+ * items and deletes it, and two intervals filter the table with the OR of
+ * their ranges.</li>
  * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -988,6 +993,105 @@ public class TimelinePartTest {
             // the query of the listings back to the empty one before the filters are cleared
             search.runSearch("");
         }
+    }
+
+    // ------------------------------------------------------------------
+    // q_
+
+    /**
+     * TL-02 (task T142: the interactions inside the canvas that the inventory
+     * marked manual get a leg): a Shift+drag started inside a defined interval
+     * starts at the start of that interval and replaces it, so the interval
+     * extends to the period where the drag ends ({@code IpedChartPanel}
+     * through {@code TimelineCanvas.startInterval} and
+     * {@code finishInterval}); a Shift+drag from right to left defines nothing
+     * and opens no menu; "highlight items in this interval" of the menu of an
+     * interval highlights the items of the bars drawn in it, with the origin
+     * of the chart; "delete interval" removes it; two intervals filter the
+     * table with the OR of their ranges ({@code timeStamp:[a TO b]}, the text
+     * of each in the slot of the chart).
+     */
+    @Test
+    public void q_theGesturesOfTheIntervalsExtendIgnoreHighlightDeleteAndFilter() throws Exception {
+        // a day of some hundreds of items: the table highlights each row of the interval
+        long period = dayOf(200, 5_000);
+        showRange(period - 3 * DAY, period + 4 * DAY);
+        PeriodMath math = ui(() -> state().periodMath());
+        int y = ui(() -> canvas.plotArea().y + 5);
+        int size = ui(() -> search.getCurrent().size());
+
+        // an interval of the period, and "highlight items in this interval" of its menu: the items of the bars
+        // drawn in it, with the origin of the chart, added to the selection (empty here)
+        ui(() -> {
+            application().getContext().set(UiEventTopics.SELECTION_KEY,
+                    new SelectionContext(null, List.of(), "iped.rcp.views.results.table"));
+            return null;
+        });
+        opened.clear();
+        drag(ui(() -> canvas.xOf(period + 2 * HOUR)), y, ui(() -> canvas.xOf(period + 20 * HOUR)), y, SWT.SHIFT);
+        Interval first = Interval.of(period, math.lastMillisecond(period));
+        assertEquals(List.of(first), ui(() -> state().getIntervals()));
+        click(lastMenu(), "TimeLineGraph.selectItensOnThisInterval");
+        long[] range = visible();
+        Set<String> hiddenEvents = ui(() -> state().getHiddenEvents());
+        Set<ItemId> expected = listedItems((p, e) -> p >= first.start() && p <= first.end()
+                && !hiddenEvents.contains(e) && p <= range[1] && math.lastMillisecond(p) >= range[0]);
+        assertFalse("the interval has items", expected.isEmpty());
+        waitFor("the shared selection is the highlight of the interval", () -> {
+            Object selection = ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY));
+            return selection instanceof SelectionContext context && TimelineActions.ORIGIN.equals(context.originPartId())
+                    && new HashSet<>(context.selectedItems()).equals(expected);
+        });
+        assertEquals("the highlight filters nothing", size, (int) ui(() -> search.getCurrent().size()));
+
+        // a Shift+drag started inside the interval to the next period extends it
+        long next = math.floor(period + DAY + 10 * HOUR);
+        opened.clear();
+        drag(ui(() -> canvas.xOf(period + 10 * HOUR)), y, ui(() -> canvas.xOf(next + 10 * HOUR)), y, SWT.SHIFT);
+        Interval extended = Interval.of(period, math.lastMillisecond(next));
+        assertEquals("a drag started inside the interval extends it", List.of(extended),
+                ui(() -> state().getIntervals()));
+        assertEquals("the menu of the extended interval", List.of("TimeLineGraph.filterAllDefinedIntervals",
+                "TimeLineGraph.selectItensOnThisInterval", "TimeLineGraph.deleteInterval",
+                "TimeLineGraph.continueIntervalSelection"), keys(lastMenu()));
+
+        // a Shift+drag from right to left, ending before the start of the period where it began, defines
+        // nothing and opens no menu
+        long later = math.floor(period + 3 * DAY + 10 * HOUR);
+        opened.clear();
+        drag(ui(() -> canvas.xOf(later + 20 * HOUR)), y, ui(() -> canvas.xOf(later - 10 * HOUR)), y, SWT.SHIFT);
+        assertEquals("a drag to the left defines nothing", List.of(extended), ui(() -> state().getIntervals()));
+        assertTrue("and opens no menu", opened.isEmpty());
+
+        // "delete interval" of its menu, opened by a click inside it
+        opened.clear();
+        clickAt(ui(() -> canvas.xOf(period + 12 * HOUR)), ui(() -> canvas.plotArea().y + 2), 1, 0);
+        Menu inside = lastMenu();
+        assertEquals("TimeLineGraph.filterAllDefinedIntervals", keys(inside).get(0));
+        click(inside, "TimeLineGraph.deleteInterval");
+        waitFor("the interval is deleted", () -> ui(() -> state().getIntervals().isEmpty()));
+
+        // two intervals filter the table with the OR of their ranges
+        long before = math.floor(period - 2 * DAY + 10 * HOUR);
+        opened.clear();
+        drag(ui(() -> canvas.xOf(before + 2 * HOUR)), y, ui(() -> canvas.xOf(before + 20 * HOUR)), y, SWT.SHIFT);
+        opened.clear();
+        drag(ui(() -> canvas.xOf(period + 2 * HOUR)), y, ui(() -> canvas.xOf(period + 20 * HOUR)), y, SWT.SHIFT);
+        List<Interval> both = List.of(Interval.of(before, math.lastMillisecond(before)), first);
+        assertEquals(new HashSet<>(both), new HashSet<>(ui(() -> state().getIntervals())));
+        ResultSet listed = search.getCurrent();
+        click(lastMenu(), "TimeLineGraph.filterAllDefinedIntervals");
+        ResultSet filtered = waitListing(listed);
+        List<String> texts = new ArrayList<>();
+        for (Interval interval : both) {
+            texts.add(TimelineQueries.formatBound(interval.start()) + " TO " + TimelineQueries.formatBound(interval.end()));
+        }
+        assertEquals("the slot of the chart has the text of each interval", new HashSet<>(texts),
+                new HashSet<>(definedTexts()));
+        long union = engineCount("timeStamp:[" + texts.get(0) + "] OR timeStamp:[" + texts.get(1) + "]");
+        assertEquals("the table lists the items of either interval", union, filtered.size());
+        LOGGER.info("T142 TL-02: {} items highlighted from an interval, extended to {}; two intervals list {} items",
+                expected.size(), extended, filtered.size());
     }
 
     // ------------------------------------------------------------------
