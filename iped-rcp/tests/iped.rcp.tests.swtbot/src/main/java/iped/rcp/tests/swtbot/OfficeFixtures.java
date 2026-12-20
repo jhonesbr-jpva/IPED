@@ -53,6 +53,14 @@ import iped.rcp.viewers.office.OfficeProfile;
  * office).</li>
  * <li>{@code test_mockDoc1.docx} and {@code test_dbf.dbf} of the parser fixtures
  * ({@code iped-parsers-impl/src/test/resources/test-files}).</li>
+ * <li>Since step 4/4, for the CAD and referenced file viewers: a synthetic
+ * AutoCAD drawing ({@value #CAD_DWG}: the header {@code AC1015} of an AutoCAD
+ * 2000 file, which Tika types {@code image/vnd.dwg}, and padding; no real
+ * drawing, CaffViewer never opens it in the legs) and the {@code test_known.met}
+ * of the parser fixtures as {@value #KNOWN_MET}, whose entries
+ * ({@code application/x-emule-known-met-entry}) reference files by an
+ * {@code edonkey} hash the processing does not compute: references the case
+ * does not have.</li>
  * </ul>
  * The processing runs as in {@code GoToChatTest}, with the default
  * configuration of the release and a home, a temporary folder and a log of its
@@ -64,7 +72,7 @@ final class OfficeFixtures {
     private static final Logger LOGGER = LoggerFactory.getLogger(OfficeFixtures.class);
 
     /** The version of the fixture list: change it when the list changes, so the case is processed again. */
-    static final String VERSION = "T095-3"; //$NON-NLS-1$
+    static final String VERSION = "T095-4"; //$NON-NLS-1$
 
     /** A term of every known-content document. */
     static final String TERM_ALPHA = "ipedofficealpha"; //$NON-NLS-1$
@@ -95,6 +103,15 @@ final class OfficeFixtures {
     static final String TABLE_CSV = "office-table.csv"; //$NON-NLS-1$
     static final String TABLE_DBF = "office-table.dbf"; //$NON-NLS-1$
     static final String DRAWING_DXF = "office-drawing.dxf"; //$NON-NLS-1$
+
+    /** The synthetic AutoCAD drawing of the CAD leg (step 4/4), in the evidence. */
+    static final String CAD_DWG = "drawing.dwg"; //$NON-NLS-1$
+
+    /** The eMule list of the referenced file leg (step 4/4), in the evidence. */
+    static final String KNOWN_MET = "known.met"; //$NON-NLS-1$
+
+    /** The type of the entries of an eMule known.met list, which the referenced file viewer takes. */
+    static final String KNOWN_MET_ENTRY = "application/x-emule-known-met-entry"; //$NON-NLS-1$
 
     private static final String TEST_FILES = "iped-parsers/iped-parsers-impl/src/test/resources/test-files"; //$NON-NLS-1$
 
@@ -198,6 +215,11 @@ final class OfficeFixtures {
         // step 2/4: a minimal ASCII DXF written by hand, which the processing types image/vnd.dxf
         // (format=ascii) and the office opens in Draw
         Files.writeString(evidence.resolve(DRAWING_DXF), dxf(), StandardCharsets.US_ASCII);
+        // step 4/4: a synthetic AutoCAD drawing for the CAD viewer and an eMule list whose entries
+        // reference files the case does not have, for the referenced file viewer
+        Files.write(evidence.resolve(CAD_DWG), dwg());
+        Files.copy(repositoryFile("test_known.met"), evidence.resolve(KNOWN_MET), //$NON-NLS-1$
+                StandardCopyOption.REPLACE_EXISTING);
         assertTrue("the office must convert the text into " + TEXT_DOCX,
                 Files.isRegularFile(evidence.resolve(TEXT_DOCX)));
     }
@@ -335,6 +357,19 @@ final class OfficeFixtures {
             out.append(String.format(Locale.ROOT, "%3s", groups[i])).append("\r\n").append(groups[i + 1]).append("\r\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return out.toString();
+    }
+
+    /**
+     * A synthetic AutoCAD drawing: the version header {@code AC1015} (AutoCAD
+     * 2000), which the magic of Tika types {@code image/vnd.dwg}, and zeros up
+     * to 256 bytes. Not a drawing CaffViewer could open: the legs never start
+     * it.
+     */
+    static byte[] dwg() {
+        byte[] bytes = new byte[256];
+        byte[] header = "AC1015".getBytes(StandardCharsets.US_ASCII); //$NON-NLS-1$
+        System.arraycopy(header, 0, bytes, 0, header.length);
+        return bytes;
     }
 
     /** A file of the parser fixtures of the source tree. */

@@ -90,6 +90,9 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.SwtMultiViewer;
 import iped.rcp.viewers.image.ImageContentViewer;
 import iped.rcp.viewers.image.TiffContentViewer;
+import iped.rcp.viewers.office.OfficeContentViewer;
+import iped.rcp.viewers.office.OfficeLookupViewer;
+import iped.rcp.viewers.office.OfficeMissingViewer;
 import iped.rcp.viewers.part.AbstractBridgedViewerPart;
 import iped.rcp.viewers.part.AbstractViewerPart;
 import iped.rcp.viewers.part.HitsViewerPart;
@@ -126,7 +129,10 @@ import iped.utils.FileContentSource;
  * <li>"copy viewer image" puts an image on the clipboard (VW-25);</li>
  * <li>a theme change re-renders the shown item (VW-30);</li>
  * <li>per-stamp resources are shared and released (the T129 text document);</li>
- * <li>the items of a superseded input are released after the legacy delay.</li>
+ * <li>the items of a superseded input are released after the legacy delay;</li>
+ * <li>the Preview registers its viewers in the legacy order, with the Office
+ * slot last, and elects the legacy viewer for a type of each MIME family (task
+ * T095, step 4/4).</li>
  * </ul>
  *
  * <p>
@@ -865,6 +871,92 @@ public class ViewerPipelineTest {
         public void close() {
             closed = true;
         }
+    }
+
+    // ------------------------------------------------------------------
+    // the final registration of the Preview (task T095, step 4/4)
+
+    /**
+     * The Preview registers the SWT viewers in the legacy order
+     * ({@code ViewerController.java:105-137}: image, CAD, HTML, e-mail, MSG,
+     * chats and previews with links, PDF, TIFF, audio, referenced file and,
+     * last, the Office slot, once the lookup of LibreOffice ended: the Office
+     * viewer, or the notice of a missing office), and for a type of each MIME
+     * family the multi-viewer elects the viewer the legacy multi-viewer elected
+     * (the last registered one that supports the type or a parent type): the
+     * Office viewer wins over the image viewer for the legacy image types and
+     * takes CSV, the CAD viewer takes the DWG types and the referenced file
+     * viewer the attachments and the P2P entries.
+     */
+    @Test
+    public void thePreviewRegistersTheViewersInTheLegacyOrder() {
+        bot.waitUntil(new DefaultCondition() {
+            @Override
+            public boolean test() {
+                return officeSlot(viewerIds()) != null;
+            }
+
+            @Override
+            public String getFailureMessage() {
+                return "the Preview registered no Office slot: " + viewerIds();
+            }
+        }, LOAD_TIMEOUT_MS);
+        List<String> ids = new ArrayList<>(viewerIds());
+        String office = officeSlot(ids);
+        // the notice of the extraction, registered only while a first lookup on Windows extracts the office
+        ids.remove(OfficeLookupViewer.ID);
+        assertEquals("the legacy order of the viewers of the Preview",
+                List.of("image", "cad", "html", "email", "msg", "htmllink", "pdf", "tiff", "audio", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+                        "reference", office), //$NON-NLS-1$
+                ids);
+        boolean withOffice = OfficeContentViewer.ID.equals(office);
+        Map<String, String> expected = new java.util.LinkedHashMap<>();
+        expected.put("image/jpeg", "image"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("image/png", "image"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("image/vnd.dwg", "cad"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/acad", "cad"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("text/html", "html"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/xhtml+xml", "html"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("message/rfc822", "email"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("message/x-emlx", "email"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/vnd.ms-outlook", "msg"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/x-whatsapp-chat", "htmllink"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/x-preview-with-links", "htmllink"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/pdf", "pdf"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("image/tiff", "tiff"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("audio/mpeg", "audio"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("message/x-whatsapp-attachment", "reference"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/x-emule-known-met-entry", "reference"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/vnd.openxmlformats-officedocument.wordprocessingml.document", office); //$NON-NLS-1$
+        expected.put("text/csv", office); //$NON-NLS-1$
+        expected.put("image/x-pcx", withOffice ? office : "image"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("image/vnd.dxf", withOffice ? office : "image"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put("application/x-iped-t095-unknown", null); //$NON-NLS-1$
+        List<ContentViewer> viewers = UIThreadRunnable
+                .syncExec((Result<List<ContentViewer>>) () -> preview.multiViewer().viewers());
+        for (Map.Entry<String, String> entry : expected.entrySet()) {
+            ContentViewer elected = null;
+            for (ContentViewer viewer : viewers) {
+                if (SwtMultiViewer.supports(viewer, entry.getKey())) {
+                    elected = viewer;
+                }
+            }
+            assertEquals("the viewer of " + entry.getKey(), entry.getValue(), elected == null ? null : elected.id());
+        }
+    }
+
+    private List<String> viewerIds() {
+        return UIThreadRunnable.syncExec(
+                (Result<List<String>>) () -> preview.multiViewer().viewers().stream().map(ContentViewer::id).toList());
+    }
+
+    /** The id of the Office slot among {@code ids} (always the last one), or {@code null} before it. */
+    private static String officeSlot(List<String> ids) {
+        if (ids.isEmpty()) {
+            return null;
+        }
+        String last = ids.get(ids.size() - 1);
+        return OfficeContentViewer.ID.equals(last) || OfficeMissingViewer.ID.equals(last) ? last : null;
     }
 
     // ------------------------------------------------------------------

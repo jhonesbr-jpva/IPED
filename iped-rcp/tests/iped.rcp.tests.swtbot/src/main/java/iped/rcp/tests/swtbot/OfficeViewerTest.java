@@ -32,6 +32,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -44,6 +45,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.lucene.document.SortedDocValuesField;
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.util.BytesRef;
+import org.apache.tika.mime.MediaType;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.MElementContainer;
 import org.eclipse.e4.ui.model.application.ui.MUIElement;
@@ -55,6 +57,8 @@ import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.ImageLoader;
+import org.eclipse.swt.graphics.PaletteData;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
@@ -85,9 +89,12 @@ import iped.data.IItemId;
 import iped.engine.config.AnalysisConfig;
 import iped.engine.config.ConfigurationManager;
 import iped.engine.data.IPEDMultiSource;
+import iped.engine.data.Item;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
+import iped.engine.search.QueryBuilder;
 import iped.properties.BasicProps;
+import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -99,7 +106,10 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
 import iped.rcp.core.session.SessionTempFiles;
 import iped.rcp.viewers.SwtMultiViewer;
+import iped.rcp.viewers.cad.CadContentViewer;
+import iped.rcp.viewers.cad.CadLauncher;
 import iped.rcp.viewers.html.HtmlContentViewer;
+import iped.rcp.viewers.image.ImageContentViewer;
 import iped.rcp.viewers.office.OfficeContentViewer;
 import iped.rcp.viewers.office.OfficeDocumentState;
 import iped.rcp.viewers.office.OfficeDocumentState.Kind;
@@ -109,12 +119,15 @@ import iped.rcp.viewers.office.OfficeHit;
 import iped.rcp.viewers.office.OfficeHost;
 import iped.rcp.viewers.office.OfficeInstallation;
 import iped.rcp.viewers.office.OfficeLoad;
+import iped.rcp.viewers.office.OfficeLookupViewer;
 import iped.rcp.viewers.office.OfficeMissingViewer;
 import iped.rcp.viewers.office.OfficePlace;
 import iped.rcp.viewers.office.OfficeRuntime;
 import iped.rcp.viewers.office.OfficeView;
 import iped.rcp.viewers.part.AbstractViewerPart;
 import iped.rcp.viewers.part.PreviewViewerPart;
+import iped.rcp.viewers.reference.ReferenceResolver;
+import iped.rcp.viewers.reference.ReferencedContentViewer;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerHost;
@@ -205,6 +218,26 @@ import iped.viewers.util.LibreOfficeFinder;
  * starts no office and shows the localized notice with the remedy and "Open
  * externally", which opens the item by the policy of the case.</li>
  * </ul>
+ *
+ * <p>
+ * Step 4/4 — the CAD and referenced file viewers and the notice of the
+ * extraction of the office (the synthetic case adds a synthetic AutoCAD
+ * drawing and an eMule list):
+ * <ul>
+ * <li>the drawing is shown by the CAD viewer with the button of the legacy
+ * viewer, copied into the session folder; with the release as the root of the
+ * installation the button runs the jar of CaffViewer of the release with its
+ * Java runtime on the copy (recorded by a test hook: CaffViewer never starts);
+ * with an empty root, the button is disabled with the localized notice;</li>
+ * <li>an entry of the eMule list, whose reference the case does not have,
+ * shows the label of the legacy viewer with the query, and the Metadata part
+ * comes to the front;</li>
+ * <li>in a probe, a reference the searcher of the test finds is shown by the
+ * image viewer (the redirection of the multi-viewer), and the other rules of
+ * the legacy viewer hold (not found, not supported, no query, UFED id, not an
+ * item), with the referenced items released;</li>
+ * <li>the notice of the extraction shows the legacy label.</li>
+ * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 public class OfficeViewerTest {
@@ -233,6 +266,7 @@ public class OfficeViewerTest {
 
     private static final String PREVIEW_PART_ID = HtmlViewerTest.PREVIEW_PART_ID;
     private static final String TEXT_PART_ID = "iped.rcp.viewers.part.text"; //$NON-NLS-1$
+    private static final String METADATA_PART_ID = "iped.rcp.viewers.part.metadata"; //$NON-NLS-1$
     private static final String BOTTOM_STACK_ID = "iped.rcp.app.partstack.bottom"; //$NON-NLS-1$
 
     /** Stamps of the probe viewers, far above the stamps of the coordinators and of the other probes. */
@@ -1069,6 +1103,251 @@ public class OfficeViewerTest {
         legsRun++;
     }
 
+    // ------------------------------------------------------------------
+    // step 4/4: the CAD and referenced file viewers, the notice of the extraction
+
+    /**
+     * The CAD viewer (inventory VW-08, VW-10 and VW-35): the synthetic AutoCAD
+     * drawing of the synthetic case is shown by the CAD viewer of the Preview,
+     * with the button of the legacy viewer; the load copies it into the session
+     * folder ({@code cad-<n>.dwg}, the bytes of the drawing). With the release
+     * as the root of the installation (the test property), the button is
+     * enabled and runs the jar of CaffViewer of the release with the Java
+     * runtime of the release (DV-20) on the copy — the command is recorded by
+     * the test hook: CaffViewer never starts. With an empty root, the button is
+     * disabled with the localized notice and nothing is copied, and the copy
+     * before is gone.
+     */
+    @Test
+    public void p_theCadButtonOpensTheCopyInTheExternalViewerOfTheInstallation() throws Exception {
+        openTheSyntheticCase();
+        Map<String, ItemId> items = syntheticItems();
+        ItemId dwg = items.get(OfficeFixtures.CAD_DWG);
+        assertNotNull("the synthetic case has " + OfficeFixtures.CAD_DWG + ": " + items.keySet(), dwg);
+        String type = mediaTypeOf(dwg);
+        assumeTrue("the processing did not type the synthetic drawing as a DWG: " + type,
+                type != null && CadContentViewer.TYPES.contains(type));
+        Path release = Path.of(System.getProperty("iped.install.dir").trim()).toAbsolutePath().normalize(); //$NON-NLS-1$
+        assumeTrue("no CaffViewer in the release " + release,
+                Files.isRegularFile(release.resolve(CadLauncher.CAFFVIEWER_PATH)));
+        Path drawing = OfficeFixtures.folder().resolve("evidence").resolve(OfficeFixtures.CAD_DWG); //$NON-NLS-1$
+        Path emptyRoot = Files.createDirectories(OfficeFixtures.folder().resolve("no-cad-viewer")); //$NON-NLS-1$
+        PreviewViewerPart preview = showThePreview();
+        CadContentViewer cad = viewerOf(preview, CadContentViewer.class);
+        Path session = SessionTempFiles.folder();
+        List<List<String>> started = new CopyOnWriteArrayList<>();
+        Predicate<List<String>> savedStarter = CadContentViewer.setStarter(command -> {
+            started.add(command);
+            return true;
+        });
+        String savedRoot = System.getProperty(CadLauncher.ROOT_PROP);
+        try {
+            System.setProperty(CadLauncher.ROOT_PROP, release.toString());
+            select(null);
+            selectAndWaitShownBy(preview, cad, dwg);
+            Path copy = ui(cad::shownCopy);
+            assertNotNull("the drawing is copied for the external viewer", copy);
+            assertEquals("the copy is in the session folder: " + copy, session.toRealPath(), copy.toRealPath().getParent());
+            String name = copy.getFileName().toString();
+            assertTrue("the copy is a cad-<n>.dwg: " + name, name.startsWith("cad-") && name.endsWith(".dwg")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("the copy has the bytes of the drawing", sha256(drawing), sha256(copy));
+            Button open = ui(cad::openButton);
+            assertEquals("the legacy label of the button",
+                    Messages.getString("iped-viewer-messages", CadContentViewer.OPEN_KEY), ui(open::getText)); //$NON-NLS-1$
+            assertTrue("the button is enabled with CaffViewer in the installation", ui(open::isEnabled));
+            assertNull("no notice with CaffViewer in the installation", ui(cad::missingText));
+            new SWTBotButton(open).click();
+            waitFor("the button starts the external viewer", () -> !started.isEmpty(), 30_000);
+            String exe = "win32".equals(SWT.getPlatform()) ? "java.exe" : "java"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Path bundled = release.resolve("jre").resolve("bin").resolve(exe); //$NON-NLS-1$ //$NON-NLS-2$
+            Path java = Files.isRegularFile(bundled) ? bundled : Path.of(System.getProperty("java.home"), "bin", exe); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("the jar of CaffViewer of the installation, with its Java, on the copy",
+                    List.of(java.toAbsolutePath().normalize().toString(), "-jar", //$NON-NLS-1$
+                            release.resolve(CadLauncher.CAFFVIEWER_PATH).toAbsolutePath().normalize().toString(),
+                            copy.toString()),
+                    started.get(0));
+            LOGGER.info("T095 (4/4): the CAD button would run {}", started.get(0)); //$NON-NLS-1$
+
+            // no external viewer in the installation: the button disabled with the notice, no copy
+            System.setProperty(CadLauncher.ROOT_PROP, emptyRoot.toString());
+            select(null);
+            selectAndWaitShownBy(preview, cad, dwg);
+            assertFalse("the button is disabled without CaffViewer", ui(open::isEnabled));
+            assertEquals("the localized notice", Messages.getString(CadContentViewer.MISSING_KEY), ui(cad::missingText));
+            assertNull("nothing is copied without an external viewer", ui(cad::shownCopy));
+            waitFor("the copy of the drawing before is gone: " + copy, () -> !Files.exists(copy), 10_000);
+            assertEquals("the button started one external viewer", 1, started.size());
+            assertTrue("no CaffViewer process runs", ProcessHandle.current().descendants()
+                    .noneMatch(p -> p.info().commandLine().orElse("").contains("caffviewer"))); //$NON-NLS-1$ //$NON-NLS-2$
+        } finally {
+            CadContentViewer.setStarter(savedStarter);
+            if (savedRoot == null) {
+                System.clearProperty(CadLauncher.ROOT_PROP);
+            } else {
+                System.setProperty(CadLauncher.ROOT_PROP, savedRoot);
+            }
+            select(null);
+        }
+        legsRun++;
+    }
+
+    /**
+     * A reference the case does not have (inventory VW-08): an entry of the
+     * eMule list of the synthetic case, whose {@code edonkey} hash the
+     * processing does not compute, is shown by the referenced file viewer of
+     * the Preview with the label of the legacy viewer (the legacy text with the
+     * query), and the Metadata part comes to the front, as the legacy
+     * {@code changeToViewer(metadataViewer)}.
+     */
+    @Test
+    public void q_aReferenceTheCaseDoesNotHaveShowsTheLabelAndTheMetadataPart() throws Exception {
+        openTheSyntheticCase();
+        List<ItemId> entries = itemsOfExactType(OfficeFixtures.KNOWN_MET_ENTRY, 5);
+        assumeTrue("the processing made no entry of the known.met list", !entries.isEmpty());
+        ItemId entry = entries.get(0);
+        IItem item = service(ItemAccessService.class).resolve(entry);
+        String linked = item.getMetadata().get(ExtraProperties.LINKED_ITEMS);
+        assertNotNull("the entry references a file: " + item.getName(), linked);
+        PreviewViewerPart preview = showThePreview();
+        ReferencedContentViewer reference = viewerOf(preview, ReferencedContentViewer.class);
+        EPartService parts = ui(() -> mainWindow().getContext().get(EPartService.class));
+        MPart metadata = ui(() -> parts.findPart(METADATA_PART_ID));
+        assertNotNull(metadata);
+        try {
+            select(null);
+            selectAndWaitShownBy(preview, reference, entry);
+            assertEquals("the legacy label with the query",
+                    Messages.getString("iped-viewer-messages", ReferencedContentViewer.NOT_FOUND_KEY) + linked, //$NON-NLS-1$
+                    ui(reference::labelText));
+            waitFor("the Metadata part comes to the front", () -> ui(() -> parts.isPartVisible(metadata)), 10_000);
+            LOGGER.info("T095 (4/4): the reference {} of {} is not in the case: label shown, Metadata part in front", //$NON-NLS-1$
+                    linked, item.getName());
+        } finally {
+            select(null);
+            showThePreview();
+        }
+        legsRun++;
+    }
+
+    /**
+     * The referenced content through the viewer of its type (inventory VW-08):
+     * in a probe multi-viewer with the image viewer and the referenced file
+     * viewer, with a searcher of the test, an attachment whose reference the
+     * searcher finds — an item with a PNG view file — is shown by the image
+     * viewer, the original input staying the shown input; a reference not
+     * found, a type no viewer of the probe renders (its item released at once),
+     * an attachment without a query, one with a UFED file id (the escaped UFED
+     * id query) and content that is not an item follow the legacy rules (the
+     * label, the action of the Preview), and the referenced item shown before
+     * is released once the next input is shown, after the delay of the
+     * coordinator.
+     */
+    @Test
+    public void r_aReferenceIsShownByTheViewerOfTheReferencedContent() throws Exception {
+        Path target = OfficeFixtures.folder();
+        assumeTrue("the harness points no file into target/", target != null);
+        Path png = Files.createDirectories(target.resolve("reference-probe")).resolve("referenced.png"); //$NON-NLS-1$ //$NON-NLS-2$
+        writePng(png, 64, 48);
+        TrackedItem shownItem = new TrackedItem("referenced.png", "image/png"); //$NON-NLS-1$ //$NON-NLS-2$
+        shownItem.setViewFile(png.toFile());
+        TrackedItem unknown = new TrackedItem("unknown.bin", "application/x-iped-t095-unknown"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, IItem> byQuery = Map.of("hash:T095PNG", shownItem, "hash:T095UNKNOWN", unknown); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> queries = new CopyOnWriteArrayList<>();
+        ReferenceResolver.Searcher searcher = new ReferenceResolver.Searcher() {
+            @Override
+            public IItem getItem(String luceneQuery) {
+                queries.add(luceneQuery);
+                return byQuery.get(luceneQuery);
+            }
+
+            @Override
+            public String escapeQuery(String text) {
+                return QueryBuilder.escape(text);
+            }
+        };
+        AtomicInteger notShown = new AtomicInteger();
+        ImageContentViewer image = new ImageContentViewer();
+        ReferencedContentViewer reference = new ReferencedContentViewer(searcher, notShown::incrementAndGet);
+        String notFound = Messages.getString("iped-viewer-messages", ReferencedContentViewer.NOT_FOUND_KEY); //$NON-NLS-1$
+        String notSupported = Messages.getString("iped-viewer-messages", ReferencedContentViewer.NOT_SUPPORTED_KEY); //$NON-NLS-1$
+        try (Probe probe = new Probe("T095 referenced file", List.of(image, reference), Map.of())) { //$NON-NLS-1$
+            ViewerInput found = probe.show(attachmentInput("hash:T095PNG", null)); //$NON-NLS-1$
+            waitShownBy(probe, found, image);
+            ViewerInput content = ui(() -> probe.multiViewer().shownContent());
+            assertEquals("the type of the referenced content", "image/png", content.viewType()); //$NON-NLS-1$
+            assertEquals(found.stamp(), content.stamp());
+            assertTrue("the view file of the referenced item", content.stream() instanceof FileContentSource);
+            assertEquals(png.toFile(), ((FileContentSource) content.stream()).getTempFile());
+            assertSame("the shown input stays the original one", found, ui(() -> probe.multiViewer().shownInput()));
+            waitFor("the image viewer shows the referenced image", () -> ui(image::hasShownImage), LOAD_TIMEOUT_MS);
+            assertEquals("64x48", ui(() -> image.shownImageSize()[0] + "x" + image.shownImageSize()[1])); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(List.of("hash:T095PNG"), queries); //$NON-NLS-1$
+            assertEquals(Set.of(shownItem), reference.heldItems());
+            assertEquals("no action for a reference shown", 0, notShown.get());
+
+            ViewerInput missing = probe.show(attachmentInput("hash:T095NONE", null)); //$NON-NLS-1$
+            waitShownBy(probe, missing, reference);
+            assertEquals(notFound + "hash:T095NONE", ui(reference::labelText)); //$NON-NLS-1$
+            waitFor("the action of a reference not found", () -> notShown.get() == 1, 10_000);
+            waitFor("the referenced item shown before is released", () -> shownItem.disposed, 10_000);
+            assertEquals(Set.of(), reference.heldItems());
+
+            ViewerInput unsupported = probe.show(attachmentInput("hash:T095UNKNOWN", null)); //$NON-NLS-1$
+            waitShownBy(probe, unsupported, reference);
+            assertEquals(notSupported + "application/x-iped-t095-unknown", ui(reference::labelText)); //$NON-NLS-1$
+            waitFor("the action of a type no viewer renders", () -> notShown.get() == 2, 10_000);
+            assertTrue("the item nothing shows is released at once", unknown.disposed);
+
+            ViewerInput noQuery = probe.show(attachmentInput(null, null));
+            waitShownBy(probe, noQuery, reference);
+            assertNull("no label without a query", ui(reference::labelText));
+            waitFor("the action without a query", () -> notShown.get() == 3, 10_000);
+
+            ViewerInput ufed = probe.show(attachmentInput(null, "t095-7")); //$NON-NLS-1$
+            waitShownBy(probe, ufed, reference);
+            String ufedQuery = QueryBuilder.escape(ExtraProperties.UFED_ID) + ":\"t095-7\""; //$NON-NLS-1$
+            assertEquals(ufedQuery, queries.get(queries.size() - 1));
+            assertEquals(notFound + ufedQuery, ui(reference::labelText));
+            waitFor("the action of a UFED reference not found", () -> notShown.get() == 4, 10_000);
+
+            long stamp = PROBE_STAMPS.incrementAndGet();
+            ViewerInput file = probe.show(new ViewerInput(stamp, null, null, null, new FileContentSource(png.toFile()),
+                    ATTACHMENT, ATTACHMENT, Set.of(), null, null, null, "not an item")); //$NON-NLS-1$
+            waitShownBy(probe, file, reference);
+            assertNull("no label for content that is not an item", ui(reference::labelText));
+            Thread.sleep(500);
+            assertEquals("no action for content that is not an item", 4, notShown.get());
+        }
+        assertEquals("nothing held once the viewer is disposed", Set.of(), reference.heldItems());
+        legsRun++;
+    }
+
+    /**
+     * The notice of the extraction of the office (step 4/4; the legacy label
+     * {@code LOExtractor.DecompressingLO}): while the first lookup on Windows
+     * extracts the office, an Office document shows the legacy label in the
+     * Office slot of the Preview; the images stay with the image viewer, and
+     * once the lookup ended the notice takes no type (the viewer registered
+     * after it takes them). The extraction itself runs in the smoke of the
+     * release, with a home of its own (the harness gives the office of
+     * {@code -DlibreOfficePath}).
+     */
+    @Test
+    public void s_theNoticeOfTheExtractionShowsTheLegacyLabel() throws Exception {
+        OfficeLookupViewer notice = new OfficeLookupViewer();
+        assertTrue(notice.supports(OfficeFixtures.DOCX));
+        assertFalse("the images stay with the image viewer", notice.supports("image/x-pcx")); //$NON-NLS-1$
+        try (Probe probe = new Probe("T095 extraction notice", notice)) { //$NON-NLS-1$
+            ViewerInput input = probe.show(Path.of("t095-notice.docx"), OfficeFixtures.DOCX); //$NON-NLS-1$
+            waitFor("the notice shows", () -> probe.shown.get() == input.stamp(), LOAD_TIMEOUT_MS);
+            assertEquals("the legacy label of the extraction",
+                    Messages.getString("iped-viewer-messages", OfficeLookupViewer.EXTRACTING_KEY), //$NON-NLS-1$
+                    ui(() -> labelText(notice.control(), OfficeLookupViewer.NOTICE_ID)));
+            notice.lookupEnded();
+            assertFalse("no type once the lookup ended", notice.supports(OfficeFixtures.DOCX));
+        }
+    }
+
     /**
      * No class of NOA nor of the officebean was loaded, and the UNO pipe came
      * from the child-first loader over the UNO jar of the wrapper.
@@ -1634,13 +1913,111 @@ public class OfficeViewerTest {
     }
 
     // ------------------------------------------------------------------
+    // helpers of step 4/4
+
+    /** The type of the attachments of the probe of the referenced file viewer. */
+    private static final String ATTACHMENT = "message/x-whatsapp-attachment"; //$NON-NLS-1$
+
+    /** The viewer of class {@code type} the Preview registered. */
+    private static <T extends ContentViewer> T viewerOf(PreviewViewerPart preview, Class<T> type) {
+        AtomicReference<T> found = new AtomicReference<>();
+        waitFor("the Preview registers its " + type.getSimpleName(), () -> {
+            found.set(ui(() -> preview.multiViewer().viewers().stream().filter(type::isInstance).map(type::cast)
+                    .findFirst().orElse(null)));
+            return found.get() != null;
+        }, START_TIMEOUT_MS);
+        return found.get();
+    }
+
+    /** Selects {@code id} as the results table does and waits until {@code viewer} of the Preview shows it. */
+    private static void selectAndWaitShownBy(PreviewViewerPart preview, ContentViewer viewer, ItemId id) {
+        select(id);
+        waitFor(viewer.id() + " shows " + id, () -> ui(() -> {
+            ViewerInput input = preview.multiViewer().shownInput();
+            return input != null && id.equals(input.itemId()) && preview.multiViewer().currentViewer() == viewer;
+        }), LOAD_TIMEOUT_MS);
+    }
+
+    /** Waits until {@code viewer} of the probe showed {@code input}. */
+    private static void waitShownBy(Probe probe, ViewerInput input, ContentViewer viewer) {
+        waitFor(viewer.id() + " shows " + input.name(),
+                () -> probe.shown.get() == input.stamp() && probe.shownBy.get() == viewer, LOAD_TIMEOUT_MS);
+    }
+
+    /** The media type of an item of the open case, or {@code null}. */
+    private static String mediaTypeOf(ItemId id) {
+        IItem item = service(ItemAccessService.class).resolve(id);
+        return item == null || item.getMediaType() == null ? null : item.getMediaType().toString();
+    }
+
+    /** The items of the open case of the exact type {@code type} (subitems and empty items included), at most {@code max}. */
+    private static List<ItemId> itemsOfExactType(String type, int max) throws IOException {
+        IPEDMultiSource source = sessionManager().getSession().getSource();
+        IPEDSearcher searcher = new IPEDSearcher(source,
+                SortedDocValuesField.newSlowExactQuery(BasicProps.CONTENTTYPE, new BytesRef(type)));
+        searcher.setRewritequery(false);
+        MultiSearchResult result = searcher.multiSearch();
+        List<ItemId> found = new ArrayList<>();
+        for (int i = 0; i < result.getLength() && found.size() < max; i++) {
+            IItemId engineId = result.getItem(i);
+            found.add(new ItemId(engineId.getSourceId(), engineId.getId()));
+        }
+        return found;
+    }
+
+    /** An attachment of the probe: an item of {@link #ATTACHMENT} with a {@code LINKED_ITEMS} and a {@code UFED_FILE_ID}, either may be null. */
+    private static ViewerInput attachmentInput(String linkedItems, String ufedFileId) {
+        TrackedItem attachment = new TrackedItem("attachment " + linkedItems + " " + ufedFileId, ATTACHMENT); //$NON-NLS-1$ //$NON-NLS-2$
+        if (linkedItems != null) {
+            attachment.getMetadata().set(ExtraProperties.LINKED_ITEMS, linkedItems);
+        }
+        if (ufedFileId != null) {
+            attachment.getMetadata().set(ExtraProperties.UFED_FILE_ID, ufedFileId);
+        }
+        return new ViewerInput(PROBE_STAMPS.incrementAndGet(), null, attachment, attachment, attachment, ATTACHMENT,
+                ATTACHMENT, Set.of(), null, null, null, attachment.getName());
+    }
+
+    /** Writes a PNG of {@code width} x {@code height} pixels with SWT (no AWT). */
+    private static void writePng(Path file, int width, int height) {
+        ImageData data = new ImageData(width, height, 24, new PaletteData(0xFF0000, 0x00FF00, 0x0000FF));
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                data.setPixel(x, y, ((x * 4) << 16) | ((y * 5) << 8) | 0x80);
+            }
+        }
+        ImageLoader loader = new ImageLoader();
+        loader.data = new ImageData[] { data };
+        loader.save(file.toString(), SWT.IMAGE_PNG);
+    }
+
+    /** An item of the engine that records its release. */
+    private static final class TrackedItem extends Item {
+        volatile boolean disposed;
+
+        TrackedItem(String name, String type) {
+            setName(name);
+            setMediaType(MediaType.parse(type));
+        }
+
+        @Override
+        public void dispose() {
+            disposed = true;
+            super.dispose();
+        }
+    }
+
+    // ------------------------------------------------------------------
     // the probe multi-viewer of the legs j_, k_ and o_
 
-    /** A multi-viewer with one viewer in a shell of the test. */
+    /** A multi-viewer with one viewer (or, since step 4/4, several) in a shell of the test. */
     private static final class Probe implements AutoCloseable {
 
         final Shell shell;
+        /** The stamp of the last input shown by the watched viewer (any viewer of a probe of several). */
         final AtomicLong shown = new AtomicLong(-1);
+        /** The viewer that showed the last input of a probe of several. */
+        final AtomicReference<ContentViewer> shownBy = new AtomicReference<>();
         private final SwtMultiViewer viewers;
         private final AtomicLong current = new AtomicLong(-1);
 
@@ -1650,6 +2027,19 @@ public class OfficeViewerTest {
 
         /** A probe whose host gives {@code services} to the viewer (the case session of the degraded viewer). */
         Probe(String title, ContentViewer viewer, Map<? extends Class<?>, ?> services) {
+            this(title, List.of(viewer), viewer, services);
+        }
+
+        /**
+         * A probe of several viewers, registered in that order (step 4/4: the
+         * referenced file viewer and the viewers it redirects to); it records
+         * every input shown by a viewer and the viewer.
+         */
+        Probe(String title, List<ContentViewer> list, Map<? extends Class<?>, ?> services) {
+            this(title, list, null, services);
+        }
+
+        private Probe(String title, List<ContentViewer> list, ContentViewer viewer, Map<? extends Class<?>, ?> services) {
             Shell[] made = new Shell[1];
             SwtMultiViewer[] multi = new SwtMultiViewer[1];
             ui(() -> {
@@ -1667,12 +2057,15 @@ public class OfficeViewerTest {
 
                     @Override
                     public void shown(ViewerInput input, ContentViewer contentViewer) {
-                        if (contentViewer == viewer) {
+                        if (viewer == null ? contentViewer != null : contentViewer == viewer) {
+                            shownBy.set(contentViewer);
                             shown.set(input.stamp());
                         }
                     }
                 }, SwtMultiViewer.ContentRole.PREVIEW);
-                multi[0].addViewer(viewer);
+                for (ContentViewer each : list) {
+                    multi[0].addViewer(each);
+                }
                 made[0].open();
                 return null;
             });
@@ -1685,6 +2078,11 @@ public class OfficeViewerTest {
             long stamp = PROBE_STAMPS.incrementAndGet();
             return show(new ViewerInput(stamp, null, null, null, new FileContentSource(file.toFile()), type, type,
                     Set.of(), null, null, null, file.getFileName().toString()));
+        }
+
+        /** The multi-viewer of the probe. */
+        SwtMultiViewer multiViewer() {
+            return viewers;
         }
 
         /** Loads {@code input}. */
