@@ -45,6 +45,8 @@ import org.sleuthkit.datamodel.SleuthkitCase;
 import org.sqlite.SQLiteConfig;
 
 import iped.data.IItem;
+import iped.engine.config.ConfigurationManager;
+import iped.engine.config.FileSystemConfig;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
 import iped.engine.sleuthkit.SleuthkitClient;
@@ -97,10 +99,11 @@ import iped.rcp.tests.parity.CaseCreationEquivalenceTest.PycacheGuard;
  * <li>{@code relocate}, headless: the first moved segment chosen opens the
  * case; the {@code sleuth.db} names the moved segments, in order (the paths
  * the legacy derivation gives); every file of the image reads with its bytes
- * through {@code ItemAccessService}, the reading of the viewers (the robust
- * image reading is on: the {@code SleuthkitServer} reads the
- * {@code sleuth.db} from disk); closed and opened again in the same process,
- * the case is not asked and reads the same;</li>
+ * through {@code ItemAccessService}, the reading of the viewers, out of
+ * process (the robust image reading is on, and the one
+ * {@code SleuthkitServer} the leg starts opens the {@code sleuth.db} of A from
+ * disk, so it reads the paths written there); closed and opened again in the
+ * same process, the case is not asked and reads the same;</li>
  * <li>{@code newProcess}, headless: in a new JVM the {@code sleuth.db} names
  * the moved segments (both readings), and the case opens without a question
  * and reads;</li>
@@ -109,7 +112,9 @@ import iped.rcp.tests.parity.CaseCreationEquivalenceTest.PycacheGuard;
  * nothing is asked;</li>
  * <li>then the image of B moves too, renamed, and {@code multicase}, headless:
  * the multicase A+B asks once, for the image of B (a file only), writes it to
- * the {@code sleuth.db} of B, and both cases read their files.</li>
+ * the {@code sleuth.db} of B, and both cases read their files, in this
+ * process (the robust image reading off in a multicase, task T220; no server
+ * starts).</li>
  * </ol>
  * The headless legs run with {@code -Djava.awt.headless=true} (through
  * {@code JAVA_TOOL_OPTIONS}, after the options this JVM inherited there) and
@@ -141,9 +146,13 @@ class MovedImageCaseTest {
     static final String READ_LINE = "T209-READ ";
     static final String RELOAD_LINE = "T209-RELOAD ";
     static final String ACL_LINE = "T209-ACL ";
+    static final String FLAG_LINE = "T209-FLAG ";
     static final String AWT_LINE = "T209-AWT ";
     static final String FAILED_LINE = "T209-FAILED ";
     static final String DONE_LINE = "T209-DONE";
+
+    /** The log line of the engine when it starts a Sleuthkit server ({@code SleuthkitClient.start}). */
+    static final String SERVER_START = "Starting SleuthkitServer ";
 
     private static final Path USER_IPED_ROOT = Path.of(System.getProperty("user.home"), ".iped", "ipedRoot.txt");
 
@@ -223,6 +232,10 @@ class MovedImageCaseTest {
             assertEquals(relocatedA, relocate.paths(ROWS_LINE, "open", CASE_A));
             relocate.assertReads("open", CASE_A, expectedA);
             relocate.assertReads("reopen", CASE_A, expectedA);
+            // read out of process, by a server that opens the sleuth.db from disk
+            String databaseA = caseA.resolve(IPEDSource.SLEUTH_DB).toString();
+            assertEquals(List.of("open true", "reopen true"), relocate.lines(FLAG_LINE), relocate::output);
+            relocate.assertServers(1, databaseA);
             relocate.assertToolkitFree();
 
             Leg newProcess = leg("newProcess", HEADLESS, caseA, caseB, moved001, imageB);
@@ -230,6 +243,8 @@ class MovedImageCaseTest {
             assertEquals(relocatedA, newProcess.paths(PATHS_LINE, "new", CASE_A));
             assertEquals(relocatedA, newProcess.paths(ROWS_LINE, "new", CASE_A));
             newProcess.assertReads("new", CASE_A, expectedA);
+            assertEquals(List.of("new true"), newProcess.lines(FLAG_LINE), newProcess::output);
+            newProcess.assertServers(1, databaseA);
             newProcess.assertToolkitFree();
 
             Leg reload = leg("reload", Map.of(), caseA, caseB, moved001, imageB);
@@ -247,6 +262,9 @@ class MovedImageCaseTest {
             assertEquals(relocatedA, multicase.paths(ROWS_LINE, "open", CASE_A));
             multicase.assertReads("open", CASE_A, expectedA);
             multicase.assertReads("open", CASE_B, expectedB);
+            // a multicase reads in this process, from the sleuth.db of each case (T220)
+            assertEquals(List.of("open false"), multicase.lines(FLAG_LINE), multicase::output);
+            multicase.assertServers(0, "");
             multicase.assertToolkitFree();
 
             byte[] after = Files.isRegularFile(USER_IPED_ROOT) ? Files.readAllBytes(USER_IPED_ROOT) : null;
@@ -439,6 +457,16 @@ class MovedImageCaseTest {
                             (a, b) -> a + "|" + b, TreeMap::new));
             assertEquals(expected, reads, () -> name + ": the files of " + caseName + " read in phase '" + phase
                     + "'\n" + output());
+        }
+
+        /** {@code count} servers started, each on {@code database} (the log line names its sleuth.db). */
+        void assertServers(int count, String database) {
+            List<String> starts = lines.stream().filter(line -> line.contains(SERVER_START) && line.contains(": ["))
+                    .toList();
+            assertEquals(count, starts.size(), () -> name + ": Sleuthkit servers started\n" + output());
+            for (String start : starts) {
+                assertTrue(start.contains(database), () -> name + ": a server on " + database + ": " + start);
+            }
         }
 
         /** The probe of task T145 in a headless JVM. */
@@ -653,6 +681,8 @@ class MovedImageCaseTest {
         /** Reads every file of the images of the open session, as the viewers read them. */
         private static void readSession(PrintStream out, CaseSessionService manager, String phase)
                 throws IOException, NoSuchAlgorithmException {
+            FileSystemConfig config = ConfigurationManager.get().findObject(FileSystemConfig.class);
+            out.println(FLAG_LINE + phase + " " + config.isRobustImageReading());
             ItemAccessService access = new ItemAccessService(manager);
             for (IPEDSource atomic : manager.getSession().getSource().getAtomicSources()) {
                 for (int id = 0; id <= atomic.getLastId(); id++) {
