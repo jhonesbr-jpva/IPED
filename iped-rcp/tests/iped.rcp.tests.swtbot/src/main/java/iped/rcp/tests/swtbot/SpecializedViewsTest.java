@@ -383,9 +383,10 @@ public class SpecializedViewsTest {
         TimelineCanvas canvas = ui(timeline::canvas);
         settleChart();
 
-        // chart -> table: "highlight items in range" of a bar of a quiet day selects its items in the table
-        Bar bar = quietBar(canvas);
-        assumeTrue("the chart has a day of a few items with a bar tall enough to click", bar != null);
+        // chart -> table: "highlight items in range" of the tallest bar around a day of some hundreds of items
+        // selects in the table the items of the bars drawn in its day
+        Bar bar = barAroundADay(canvas);
+        assertNotNull("the chart draws a bar around a day of some hundreds of items", bar);
         clearSharedSelection();
         opened.clear();
         clickAt(canvas, bar.bounds().x + bar.bounds().width / 2, bar.bounds().y + bar.bounds().height / 2);
@@ -648,38 +649,33 @@ public class SpecializedViewsTest {
     }
 
     /**
-     * The tallest bar of a period of a few items (3 to 200) after the epoch,
-     * with the week around that period shown: the last such period (of at most
-     * 20 tried, from the end) whose tallest bar is at least 4 pixels high, so a
-     * click in its middle is on it; {@code null} when none is.
+     * The tallest bar drawn in the week around the last period of 200 to
+     * 5,000 items after the epoch (else around the busiest one), with that
+     * week shown, as {@code TimelinePartTest.j_} takes it: the bars are scaled
+     * to the highest stack of the whole chart, so the bar of a quieter day may
+     * be too short to click.
      */
-    private Bar quietBar(TimelineCanvas canvas) {
-        List<Long> days = ui(() -> {
+    private Bar barAroundADay(TimelineCanvas canvas) {
+        Long found = ui(() -> {
             Counts counts = canvas.counts();
-            List<Long> found = new ArrayList<>();
-            for (int p = counts.periodCount() - 1; p >= 0 && found.size() < 20; p--) {
+            for (int p = counts.periodCount() - 1; p >= 0; p--) {
                 int total = 0;
                 for (int e = 0; e < counts.events().size(); e++) {
                     total += counts.count(p, e);
                 }
-                if (total >= 3 && total <= 200 && counts.periodStart(p) > 30 * DAY) {
-                    found.add(counts.periodStart(p));
+                if (total >= 200 && total <= 5_000 && counts.periodStart(p) > 30 * DAY) {
+                    return counts.periodStart(p);
                 }
             }
-            return found;
+            return null;
         });
-        for (long day : days) {
-            showRange(day - 3 * DAY, day + 4 * DAY);
-            Bar tallest = ui(() -> {
-                canvas.render();
-                return canvas.bars().stream().filter(b -> b.periodStart() == day)
-                        .max(java.util.Comparator.comparingInt(b -> b.bounds().height)).orElse(null);
-            });
-            if (tallest != null && tallest.bounds().height >= 4) {
-                return tallest;
-            }
-        }
-        return null;
+        long day = found != null ? found : busiestDay();
+        showRange(day - 3 * DAY, day + 4 * DAY);
+        return ui(() -> {
+            canvas.render();
+            return canvas.bars().stream().filter(b -> b.bounds().height > 0)
+                    .max(java.util.Comparator.comparingInt(b -> b.bounds().height)).orElse(null);
+        });
     }
 
     /** The start of the period of the most items after the epoch. */

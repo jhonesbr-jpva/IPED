@@ -881,6 +881,8 @@ public class ViewerStackTest {
         referenceFiles = CaseBookmarkFiles.snapshot(referenceCase);
         sessions.close();
         referenceClosed = true;
+        // the driver waits on the results table, which the Preview hides in the same stack
+        restoreTheParts();
         SearchBarDriver.openCase(MainWindow.bot(), List.of(synthetic), OPEN_TIMEOUT_MS);
         syntheticOpen = true;
     }

@@ -1071,8 +1071,9 @@ public class TimelinePartTest {
         click(inside, "TimeLineGraph.deleteInterval");
         waitFor("the interval is deleted", () -> ui(() -> state().getIntervals().isEmpty()));
 
-        // two intervals filter the table with the OR of their ranges
-        long before = math.floor(period - 2 * DAY + 10 * HOUR);
+        // two intervals filter the table with the OR of their ranges: the second in a period with items two or
+        // three days away, when the week shown has one (a period next to the first would extend it)
+        long before = otherPeriod(period);
         opened.clear();
         drag(ui(() -> canvas.xOf(before + 2 * HOUR)), y, ui(() -> canvas.xOf(before + 20 * HOUR)), y, SWT.SHIFT);
         opened.clear();
@@ -1090,8 +1091,33 @@ public class TimelinePartTest {
                 new HashSet<>(definedTexts()));
         long union = engineCount("timeStamp:[" + texts.get(0) + "] OR timeStamp:[" + texts.get(1) + "]");
         assertEquals("the table lists the items of either interval", union, filtered.size());
-        LOGGER.info("T142 TL-02: {} items highlighted from an interval, extended to {}; two intervals list {} items",
-                expected.size(), extended, filtered.size());
+        LOGGER.info("T142 TL-02: {} items highlighted from an interval, extended to {}; two intervals list {} items"
+                + " ({} and {} alone)", expected.size(), extended, filtered.size(),
+                engineCount("timeStamp:[" + texts.get(0) + "]"), engineCount("timeStamp:[" + texts.get(1) + "]"));
+    }
+
+    /**
+     * A period with items two or three days before or after {@code period},
+     * inside the week the test shows; else the period two days before it.
+     */
+    private long otherPeriod(long period) {
+        PeriodMath math = ui(() -> state().periodMath());
+        Counts counts = ui(canvas::counts);
+        for (long offset : new long[] { -2 * DAY, -3 * DAY, 2 * DAY, 3 * DAY }) {
+            long candidate = math.floor(period + offset + 10 * HOUR);
+            for (int p = 0; p < counts.periodCount(); p++) {
+                if (counts.periodStart(p) == candidate) {
+                    int total = 0;
+                    for (int e = 0; e < counts.events().size(); e++) {
+                        total += counts.count(p, e);
+                    }
+                    if (total > 0) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        return math.floor(period - 2 * DAY + 10 * HOUR);
     }
 
     // ------------------------------------------------------------------
