@@ -37,7 +37,8 @@ import iped.rcp.tests.parity.RcpToolkitFreeBytecodeTest.ScannedClass;
  * {@code javafx}), and neither do the legacy viewer classes they name, one
  * level down (the PDF viewer and the multi-viewer it builds);</li>
  * <li>the preview part and the SWT viewers it registers (HTML, e-mail, MSG,
- * image, TIFF, PDF) name none of them either;</li>
+ * image, TIFF, PDF and, since task T095, Office, CAD and referenced file)
+ * name none of them either;</li>
  * <li>since task T136 the fallback holds no legacy viewer (the IcePDF viewer,
  * the last one, left it), and the preview part no longer registers it nor
  * names the bridge: the preview builds no {@code SwtAwtBridgeHost} and no
@@ -61,7 +62,8 @@ class PreviewWithoutJavaFxTest {
     /** The classes of the preview: the part and the SWT viewers it registers. */
     private static final List<String> PREVIEW_PREFIXES = List.of("iped/rcp/viewers/part/PreviewViewerPart", //$NON-NLS-1$
             "iped/rcp/viewers/html/", "iped/rcp/viewers/mail/", "iped/rcp/viewers/image/", "iped/rcp/viewers/web/", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "iped/rcp/viewers/pdf/", "iped/rcp/viewers/SwtMultiViewer"); //$NON-NLS-1$ //$NON-NLS-2$
+            "iped/rcp/viewers/pdf/", "iped/rcp/viewers/office/", "iped/rcp/viewers/cad/", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "iped/rcp/viewers/reference/", "iped/rcp/viewers/SwtMultiViewer"); //$NON-NLS-1$ //$NON-NLS-2$
 
     /** The part of the preview. */
     private static final String PREVIEW_PART = "iped/rcp/viewers/part/PreviewViewerPart"; //$NON-NLS-1$
@@ -126,8 +128,15 @@ class PreviewWithoutJavaFxTest {
             assertFalse(types.stream().anyMatch(t -> t.startsWith("iped/viewers/")), //$NON-NLS-1$
                     scanned.refs().name() + " names a legacy viewer: " + types);
         }
-        assertTrue(types(part.get(0).refs()).contains("iped/rcp/viewers/pdf/PdfJsContentViewer"), //$NON-NLS-1$
+        // the part itself, not one of its nested classes (the listener of the Office lookup, T095)
+        ScannedClass top = part.stream().filter(c -> c.refs().name().equals(PREVIEW_PART)).findFirst()
+                .orElseThrow(() -> new AssertionError("the preview part itself is not scanned"));
+        Set<String> registered = types(top.refs());
+        assertTrue(registered.contains("iped/rcp/viewers/pdf/PdfJsContentViewer"), //$NON-NLS-1$
                 "the preview registers the PDF viewer of T136");
+        assertTrue(registered.contains("iped/rcp/viewers/cad/CadContentViewer") //$NON-NLS-1$
+                && registered.contains("iped/rcp/viewers/reference/ReferencedContentViewer"), //$NON-NLS-1$
+                "the preview registers the CAD and referenced file viewers of T095");
     }
 
     private static void assertNoJavaFx(String owner, String type) {

@@ -56,6 +56,7 @@ public final class OfficeLookupJob extends Job {
     }
 
     private final CompletableFuture<Optional<OfficeInstallation>> found = new CompletableFuture<>();
+    /** The listeners registered while the lookup runs; cleared once it ended. */
     private final List<Listener> listeners = new ArrayList<>();
     private volatile Optional<OfficeInstallation> result = Optional.empty();
     /** The lookup extracts the office now; guarded by {@link #listeners}. */
@@ -86,10 +87,13 @@ public final class OfficeLookupJob extends Job {
     }
 
     private void add(Listener listener) {
-        boolean extractingNow;
+        boolean extractingNow = false;
         synchronized (listeners) {
-            listeners.add(listener);
-            extractingNow = extracting && !found.isDone();
+            // only the lookup that runs keeps its listeners, for extracting()
+            if (!found.isDone()) {
+                listeners.add(listener);
+                extractingNow = extracting;
+            }
         }
         if (extractingNow) {
             notifyExtracting(listener);
@@ -122,6 +126,10 @@ public final class OfficeLookupJob extends Job {
         } finally {
             result = installation;
             found.complete(installation);
+            synchronized (listeners) {
+                // found completed: no listener hears extracting() any more
+                listeners.clear();
+            }
         }
         return Status.OK_STATUS;
     }
