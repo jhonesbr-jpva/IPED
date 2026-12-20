@@ -13,6 +13,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -382,13 +383,16 @@ public class SearchAppLauncherTest {
      * {@code IPED-SearchApp.l4j.ini} — reads its properties from the arguments
      * of its JVM ({@code jvmArguments}, which {@code main} passes to
      * {@code command}). A child JVM with such options, the jar of the shim
-     * and a probe that prints that line; the environment without the
-     * variables whose options the JVM would add.
+     * and a probe that prints that line ({@link CommandProbe}); the
+     * environment without the variables whose options the JVM would add.
      */
     @Test
     public void theShimReadsThePropertiesGivenToItsJvm() throws Exception {
         Path classFile = Path.of(SearchAppLauncher.class.getResource("SearchAppLauncher.class").toURI());
-        Path probeClass = Path.of(SearchAppLauncherTest.class.getResource("SearchAppLauncherProbe.class").toURI());
+        // the class file of the nested probe, named by its binary name (SearchAppLauncherTest$CommandProbe)
+        String probeFile = CommandProbe.class.getName().substring(CommandProbe.class.getPackageName().length() + 1)
+                + ".class";
+        Path probeClass = Path.of(CommandProbe.class.getResource(probeFile).toURI());
         File caseRoot = tmp.newFolder("processed case");
         File jar = new File(caseRoot, "iped/lib/iped-searchapp-launcher.jar");
         assertTrue(jar.getParentFile().mkdirs());
@@ -402,7 +406,7 @@ public class SearchAppLauncherTest {
         String classPath = jar.getAbsolutePath() + File.pathSeparator + probeClass.getParent().getParent().getParent()
                 .getParent().toString();
         ProcessBuilder builder = new ProcessBuilder(java, "-Djava.security.manager=allow", "-DenableTriageGui",
-                "-Xmx64m", "-Duser.language=en", "-cp", classPath, "iped.app.bootstrap.SearchAppLauncherProbe",
+                "-Xmx64m", "-Duser.language=en", "-cp", classPath, CommandProbe.class.getName(),
                 caseRoot.getAbsolutePath(), "--nologfile");
         for (String variable : List.of("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")) {
             builder.environment().remove(variable);
@@ -417,6 +421,30 @@ public class SearchAppLauncherTest {
         assertEquals(lines.toString(), 0, process.exitValue());
         assertEquals(concat(launcher(caseRoot, caseRoot.getAbsolutePath(), "--nologfile"),
                 List.of("--launcher.appendVmargs", "-vmargs", "-DenableTriageGui", "-Duser.language=en")), lines);
+    }
+
+    /**
+     * Entry point of the child JVM of {@link #theShimReadsThePropertiesGivenToItsJvm()}:
+     * prints, one per line in UTF-8, the command line the shim builds for the
+     * case folder of its first argument, with the user's arguments that follow
+     * and the arguments of this JVM ({@link SearchAppLauncher#jvmArguments()}),
+     * as {@code SearchAppLauncher.main} builds it, without starting anything.
+     * Nested in this test class, the only test file of the shim the fork may
+     * change (T198, T228): it reads nothing of the outer class, so the child
+     * JVM loads it from the test classes without the test libraries.
+     */
+    public static final class CommandProbe {
+
+        private CommandProbe() {
+        }
+
+        public static void main(String[] args) {
+            PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+            for (String part : SearchAppLauncher.command(new File(args[0]), Arrays.copyOfRange(args, 1, args.length),
+                    SearchAppLauncher.jvmArguments())) {
+                out.println(part);
+            }
+        }
     }
 
     /**
