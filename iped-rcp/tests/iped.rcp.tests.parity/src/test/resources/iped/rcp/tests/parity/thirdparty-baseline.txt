@@ -12,16 +12,17 @@
 #   reason  what it is, in English, without ';'
 #
 # The baseline only shrinks, like the allowlist of the toolkit guard (T121) and the baseline of the
-# graph guard (T206): an entry that matches nothing in the product, or whose item gained a line in the
-# map, fails the test until it is deleted. It holds the license gaps the guard saw when task T161
-# created it (2026-12-20): the jars of lib/ without an entry that iped.rcp.libs embeds, which DS-12 (b)
-# leaves out of feature 004 and ReleaseNotes.txt cites (T060(a)); all of them predate the upstream
-# merge of 2026-11-29 except jspecify (see its line). The gaps the guard does not see are not here
-# (the test would take them as entries without a jar) and ReleaseNotes.txt cites them too: mplayer,
-# python-jep-dlib and RegRipper in tools/, the third-party DLLs of the GraphViz 2.38 zip in
-# tools/graphviz (until the cut-over removes it, item (6) of T059), the phone icon of the graph
-# (PhoneNodeRenderer, while the Swing graph code travels in the release) and the Stanford CoreNLP of
-# the plugins/ folder of the release.
+# graph guard (T206): an entry that matches nothing in the product, or whose item gained a line in
+# the map, fails the test until it is deleted, and no entry is ever added: a new dependency of the
+# product gets its entry in ThirdParty.txt and its line in the map in the same change. It holds the
+# license gaps the guard saw when task T161 created it (2026-12-20): the jars of lib/ without an
+# entry that iped.rcp.libs embeds, which DS-12 (b) leaves out of feature 004 and ReleaseNotes.txt
+# cites (T060(a)); all of them predate the upstream merge of 2026-11-29 except jspecify (see its
+# line). The gaps the guard does not see are not here (the test would take them as entries without a
+# jar) and ReleaseNotes.txt cites them too: mplayer, python-jep-dlib and RegRipper in tools/, the
+# third-party DLLs of the GraphViz 2.38 zip in tools/graphviz (until the cut-over removes it, item
+# (6) of T059), the phone icon of the graph (PhoneNodeRenderer, while the Swing graph code travels
+# in the release) and the Stanford CoreNLP of the plugins/ folder of the release.
 
 iped.rcp.libs -> GeographicLib-Java ; net.sf.geographiclib:GeographicLib-Java
 iped.rcp.libs -> HdrHistogram ; org.hdrhistogram:HdrHistogram

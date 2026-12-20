@@ -246,10 +246,9 @@ class ThirdPartyCoverageTest {
          * followed by a digit, or the whole base name.
          */
         static String withoutVersion(String path, Coordinates coordinates) {
-            String base = path.substring(path.lastIndexOf('/') + 1);
-            if (base.endsWith("/")) {
-                base = base.substring(0, base.length() - 1);
-            }
+            // a class path folder may be written with a trailing slash
+            String trimmed = path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
+            String base = trimmed.substring(trimmed.lastIndexOf('/') + 1);
             String lower = base.toLowerCase(Locale.ROOT);
             if (lower.endsWith(".jar") || lower.endsWith(".zip")) {
                 base = base.substring(0, base.length() - 4);
@@ -997,6 +996,7 @@ class ThirdPartyCoverageTest {
             assertEquals("guava", JarNames.withoutVersion("lib/guava-33.8.0-jre.jar", null));
             assertEquals("jsr", JarNames.withoutVersion("lib/jsr-275-1.0-beta-2.jar", null));
             assertEquals("server-stack", JarNames.withoutVersion("lib/server-stack.zip", null));
+            assertEquals("classes", JarNames.withoutVersion("lib/classes/", null));
         }
 
         /**
