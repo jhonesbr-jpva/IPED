@@ -2,7 +2,6 @@ package iped.rcp.tests.swtbot;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
@@ -77,7 +76,6 @@ import iped.rcp.viewers.mail.AbstractMailViewer;
 import iped.rcp.viewers.mail.EmailContentViewer;
 import iped.rcp.viewers.mail.GeneratedMail;
 import iped.rcp.viewers.mail.MsgContentViewer;
-import iped.rcp.viewers.part.LegacyPreviewFallbackViewer;
 import iped.rcp.viewers.part.PreviewViewerPart;
 import iped.rcp.viewers.pdf.PdfJsContentViewer;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
@@ -545,9 +543,8 @@ public class MailViewerTest {
         List<Class<?>> registered = ui(() -> preview.multiViewer().viewers().stream()
                 .map(viewer -> (Class<?>) viewer.getClass()).collect(Collectors.toList()));
         // the e-mail viewer left the legacy fallback in T135 and the PDF viewer, the last
-        // legacy viewer of the preview, in T136: the preview no longer registers the fallback
-        assertFalse("the preview registers no legacy fallback since T136: " + registered,
-                registered.contains(LegacyPreviewFallbackViewer.class));
+        // legacy viewer of the preview, in T136; T143 deleted the fallback with the bridge
+        HtmlViewerTest.assertOnlySwtViewersAndNoFallback(registered);
         int html = registered.indexOf(HtmlContentViewer.class);
         int email = registered.indexOf(EmailContentViewer.class);
         int msg = registered.indexOf(MsgContentViewer.class);

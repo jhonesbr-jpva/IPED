@@ -653,8 +653,9 @@ public final class ViewerLoadCoordinator {
     /**
      * Registers a part. It immediately gets the current state (pending or
      * current input, fix state): parts are created lazily, often after the
-     * selection changed (legacy replay of the pending selection,
-     * {@code AbstractBridgedViewerPart.java:98-105}). UI thread.
+     * selection changed (the replay of the pending selection of the bridged
+     * base of the viewer parts, deleted with the bridge in task T143). UI
+     * thread.
      */
     public void addListener(Listener listener) {
         checkUiThread();

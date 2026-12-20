@@ -64,7 +64,6 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.SwtMultiViewer;
 import iped.rcp.viewers.office.OfficeContentViewer;
-import iped.rcp.viewers.part.LegacyPreviewFallbackViewer;
 import iped.rcp.viewers.part.PreviewViewerPart;
 import iped.rcp.viewers.pdf.PdfJsContentViewer;
 import iped.rcp.viewers.pdf.PdfJsPage;
@@ -84,7 +83,9 @@ import iped.utils.FileContentSource;
  * infrastructure of task T128, in the workbench under test.
  * <ul>
  * <li>the preview renders {@code application/pdf} with it and registers no
- * legacy viewer: no {@code SwtAwtBridgeHost} under the part;</li>
+ * legacy viewer: only SWT viewers, and no SWT_AWT bridge under the part (the
+ * bridge and the legacy fallback of the preview were deleted in task
+ * T143);</li>
  * <li>the PDFs (generated with known words, and PDFs of the case copy) open
  * with the page count of the legacy viewer (the page tree of IcePDF core) and
  * highlight, per page and per term, the whole-word matches in any case that
@@ -184,8 +185,9 @@ public class PdfViewerTest {
     @Test
     public void a_thePreviewRendersPdfWithPdfJsAndBuildsNoBridge() {
         List<ContentViewer> viewers = ui(() -> preview.multiViewer().viewers());
-        assertFalse("no legacy fallback in the preview since T136",
-                viewers.stream().anyMatch(viewer -> viewer instanceof LegacyPreviewFallbackViewer));
+        // no legacy fallback in the preview since T136, and none in the bundle since T143
+        HtmlViewerTest.assertOnlySwtViewersAndNoFallback(
+                viewers.stream().map(viewer -> (Class<?>) viewer.getClass()).collect(Collectors.toList()));
         ContentViewer elected = viewers.stream().filter(viewer -> viewer.supports(PdfJsContentViewer.TYPE))
                 .reduce((first, second) -> second).orElse(null);
         assertTrue("application/pdf is rendered by pdf.js: " + elected, elected instanceof PdfJsContentViewer);
@@ -877,7 +879,7 @@ public class PdfViewerTest {
 
     /**
      * Whether a composite under {@code control} is {@code SWT.EMBEDDED} (the
-     * AWT frame of {@code SwtAwtBridgeHost}), the web engines and the Office
+     * AWT frame of the SWT_AWT bridge deleted in task T143), the web engines and the Office
      * viewer left aside: the {@code Browser} of Edge is an embedded composite
      * too, and so is the composite that holds the window of LibreOffice (task
      * T095, {@code OfficeContentViewer.HOST_ID}).

@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.BufferedReader;
@@ -102,7 +103,6 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.viewers.SwtMultiViewer;
 import iped.rcp.viewers.html.HtmlContentViewer;
 import iped.rcp.viewers.part.AbstractViewerPart;
-import iped.rcp.viewers.part.LegacyPreviewFallbackViewer;
 import iped.rcp.viewers.part.PreviewViewerPart;
 import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.spi.ContentViewer;
@@ -146,11 +146,12 @@ import iped.viewers.api.AbstractViewer;
  * Help ▸ Help, which brings the preview to the front;</li>
  * <li>"copy viewer image" takes the page as the screen shows it (Windows:
  * {@code PrintWindow} with {@code PW_RENDERFULLCONTENT});</li>
- * <li>the HTML types are rendered by the SWT HTML viewer, and the preview no
- * longer registers the legacy fallback (step L2a of task T154: the
+ * <li>the HTML types are rendered by the SWT HTML viewer, and the preview
+ * registers only SWT viewers: the legacy fallback (step L2a of task T154: the
  * {@code JFXPanel} of its legacy HTML viewer started JavaFX as soon as the
  * preview was created; the e-mail viewer left it in task T135 and the PDF
- * viewer, the last one, in task T136).</li>
+ * viewer, the last one, in task T136) is no longer in the bundle since task
+ * T143, which deleted it with the bridge.</li>
  * </ul>
  * Pages that are not items go through a probe multi-viewer in a shell of the
  * test (inputs with terms of the test, stamps opened and retired in the local
@@ -677,15 +678,40 @@ public class HtmlViewerTest {
         List<Class<?>> registered = ui(() -> preview.multiViewer().viewers().stream()
                 .map(viewer -> (Class<?>) viewer.getClass()).collect(Collectors.toList()));
         // the HTML viewer left the legacy fallback in T133, the e-mail viewer in T135 and the
-        // PDF viewer, the last one, in T136: the preview no longer registers the fallback
-        assertFalse("the preview registers no legacy fallback since T136: " + registered,
-                registered.contains(LegacyPreviewFallbackViewer.class));
+        // PDF viewer, the last one, in T136; T143 deleted the fallback with the bridge
+        assertOnlySwtViewersAndNoFallback(registered);
         assertTrue("the preview registers the SWT HTML viewer: " + registered,
                 registered.contains(HtmlContentViewer.class));
         for (String type : HtmlContentViewer.TYPES) {
             ContentViewer elected = ui(() -> preview.multiViewer().viewers().stream()
                     .filter(viewer -> viewer.supports(type)).reduce((first, second) -> second).orElse(null));
             assertTrue(type + " is rendered by the SWT HTML viewer", elected instanceof HtmlContentViewer);
+        }
+    }
+
+    /**
+     * Task T143: the class of the legacy fallback of the preview (the legacy
+     * {@code MultiViewer} in an SWT_AWT bridge, registered until task T136),
+     * deleted with the bridge.
+     */
+    static final String LEGACY_FALLBACK_CLASS = "iped.rcp.viewers.part.LegacyPreviewFallbackViewer"; //$NON-NLS-1$
+
+    /**
+     * Task T143: the preview registers only SWT viewers of the RCP, and the
+     * legacy fallback is no longer in the bundle of the viewers (the class
+     * loader of the preview part does not find it).
+     */
+    static void assertOnlySwtViewersAndNoFallback(List<Class<?>> registered) {
+        for (Class<?> type : registered) {
+            assertTrue("the preview registers a viewer that is not an SWT viewer of the RCP: " + type.getName(),
+                    type.getName().startsWith("iped.rcp.viewers.")); //$NON-NLS-1$
+        }
+        try {
+            Class.forName(LEGACY_FALLBACK_CLASS, false, PreviewViewerPart.class.getClassLoader());
+            fail("the legacy fallback of the preview is still in the bundle of the viewers: " + LEGACY_FALLBACK_CLASS);
+        } catch (ClassNotFoundException expected) {
+            LOGGER.info("T143: the preview registers {} SWT viewers, and {} is gone from the bundle", //$NON-NLS-1$
+                    registered.size(), LEGACY_FALLBACK_CLASS);
         }
     }
 

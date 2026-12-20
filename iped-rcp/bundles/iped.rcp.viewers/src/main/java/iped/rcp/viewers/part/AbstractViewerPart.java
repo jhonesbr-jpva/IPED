@@ -45,23 +45,23 @@ import jakarta.inject.Inject;
  * SWT base of the content-viewer parts (task T126, FR-011/FR-031): each viewer
  * part (Preview now; Text, Hex and Metadata from tasks T129-T131) is a
  * top-level e4 part with a {@link SwtMultiViewer} fed by the window's
- * {@link ViewerLoadCoordinator}, and no AWT/Swing/JavaFX. It replaces the
- * bridged {@code AbstractBridgedViewerPart} and keeps its disciplines:
+ * {@link ViewerLoadCoordinator}, and no AWT/Swing/JavaFX. It replaced the
+ * bridged base of the viewer parts, deleted with the SWT_AWT bridge in task
+ * T143, and keeps its disciplines:
  * <ul>
  * <li><b>echo guard</b>: an input coming from a selection this part made is
- * ignored ({@code AbstractBridgedViewerPart.java:162-185});</li>
+ * ignored;</li>
  * <li><b>stamps</b>: every input carries the coordinator stamp, and a load
- * that finishes after a newer input arrived is dropped
- * ({@code :86-89,177,191-198});</li>
+ * that finishes after a newer input arrived is dropped;</li>
  * <li><b>visibility gating</b>: only the visible tab loads, through an
  * {@link IPartListener}, like the legacy {@code ViewerController} that only
- * loaded the showing docks ({@code :120-132,258-260,335-368}); a hidden part
+ * loaded the showing docks; a hidden part
  * drops the content of a superseded input, as the legacy controller cleared
  * the docks that were not showing; a part may opt in to load while hidden
  * ({@link #loadsWhenHidden}, the Text part when there are hits, inventory
  * VW-36);</li>
  * <li><b>replay</b> of the input selected before the part existed: the
- * coordinator gives a new listener its current state ({@code :98-105,151-155}).</li>
+ * coordinator gives a new listener its current state.</li>
  * </ul>
  * The content is loaded in a Job by the viewer's {@code prepare} and shown on
  * the UI thread; there is no EDT any more (the bridged base loaded on the EDT,

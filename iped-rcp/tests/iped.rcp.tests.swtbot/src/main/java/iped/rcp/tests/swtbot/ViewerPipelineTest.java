@@ -93,7 +93,6 @@ import iped.rcp.viewers.image.TiffContentViewer;
 import iped.rcp.viewers.office.OfficeContentViewer;
 import iped.rcp.viewers.office.OfficeLookupViewer;
 import iped.rcp.viewers.office.OfficeMissingViewer;
-import iped.rcp.viewers.part.AbstractBridgedViewerPart;
 import iped.rcp.viewers.part.AbstractViewerPart;
 import iped.rcp.viewers.part.HitsViewerPart;
 import iped.rcp.viewers.part.PreviewViewerPart;
@@ -1051,41 +1050,23 @@ public class ViewerPipelineTest {
 
     /**
      * Waits until viewer part {@code partId} shows {@code item} ({@code null}:
-     * nothing): an SWT viewer part (T126 base) through its multi-viewer, a
-     * part still bridged through its legacy viewer.
+     * nothing) through its multi-viewer: every viewer part is an SWT part of
+     * the T126 base since task T131 (the bridged base was deleted in task
+     * T143).
      */
     private void waitShows(String partId, ItemId item) {
-        Object object = part(partId, Object.class);
-        if (object instanceof AbstractViewerPart swt) {
-            bot.waitUntil(new DefaultCondition() {
-                @Override
-                public boolean test() {
-                    ViewerInput shown = UIThreadRunnable
-                            .syncExec((Result<ViewerInput>) () -> swt.multiViewer().shownInput());
-                    return shown != null && Objects.equals(item, shown.itemId()) && coordinator.isCurrent(shown);
-                }
-
-                @Override
-                public String getFailureMessage() {
-                    return partId + " does not show " + item;
-                }
-            }, LOAD_TIMEOUT_MS);
-        } else {
-            waitBridgedShows(partId, item);
-        }
-    }
-
-    private void waitBridgedShows(String partId, ItemId item) {
-        AbstractBridgedViewerPart bridged = part(partId, AbstractBridgedViewerPart.class);
+        AbstractViewerPart swt = part(partId, AbstractViewerPart.class);
         bot.waitUntil(new DefaultCondition() {
             @Override
             public boolean test() {
-                return bridged.hasRendered() && Objects.equals(item, bridged.renderedItemId());
+                ViewerInput shown = UIThreadRunnable
+                        .syncExec((Result<ViewerInput>) () -> swt.multiViewer().shownInput());
+                return shown != null && Objects.equals(item, shown.itemId()) && coordinator.isCurrent(shown);
             }
 
             @Override
             public String getFailureMessage() {
-                return partId + " shows " + bridged.renderedItemId() + ", not " + item;
+                return partId + " does not show " + item;
             }
         }, LOAD_TIMEOUT_MS);
     }

@@ -14,11 +14,14 @@
        patched PNG reader (png-reader-*.jar, package com.sun.imageio.plugins.png2)
        reaches into JDK-internal java.desktop packages, so without the two
        add-exports flags below the ImageIO reads of PNGs through it throw
-       IllegalAccessError: the images the SWT viewers and the gallery decode
-       through iped.rcp.core.awt (T122/T132) and the toolbar PNG icons of the
-       Swing viewers still bridged until T143 (IconUtil/ImageIO.read). Also
-       boot delegation for the JavaFX/AWT bridge (research R4), and
-       osgi.bundlefile.limit raised well above the
+       IllegalAccessError in the headless decoding of the images of the SWT
+       viewers and the gallery, through iped.rcp.core.awt (T122/T132; research
+       R17). The boot delegation gives every bundle com.sun.* (the
+       com.sun.net.httpserver of the local deliveries ContentServer and
+       MapTileServer, T128/T137) and jdk.*; since T143, which deleted the
+       SWT_AWT bridge (research R4), it no longer has javafx.* (no bundle loads
+       JavaFX), and the Linux launcher no longer sets sun.awt.xembedserver.
+       Also osgi.bundlefile.limit raised well above the
        ~600 bundle files. The iped.rcp.libs fat bundle alone has a 475-entry
        Bundle-ClassPath (engine + Lucene + Tika + all deps embedded as nested
        jars); under the default MRU limit Equinox evicted and reopened those
@@ -82,14 +85,12 @@
 --add-exports=java.desktop/com.sun.imageio.plugins.common=ALL-UNNAMED
 --add-exports=java.desktop/sun.awt.image=ALL-UNNAMED
 -Djava.security.manager=allow
--Dorg.osgi.framework.bootdelegation=javafx.*,com.sun.*,jdk.*
+-Dorg.osgi.framework.bootdelegation=com.sun.*,jdk.*
 -Dfile.encoding=UTF-8
 -Djava.net.useSystemProxies=true
 -Dosgi.bundlefile.limit=2000
 -Dosgi.instance.area.default=@user.home/.iped/ui-workspaces/default
       </vmArgs>
-      <vmArgsLin>-Dsun.awt.xembedserver=true
-      </vmArgsLin>
       <vmArgsWin>-Dorg.eclipse.swt.browser.DefaultType=edge
       </vmArgsWin>
    </launcherArgs>

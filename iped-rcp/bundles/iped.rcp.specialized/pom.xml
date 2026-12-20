@@ -18,7 +18,7 @@
          results table follows. The SWT_AWT bridge classes of this bundle
          (bridge/ and AbstractBridgedPart, which hosted the legacy map of
          iped-geo and the legacy IpedChartsPanel with a hidden mirror JTable)
-         stay unused until T143. The communications graph (AppGraphAnalytics /
+         left in T143. The communications graph (AppGraphAnalytics /
          Kharon) left the RCP GUI of this release with its part in task T206
          (decision DS-08 of the user, 2026-12-08); it comes back later as an
          optional plugin. -->

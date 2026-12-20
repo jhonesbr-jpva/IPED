@@ -450,7 +450,7 @@ class WrapperBundleShapeTest {
             config.put(Constants.FRAMEWORK_STORAGE, storage.toString());
             config.put("osgi.framework.useSystemProperties", "true");
             config.put("osgi.compatibility.bootdelegation", "true");
-            config.put(Constants.FRAMEWORK_BOOTDELEGATION, "javafx.*,com.sun.*,jdk.*");
+            config.put(Constants.FRAMEWORK_BOOTDELEGATION, "com.sun.*,jdk.*"); // the product's, since T143
             config.put("osgi.bundlefile.limit", "2000");
             config.put("osgi.logfile", log.toString());
             Framework framework = new EquinoxFactory().newFramework(config);

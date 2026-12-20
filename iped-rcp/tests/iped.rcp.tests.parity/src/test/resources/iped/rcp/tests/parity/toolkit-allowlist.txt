@@ -73,9 +73,7 @@ iped/rcp/core/awt/AwtImageIoPlugins -> javax/imageio/spi/IIORegistry ; registry 
 iped/rcp/core/awt/AwtPdfPages -> java/awt/image/BufferedImage ; first page of a PDF rendered by PDFBox (PDFRenderer) for the degraded mode of the PDF viewer (T136), converted to ArgbImage pixels ; boundary
 
 # --- migration seeds: references that exist today, removed by the cited task -------------
-
-iped/rcp/viewers/bridge/* -> * ; SWT_AWT bridge host, the EDT and JavaFX thread marshalling and the class initialization of the JavaFX scene graph (FxSceneGraphInit), unused since no part builds the bridge or starts JavaFX (T136, T137 (2/2), T141): only the probe of FxSceneGraphInitTest calls FxSceneGraphInit ; migration:T143
-iped/rcp/viewers/part/AbstractBridgedViewerPart -> * ; base of the bridged viewer parts with Swing content on the EDT, unused since every viewer part is SWT (T129 to T131, T136) ; migration:T143
-iped/rcp/viewers/part/LegacyPreviewFallbackViewer -> * ; transitional preview viewer: the legacy MultiViewer in an SWT_AWT bridge (T126), empty since the PDF viewer left it in T136 and no longer registered in the preview ; migration:T143
-iped/rcp/specialized/bridge/* -> * ; legacy App binding, ResultSetViewer providers and hidden JTable mirror of the bridged map and timeline, unused since both are SWT (T137 (2/2), T141) ; migration:T143
-iped/rcp/specialized/parts/AbstractBridgedPart -> * ; base of the bridged specialized parts with Swing content on the EDT, unused since the map and the time chart are SWT (T137 (2/2), T141) ; migration:T143
+#
+# None since task T143, which deleted the SWT_AWT bridge and its five seeds (the bridge
+# packages iped/rcp/viewers/bridge and iped/rcp/specialized/bridge, AbstractBridgedViewerPart,
+# LegacyPreviewFallbackViewer and AbstractBridgedPart): the strict mode has nothing to reject.

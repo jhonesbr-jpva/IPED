@@ -1,6 +1,6 @@
 Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
-Bundle-Name: IPED RCP Specialized Views Bridge
+Bundle-Name: IPED RCP Specialized Views
 Bundle-SymbolicName: iped.rcp.specialized
 Bundle-Version: 4.4.0.qualifier
 Bundle-Vendor: IPED
@@ -26,7 +26,6 @@ Require-Bundle: iped.rcp.api,
 Import-Package: jakarta.annotation,
  jakarta.inject,
  org.osgi.service.event
-Export-Package: iped.rcp.specialized.bridge;x-internal:=true,
- iped.rcp.specialized.map;x-internal:=true,
+Export-Package: iped.rcp.specialized.map;x-internal:=true,
  iped.rcp.specialized.parts;x-internal:=true,
  iped.rcp.specialized.timeline;x-internal:=true

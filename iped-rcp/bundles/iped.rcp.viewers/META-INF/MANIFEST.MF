@@ -1,6 +1,6 @@
 Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
-Bundle-Name: IPED RCP Viewer Bridge
+Bundle-Name: IPED RCP Viewers
 Bundle-SymbolicName: iped.rcp.viewers
 Bundle-Version: 4.4.0.qualifier
 Bundle-Vendor: IPED
@@ -27,7 +27,6 @@ Import-Package: jakarta.annotation,
  jakarta.inject,
  org.osgi.service.event
 Export-Package: iped.rcp.viewers;x-internal:=true,
- iped.rcp.viewers.bridge;x-internal:=true,
  iped.rcp.viewers.cad;x-internal:=true,
  iped.rcp.viewers.hex;x-internal:=true,
  iped.rcp.viewers.html;x-internal:=true,

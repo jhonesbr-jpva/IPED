@@ -36,9 +36,9 @@
              into the SAME single class space (research R3) so the legacy
              code keeps its flat-classpath assumptions; the RCP parts hosted
              them through SWT_AWT until the map (T137 (2/2)) and the time
-             chart (T141) became SWT/JFace, and their UI classes stay embedded
-             and unused until T143/T144 (the RCP still reads classes of
-             iped-geo without toolkit). Brings the UI-only transitive deps
+             chart (T141) became SWT/JFace; the bridge classes of the RCP left
+             in T143, and the legacy UI classes stay embedded and unused until
+             T144 (the RCP still reads classes of iped-geo without toolkit). Brings the UI-only transitive deps
              (kharon, jfreechart(extensions), jcalendar, iped-geo). The graph/
              of iped-app, out of the RCP GUI since T206 (decision DS-08), and
              Kharon stay embedded and unused until T144 (RcpGraphFreeProductTest
@@ -110,12 +110,12 @@
                                space, so only a benign bnd warning is expected. -->
                         <!-- org.apache.tika.*: item metadata surface consumed by
                              ItemAccessService/viewers parts (T020/US1). -->
-                        <!-- bibliothek.*: DockingFrames is part of the legacy
-                             ResultSetViewer contract (setDockableContainer);
-                             the US3 bridge parts subclassed
-                             DefaultSingleCDockable to adapt part visibility
-                             (T034/T036). No part is bridged since T137 (2/2)
-                             and T141; the export leaves in T143. -->
+                        <!-- bibliothek.* (DockingFrames, of the legacy
+                             ResultSetViewer contract, which the US3 bridge
+                             parts adapted to the part visibility, T034/T036)
+                             is no longer exported since T143, which deleted
+                             the bridge: no part was bridged since T137 (2/2)
+                             and T141. The jars stay embedded until T144. -->
                         <!-- All re-exports are x-internal (T049, ui-extension-api
                              contract): the wrapper is internal plumbing for the
                              first-party RCP bundles. Third parties compile against
@@ -131,13 +131,11 @@
                              here (single copy / single native sqlite load) and
                              are wired into iped.rcp.sleuthkit via its
                              DynamicImport-Package:*. -->
-                        <!-- org.exbin.deltahex.*: the DeltaHex CodeArea/painter
-                             types appear in the HexViewerPlus.HexSearcher
-                             interface signature, which the App-free RCP searcher
-                             (RcpHexSearcher) of the bridged Hex viewer part
-                             implemented until T130. Since the SWT hex viewer
-                             (T130) no RCP class uses them; the export leaves
-                             in T143. -->
+                        <!-- org.exbin.deltahex.* (the DeltaHex types of the
+                             HexViewerPlus.HexSearcher signature, which the
+                             searcher of the bridged Hex viewer part implemented
+                             until the SWT hex viewer of T130) is no longer
+                             exported since T143. -->
                         <!-- org.apache.commons.compress.archivers(.zip): the ZIP
                              exports of the results context menu (T152,
                              ItemZipExporter and FileTreeExporter of
@@ -171,7 +169,7 @@
                              page rendered by the headless boundary of the RCP
                              (iped.rcp.core.awt.AwtPdfPages) when the system has
                              no web engine or pdf.js does not run in it. -->
-                        <Export-Package>iped.*;x-internal:=true,org.slf4j;x-internal:=true,org.apache.lucene.*;x-internal:=true,org.apache.tika.*;x-internal:=true,bibliothek.*;x-internal:=true,org.exbin.deltahex.*;x-internal:=true,org.sqlite;x-internal:=true,com.google.common.*;x-internal:=true,com.google.gson.*;x-internal:=true,com.mchange.v2.c3p0;x-internal:=true,com.zaxxer.sparsebits;x-internal:=true,org.apache.commons.lang3.*;x-internal:=true,org.joda.time;x-internal:=true,org.postgresql.util;x-internal:=true,org.apache.commons.compress.archivers;x-internal:=true,org.apache.commons.compress.archivers.zip;x-internal:=true,org.apache.james.mime4j.*;x-internal:=true,org.apache.poi.hsmf.*;x-internal:=true,org.apache.poi.hmef.*;x-internal:=true,org.apache.poi.util;x-internal:=true,org.bbottema.rtftohtml.*;x-internal:=true,org.apache.commons.io.*;version="2.16.1";x-internal:=true,org.apache.pdfbox.*;x-internal:=true</Export-Package>
+                        <Export-Package>iped.*;x-internal:=true,org.slf4j;x-internal:=true,org.apache.lucene.*;x-internal:=true,org.apache.tika.*;x-internal:=true,org.sqlite;x-internal:=true,com.google.common.*;x-internal:=true,com.google.gson.*;x-internal:=true,com.mchange.v2.c3p0;x-internal:=true,com.zaxxer.sparsebits;x-internal:=true,org.apache.commons.lang3.*;x-internal:=true,org.joda.time;x-internal:=true,org.postgresql.util;x-internal:=true,org.apache.commons.compress.archivers;x-internal:=true,org.apache.commons.compress.archivers.zip;x-internal:=true,org.apache.james.mime4j.*;x-internal:=true,org.apache.poi.hsmf.*;x-internal:=true,org.apache.poi.hmef.*;x-internal:=true,org.apache.poi.util;x-internal:=true,org.bbottema.rtftohtml.*;x-internal:=true,org.apache.commons.io.*;version="2.16.1";x-internal:=true,org.apache.pdfbox.*;x-internal:=true</Export-Package>
                         <!-- Self-contained: never wire engine internals to other
                              bundles; JDK packages come from the boot delegation. -->
                         <Import-Package>!*</Import-Package>

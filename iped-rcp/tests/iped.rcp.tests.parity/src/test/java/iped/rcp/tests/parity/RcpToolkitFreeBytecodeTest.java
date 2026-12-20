@@ -1035,12 +1035,12 @@ class RcpToolkitFreeBytecodeTest {
         @Test
         void strictModeRejectsMigrationEntries() throws IOException {
             Allowlist allowlist = Allowlist.parse(List.of(
-                    FIXTURE_ORIGIN + " -> * ; fixture ; migration:T143"));
+                    FIXTURE_ORIGIN + " -> * ; fixture ; migration:T999"));
             List<ScannedClass> classes = List.of(scannedFixture(SwingFixture.class));
             assertEquals(List.of(), Guard.check(classes, allowlist, false));
             List<String> problems = Guard.check(classes, allowlist, true);
             assertEquals(1, problems.size(), problems::toString);
-            assertTrue(problems.get(0).contains("strict mode") && problems.get(0).contains("migration:T143"),
+            assertTrue(problems.get(0).contains("strict mode") && problems.get(0).contains("migration:T999"),
                     problems::toString);
         }
 
@@ -1055,6 +1055,22 @@ class RcpToolkitFreeBytecodeTest {
             for (Entry entry : migration) {
                 assertTrue(strictOnly.stream().anyMatch(p -> p.endsWith(entry.toString())), strictOnly::toString);
             }
+        }
+
+        /**
+         * Task T143: the SWT_AWT bridge is deleted, and with it the last
+         * migration seeds of the allowlist ({@code migration:T143}); no entry
+         * is left for a class or a package of the bridge.
+         */
+        @Test
+        void theAllowlistHasNoSeedOfTheBridgeSinceT143() throws IOException {
+            Allowlist allowlist = Allowlist.load();
+            assertEquals(List.of(), allowlist.errors());
+            List<Entry> bridge = allowlist.entries().stream()
+                    .filter(entry -> entry.kind().equals("migration:T143") || RcpBridgeFreeProductTest
+                            .isBridgeClass(entry.origin().endsWith("*") ? entry.origin().replace("*", "") : entry.origin()))
+                    .toList();
+            assertEquals(List.of(), bridge);
         }
 
         @Test
@@ -1147,7 +1163,7 @@ class RcpToolkitFreeBytecodeTest {
         }
     }
 
-    /** JavaFX named only by a string, as {@code UiThreads} does by reflection. */
+    /** JavaFX named only by a string, as the thread marshalling of the bridge did by reflection until T143. */
     static final class ReflectionFixture {
         Class<?> platform() throws ClassNotFoundException {
             return Class.forName("javafx.application.Platform");

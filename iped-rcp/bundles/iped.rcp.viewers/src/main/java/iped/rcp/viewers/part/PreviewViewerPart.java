@@ -79,10 +79,10 @@ import iped.rcp.viewers.spi.ContentViewer;
  * ({@link OfficeLookupViewer}, the legacy label
  * {@code LOExtractor.DecompressingLO}) takes the Office types until then.</li>
  * </ol>
- * No legacy viewer is left in the preview since task T136: the transitional
- * {@link LegacyPreviewFallbackViewer} is no longer registered, so the preview
- * builds no bridge, no Swing panel and no JavaFX component; task T143 deletes
- * the class.
+ * No legacy viewer is left in the preview since task T136, when the
+ * transitional fallback (the legacy multi-viewer in an SWT_AWT bridge, task
+ * T126) stopped being registered; task T143 deleted it with the bridge, so the
+ * preview builds no bridge, no Swing panel and no JavaFX component.
  */
 public class PreviewViewerPart extends AbstractViewerPart {
 

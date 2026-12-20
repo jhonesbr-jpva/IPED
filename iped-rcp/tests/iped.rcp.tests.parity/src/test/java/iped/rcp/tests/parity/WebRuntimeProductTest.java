@@ -179,7 +179,7 @@ class WebRuntimeProductTest {
                 }
             }
         }
-        return "javafx.*,com.sun.*,jdk.*";
+        return "com.sun.*,jdk.*";
     }
 
     /** A bundle without imports that holds {@link HttpProbe} only. */

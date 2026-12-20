@@ -10,9 +10,9 @@
     </parent>
 
     <!-- Content viewers of the RCP (FR-011/FR-031, research R4): the SWT viewer
-         SPI, multi-viewer, load pipeline and base part (T126), and, until the
-         SWT viewers replace them (T129-T136, T095) and the bridge goes (T143),
-         the SWT_AWT hosting of the legacy iped-viewers stack. iped-viewers
+         SPI, multi-viewer, load pipeline and base part (T126) and the SWT/JFace
+         viewers that replaced the legacy iped-viewers stack (T129-T136, T095).
+         The SWT_AWT bridge that hosted that stack left in T143. iped-viewers
          itself is not modified (FR-028). -->
     <artifactId>iped.rcp.viewers</artifactId>
     <packaging>eclipse-plugin</packaging>
