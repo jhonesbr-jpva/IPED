@@ -540,6 +540,14 @@ final class OfficeController {
             }
             created.bridge().addDisposeListener(() -> bridgeGone(created));
             runtime = created;
+            if (closed) {
+                // closed while this office started: close() sets closed before it reads the runtime, so
+                // it may have read the one before this assignment and left this office running until the
+                // shutdown hook of the JVM; the runtime is written before closed is read here, so one of
+                // the two always sees the other
+                created.close();
+                return false;
+            }
             startFailedAt = 0;
             dropFrame();
             startMillis.add(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));

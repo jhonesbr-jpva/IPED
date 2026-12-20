@@ -371,6 +371,9 @@ final class UnoOfficeFrame implements OfficeFrame {
             return;
         }
         hits.clear();
+        // as before a load: the closing frame suspends its controller, which asks to save a
+        // modified document (a writable copy the user changed) and would wait for the answer
+        UnoOfficeHits.unmodified(currentModel());
         try {
             XCloseable closeable = UnoRuntime.queryInterface(XCloseable.class, frame);
             if (closeable != null) {
