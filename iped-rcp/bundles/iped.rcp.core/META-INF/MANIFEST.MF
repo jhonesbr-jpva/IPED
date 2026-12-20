@@ -20,6 +20,7 @@ Import-Package: jakarta.annotation,
  org.osgi.service.event,
  org.sleuthkit.datamodel;resolution:=optional
 Export-Package: iped.rcp.core.awt;x-internal:=true,
+ iped.rcp.core.bfac;x-internal:=true,
  iped.rcp.core.bookmarks;x-internal:=true,
  iped.rcp.core.events;x-internal:=true,
  iped.rcp.core.export;x-internal:=true,

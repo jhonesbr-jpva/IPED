@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 
+import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.jface.wizard.WizardDialog;
@@ -15,6 +16,7 @@ import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Shell;
 
 import iped.rcp.api.ItemId;
+import iped.rcp.core.bfac.BfacClientSettings;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.filters.SimilarityFilters;
@@ -25,6 +27,7 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.views.bfac.BfacDialog;
 import iped.rcp.views.bookmarks.BookmarkFileActions;
 import iped.rcp.views.bookmarks.BookmarkManagerDialog;
 import iped.rcp.views.bookmarks.BoundKeys;
@@ -94,6 +97,17 @@ import iped.rcp.views.similarity.SimilarityActions;
  * does not store the term vectors the search needs (task T153, legacy
  * {@code MenuClass.java:288-291}), in the {@code SWT.Show} of the menu as the
  * other items.
+ *
+ * <p>
+ * Task T114 (inventory EX-05; decision (a′) of the user, 2026-12-12): "Open
+ * BFAC Client" before "Generate indexed report", only while the
+ * {@code conf/BFACConfig.txt} of the open case enables the client
+ * ({@code enableBFACClient}, default {@code true}; legacy
+ * {@code MenuClass.java:337-343}, which builds its menu at each right click,
+ * and only with a case). Each {@code SWT.Show} puts the item in or takes it out
+ * ({@link BfacClientSettings}, which reads the engine configuration and no
+ * class of the BFAC client); choosing it opens the BFAC window
+ * ({@link BfacDialog}), which loads the client.
  */
 public final class ResultMenu {
 
@@ -139,6 +153,12 @@ public final class ResultMenu {
 
     /** SWTBot id of the "generate indexed report" item (task T226). */
     public static final String GENERATE_REPORT_WIDGET_ID = "iped.rcp.views.results.generateReport";
+
+    /** SWTBot id of the "open BFAC client" item (task T114). */
+    public static final String OPEN_BFAC_CLIENT_WIDGET_ID = "iped.rcp.views.results.openBfacClient";
+
+    /** The data key of the menu that holds its "open BFAC client" item while it is shown (task T114). */
+    private static final String BFAC_ITEM_KEY = "iped.rcp.views.results.bfacItem";
 
     /** SWTBot ids of the exports (task T152). */
     public static final String EXPORT_ITEMS_WIDGET_ID = "iped.rcp.views.results.exportItems";
@@ -612,10 +632,45 @@ public final class ResultMenu {
             // the report of the bookmarks of a case: the legacy menu exists only
             // with a case (T226)
             report.setEnabled(open);
+            // the BFAC client of the configuration of the open case, before the
+            // report (T114, legacy MenuClass.java:337-343)
+            showBfacItem(menu, report, open, control, services);
         });
 
         control.setMenu(menu);
         return menu;
+    }
+
+    /**
+     * Puts "Open BFAC Client" in the menu, before "Generate indexed report",
+     * while a case is open and its configuration enables the client, and
+     * takes it out otherwise (task T114): the legacy menu, built at each right
+     * click, has the item only then ({@code MenuClass.java:337-343}). The item
+     * opens the BFAC window over the shell of the view ({@link BfacDialog},
+     * legacy {@code MenuListener.java:445-455}). UI thread, in the
+     * {@code SWT.Show} of the menu.
+     */
+    private static void showBfacItem(Menu menu, MenuItem report, boolean open, Control control, Services services) {
+        Object held = menu.getData(BFAC_ITEM_KEY);
+        MenuItem item = held instanceof MenuItem shown && !shown.isDisposed() ? shown : null;
+        boolean wanted = open && BfacClientSettings.isEnabled();
+        if (wanted && item == null) {
+            item = new MenuItem(menu, SWT.PUSH, menu.indexOf(report));
+            item.setText(legacy("MenuClass.OpenBfacClient"));
+            item.setData(SearchBarPart.SWTBOT_KEY, OPEN_BFAC_CLIENT_WIDGET_ID);
+            item.addListener(SWT.Selection, event -> BfacDialog.open(control.getShell(), services.sessionManager(),
+                    services.bookmarkService(), broker(services.application())));
+            menu.setData(BFAC_ITEM_KEY, item);
+        } else if (!wanted && item != null) {
+            item.dispose();
+            menu.setData(BFAC_ITEM_KEY, null);
+        }
+    }
+
+    /** The event broker of the application, or {@code null}. */
+    private static IEventBroker broker(MApplication application) {
+        return application == null || application.getContext() == null ? null
+                : application.getContext().get(IEventBroker.class);
     }
 
     /** The file tree export of an item of the menus (task T152). */

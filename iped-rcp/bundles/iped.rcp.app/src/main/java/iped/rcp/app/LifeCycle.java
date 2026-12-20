@@ -280,6 +280,9 @@ public class LifeCycle {
         BrowserDataCleanupHandler.syncMenuSelection(application, modelService);
         applyWindowIcons(application);
         createHitsPartAtStartup(application, eventBroker);
+        // T114: closing the main window asks the legacy question while a BFAC
+        // submission runs (File > Exit asks it in the QuitHandler)
+        ExitConfirmation.installAtStartup(application, eventBroker);
         // T153: the default arrangement "Restore layout" puts the parts back in
         LayoutReset.keepDefault(application, modelService);
 

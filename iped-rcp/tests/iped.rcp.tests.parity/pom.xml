@@ -121,6 +121,22 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- T114: the client layer of iped-bfac (BfacApiClient and its DTOs,
+             BfacConfig, FileUploadTask, Messages), which BfacSubmissionJob
+             reuses unchanged, for BfacSubmissionJobTest. Without transitives:
+             what it needs (iped-engine, gson) comes from iped-engine above. -->
+        <dependency>
+            <groupId>iped</groupId>
+            <artifactId>iped-bfac</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
         <!-- T140: the legacy period math of the time chart
              (iped.app.timelinegraph.DateUtil and the JFreeChart periods it
              maps to) is the Swing oracle of TimelineAggregatorParityTest, run
@@ -347,9 +363,13 @@
                          So do the last source of the map tiles and the key of
                          the Google Maps API (MapTileSettings, T137): no test
                          reads or writes ~/.iped/last_tileserver.txt nor
-                         ~/.iped/googleApi.key. -->
+                         ~/.iped/googleApi.key. The folder of the BFAC client
+                         (BfacHome.HOME_PROP, T114) goes to target/bfac-home:
+                         its BfacConfig is made there, and no test reads or
+                         writes the ~/.bfac of the user. -->
                     <argLine>-Xmx4g
                         -Djava.security.manager=allow
+                        -Diped.rcp.bfac.home=${project.build.directory}/bfac-home
                         -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
                         -Diped.rcp.iconsize.file=${project.build.directory}/UiIconSize.txt
                         -Diped.rcp.reportprops.file=${project.build.directory}/reportProps.dat

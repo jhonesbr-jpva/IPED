@@ -26,6 +26,7 @@ Require-Bundle: iped.rcp.api,
 Import-Package: jakarta.annotation,
  jakarta.inject
 Export-Package: iped.rcp.views;x-internal:=true,
+ iped.rcp.views.bfac;x-internal:=true,
  iped.rcp.views.bookmarks;x-internal:=true,
  iped.rcp.views.common;x-internal:=true,
  iped.rcp.views.export;x-internal:=true,
