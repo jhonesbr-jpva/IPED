@@ -577,7 +577,7 @@ Sob OSGi (GUI RCP) as classes do engine vêm do bundle `iped.rcp.libs`, sem `neo
 ## 24. Consumo pela nova GUI RCP (`iped-rcp`)
 
 A GUI Eclipse RCP (features 004/005) usa este módulo de duas formas:
-- **in-process** para **análise** (sessão de caso, busca Lucene, bookmarks, árvore TSK via SQLite). O engine roda dentro do bundle wrapper OSGi `iped.rcp.libs`, que junta engine + `iped-app` + todas as deps num único class space e faz `Export-Package: iped.*`;
+- **in-process** para **análise** (sessão de caso, busca Lucene, bookmarks, árvore TSK via SQLite). O engine roda dentro do bundle wrapper OSGi `iped.rcp.libs`, que junta engine + `iped-geo` + `iped-bfac` + as deps deles num único class space (sem o `iped-app` desde o T144, nem os jars que só a UI Swing, o NOA ou o processamento usam — entre eles o FFmpeg do `VideoThumbsMaker` e o `neo4j-java-driver`) e faz `Export-Package: iped.*`;
 - **out-of-process** para **processamento** (`ProcessingLaunchService` → `java -jar iped.jar <args do Bootstrap>`).
 
 O código de produção da RCP (`iped-rcp/bundles/*/src/main/java`) importa **77 tipos** deste módulo — 74 classes de topo, uma delas (`datasource.AD1DataSourceReader`) só pelo aninhado `AD1InputStreamFactory`, e os aninhados `core.Worker.STATE`, `search.TimelineResults.TimeItemId` e `task.index.IndexItem.KnnVector`; o `data.ItemId` também por nome qualificado (contagem de 2026-12-16, em `dd3d8e6c4`):

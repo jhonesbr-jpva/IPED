@@ -45,7 +45,7 @@ IPED/
     └── {target-platform,bundles,features,products,samples,tests}
 ```
 
-`iped-app` consome todos os módulos e empacota o release final em `target/release/iped-${version}/`. O reactor `iped-rcp` (opt-in `-P rcp`) roda **depois**: consome `iped-engine` + `iped-app` (jar `classes`) do `.m2`, materializa o produto `iped-ui` e o copia para `release/ui/`.
+`iped-app` consome todos os módulos e empacota o release final em `target/release/iped-${version}/`. O reactor `iped-rcp` (opt-in `-P rcp`) roda **depois**: consome `iped-engine`, `iped-geo` e `iped-bfac` do `.m2` (o jar `classes` do `iped-app` só no harness de paridade, para os oráculos legados, desde o T144), materializa o produto `iped-ui` e o copia para `release/ui/`.
 
 ## 3. Pilha de tecnologia
 
@@ -109,7 +109,7 @@ mvn -pl iped-parsers/iped-parsers-impl test       # testes só de parsers
 mvn -B package --file pom.xml                     # como o CI (Ubuntu)
 
 # Nova GUI Eclipse RCP (feature 004/005) — SEMPRE depois de um build full:
-mvn clean install                                 # publica iped-engine/iped-app(classes) no .m2
+mvn clean install                                 # publica iped-engine, iped-geo, iped-bfac e iped-app(classes) no .m2
 mvn -f iped-rcp/pom.xml clean verify              # reactor Tycho standalone (consome o .m2)
 mvn -P rcp clean install                          # passada única: release com ui/ (produto iped-ui) + shim IPED-SearchApp → RCP
 ```
