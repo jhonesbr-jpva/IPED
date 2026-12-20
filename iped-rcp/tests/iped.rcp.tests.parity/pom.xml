@@ -60,6 +60,13 @@
                     <groupId>iped.rcp</groupId>
                     <artifactId>iped.rcp.libs</artifactId>
                 </exclusion>
+                <!-- T209: like the wrapper, the Sleuthkit host bundle embeds
+                     its jar (invisible on a flat class path); the datamodel
+                     comes from iped-engine, below -->
+                <exclusion>
+                    <groupId>iped.rcp</groupId>
+                    <artifactId>iped.rcp.sleuthkit</artifactId>
+                </exclusion>
             </exclusions>
         </dependency>
         <dependency>

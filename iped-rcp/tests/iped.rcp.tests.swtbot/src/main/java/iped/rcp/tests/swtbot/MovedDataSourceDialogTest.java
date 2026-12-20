@@ -3,6 +3,7 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -10,6 +11,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
@@ -60,12 +65,17 @@ import org.osgi.framework.Constants;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 import org.osgi.framework.ServiceRegistration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.sqlite.SQLiteConfig;
 
 import iped.data.IItem;
 import iped.engine.data.IPEDSource;
+import iped.engine.sleuthkit.SleuthkitInputStreamFactory;
 import iped.rcp.api.ItemId;
 import iped.rcp.app.MovedDataSourceDialog;
 import iped.rcp.app.MovedDataSourceDialog.ChooserRequest;
+import iped.rcp.casecreation.CaseOpener;
 import iped.rcp.casecreation.RecentCasesMenu;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemAccessService;
@@ -108,6 +118,32 @@ import iped.rcp.core.session.SessionState;
  * JVMs of {@code MovedDataSourceCaseTest}, since this JVM is not headless until
  * task T145); opened again, the case is not asked.</li>
  * </ul>
+ * Task T209 (inventory CI-09; DV-141): the same question about a moved
+ * Sleuthkit image, a file only. The release also processes two ISO-9660 images
+ * written by {@link Iso9660Image}, each in a case of its own: image A split
+ * into {@code t209-a.001} and {@code t209-a.002}, image M in one file,
+ * {@code t209-m.iso}; then A moves, renamed, to another folder, and M too. One
+ * test walks the legs in order (an image read in this process stays open in
+ * it, so it is moved before any of its items is read):
+ * <ul>
+ * <li>Recent Cases: the warning shows the legacy text and only File... and
+ * Cancel (Enter on File...); Cancel refuses the case with the localized
+ * missing-evidence text, and the case folder refusing new files (read-only
+ * media) refuses it with its own text without the question; the
+ * {@code sleuth.db} keeps its paths (read by SQLite) and the access control
+ * list of the folder comes back as it was;</li>
+ * <li>the open of File ▸ Open Case once its native folder dialog answered
+ * ({@code CaseOpener.open} on the UI thread, as the handler calls it): the
+ * file chooser filters on the extension of the recorded segment, a cancelled
+ * chooser goes back to the warning, and the first moved segment chosen opens
+ * the case; the {@code sleuth.db} names the moved segments, in order, and
+ * every file of the image reads with its bytes; opened again from Recent
+ * Cases, the case is not asked;</li>
+ * <li>the open of a case given at startup, on the UI thread
+ * ({@code LifeCycle}, here with the workbench window as the parent of the
+ * question), of the multicase A+M: M is asked for once, its new path written,
+ * and both cases read.</li>
+ * </ul>
  * Each leg closes the reference case (Recent Cases closes the open case before
  * it opens another), and {@link #leaveReferenceCaseOpen()} opens it again,
  * because the other UI tests of the same workbench need it. Recent Cases goes
@@ -115,6 +151,8 @@ import iped.rcp.core.session.SessionState;
  * (research R17).
  */
 public class MovedDataSourceDialogTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(MovedDataSourceDialogTest.class);
 
     private static final long UI_TIMEOUT_MS = 30_000;
     private static final long OPEN_TIMEOUT_MS = 300_000;
@@ -126,10 +164,26 @@ public class MovedDataSourceDialogTest {
 
     private static final Map<String, byte[]> FILES = new LinkedHashMap<>();
 
+    /** The files of image A (T209), split into two segments inside {@code docs/alpha.txt}. */
+    private static final Map<String, byte[]> IMAGE_A_FILES = new LinkedHashMap<>();
+
+    /** The files of image M (T209), in one file. */
+    private static final Map<String, byte[]> IMAGE_M_FILES = new LinkedHashMap<>();
+
     private static Path work;
     private static Path caseDir;
     private static Path evidence;
     private static Path moved;
+    /** T209: the folder of the images, the two cases, the recorded and the moved image files. */
+    private static Path images;
+    private static Path caseA;
+    private static Path caseM;
+    private static Path a001;
+    private static Path a002;
+    private static Path isoM;
+    private static Path moved001;
+    private static Path moved002;
+    private static Path movedM;
     private static String savedStoreFile;
     private static ServiceRegistration<IMovedDataSourceResolver> registration;
     private static MovedDataSourceDialog scripted;
@@ -159,8 +213,51 @@ public class MovedDataSourceDialogTest {
             Files.write(path, file.getValue());
         }
         caseDir = work.resolve("case");
-        process(installRoot, evidence, caseDir, work);
+
+        // T209: image A in two segments, image M in one file
+        IMAGE_A_FILES.put("docs/alpha.txt", lines("IMAGE-ALPHA", 150));
+        IMAGE_A_FILES.put("docs/beta.txt", lines("IMAGE-BETA", 30));
+        IMAGE_M_FILES.put("docs/mike.txt", lines("IMAGE-MIKE", 40));
+        images = Files.createDirectories(work.resolve("images"));
+        a001 = images.resolve("t209-a.001");
+        a002 = images.resolve("t209-a.002");
+        writeSplitImage(work.resolve("t209-a.iso"), IMAGE_A_FILES, a001, a002);
+        isoM = Iso9660Image.write(images.resolve("t209-m.iso"), "T209_MIKE", IMAGE_M_FILES);
+        caseA = work.resolve("case-a");
+        caseM = work.resolve("case-m");
+
+        ExecutorService processings = Executors.newFixedThreadPool(3);
+        try {
+            List<Future<?>> runs = List.of(processings.submit(() -> {
+                process(installRoot, evidence, caseDir, work, "folder");
+                return null;
+            }), processings.submit(() -> {
+                process(installRoot, a001, caseA, work, "a");
+                return null;
+            }), processings.submit(() -> {
+                process(installRoot, isoM, caseM, work, "m");
+                return null;
+            }));
+            for (Future<?> run : runs) {
+                try {
+                    run.get();
+                } catch (java.util.concurrent.ExecutionException e) {
+                    if (e.getCause() instanceof Error error) {
+                        throw error;
+                    }
+                    throw new AssertionError("a processing of the class failed", e.getCause());
+                }
+            }
+        } finally {
+            processings.shutdownNow();
+        }
         moved = Files.move(evidence, work.resolve("evidence-moved"));
+        // where the engine does not look for them: other folders, other names
+        Path deeper = Files.createDirectories(work.resolve("relocated").resolve("deeper"));
+        moved001 = Files.move(a001, deeper.resolve("t209-moved.001"));
+        moved002 = Files.move(a002, deeper.resolve("t209-moved.002"));
+        movedM = Files.move(isoM, Files.createDirectories(work.resolve("relocated").resolve("elsewhere"))
+                .resolve("t209-m-moved.iso"));
 
         // the product registers its question, and the session binds it
         BundleContext context = FrameworkUtil.getBundle(MovedDataSourceDialogTest.class).getBundleContext();
@@ -197,7 +294,17 @@ public class MovedDataSourceDialogTest {
             } else {
                 System.setProperty(RecentCasesStore.FILE_PROP, savedStoreFile);
             }
+            // the engine keeps the SleuthkitCase of each case it opened for the
+            // process, with its database and the images it read open: closed
+            // here, so the folder of the class can be deleted (no other test
+            // opens these temporary cases)
+            for (Path imageCase : java.util.Arrays.asList(caseA, caseM)) {
+                closeSleuthkitCase(imageCase);
+            }
             deleteTree(work);
+            if (Files.exists(work)) {
+                LOGGER.warn("Could not delete all of the folder of the class: {}", work);
+            }
         }
     }
 
@@ -326,6 +433,116 @@ public class MovedDataSourceDialogTest {
         assertNoSwingDialog();
     }
 
+    /**
+     * Task T209: the moved Sleuthkit image, asked for a file only, in the
+     * order of the class Javadoc: Recent Cases with Cancel and with read-only
+     * media; the open of Open Case, with the chooser cancelled once and the
+     * moved first segment chosen, the segments written to the
+     * {@code sleuth.db} and the files read; Recent Cases again, not asked; the
+     * startup open, on the UI thread, of the multicase A+M, asked once for M.
+     */
+    @Test
+    public void aMovedImageIsAskedForAFileAndItsNewPathsWrittenToTheSleuthDb() throws Exception {
+        ICaseSessionManager sessions = sessionManager();
+        String title = Messages.getString("OpenCase.movedSource.title");
+        String file = Messages.getString("OpenCase.movedSource.file");
+        String lineA = MovedDataSources.warningText(a001);
+        List<String> recordedA = List.of(a001.toString(), a002.toString());
+        List<String> relocatedA = List.of(moved001.toFile().getAbsolutePath(), moved002.toFile().getAbsolutePath());
+        assertEquals("the processing must record both segments", recordedA, imageRows(caseA));
+
+        // Recent Cases: a file only, and Cancel refuses
+        openFromRecentCases(caseA);
+        SWTBotShell warning = waitForShell(title);
+        assertTrue(dialogText(warning), dialogText(warning).contains(lineA));
+        assertEquals(List.of(file, Messages.getString("Cancel")), buttons(warning));
+        assertEquals("Enter picks File... for an image", file, defaultButton(warning));
+        QuietButton.click(warning.bot().button(Messages.getString("Cancel")));
+        SWTBotShell refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+        assertTrue(dialogText(refusal),
+                dialogText(refusal).contains(Messages.getString("OpenCase.error.evidenceNotFound", (Object) lineA)));
+        refusal.close();
+        waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
+                OPEN_TIMEOUT_MS);
+        assertEquals("the native chooser must not be asked", List.of(), REQUESTS);
+        assertEquals("a refused open writes nothing", recordedA, imageRows(caseA));
+
+        // read-only media: refused without the question
+        List<AclEntry> aclBefore = acl(caseA);
+        try (Denied denied = Denied.newFiles(caseA)) {
+            if (denied.refusesNewFiles()) {
+                openFromRecentCases(caseA);
+                refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+                assertTrue(dialogText(refusal), dialogText(refusal)
+                        .contains(Messages.getString("OpenCase.error.movedSourceReadOnly", (Object) lineA)));
+                assertTrue("read-only media are refused without the question", shellsTitled(title).isEmpty());
+                refusal.close();
+                waitUntil("the refused open must leave no case open",
+                        () -> sessions.getState() == SessionState.CLOSED, OPEN_TIMEOUT_MS);
+            } else {
+                LOGGER.warn("This file system lets the test write into a denied folder: read-only leg skipped");
+            }
+        }
+        assertEquals("the access control list of the case folder comes back", aclBefore, acl(caseA));
+        assertEquals("a refused open writes nothing", recordedA, imageRows(caseA));
+
+        // the open of Open Case once its folder dialog answered: the chooser
+        // cancelled once goes back to the warning, the moved segment opens it
+        ANSWERS.add(""); // the file chooser: cancelled
+        ANSWERS.add(moved001.toString()); // then the first moved segment
+        Shell main = MainWindow.shell();
+        UIThreadRunnable.asyncExec(() -> CaseOpener.open(main, sessions, List.of(caseA)));
+        warning = waitForShell(title);
+        QuietButton.click(warning.bot().button(file));
+        waitUntil("the file chooser must be asked", () -> REQUESTS.size() == 1, UI_TIMEOUT_MS);
+        SWTBotShell again = waitForNewShell(title, warning);
+        QuietButton.click(again.bot().button(file));
+        waitUntil("the case of the moved image must open", () -> sessions.isOpen()
+                && sessions.getCasePaths().stream().anyMatch(path -> sameCase(path, caseA)), OPEN_TIMEOUT_MS);
+        ChooserRequest requestA = new ChooserRequest(a001, false, MovedDataSources.chooserTitle(a001), ".001",
+                images.toString());
+        assertEquals(List.of(requestA, requestA), REQUESTS);
+        assertEquals("the sleuth.db names the moved segments, in order", relocatedA, imageRows(caseA));
+        assertEquals(digests(IMAGE_A_FILES), readFiles(sessions));
+        assertNoSwingDialog();
+
+        // opened again: the new paths are found, nothing is asked
+        openFromRecentCases(caseA);
+        waitUntil("the reopened case must be READY", () -> sessions.getState() == SessionState.READY
+                && sessions.getCasePaths().stream().anyMatch(path -> sameCase(path, caseA)), OPEN_TIMEOUT_MS);
+        assertTrue("reopened, the case must not be asked", shellsTitled(title).isEmpty());
+        assertEquals(2, REQUESTS.size());
+        assertEquals(digests(IMAGE_A_FILES), readFiles(sessions));
+
+        // the startup open, on the UI thread: the multicase A+M asks once, for M
+        sessions.close();
+        ANSWERS.add(movedM.toString());
+        AtomicReference<Throwable> startupFailure = new AtomicReference<>();
+        UIThreadRunnable.asyncExec(() -> {
+            try {
+                sessions.open(List.of(caseA, caseM));
+            } catch (Throwable e) {
+                startupFailure.set(e);
+            }
+        });
+        warning = waitForShell(title);
+        assertTrue(dialogText(warning), dialogText(warning).contains(MovedDataSources.warningText(isoM)));
+        assertEquals(List.of(file, Messages.getString("Cancel")), buttons(warning));
+        QuietButton.click(warning.bot().button(file));
+        waitUntil("the multicase must open", () -> startupFailure.get() != null
+                || (sessions.isOpen() && sessions.getCasePaths().size() == 2), OPEN_TIMEOUT_MS);
+        assertNull("the multicase must open: " + startupFailure.get(), startupFailure.get());
+        assertEquals(3, REQUESTS.size());
+        assertEquals(new ChooserRequest(isoM, false, MovedDataSources.chooserTitle(isoM), ".iso", images.toString()),
+                REQUESTS.get(2));
+        assertEquals(List.of(movedM.toFile().getAbsolutePath()), imageRows(caseM));
+        assertEquals(relocatedA, imageRows(caseA));
+        Map<String, String> both = new java.util.TreeMap<>(digests(IMAGE_A_FILES));
+        both.putAll(digests(IMAGE_M_FILES));
+        assertEquals(both, readFiles(sessions));
+        assertNoSwingDialog();
+    }
+
     // ------------------------------------------------------------------
 
     private static byte[] lines(String word, int count) {
@@ -342,10 +559,15 @@ public class MovedDataSourceDialogTest {
 
     /** File ▸ Recent Cases ▸ the case of the moved container (recorded first). */
     private void openFromRecentCases() {
-        RecentCasesStore.createDefault().record(caseDir, false);
-        String wanted = RecentCasesMenu.displayText(caseDir, false).replace("&", "");
+        openFromRecentCases(caseDir);
+    }
+
+    /** File ▸ Recent Cases ▸ {@code target} (recorded first). */
+    private void openFromRecentCases(Path target) {
+        RecentCasesStore.createDefault().record(target, false);
+        String wanted = RecentCasesMenu.displayText(target, false).replace("&", "");
         String[] label = new String[1];
-        waitUntil("Recent Cases must list " + caseDir, () -> {
+        waitUntil("Recent Cases must list " + target, () -> {
             label[0] = recentCasesMenu().menuItems().stream().filter(item -> item.endsWith(wanted)).findFirst()
                     .orElse(null);
             return label[0] != null;
@@ -377,11 +599,14 @@ public class MovedDataSourceDialogTest {
                             continue;
                         }
                         String path = item == null || item.getPath() == null ? "" : item.getPath().replace('\\', '/');
-                        if (!path.toLowerCase(Locale.ROOT).endsWith(".txt") || item.isDir()) {
+                        String lower = path.toLowerCase(Locale.ROOT);
+                        if (!lower.endsWith(".txt") || !lower.contains("/docs/") || item.isDir()) {
                             continue;
                         }
                         try (InputStream in = access.openContent(new ItemId(atomic.getSourceId(), id))) {
-                            digests.put(path.substring(path.indexOf('/') + 1), digest(in.readAllBytes()));
+                            // the path from docs/: after the root item of the folder, or the
+                            // image and its file system (T209)
+                            digests.put(path.substring(lower.indexOf("/docs/") + 1), digest(in.readAllBytes()));
                         }
                     }
                 }
@@ -568,20 +793,23 @@ public class MovedDataSourceDialogTest {
     /**
      * Processes {@code evidence} into {@code caseDir} with the release, as a
      * user of the CLI does, with a home, a temporary folder and a log of its
-     * own, so the {@code ~/.iped} of the user is not written.
+     * own ({@code label} names them, so processings run at once), so the
+     * {@code ~/.iped} of the user is not written.
      */
-    private static void process(Path installRoot, Path evidence, Path caseDir, Path work) throws Exception {
-        Path temp = Files.createDirectories(work.resolve("tmp"));
-        Path home = Files.createDirectories(work.resolve("home"));
+    private static void process(Path installRoot, Path evidence, Path caseDir, Path work, String label)
+            throws Exception {
+        Path temp = Files.createDirectories(work.resolve("tmp-" + label));
+        Path home = Files.createDirectories(work.resolve("home-" + label));
+        Path log = work.resolve("processing-" + label + ".log");
         String exe = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java";
         Path bundled = installRoot.resolve("jre").resolve("bin").resolve(exe);
         Path java = Files.isRegularFile(bundled) ? bundled : Path.of(System.getProperty("java.home"), "bin", exe);
         List<String> command = List.of(java.toString(), "-splash:" + work.resolve("no-splash.png"),
                 "-Duser.home=" + home, "-Djava.io.tmpdir=" + temp, "-Djava.security.manager=allow", "-jar",
                 installRoot.resolve("iped.jar").toString(), "-d", evidence.toString(), "-o", caseDir.toString(),
-                "-profile", "fastmode", "-log", work.resolve("processing.log").toString(), "--nogui");
+                "-profile", "fastmode", "-log", log.toString(), "--nogui");
         ProcessBuilder builder = new ProcessBuilder(command).directory(work.toFile()).redirectErrorStream(true)
-                .redirectOutput(work.resolve("processing-console.log").toFile());
+                .redirectOutput(work.resolve("processing-console-" + label + ".log").toFile());
         for (String variable : List.of("TMP", "TEMP", "TMPDIR")) {
             builder.environment().put(variable, temp.toString());
         }
@@ -603,9 +831,77 @@ public class MovedDataSourceDialogTest {
             handle.onExit().get(30, TimeUnit.SECONDS);
         }
         process.getOutputStream().close();
-        assertEquals("the processing must succeed (see " + work.resolve("processing.log") + ")", 0,
-                process.exitValue());
+        assertEquals("the processing must succeed (see " + log + ")", 0, process.exitValue());
         assertTrue("the processing must create the case", Files.isDirectory(caseDir.resolve(IPEDSource.MODULE_DIR)));
+    }
+
+    /**
+     * Writes the image of {@code files} and splits it into two segments, the
+     * split inside the extent of the largest file on a sector boundary (T209:
+     * a raw split image, which the Sleuthkit finds from its first segment).
+     */
+    private static void writeSplitImage(Path whole, Map<String, byte[]> files, Path first, Path second)
+            throws IOException {
+        byte[] image = Files.readAllBytes(Iso9660Image.write(whole, "T209_ALPHA", files));
+        Files.delete(whole);
+        byte[] largest = files.values().stream().max((a, b) -> Integer.compare(a.length, b.length)).orElseThrow();
+        int offset = -1;
+        search: for (int i = 0; i <= image.length - largest.length; i++) {
+            for (int j = 0; j < largest.length; j++) {
+                if (image[i + j] != largest[j]) {
+                    continue search;
+                }
+            }
+            offset = i;
+            break;
+        }
+        assertTrue("the largest file must span two sectors of the image",
+                offset >= 0 && largest.length >= 2 * Iso9660Image.SECTOR);
+        int split = ((offset + largest.length / 2) / Iso9660Image.SECTOR) * Iso9660Image.SECTOR;
+        Files.write(first, Arrays.copyOfRange(image, 0, split));
+        Files.write(second, Arrays.copyOfRange(image, split, image.length));
+    }
+
+    /**
+     * The paths of the image of a case as its {@code sleuth.db} keeps them on
+     * disk: the rows of {@code tsk_image_names} by their sequence, read by
+     * SQLite (T209; the case has one image).
+     */
+    private static List<String> imageRows(Path imageCase) throws SQLException {
+        SQLiteConfig config = new SQLiteConfig();
+        config.setReadOnly(true);
+        List<String> names = new ArrayList<>();
+        try (Connection connection = config
+                .createConnection("jdbc:sqlite:" + imageCase.resolve(IPEDSource.SLEUTH_DB).toAbsolutePath());
+                Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT name FROM tsk_image_names ORDER BY obj_id, sequence")) {
+            while (rows.next()) {
+                names.add(rows.getString(1));
+            }
+        }
+        return names;
+    }
+
+    /** The access control list of {@code folder}, or {@code null} without the view (POSIX). */
+    private static List<AclEntry> acl(Path folder) throws IOException {
+        AclFileAttributeView view = Files.getFileAttributeView(folder, AclFileAttributeView.class);
+        return view == null ? null : view.getAcl();
+    }
+
+    /**
+     * Closes the {@code SleuthkitCase} of the engine cache of a temporary
+     * case of this class (T209), with its database and the images it read, so
+     * the folder can be deleted; best effort.
+     */
+    private static void closeSleuthkitCase(Path imageCase) {
+        if (imageCase == null || !Files.isRegularFile(imageCase.resolve(IPEDSource.SLEUTH_DB))) {
+            return;
+        }
+        try {
+            SleuthkitInputStreamFactory.openSleuthkitCase(imageCase.resolve(IPEDSource.SLEUTH_DB)).close();
+        } catch (Exception | LinkageError e) {
+            LOGGER.warn("Could not close the Sleuthkit case of {}: {}", imageCase, e.toString());
+        }
     }
 
     private static void deleteTree(Path root) {

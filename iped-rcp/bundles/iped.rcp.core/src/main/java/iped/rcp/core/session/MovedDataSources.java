@@ -750,6 +750,8 @@ public final class MovedDataSources {
      * here the case session, in the thread that opens the case and without its
      * lock:
      * <ol>
+     * <li>without a resolver (the headless harness), keeps the refusal of
+     * before, touching nothing;</li>
      * <li>refuses read-only media first, without asking
      * ({@link #canRecordImagePaths}; divergence DV-141, a decision of the
      * task): the paths the Sleuthkit would keep only in the memory of this
@@ -770,7 +772,7 @@ public final class MovedDataSources {
      * time, until the cases open.</li>
      * </ol>
      * The refusals are {@link CaseOpenException.Reason#EVIDENCE_NOT_FOUND}:
-     * without a resolver (the headless harness) the refusal of before, the
+     * without a resolver the refusal of before, the
      * {@link MissingImageException} itself; the question cancelled, read-only
      * media and a missing segment, the image (or the segment) with a
      * {@link NotRelocated} cause ({@code CANCELLED}, {@code NOT_RECORDABLE},
@@ -814,6 +816,11 @@ public final class MovedDataSources {
             Path database = caseDir.toPath().resolve(IPEDSource.SLEUTH_DB);
             Path shown = imageShown(caseDir, missing.recorded());
             LOGGER.info("Sleuthkit image not found: {} (case {})", shown, caseDir);
+            Path chosen = answers.get(shown);
+            if (chosen == null && resolver == null) {
+                // nobody to ask (the headless harness): the refusal of before
+                throw missing;
+            }
             // read-only media first: nothing is asked when the new paths could not be written
             if (!canRecordImagePaths(database)) {
                 throw imageRefusal(missing, shown, NotRelocated.Why.NOT_RECORDABLE, missing.getCause());
@@ -837,15 +844,10 @@ public final class MovedDataSources {
                         + "the case is refused", shown, caseDir);
                 throw missing;
             }
-            Path chosen = answers.get(shown);
             if (chosen != null) {
                 LOGGER.info("The Sleuthkit image {} of case {} takes the file already chosen in this open: {}", shown,
                         caseDir, chosen);
             } else {
-                if (resolver == null) {
-                    // nobody to ask (the headless harness): the refusal of before
-                    throw missing;
-                }
                 chosen = ask(resolver, shown, Selection.FILE);
                 if (chosen == null) {
                     throw imageRefusal(missing, shown, NotRelocated.Why.CANCELLED, missing.getCause());

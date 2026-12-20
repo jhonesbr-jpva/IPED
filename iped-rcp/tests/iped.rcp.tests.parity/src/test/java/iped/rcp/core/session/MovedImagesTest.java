@@ -210,6 +210,12 @@ class MovedImagesTest {
         assertEquals(Reason.EVIDENCE_NOT_FOUND, refusal.getReason());
         assertEquals(Path.of(original), refusal.getPath());
         assertEquals(List.of(original), databases.paths(caseDir, 1L));
+        assertEquals(0, databases.opened, "without a resolver the database is not even read");
+        // also on read-only media: the refusal of before, not the read-only one
+        try (ReadOnlyFolder denied = ReadOnlyFolder.deny(caseDir)) {
+            assertSame(missing, assertThrows(CaseOpenException.class,
+                    () -> new ImageQuestions(databases).relocate(missing, null)));
+        }
         assertEquals(0, databases.writes);
     }
 

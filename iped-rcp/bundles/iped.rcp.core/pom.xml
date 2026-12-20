@@ -25,5 +25,17 @@
             <artifactId>iped.rcp.libs</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- T209: the Sleuthkit host bundle joins the target platform the same
+             way, so the manifest can Import-Package org.sleuthkit.datamodel
+             (the SleuthkitCase whose image paths the case session writes when
+             the user relocates a moved image, MovedDataSources). The import is
+             resolution:=optional so the bundles that require iped.rcp.core
+             need not add this bundle to their own target platforms; the
+             product and the SWTBot runtime always have it, so it is wired. -->
+        <dependency>
+            <groupId>iped.rcp</groupId>
+            <artifactId>iped.rcp.sleuthkit</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 </project>
