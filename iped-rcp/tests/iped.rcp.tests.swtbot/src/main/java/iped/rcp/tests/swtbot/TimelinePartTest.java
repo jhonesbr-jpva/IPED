@@ -1248,6 +1248,7 @@ public class TimelinePartTest {
         Menu menu = lastMenu();
         long start = System.nanoTime();
         UiThreadHold hold = new UiThreadHold(Display.getDefault());
+        UiThreadSampler sampler = new UiThreadSampler(ui(Thread::currentThread), "busiest day " + rows.length);
         try {
             click(menu, "TimeLineGraph.highlightItensOnPeriod");
             waitFor("the shared selection is the highlight of the chart", () -> {
@@ -1261,6 +1262,7 @@ public class TimelinePartTest {
                             && ui(table::getSelectionCount) == rows.length);
         } finally {
             hold.close();
+            sampler.close();
         }
         long millis = (System.nanoTime() - start) / 1_000_000;
         SelectionContext context = (SelectionContext) ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY));

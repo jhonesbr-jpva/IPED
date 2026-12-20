@@ -1600,6 +1600,7 @@ public class ResultsTablePart {
         for (ItemId item : items) {
             wanted.add(itemKey(item.sourceId(), item.id()));
         }
+        long scanStart = System.nanoTime();
         MultiSearchResult result = current.result();
         int size = current.size();
         int[] rows = new int[Math.min(size, Math.max(16, items.size()))];
@@ -1618,6 +1619,8 @@ public class ResultsTablePart {
             }
         }
         int[] resolved = found == rows.length ? rows : Arrays.copyOf(rows, found);
+        LOGGER.debug("Rows of a selection of the specialized views: {} rows of {} items among {} rows, found in {} ms",
+                found, items.size(), size, (System.nanoTime() - scanStart) / 1_000_000);
         CompletableFuture<Void> highlighted = new CompletableFuture<>();
         AtomicBoolean stop = new AtomicBoolean();
         try {
@@ -1731,6 +1734,12 @@ public class ResultsTablePart {
         /** How many rows the slices left highlighted. */
         private int expected;
 
+        /** For the log: when the highlight started, its slices, their time and the longest one. */
+        private long startNanos;
+        private int slices;
+        private long busyNanos;
+        private long longestNanos;
+
         SpecializedHighlight(ResultSet shown, long sequence, int[] rows, SelectionContext selection,
                 CompletableFuture<Void> done, AtomicBoolean stop) {
             this.shown = shown;
@@ -1743,6 +1752,7 @@ public class ResultsTablePart {
 
         /** Clears the highlight, has the item selection and the gallery follow and runs the first slice. */
         void start() {
+            startNanos = System.nanoTime();
             count = table.getItemCount();
             inverse = rows.length > count / 2;
             work = inverse ? SelectionCarry.complement(rows, count) : rows;
@@ -1770,15 +1780,16 @@ public class ResultsTablePart {
                     || table.getSelectionCount() != expected) {
                 // another result set, a newer shared selection or another
                 // change of the highlighted rows: the highlight is given up
-                done.complete(null);
+                finish("given up");
                 return;
             }
             if (next >= work.length) {
                 // nothing (left) to give the widget
-                done.complete(null);
+                finish("done");
                 return;
             }
-            long deadline = System.nanoTime() + SPECIALIZED_SLICE_NANOS;
+            long sliceStart = System.nanoTime();
+            long deadline = sliceStart + SPECIALIZED_SLICE_NANOS;
             table.setRedraw(false);
             Listener[][] ownerDraw = detachOwnerDraw();
             try {
@@ -1799,12 +1810,27 @@ public class ResultsTablePart {
                 attachOwnerDraw(ownerDraw);
                 table.setRedraw(true);
             }
+            long slice = System.nanoTime() - sliceStart;
+            slices++;
+            busyNanos += slice;
+            longestNanos = Math.max(longestNanos, slice);
             expected = inverse ? count - next : next;
             if (next < work.length) {
                 table.getDisplay().asyncExec(this);
             } else {
-                done.complete(null);
+                finish("done");
             }
+        }
+
+        /** Ends the highlight: whoever waits for it goes on. */
+        private void finish(String how) {
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("Highlight of a selection of the specialized views {}: {} of {} rows{} in {} slices, {} ms"
+                        + " on the UI thread (the longest slice {} ms), {} ms in all", how, next, work.length,
+                        inverse ? " taken out of every row" : "", slices, busyNanos / 1_000_000,
+                        longestNanos / 1_000_000, (System.nanoTime() - startNanos) / 1_000_000);
+            }
+            done.complete(null);
         }
     }
 
