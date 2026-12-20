@@ -62,12 +62,16 @@
             </plugin>
             <!-- T052: integrate the materialized product into the IPED release
                  as ui/ (case-launcher-packaging contract). This must run on the
-                 RCP side, not in iped-app/pom.xml: the RCP reactor depends on
-                 iped-app (the wrapper embeds engine + app), so the product is
-                 only materialized AFTER iped-app's package phase. Bound to
-                 verify (after materialize-products in package) so a single
-                 `mvn -P rcp clean verify` yields a populated ui/ — contract
-                 acceptance criterion 1. -->
+                 RCP side, not in iped-app/pom.xml: in the root build (-P rcp)
+                 the RCP modules run after iped-app's package phase, which
+                 assembles the release. The rcp profile of the root pom declares
+                 iped-rcp after every other module, and Maven keeps the
+                 declaration order of modules that do not depend on each other;
+                 until T144 the wrapper also depended on the iped-app classes
+                 jar, and now only the parity module does (a test dependency).
+                 Bound to verify (after materialize-products in package) so a
+                 single `mvn -P rcp clean verify` yields a populated ui/ —
+                 contract acceptance criterion 1. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-antrun-plugin</artifactId>
