@@ -70,6 +70,8 @@ import org.slf4j.LoggerFactory;
 import org.sqlite.SQLiteConfig;
 
 import iped.data.IItem;
+import iped.engine.config.ConfigurationManager;
+import iped.engine.config.FileSystemConfig;
 import iped.engine.data.IPEDSource;
 import iped.engine.sleuthkit.SleuthkitInputStreamFactory;
 import iped.rcp.api.ItemId;
@@ -144,6 +146,11 @@ import iped.rcp.core.session.SessionState;
  * question), of the multicase A+M: M is asked for once, its new path written,
  * and both cases read.</li>
  * </ul>
+ * Opening these cases turns the robust image reading of the engine off until
+ * the process ends (task T220: they have a {@code sleuth.db} of their own), so
+ * their items are read in this process; the class puts the flag back at the
+ * end, and closes the {@code SleuthkitCase} the engine keeps for each of them,
+ * so the classes that come after read the reference case as before.
  * Each leg closes the reference case (Recent Cases closes the open case before
  * it opens another), and {@link #leaveReferenceCaseOpen()} opens it again,
  * because the other UI tests of the same workbench need it. Recent Cases goes
@@ -185,6 +192,15 @@ public class MovedDataSourceDialogTest {
     private static Path moved002;
     private static Path movedM;
     private static String savedStoreFile;
+    /**
+     * The robust image reading of the engine when the class starts (T209):
+     * the image legs open cases with a sleuth.db of their own, which turns it
+     * off until the process ends (task T220); put back at the end, so the
+     * classes that come after read the reference case as before. Safe: the
+     * Sleuthkit servers of this process, if any, started on the reference
+     * case, which {@link #leaveReferenceCaseOpen()} opens again.
+     */
+    private static Boolean robustReadingBefore;
     private static ServiceRegistration<IMovedDataSourceResolver> registration;
     private static MovedDataSourceDialog scripted;
 
@@ -202,6 +218,7 @@ public class MovedDataSourceDialogTest {
         assumeTrue("no iped.jar in " + installRoot, Files.isRegularFile(installRoot.resolve("iped.jar")));
 
         work = Files.createTempDirectory("iped-t125-swtbot-").toRealPath();
+        robustReadingBefore = robustReading();
         savedStoreFile = System.getProperty(RecentCasesStore.FILE_PROP);
         System.setProperty(RecentCasesStore.FILE_PROP, work.resolve(RecentCasesStore.FILE_NAME).toString());
         FILES.put("docs/alpha.txt", lines("ALPHA", 50));
@@ -300,6 +317,12 @@ public class MovedDataSourceDialogTest {
             // opens these temporary cases)
             for (Path imageCase : java.util.Arrays.asList(caseA, caseM)) {
                 closeSleuthkitCase(imageCase);
+            }
+            FileSystemConfig config = fileSystemConfig();
+            if (robustReadingBefore != null && config != null
+                    && config.isRobustImageReading() != robustReadingBefore) {
+                config.setRobustImageReading(robustReadingBefore);
+                LOGGER.info("Robust image reading put back to {} for the classes that come after", robustReadingBefore);
             }
             deleteTree(work);
             if (Files.exists(work)) {
@@ -880,6 +903,18 @@ public class MovedDataSourceDialogTest {
             }
         }
         return names;
+    }
+
+    /** The file system configuration of the engine of this process, or {@code null} before any case loaded it. */
+    private static FileSystemConfig fileSystemConfig() {
+        ConfigurationManager manager = ConfigurationManager.get();
+        return manager == null ? null : manager.findObject(FileSystemConfig.class);
+    }
+
+    /** The robust image reading flag of the engine, or {@code null} before any case loaded the configuration. */
+    private static Boolean robustReading() {
+        FileSystemConfig config = fileSystemConfig();
+        return config == null ? null : config.isRobustImageReading();
     }
 
     /** The access control list of {@code folder}, or {@code null} without the view (POSIX). */
