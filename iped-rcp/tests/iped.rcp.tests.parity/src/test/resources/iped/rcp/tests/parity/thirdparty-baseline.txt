@@ -1,0 +1,206 @@
+# Baseline of the license guard ThirdPartyCoverageTest (task T161; user decision DS-12 (b) of
+# 2026-12-08). The guard reads every platform of the product this reactor materializes (under
+# products/iped.rcp.product/target/products/iped.rcp.product) and fails on each bundle of the plugins
+# folder, jar embedded in an iped.rcp.* bundle or child of a vendor/ folder of one that has no line in
+# licenses/thirdparty-map.properties (its entry in ThirdParty.txt), unless an entry below accepts it.
+#
+# One entry per line:  <where> -> <key> ; <reason>
+#   where   plugins (a bundle of the plugins folder) or the symbolic name of the iped.rcp.* bundle
+#           that embeds the jar or holds the vendor/ folder
+#   key     the bundle symbolic name, the jar name without its version, or asset:<bsn>/<path>, as in
+#           licenses/thirdparty-map.properties
+#   reason  what it is, in English, without ';'
+#
+# The baseline only shrinks, like the allowlist of the toolkit guard (T121) and the baseline of the
+# graph guard (T206): an entry that matches nothing in the product, or whose item gained a line in the
+# map, fails the test until it is deleted. It holds the license gaps the guard saw when task T161
+# created it (2026-12-20): the jars of lib/ without an entry that iped.rcp.libs embeds, which DS-12 (b)
+# leaves out of feature 004 and ReleaseNotes.txt cites (T060(a)); all of them predate the upstream
+# merge of 2026-11-29 except jspecify (see its line). The gaps the guard does not see are not here
+# (the test would take them as entries without a jar) and ReleaseNotes.txt cites them too: mplayer,
+# python-jep-dlib and RegRipper in tools/, the third-party DLLs of the GraphViz 2.38 zip in
+# tools/graphviz (until the cut-over removes it, item (6) of T059), the phone icon of the graph
+# (PhoneNodeRenderer, while the Swing graph code travels in the release) and the Stanford CoreNLP of
+# the plugins/ folder of the release.
+
+iped.rcp.libs -> GeographicLib-Java ; net.sf.geographiclib:GeographicLib-Java
+iped.rcp.libs -> HdrHistogram ; org.hdrhistogram:HdrHistogram
+iped.rcp.libs -> HikariCP ; com.zaxxer:HikariCP
+iped.rcp.libs -> RagingMoose ; com.github.horrorho:RagingMoose
+iped.rcp.libs -> RoaringBitmap ; org.roaringbitmap:RoaringBitmap
+iped.rcp.libs -> SparseBitSet ; com.zaxxer:SparseBitSet
+iped.rcp.libs -> aggs-matrix-stats-client ; org.opensearch.plugin:aggs-matrix-stats-client
+iped.rcp.libs -> annotations ; com.intellij:annotations and org.jetbrains:annotations (JetBrains annotations), without an entry, and org.neo4j:annotations, of the Neo4j entry: the three jars have this name
+iped.rcp.libs -> apache-mime4j-core ; org.apache.james:apache-mime4j-core
+iped.rcp.libs -> apache-mime4j-dom ; org.apache.james:apache-mime4j-dom
+iped.rcp.libs -> apk-parser ; net.dongliu:apk-parser
+iped.rcp.libs -> asm ; org.ow2.asm:asm
+iped.rcp.libs -> asm-analysis ; org.ow2.asm:asm-analysis
+iped.rcp.libs -> asm-commons ; org.ow2.asm:asm-commons
+iped.rcp.libs -> asm-tree ; org.ow2.asm:asm-tree
+iped.rcp.libs -> asm-util ; org.ow2.asm:asm-util
+iped.rcp.libs -> bcmail-jdk15on ; org.bouncycastle:bcmail-jdk15on
+iped.rcp.libs -> bcpkix-jdk15on ; org.bouncycastle:bcpkix-jdk15on
+iped.rcp.libs -> bcprov-jdk15on ; org.bouncycastle:bcprov-jdk15on
+iped.rcp.libs -> bcutil-jdk15on ; org.bouncycastle:bcutil-jdk15on
+iped.rcp.libs -> bencode ; com.dampcake:bencode
+iped.rcp.libs -> boilerpipe ; de.l3s.boilerpipe:boilerpipe
+iped.rcp.libs -> caffeine ; com.github.ben-manes.caffeine:caffeine
+iped.rcp.libs -> commons-beanutils ; commons-beanutils:commons-beanutils
+iped.rcp.libs -> commons-codec ; commons-codec:commons-codec
+iped.rcp.libs -> commons-collections ; commons-collections:commons-collections
+iped.rcp.libs -> commons-collections4 ; org.apache.commons:commons-collections4
+iped.rcp.libs -> commons-compress ; org.apache.commons:commons-compress
+iped.rcp.libs -> commons-csv ; org.apache.commons:commons-csv
+iped.rcp.libs -> commons-digester ; commons-digester:commons-digester
+iped.rcp.libs -> commons-exec ; org.apache.commons:commons-exec
+iped.rcp.libs -> commons-lang ; commons-lang:commons-lang
+iped.rcp.libs -> commons-lang3 ; org.apache.commons:commons-lang3
+iped.rcp.libs -> commons-math3 ; org.apache.commons:commons-math3
+iped.rcp.libs -> commons-pool ; commons-pool:commons-pool
+iped.rcp.libs -> commons-text ; org.apache.commons:commons-text
+iped.rcp.libs -> commons-validator ; commons-validator:commons-validator
+iped.rcp.libs -> compiler ; com.github.spullara.mustache.java:compiler
+iped.rcp.libs -> core ; com.google.zxing:core
+iped.rcp.libs -> curvesapi ; com.github.virtuald:curvesapi
+iped.rcp.libs -> cxf-core ; org.apache.cxf:cxf-core
+iped.rcp.libs -> cxf-rt-frontend-jaxrs ; org.apache.cxf:cxf-rt-frontend-jaxrs
+iped.rcp.libs -> cxf-rt-rs-client ; org.apache.cxf:cxf-rt-rs-client
+iped.rcp.libs -> cxf-rt-security ; org.apache.cxf:cxf-rt-security
+iped.rcp.libs -> cxf-rt-transports-http ; org.apache.cxf:cxf-rt-transports-http
+iped.rcp.libs -> dd-plist ; com.googlecode.plist:dd-plist
+iped.rcp.libs -> dec ; org.brotli:dec
+iped.rcp.libs -> deltahex-core ; org.exbin.deltahex:deltahex-core
+iped.rcp.libs -> deltahex-delta ; org.exbin.deltahex:deltahex-delta
+iped.rcp.libs -> eclipse-collections ; org.eclipse.collections:eclipse-collections
+iped.rcp.libs -> eclipse-collections-api ; org.eclipse.collections:eclipse-collections-api
+iped.rcp.libs -> ejml-core ; org.ejml:ejml-core
+iped.rcp.libs -> ejml-ddense ; org.ejml:ejml-ddense
+iped.rcp.libs -> error_prone_annotations ; com.google.errorprone:error_prone_annotations
+iped.rcp.libs -> exbin-binary_data ; org.exbin.utils:exbin-binary_data
+iped.rcp.libs -> ez-vcard ; com.googlecode.ez-vcard:ez-vcard
+iped.rcp.libs -> failureaccess ; com.google.guava:failureaccess
+iped.rcp.libs -> freemarker ; org.freemarker:freemarker
+iped.rcp.libs -> geronimo-jta_1.1_spec ; org.apache.geronimo.specs:geronimo-jta_1.1_spec
+iped.rcp.libs -> gt-api ; org.geotools:gt-api
+iped.rcp.libs -> gt-geojson ; org.geotools:gt-geojson
+iped.rcp.libs -> gt-main ; org.geotools:gt-main
+iped.rcp.libs -> gt-metadata ; org.geotools:gt-metadata
+iped.rcp.libs -> gt-opengis ; org.geotools:gt-opengis
+iped.rcp.libs -> gt-referencing ; org.geotools:gt-referencing
+iped.rcp.libs -> guava ; com.google.guava:guava
+iped.rcp.libs -> h2 ; com.h2database:h2
+iped.rcp.libs -> hppc ; com.carrotsearch:hppc
+iped.rcp.libs -> httpasyncclient ; org.apache.httpcomponents:httpasyncclient, HttpComponents 4 (the entry of HttpComponents 5 names only its 5.x jars)
+iped.rcp.libs -> httpclient ; org.apache.httpcomponents:httpclient, HttpComponents 4 (the entry of HttpComponents 5 names only its 5.x jars)
+iped.rcp.libs -> httpcore ; org.apache.httpcomponents:httpcore, HttpComponents 4 (the entry of HttpComponents 5 names only its 5.x jars)
+iped.rcp.libs -> httpcore-nio ; org.apache.httpcomponents:httpcore-nio, HttpComponents 4 (the entry of HttpComponents 5 names only its 5.x jars)
+iped.rcp.libs -> httpmime ; org.apache.httpcomponents:httpmime, HttpComponents 4 (the entry of HttpComponents 5 names only its 5.x jars)
+iped.rcp.libs -> isoparser ; org.tallison:isoparser
+iped.rcp.libs -> istack-commons-runtime ; com.sun.istack:istack-commons-runtime
+iped.rcp.libs -> j2html ; com.j2html:j2html
+iped.rcp.libs -> j2objc-annotations ; com.google.j2objc:j2objc-annotations
+iped.rcp.libs -> jackcess ; com.healthmarketscience.jackcess:jackcess
+iped.rcp.libs -> jackcess-encrypt ; com.healthmarketscience.jackcess:jackcess-encrypt
+iped.rcp.libs -> jackson-annotations ; com.fasterxml.jackson.core:jackson-annotations
+iped.rcp.libs -> jackson-core ; com.fasterxml.jackson.core:jackson-core
+iped.rcp.libs -> jackson-databind ; com.fasterxml.jackson.core:jackson-databind
+iped.rcp.libs -> jackson-dataformat-cbor ; com.fasterxml.jackson.dataformat:jackson-dataformat-cbor
+iped.rcp.libs -> jackson-dataformat-smile ; com.fasterxml.jackson.dataformat:jackson-dataformat-smile
+iped.rcp.libs -> jackson-dataformat-yaml ; com.fasterxml.jackson.dataformat:jackson-dataformat-yaml
+iped.rcp.libs -> jackson-module-jaxb-annotations ; com.fasterxml.jackson.module:jackson-module-jaxb-annotations
+iped.rcp.libs -> jai_core ; javax.media:jai_core
+iped.rcp.libs -> jakarta.activation ; com.sun.activation:jakarta.activation
+iped.rcp.libs -> jakarta.activation-api ; jakarta.activation:jakarta.activation-api
+iped.rcp.libs -> jakarta.jws-api ; jakarta.jws:jakarta.jws-api
+iped.rcp.libs -> jakarta.servlet-api ; jakarta.servlet:jakarta.servlet-api
+iped.rcp.libs -> jakarta.validation-api ; jakarta.validation:jakarta.validation-api
+iped.rcp.libs -> jakarta.ws.rs-api ; jakarta.ws.rs:jakarta.ws.rs-api
+iped.rcp.libs -> jakarta.xml.bind-api ; jakarta.xml.bind:jakarta.xml.bind-api
+iped.rcp.libs -> jakarta.xml.soap-api ; jakarta.xml.soap:jakarta.xml.soap-api
+iped.rcp.libs -> jakarta.xml.ws-api ; jakarta.xml.ws:jakarta.xml.ws-api
+iped.rcp.libs -> javase ; com.google.zxing:javase
+iped.rcp.libs -> javassist ; org.javassist:javassist
+iped.rcp.libs -> javax.annotation-api ; javax.annotation:javax.annotation-api
+iped.rcp.libs -> jaxb-runtime ; org.glassfish.jaxb:jaxb-runtime
+iped.rcp.libs -> jcommander ; com.beust:jcommander
+iped.rcp.libs -> jdom2 ; org.jdom:jdom2
+iped.rcp.libs -> jep ; black.ninia:jep
+iped.rcp.libs -> jgridshift ; jgridshift:jgridshift
+iped.rcp.libs -> jhighlight ; org.codelibs:jhighlight
+iped.rcp.libs -> jmatio ; org.tallison:jmatio
+iped.rcp.libs -> joda-time ; joda-time:joda-time
+iped.rcp.libs -> jopt-simple ; net.sf.jopt-simple:jopt-simple
+iped.rcp.libs -> json ; org.json:json
+iped.rcp.libs -> json-simple ; com.googlecode.json-simple:json-simple
+iped.rcp.libs -> jsonic ; net.arnx:jsonic
+iped.rcp.libs -> jspecify ; org.jspecify:jspecify, a dependency of the guava 33.8.0 that came with the upstream merge of 2026-11-29 (finding C2 did not list it): the only line that does not predate the merge
+iped.rcp.libs -> jsr-275 ; net.java.dev.jsr-275:jsr-275
+iped.rcp.libs -> jsr305 ; com.google.code.findbugs:jsr305
+iped.rcp.libs -> jts-core ; com.vividsolutions:jts-core
+iped.rcp.libs -> juniversalchardet ; com.googlecode.juniversalchardet:juniversalchardet
+iped.rcp.libs -> jwarc ; org.netpreserve:jwarc
+iped.rcp.libs -> lang-mustache-client ; org.opensearch.plugin:lang-mustache-client
+iped.rcp.libs -> libfqlite ; io.github.fmpfeifer:libfqlite
+iped.rcp.libs -> libphonenumber ; com.googlecode.libphonenumber:libphonenumber
+iped.rcp.libs -> listenablefuture ; com.google.guava:listenablefuture
+iped.rcp.libs -> mapper-extras-client ; org.opensearch.plugin:mapper-extras-client
+iped.rcp.libs -> metadata-extractor ; com.drewnoakes:metadata-extractor
+iped.rcp.libs -> mimepull ; org.jvnet.mimepull:mimepull
+iped.rcp.libs -> minio ; io.minio:minio
+iped.rcp.libs -> nanoxml ; be.cyberelf.nanoxml:nanoxml
+iped.rcp.libs -> nashorn-core ; org.openjdk.nashorn:nashorn-core
+iped.rcp.libs -> openjson ; com.github.openjson:openjson
+iped.rcp.libs -> opennlp-tools ; org.apache.opennlp:opennlp-tools
+iped.rcp.libs -> opensearch ; org.opensearch:opensearch
+iped.rcp.libs -> opensearch-cli ; org.opensearch:opensearch-cli
+iped.rcp.libs -> opensearch-core ; org.opensearch:opensearch-core
+iped.rcp.libs -> opensearch-geo ; org.opensearch:opensearch-geo
+iped.rcp.libs -> opensearch-rest-client ; org.opensearch.client:opensearch-rest-client
+iped.rcp.libs -> opensearch-rest-high-level-client ; org.opensearch.client:opensearch-rest-high-level-client
+iped.rcp.libs -> opensearch-secure-sm ; org.opensearch:opensearch-secure-sm
+iped.rcp.libs -> opensearch-x-content ; org.opensearch:opensearch-x-content
+iped.rcp.libs -> oshi-core-java11 ; com.github.oshi:oshi-core-java11
+iped.rcp.libs -> parent-join-client ; org.opensearch.plugin:parent-join-client
+iped.rcp.libs -> parso ; com.epam:parso
+iped.rcp.libs -> photodna-api ; br.dpf:photodna-api, the API of the PhotoDNA tasks by the IPED developers, built outside this repository
+iped.rcp.libs -> png-reader ; github.sepinf:png-reader, the PNG reader of OpenJDK 11 patched by the IPED developers, built outside this repository
+iped.rcp.libs -> poi ; org.apache.poi:poi
+iped.rcp.libs -> poi-ooxml ; org.apache.poi:poi-ooxml
+iped.rcp.libs -> poi-ooxml-lite ; org.apache.poi:poi-ooxml-lite
+iped.rcp.libs -> poi-scratchpad ; org.apache.poi:poi-scratchpad
+iped.rcp.libs -> rank-eval-client ; org.opensearch.plugin:rank-eval-client
+iped.rcp.libs -> reflections ; org.reflections:reflections
+iped.rcp.libs -> rome ; com.rometools:rome
+iped.rcp.libs -> rome-utils ; com.rometools:rome-utils
+iped.rcp.libs -> rtf-to-html ; com.github.bbottema:rtf-to-html
+iped.rcp.libs -> saaj-impl ; com.sun.xml.messaging.saaj:saaj-impl
+iped.rcp.libs -> sentiment-analysis-parser ; edu.usc.ir:sentiment-analysis-parser
+iped.rcp.libs -> shims ; org.roaringbitmap:shims
+iped.rcp.libs -> simple-xml-safe ; com.carrotsearch.thirdparty:simple-xml-safe
+iped.rcp.libs -> snakeyaml ; org.yaml:snakeyaml
+iped.rcp.libs -> snappy-java ; org.xerial.snappy:snappy-java
+iped.rcp.libs -> spring-core ; org.springframework:spring-core
+iped.rcp.libs -> spring-expression ; org.springframework:spring-expression
+iped.rcp.libs -> stax-ex ; org.jvnet.staxex:stax-ex
+iped.rcp.libs -> stax2-api ; org.codehaus.woodstox:stax2-api
+iped.rcp.libs -> swagger-annotations ; io.swagger:swagger-annotations
+iped.rcp.libs -> swagger-core ; io.swagger:swagger-core
+iped.rcp.libs -> swagger-jaxrs ; io.swagger:swagger-jaxrs
+iped.rcp.libs -> swagger-jersey2-jaxrs ; io.swagger:swagger-jersey2-jaxrs
+iped.rcp.libs -> swagger-models ; io.swagger:swagger-models
+iped.rcp.libs -> t-digest ; com.tdunning:t-digest
+iped.rcp.libs -> tagsoup ; org.ccil.cowan.tagsoup:tagsoup
+iped.rcp.libs -> telegram-decoder-api ; com.github.sepinf-inc.telegram-decoder:telegram-decoder-api, the API of the Telegram decoder of the IPED developers, built outside this repository
+iped.rcp.libs -> txw2 ; org.glassfish.jaxb:txw2
+iped.rcp.libs -> validation-api ; javax.validation:validation-api
+iped.rcp.libs -> vinnie ; com.github.mangstadt:vinnie
+iped.rcp.libs -> vorbis-java-core ; org.gagravarr:vorbis-java-core
+iped.rcp.libs -> vorbis-java-tika ; org.gagravarr:vorbis-java-tika
+iped.rcp.libs -> vosk ; com.alphacephei:vosk
+iped.rcp.libs -> woodstox-core ; com.fasterxml.woodstox:woodstox-core
+iped.rcp.libs -> xercesImpl ; xerces:xercesImpl
+iped.rcp.libs -> xmlbeans ; org.apache.xmlbeans:xmlbeans
+iped.rcp.libs -> xmlschema-core ; org.apache.ws.xmlschema:xmlschema-core
+iped.rcp.libs -> xmpcore ; com.adobe.xmp:xmpcore
+iped.rcp.libs -> xz ; org.tukaani:xz
