@@ -44,6 +44,20 @@ jobs:
     - name: Install the WebKitGTK runtime of the SWT Browser
       run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0
 
+    # The LibreOffice of the system is the office of the Office preview on
+    # Linux (task T095; user decision DS-02 (a): its window embedded in an SWT
+    # composite through UNO, a documented prerequisite of the system, not
+    # shipped with the Linux release): the Writer, Calc, Impress and Draw
+    # modules and the Java UNO runtime (the jars and the native jpipe that the
+    # child-first UNO class loader of the viewer finds through
+    # 'unoinfo java'), without the recommended JRE (the Liberica JDK above
+    # runs the UI). The SWTBot Office legs (OfficeViewerTest) point at it with
+    # -Dlo.dir=/usr/lib/libreoffice (-DlibreOfficePath) once the SWTBot step
+    # without a case runs here (task T145); until then the UI tests stay
+    # skipped on CI and this only checks that the packages install.
+    - name: Install the LibreOffice of the Office preview
+      run: sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw libreoffice-java-common
+
     # xvfb provides the X display that SWT/SWTBot tests require on GTK.
     # UI tests (iped.rcp.tests.swtbot) stay skipped until a reference case
     # is available on CI (-DskipUiTests=false -Dcase.dir=...); the headless
