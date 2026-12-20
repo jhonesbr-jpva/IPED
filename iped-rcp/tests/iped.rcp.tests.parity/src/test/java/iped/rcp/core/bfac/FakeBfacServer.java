@@ -21,6 +21,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -74,6 +76,7 @@ final class FakeBfacServer implements AutoCloseable {
     static final String REACHABILITY = "reachability";
 
     private static final Gson GSON = new Gson();
+    private static final Pattern PART_NAME = Pattern.compile("[;\\s]name=\"([^\"]+)\"");
 
     private final HttpServer server;
     private final ExecutorService executor;
@@ -516,7 +519,9 @@ final class FakeBfacServer implements AutoCloseable {
             int contentStart = headersEnd + 4;
             int next = indexOf(body, delimiter, contentStart);
             int contentEnd = next - 2; // CRLF before the delimiter
-            String name = headers.replaceAll("(?s).*name=\"([^\"]+)\".*", "$1");
+            // the name of the part, not the filename of the payload part
+            Matcher matcher = PART_NAME.matcher(headers);
+            String name = matcher.find() ? matcher.group(1) : headers;
             byte[] content = new byte[contentEnd - contentStart];
             System.arraycopy(body, contentStart, content, 0, content.length);
             parts.put(name, content);

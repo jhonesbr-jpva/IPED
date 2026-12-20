@@ -202,7 +202,10 @@
                          ever loads (FR-031). Task T143: the boot delegation is
                          the one of the product (iped-ui.product), com.sun.*
                          and jdk.*, without the javafx.* of the SWT_AWT bridge
-                         it deleted. -->
+                         it deleted. Task T114: the folder of the BFAC client
+                         (BfacHome.HOME_PROP) goes to target/bfac-home: its
+                         BfacConfig is made there, and no test reads or writes
+                         the ~/.bfac of the user (BfacClientTest checks it). -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -224,6 +227,7 @@
                         -Xlog:class+load=info:file=${project.build.directory}/swtbot-class-load.log
                         -Dorg.eclipse.swt.browser.DefaultType=edge
                         -Dorg.osgi.framework.bootdelegation=com.sun.*,jdk.*
+                        -Diped.rcp.bfac.home=${project.build.directory}/bfac-home
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED
