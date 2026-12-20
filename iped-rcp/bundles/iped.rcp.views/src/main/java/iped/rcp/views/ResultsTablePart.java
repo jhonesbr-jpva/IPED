@@ -1732,10 +1732,11 @@ public class ResultsTablePart {
      * and the steps of 256 rows in their order, 4.2 to 4.5 µs with scattered
      * rows too (one call gives the widget its rows from the last one); the
      * ranges of contiguous rows by {@code select(int, int)}, the same as the
-     * steps. With all of it, the busiest day of the copy took 7 slices, 1.4 s
-     * of the UI thread and 2.4 s in all, and its rows in the timeline view 33
-     * slices, 6.7 s and 7.8 s (an item created and styled by the CSS engine of
-     * e4 for each row), with the UI thread held for at most about 0.3 s. More
+     * steps. With all of it, the busiest day of the copy took 7 slices, 1.3 to
+     * 1.4 s of the UI thread and 2.4 s in all, and its rows in the timeline
+     * view 27 to 33 slices, 5.4 to 6.7 s and 6.6 to 7.8 s (an item created and
+     * styled by the CSS engine of e4 for each row), with the UI thread held for
+     * at most about 0.4 s (two runs, the probe of T168). More
      * than half of the rows are highlighted as every row less the others (as
      * {@link #highlight}). The highlight is given up when the table lists
      * another result set, when a newer shared selection comes, when something
