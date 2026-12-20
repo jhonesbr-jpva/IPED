@@ -355,7 +355,10 @@ public class BfacClientTest {
         assertEquals(bfac("BfacDialog.LoggedInAs", FakeBfacServer.USER), text(window, BfacDialog.USER_WIDGET_ID));
         waitUntil("the categories are listed", () -> comboItems(window, BfacDialog.CATEGORY_WIDGET_ID).size() == 3);
         assertEquals(List.of("Malware", "Known good", "CSAM"), comboItems(window, BfacDialog.CATEGORY_WIDGET_ID));
-        assertEquals("the first category chosen", "Malware", comboText(window, BfacDialog.CATEGORY_WIDGET_ID));
+        // a category is chosen: the first one, or, once the open submissions
+        // loaded after the categories, the category of the first submission
+        // (legacy setCategories and syncCategoryWithSelectedSubmission)
+        assertFalse("a category is chosen", comboText(window, BfacDialog.CATEGORY_WIDGET_ID).isEmpty());
         waitUntil("the open submissions are listed",
                 () -> comboItems(window, BfacDialog.SUBMISSIONS_WIDGET_ID).size() == 2);
         assertEquals(List.of("41 - Operation T114 A", "42 - Operation T114 B"),
@@ -409,6 +412,13 @@ public class BfacClientTest {
         checkBookmark(window, HASHES_BOOKMARK);
         setText(window, BfacDialog.NAME_WIDGET_ID, "T114 SWTBot hashes");
         setText(window, BfacDialog.COMMENT_WIDGET_ID, "T114 comment");
+        // the category list shows the category of the first open submission
+        // once both lists loaded (legacy syncCategoryWithSelectedSubmission):
+        // the test chooses its own
+        waitUntil("the open submissions are listed",
+                () -> comboItems(window, BfacDialog.SUBMISSIONS_WIDGET_ID).size() == 2);
+        selectCombo(window, BfacDialog.CATEGORY_WIDGET_ID, 0);
+        assertEquals("Malware", comboText(window, BfacDialog.CATEGORY_WIDGET_ID));
         setChecked(window, BfacDialog.UPLOAD_FILES_WIDGET_ID, false);
         click(window, BfacDialog.CREATE_WIDGET_ID);
         waitForTheEnd(window);
@@ -1017,8 +1027,9 @@ public class BfacClientTest {
         ui(() -> table.getColumn(0).notifyListeners(SWT.Selection, new org.eclipse.swt.widgets.Event()));
     }
 
+    /** The log of the progress page, with the line ends of the code ({@code Text} on win32 gives CRLF). */
     private static String log(SWTBotShell window) {
-        return text(window, BfacDialog.LOG_WIDGET_ID);
+        return text(window, BfacDialog.LOG_WIDGET_ID).replace("\r\n", "\n");
     }
 
     private static String lastLine(String log) {

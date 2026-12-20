@@ -335,10 +335,8 @@ public final class BfacDialog extends Window {
         if (broker != null) {
             // the case of the RCP changes at run time (UI thread)
             subscriptions = new UiEventSubscriptions(broker)
-                    .onEvent(UiEventTopics.CASE_CLOSED, event -> onCaseClosed())
-                    .onEvent(UiEventTopics.CASE_OPENED, event -> {
-                        readCaseBookmarks();
-                    });
+                    .on(UiEventTopics.CASE_CLOSED, Object.class, data -> onCaseClosed())
+                    .on(UiEventTopics.CASE_OPENED, Object.class, data -> readCaseBookmarks());
         }
         return cards;
     }
