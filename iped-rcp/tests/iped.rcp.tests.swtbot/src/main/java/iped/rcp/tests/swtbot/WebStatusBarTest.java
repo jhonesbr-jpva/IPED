@@ -27,7 +27,6 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
-import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.FixMethodOrder;
@@ -75,9 +74,13 @@ import iped.rcp.viewers.web.WebSurface;
  * inspection.
  *
  * <p>
- * The class shows the Preview and the map, as the classes of those parts do,
- * puts the related items and the results back on top after each test, and
- * disposes its own shell; it reads no listing and sends no input.
+ * The class makes the Preview and the map when they are missing
+ * ({@code PartState.CREATE}: their browsers are made with the part), without
+ * bringing them to the top: a viewer part on top loads the item of the
+ * current selection (its visibility gating), which the class does not need
+ * (in the harness, without ImageMagick, an image of the selection logs an
+ * ERROR of the engine converter). It disposes its own shell, reads no listing
+ * and sends no input.
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 public class WebStatusBarTest {
@@ -103,17 +106,9 @@ public class WebStatusBarTest {
         assertNotNull("main window model not found", window);
     }
 
-    @After
-    public void restoreTheWorkbench() {
-        if (window != null) {
-            showPart(HtmlViewerTest.RELATED_PART_ID);
-            showPart(HtmlViewerTest.RESULTS_PART_ID);
-        }
-    }
-
     @Test
     public void a_theWebViewersOfThePreviewAndPdfJsHaveNoStatusBar() {
-        showPart(HtmlViewerTest.PREVIEW_PART_ID);
+        createPart(HtmlViewerTest.PREVIEW_PART_ID);
         PreviewViewerPart preview = part(HtmlViewerTest.PREVIEW_PART_ID, PreviewViewerPart.class);
         List<ContentViewer> viewers = ui(() -> preview.multiViewer().viewers());
         Map<String, Browser> browsers = new LinkedHashMap<>();
@@ -132,9 +127,9 @@ public class WebStatusBarTest {
 
     @Test
     public void b_theMapAndEveryOtherBrowserOfTheWindowHaveNoStatusBar() {
-        showPart(HtmlViewerTest.PREVIEW_PART_ID);
+        createPart(HtmlViewerTest.PREVIEW_PART_ID);
         part(HtmlViewerTest.PREVIEW_PART_ID, PreviewViewerPart.class);
-        showPart(MapPart.PART_ID);
+        createPart(MapPart.PART_ID);
         MapPart map = part(MapPart.PART_ID, MapPart.class);
         WebSurface surface = ui(map::surface);
         assertNotNull("the map has a web surface", surface);
@@ -269,8 +264,9 @@ public class WebStatusBarTest {
         return shell;
     }
 
-    private void showPart(String partId) {
-        ui(() -> window.getContext().get(EPartService.class).showPart(partId, PartState.ACTIVATE));
+    /** Makes the part {@code partId} if it is missing, without bringing it to the top. */
+    private void createPart(String partId) {
+        ui(() -> window.getContext().get(EPartService.class).showPart(partId, PartState.CREATE));
     }
 
     private <T> T part(String partId, Class<T> type) {
