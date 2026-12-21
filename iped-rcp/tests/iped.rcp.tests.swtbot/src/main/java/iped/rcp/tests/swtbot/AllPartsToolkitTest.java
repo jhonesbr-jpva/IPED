@@ -113,7 +113,10 @@ import iped.utils.UTF8Properties;
  * <li>{@code b_}: the keyboard of SWTBot is the one of SWT events sent to the
  * widget ({@code MockKeyboardStrategy}, layout {@code EN_US}, pinned by the
  * harness): {@code typeText} and {@code pressShortcut} reach the key listeners
- * of a text of the test, with no global input and no AWT;</li>
+ * of a text of the test, with no global input and no AWT. The events of that
+ * strategy carry the character and the modifiers only: their
+ * {@code keyCode} is always 0 (SWTBot 4.2), so a leg whose listener reads the
+ * key code sends its own event with {@code notifyListeners};</li>
  * <li>{@code c_}: the dialogs of the menus File and Help that need no case: New
  * Case (or the notice of a missing installation), Manage Profiles (or the same
  * notice), About and its Installation Details;</li>
@@ -130,7 +133,11 @@ import iped.utils.UTF8Properties;
  * {@code ViewerStackTest}) is shown by the Preview — images, TIFF, CAD, HTML,
  * e-mail, Outlook message, the chats, PDF, audio, a referenced file the case
  * does not have, a plain text and, with LibreOffice ({@code -DlibreOfficePath}),
- * the Office documents — and the Text, Metadata and Hex parts show one.</li>
+ * the Office documents — and the Text, Metadata and Hex parts show one;</li>
+ * <li>{@code f_}: the probe sees what it denies: a thread named as a toolkit
+ * thread, a denied class loaded ({@code SWT_AWT}, never initialized) and an
+ * AWT component class initialized ({@code java.awt.Canvas}, never
+ * instantiated), each reported once, by the first call after it.</li>
  * </ul>
  *
  * <p>
@@ -257,8 +264,10 @@ public class AllPartsToolkitTest {
             made.setText("T145 keys"); //$NON-NLS-1$
             made.setLayout(new FillLayout());
             Text text = new Text(made, SWT.SINGLE | SWT.BORDER);
-            text.addListener(SWT.KeyDown, event -> keys.add((event.stateMask & SWT.CTRL) != 0
-                    ? "ctrl+" + (char) event.keyCode : String.valueOf(event.character))); //$NON-NLS-1$
+            // the strategy sends the character and the modifiers; its key code is always 0
+            text.addListener(SWT.KeyDown, event -> keys.add(((event.stateMask & SWT.CTRL) != 0 ? "ctrl+" : "") //$NON-NLS-1$ //$NON-NLS-2$
+                    + (event.character == 0 ? "" : String.valueOf(event.character)) //$NON-NLS-1$
+                    + (event.keyCode == 0 ? "" : "#" + event.keyCode))); //$NON-NLS-1$ //$NON-NLS-2$
             made.setSize(240, 80);
             made.setLocation(40, 40);
             made.open();
@@ -270,7 +279,11 @@ public class AllPartsToolkitTest {
             keyboard.typeText("iped", 0); //$NON-NLS-1$
             keyboard.pressShortcut(SWT.CTRL, 'a');
             waitFor("the text gets the keys", () -> keys.size() >= 5, TIMEOUT_MS); //$NON-NLS-1$
-            assertEquals("the keys reach the listeners of the widget", List.of("i", "p", "e", "d", "ctrl+a"), keys); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            assertEquals("the typed characters reach the listeners of the widget", List.of("i", "p", "e", "d"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    keys.subList(0, 4));
+            assertEquals("one key event for the shortcut: " + keys, 5, keys.size());
+            assertTrue("the shortcut reaches the listeners with the modifier: " + keys, keys.get(4).startsWith("ctrl+")); //$NON-NLS-1$
+            LOGGER.info("T145: the keys of the Mock strategy as the widget got them: {}", keys); //$NON-NLS-1$
         } finally {
             ui(() -> {
                 shell.dispose();
@@ -496,6 +509,46 @@ public class AllPartsToolkitTest {
         LOGGER.info("T145: the Preview showed {} families of the synthetic case (office {}): {}", shown.size(), //$NON-NLS-1$
                 office == null ? "absent" : "present", shown); //$NON-NLS-1$ //$NON-NLS-2$
         restoreTheParts();
+        ToolkitProbe.assertToolkitFree();
+    }
+
+    // ------------------------------------------------------------------
+    // f_: the probe sees what it denies
+
+    @Test
+    public void f_theProbeSeesWhatItDeniesOnce() throws Exception {
+        ToolkitProbe.assertToolkitFree();
+        java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
+        Thread toolkitNamed = new Thread(() -> {
+            try {
+                stop.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "AWT-EventQueue-T145"); //$NON-NLS-1$
+        toolkitNamed.setDaemon(true);
+        toolkitNamed.start();
+        try {
+            // loaded, not initialized: the bridge class of the SWT fragment
+            Class.forName(ToolkitProbe.SWT_AWT, false, AllPartsToolkitTest.class.getClassLoader());
+            // initialized, never instantiated: no component is made, headless or not
+            Class.forName("java.awt.Canvas", true, null); //$NON-NLS-1$
+            List<String> wanted = List.of("\"AWT-EventQueue-T145\"", ToolkitProbe.SWT_AWT, "'java/awt/Canvas'"); //$NON-NLS-1$ //$NON-NLS-2$
+            AtomicReference<String> report = new AtomicReference<>("");
+            waitFor("the probe reports the thread, the load and the initialization", () -> { //$NON-NLS-1$
+                try {
+                    ToolkitProbe.assertToolkitFree();
+                } catch (AssertionError e) {
+                    report.set(report.get() + e.getMessage());
+                }
+                return wanted.stream().allMatch(report.get()::contains);
+            }, TIMEOUT_MS);
+            LOGGER.info("T145: the probe reported what the leg made: {}", report.get().replace('\n', ' ')); //$NON-NLS-1$
+        } finally {
+            stop.countDown();
+            toolkitNamed.join(10_000);
+        }
+        // each reported once: the next call sees nothing new
         ToolkitProbe.assertToolkitFree();
     }
 
