@@ -728,8 +728,9 @@ public final class PdfJsContentViewer implements ContentViewer {
 
     private void showRaster() {
         rasterShown = true;
-        raster.setNotice(surface.isDegraded() ? PdfRasterContentViewer.RUNTIME_MISSING_KEY
-                : PdfRasterContentViewer.ENGINE_FAILED_KEY);
+        // the notice of the degraded surface: no engine, or (task T262) the
+        // data folder another UI uses with other options
+        raster.setNotice(surface.isDegraded() ? surface.noticeKey() : PdfRasterContentViewer.ENGINE_FAILED_KEY);
         stack.topControl = rasterControl;
         root.layout(true, true);
     }

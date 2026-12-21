@@ -38,9 +38,11 @@ import iped.rcp.views.common.SwtImageData;
  * {@link Canvas}, under a localized notice, with "Open externally" (the legacy
  * key {@code HtmlViewer.OpenExternally}). {@link PdfJsContentViewer} shows it
  * when the system has no web engine (the notice {@code RcpWeb.RuntimeMissing}
- * of every web part) or when pdf.js does not run in the engine (the notice
- * {@value #ENGINE_FAILED_KEY}). A document PDFBox cannot read shows the legacy
- * message {@code PDFViewer.OpenError} instead of the page.
+ * of every web part, or, since task T262, {@code RcpWeb.DataFolderInUse} when
+ * another UI uses the data folder of the engine with other options: the
+ * notice of the degraded surface) or when pdf.js does not run in the engine
+ * (the notice {@value #ENGINE_FAILED_KEY}). A document PDFBox cannot read
+ * shows the legacy message {@code PDFViewer.OpenError} instead of the page.
  *
  * <p>
  * Threads, as the SPI asks: {@link #prepare} renders in the load Job;
@@ -134,8 +136,9 @@ public final class PdfRasterContentViewer implements ContentViewer {
     }
 
     /**
-     * The notice of the mode ({@link #RUNTIME_MISSING_KEY} or
-     * {@link #ENGINE_FAILED_KEY}). UI thread.
+     * The notice of the mode ({@link #RUNTIME_MISSING_KEY}, the
+     * {@code RcpWeb.DataFolderInUse} of a data folder another UI uses with
+     * other options, task T262, or {@link #ENGINE_FAILED_KEY}). UI thread.
      */
     void setNotice(String key) {
         noticeKey = key;

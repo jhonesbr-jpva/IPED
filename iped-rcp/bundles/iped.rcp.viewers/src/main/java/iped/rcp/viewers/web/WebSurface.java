@@ -34,10 +34,15 @@ import iped.rcp.core.i18n.Messages;
  * <p>
  * The notice is the same localized text for every web part
  * ({@code RcpWeb.RuntimeMissing} of the desktop catalog), shown once at the
- * top of the part, not for each item; the button reuses the legacy label
- * {@code HtmlViewer.OpenExternally} of the viewer catalog. The owner of the
- * surface fills the text ({@link #showDegradedText}) and the action of the
- * button ({@link #setOpenExternally}).
+ * top of the part, not for each item, except when the WebView2 refuses the
+ * data folder because another UI uses it with other options (task T262;
+ * {@link BrowserFactory#isDataFolderInUseWithOtherOptions}): then the notice
+ * {@code RcpWeb.DataFolderInUse} says that another window of IPED, of another
+ * version, uses the data folder of the web content, and that closing it lets
+ * the content appear ({@link #noticeKeyFor}). The button reuses the legacy
+ * label {@code HtmlViewer.OpenExternally} of the viewer catalog. The owner of
+ * the surface fills the text ({@link #showDegradedText}) and the action of
+ * the button ({@link #setOpenExternally}).
  *
  * <p>
  * Navigation (task T128 2/2; research R15.3; user decision DS-05 (b) of
@@ -74,8 +79,13 @@ public final class WebSurface {
     /** SWTBot id of the "Open externally" button of the degraded viewer. */
     public static final String OPEN_ID = "iped.rcp.viewers.web.degraded.open"; //$NON-NLS-1$
 
-    /** Key of the notice in the desktop catalog. */
-    static final String NOTICE_KEY = "RcpWeb.RuntimeMissing"; //$NON-NLS-1$
+    /** Key of the notice in the desktop catalog: no usable web engine (or no local delivery). */
+    public static final String NOTICE_KEY = "RcpWeb.RuntimeMissing"; //$NON-NLS-1$
+    /**
+     * Key of the notice in the desktop catalog when another UI uses the data
+     * folder of the engine with other options (task T262).
+     */
+    public static final String DATA_FOLDER_NOTICE_KEY = "RcpWeb.DataFolderInUse"; //$NON-NLS-1$
     /** Catalog and key of the legacy label of the button ({@code HtmlViewer}). */
     static final String VIEWER_BUNDLE = "iped-viewer-messages"; //$NON-NLS-1$
     static final String OPEN_KEY = "HtmlViewer.OpenExternally"; //$NON-NLS-1$
@@ -88,6 +98,7 @@ public final class WebSurface {
     private Button openButton;
     private Runnable openExternally;
     private String degradedText = ""; //$NON-NLS-1$
+    private String noticeKey = NOTICE_KEY;
 
     /** A surface in {@code container}, which has a {@link FillLayout}. */
     WebSurface(Composite container) {
@@ -159,7 +170,8 @@ public final class WebSurface {
 
     /**
      * Replaces the browser, if any, by the degraded viewer (the local delivery
-     * could not start, or no engine: research R15.1). Logs the cause through
+     * could not start, or no engine: research R15.1), with the notice of
+     * {@code cause} ({@link #noticeKeyFor}). Logs the cause through
      * {@link BrowserFactory}, at WARN once per process. Nothing when already
      * degraded.
      */
@@ -168,6 +180,7 @@ public final class WebSurface {
             return;
         }
         BrowserFactory.reportDegraded(cause);
+        noticeKey = noticeKeyFor(cause);
         if (browser != null && !browser.isDisposed()) {
             browser.dispose();
         }
@@ -206,7 +219,28 @@ public final class WebSurface {
 
     /** The notice shown by the degraded viewer, or {@code null} when not degraded. */
     public String noticeText() {
-        return degraded == null ? null : Messages.getString(NOTICE_KEY);
+        return degraded == null ? null : Messages.getString(noticeKey);
+    }
+
+    /**
+     * The catalog key of the notice shown by the degraded viewer
+     * ({@link #NOTICE_KEY} or {@link #DATA_FOLDER_NOTICE_KEY}), or {@code null}
+     * when not degraded.
+     */
+    public String noticeKey() {
+        return degraded == null ? null : noticeKey;
+    }
+
+    /**
+     * The catalog key of the notice of a surface degraded by {@code cause}
+     * (task T262): {@link #DATA_FOLDER_NOTICE_KEY} when the WebView2 refused
+     * the data folder another UI uses with other options
+     * ({@link BrowserFactory#isDataFolderInUseWithOtherOptions}), else
+     * {@link #NOTICE_KEY} (no engine, an engine that is not supported, the
+     * local delivery that could not start, the test hook).
+     */
+    public static String noticeKeyFor(Throwable cause) {
+        return BrowserFactory.isDataFolderInUseWithOtherOptions(cause) ? DATA_FOLDER_NOTICE_KEY : NOTICE_KEY;
     }
 
     private void createDegraded() {
@@ -222,7 +256,7 @@ public final class WebSurface {
         icon.setLayoutData(new GridData(SWT.BEGINNING, SWT.BEGINNING, false, false));
 
         Label notice = new Label(degraded, SWT.WRAP);
-        notice.setText(Messages.getString(NOTICE_KEY));
+        notice.setText(Messages.getString(noticeKey));
         notice.setData(SWTBOT_KEY, NOTICE_ID);
         GridData noticeData = new GridData(SWT.FILL, SWT.BEGINNING, true, false);
         noticeData.widthHint = 200;

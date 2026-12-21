@@ -9,9 +9,12 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.LocationAdapter;
@@ -23,6 +26,9 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 
 import com.sun.net.httpserver.HttpServer;
+
+import iped.rcp.viewers.web.BrowserFactory;
+import iped.rcp.viewers.web.WebSurface;
 
 /**
  * Child JVM of {@code WebViewSharingTest} (task T128 2/2, spike S1, Windows
@@ -43,6 +49,12 @@ import com.sun.net.httpserver.HttpServer;
  * ends with {@code PROBE END};</li>
  * <li>with {@code --veto}: {@code PROBE VETOED <URL>} for each navigation the
  * veto refused (task T137 (b)).</li>
+ * <li>with {@code --factory}: the browsers are made as the viewers make them,
+ * by {@code BrowserFactory.create} (task T262: the probe classifies its
+ * failure through the factory), and the pages are shown through their
+ * {@code WebSurface}; a surface that degrades ends the probe with
+ * {@code PROBE DEGRADED <key of its notice>} (instead of
+ * {@code PROBE FAIL}).</li>
  * </ul>
  * Arguments: {@code --data <folder>} ({@code org.eclipse.swt.browser.EdgeDataDir}),
  * {@code --args <arguments>} ({@code org.eclipse.swt.browser.EdgeArgs};
@@ -61,12 +73,17 @@ import com.sun.net.httpserver.HttpServer;
  * but the one to the page of a browser is vetoed in
  * {@code LocationListener.changing}, as the navigation veto of the viewers
  * does: the engine still sends the request of a vetoed navigation, spike S1),
- * {@code --report <seconds>}. The system properties are set before any SWT
- * class is loaded.
+ * {@code --report <seconds>}, {@code --factory} (not with {@code --veto}). The
+ * system properties are set before any SWT class is loaded; the hook of the
+ * factory that fails every creation ({@code -Diped.rcp.browser.forceFailure=true})
+ * is a system property of the JVM of the probe.
  */
 public final class WebViewProbe {
 
     private static final long LOAD_TIMEOUT_MS = 90_000;
+
+    /** The package of the web control of the viewers ({@code BrowserFactory}, {@code WebSurface}). */
+    private static final String WEB_PACKAGE = "iped.rcp.viewers.web"; //$NON-NLS-1$
 
     private WebViewProbe() {
     }
@@ -79,12 +96,14 @@ public final class WebViewProbe {
         boolean hold = false;
         boolean serve = false;
         boolean veto = false;
+        boolean factory = false;
         int seconds = 600;
         int report = -1;
         String page = null;
         String text = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
+                case "--factory" -> factory = true; //$NON-NLS-1$
                 case "--data" -> data = args[++i]; //$NON-NLS-1$
                 case "--args" -> arguments = args[++i]; //$NON-NLS-1$
                 case "--argsfile" -> arguments = Files.readString(Path.of(args[++i]), StandardCharsets.UTF_8).strip(); //$NON-NLS-1$
@@ -100,6 +119,14 @@ public final class WebViewProbe {
                 default -> throw new IllegalArgumentException(args[i]);
             }
         }
+        if (factory && veto) {
+            throw new IllegalArgumentException("--factory and --veto: the surfaces of the factory have their own veto"); //$NON-NLS-1$
+        }
+        if (factory) {
+            // the WARN of the factory with the cause of a degradation reaches the
+            // output (the harness configuration keeps other loggers at ERROR)
+            Configurator.setLevel(Map.of(WEB_PACKAGE, Level.WARN));
+        }
         if (data != null) {
             System.setProperty("org.eclipse.swt.browser.EdgeDataDir", data); //$NON-NLS-1$
         }
@@ -114,7 +141,7 @@ public final class WebViewProbe {
             Run.run(browsers, hold, seconds,
                     server == null ? null : "http://127.0.0.1:" + server.getAddress().getPort() //$NON-NLS-1$
                             + "/0123456789abcdef0123456789abcdef/doc/", //$NON-NLS-1$
-                    text, veto, report);
+                    text, veto, report, factory);
         } finally {
             if (server != null) {
                 server.stop(0);
@@ -142,8 +169,8 @@ public final class WebViewProbe {
     /** The SWT part, loaded only after the system properties are set. */
     private static final class Run {
 
-        static void run(int count, boolean hold, int seconds, String base, String text, boolean veto, int report)
-                throws IOException {
+        static void run(int count, boolean hold, int seconds, String base, String text, boolean veto, int report,
+                boolean factory) throws IOException {
             Display display = new Display();
             try {
                 Shell shell = new Shell(display);
@@ -155,7 +182,21 @@ public final class WebViewProbe {
                 Browser first = null;
                 try {
                     for (int i = 0; i < count; i++) {
-                        Browser browser = new Browser(shell, SWT.EDGE);
+                        WebSurface surface = null;
+                        Browser browser;
+                        if (factory) {
+                            // as a viewer makes its web control (task T262)
+                            surface = BrowserFactory.create(shell, null);
+                            if (surface.isDegraded()) {
+                                System.out.println("PROBE DEGRADED " + surface.noticeKey()); //$NON-NLS-1$
+                                System.out.flush();
+                                return;
+                            }
+                            browser = surface.browser();
+                            shell.layout(true, true);
+                        } else {
+                            browser = new Browser(shell, SWT.EDGE);
+                        }
                         engine = browser.getBrowserType();
                         if (first == null) {
                             first = browser;
@@ -180,9 +221,17 @@ public final class WebViewProbe {
                                 loaded.incrementAndGet();
                             }
                         });
-                        if (base == null) {
-                            browser.setText(text != null ? text
-                                    : "<html><body style=\"background:#00b400\">probe " + i + "</body></html>"); //$NON-NLS-1$ //$NON-NLS-2$
+                        String html = text != null ? text
+                                : "<html><body style=\"background:#00b400\">probe " + i + "</body></html>"; //$NON-NLS-1$ //$NON-NLS-2$
+                        if (surface != null) {
+                            // through the surface: its veto lets the navigation it marked pass
+                            if (base == null) {
+                                surface.setText(html);
+                            } else {
+                                surface.setUrl(base + (i + 1) + '/');
+                            }
+                        } else if (base == null) {
+                            browser.setText(html);
                         } else {
                             browser.setUrl(base + (i + 1) + '/');
                         }

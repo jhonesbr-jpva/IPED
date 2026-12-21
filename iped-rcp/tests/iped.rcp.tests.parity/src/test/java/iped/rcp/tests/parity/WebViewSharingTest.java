@@ -1,5 +1,6 @@
 package iped.rcp.tests.parity;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +30,8 @@ import org.slf4j.LoggerFactory;
 
 import iped.rcp.core.web.BrowserDataFolder;
 import iped.rcp.tests.parity.webprobe.WebViewProbe;
+import iped.rcp.viewers.web.BrowserFactory;
+import iped.rcp.viewers.web.WebSurface;
 
 /**
  * T128 (2/2; research R15.1 and R15.11, spike S1, Windows half) — what the
@@ -39,8 +43,16 @@ import iped.rcp.tests.parity.webprobe.WebViewProbe;
  * <li>two UIs at once with the same folder and the same arguments both make
  * their browsers and show their pages (the WebView2 environment is shared by
  * processes with the same options); a third UI with other arguments on the
- * same folder is logged (research R15.1: WebView2 may refuse it, which is why
- * the arguments are fixed, never per case);</li>
+ * same folder is refused (research R15.1: the {@code SWTError} 0x8007139F,
+ * which is why the arguments are fixed, never per case), and, made as the
+ * viewers make their web control ({@code BrowserFactory}, the probe in
+ * {@code --factory}), its degraded viewer shows the notice of the data folder
+ * in use ({@code RcpWeb.DataFolderInUse}, task T262), not the one of the
+ * missing engine;</li>
+ * <li>with the hook of the factory that fails every creation as on a system
+ * without the engine ({@code -Diped.rcp.browser.forceFailure=true}), the
+ * degraded viewer keeps the notice of the missing engine
+ * ({@code RcpWeb.RuntimeMissing}; task T262);</li>
  * <li>opt-in ({@code -Diped.rcp.test.webTraffic=<seconds>}): the remote TCP
  * connections of the processes of the runtime of a UI with three browsers on
  * pages of a loopback server (opaque paths, as the local delivery gives them),
@@ -68,13 +80,32 @@ class WebViewSharingTest {
             assertTrue(result.startsWith("PROBE OK edge"), "a second UI on the same folder: " + second);
             assertTrue(Files.isDirectory(data.resolve(BrowserDataFolder.EDGE_PROFILE_FOLDER)));
 
+            // T262: a third UI with other arguments on the same folder, made as the
+            // viewers make their web control: refused by the WebView2, so the
+            // degraded viewer, with the notice of the data folder in use
             List<String> other = ChildJvm.run(WebViewProbe.class, CHILD_TIMEOUT, "--data", data.toString(), "--args",
-                    BrowserDataFolder.EDGE_ARGS + " --disable-gpu", "--swtlib", swtLibrary().toString());
+                    BrowserDataFolder.EDGE_ARGS + " --disable-gpu", "--swtlib", swtLibrary().toString(), "--factory");
+            assertEquals("PROBE DEGRADED " + WebSurface.DATA_FOLDER_NOTICE_KEY, probeLine(other),
+                    "a UI with other arguments on the folder another UI uses: " + other);
+            assertTrue(other.stream().anyMatch(line -> line.toLowerCase(Locale.ROOT).contains("[0x8007139f]")),
+                    "the refusal is the SWTError 0x8007139F of the WebView2, in the WARN of the factory: " + other);
             LOGGER.info("T128 S1: two UIs on one WebView2 data folder with the same arguments: {} / {}; a third UI"
-                    + " with other arguments: {}", first.okLine, result, probeLine(other));
+                    + " with other arguments: {} (T262)", first.okLine, result, probeLine(other));
         } finally {
             first.stop();
         }
+    }
+
+    @Test
+    void withoutAWebEngineTheDegradedViewerKeepsTheNoticeOfTheMissingEngine() throws Exception {
+        // T262: the hook of the factory, as on a system without the WebView2 runtime
+        List<String> output = ChildJvm.run(WebViewProbe.class, CHILD_TIMEOUT, Map.of(),
+                List.of("-D" + BrowserFactory.FORCE_FAILURE_PROP + "=true"), "--data",
+                folder("webview-forced").toString(), "--args", BrowserDataFolder.EDGE_ARGS, "--swtlib",
+                swtLibrary().toString(), "--factory");
+        assertEquals("PROBE DEGRADED " + WebSurface.NOTICE_KEY, probeLine(output),
+                "the degraded viewer without a web engine: " + output);
+        LOGGER.info("T262: without a web engine (-D{}=true): {}", BrowserFactory.FORCE_FAILURE_PROP, probeLine(output));
     }
 
     @Test

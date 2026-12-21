@@ -29,11 +29,20 @@ import iped.rcp.core.i18n.Messages;
  * lookups, no {@code MessageFormat}); the "Open externally" button reuses the
  * legacy key {@code HtmlViewer.OpenExternally} of the viewer catalog, present
  * in the six viewer catalogs.
+ *
+ * <p>
+ * T262 (inventory VW-10): the notice of the degraded viewer when the WebView2
+ * refuses the data folder another UI uses with other options
+ * ({@code RcpWeb.DataFolderInUse}, new) is in the six desktop catalogs, not
+ * blank, translated, read without {@code MessageFormat}, different from the
+ * notice of the missing engine and without the names of the engines (the
+ * engine is there: another window of IPED holds the folder).
  */
 class WebContentCatalogTest {
 
     private static final List<String> LOCALES = List.of("", "_pt_BR", "_de_DE", "_es_AR", "_fr_FR", "_it_IT");
     private static final String NOTICE = "RcpWeb.RuntimeMissing";
+    private static final String DATA_FOLDER_NOTICE = "RcpWeb.DataFolderInUse";
 
     @Test
     void theNoticeIsTranslatedInTheSixDesktopCatalogs() throws IOException {
@@ -52,6 +61,28 @@ class WebContentCatalogTest {
         }
         assertEquals(LOCALES.size(), texts.size(), "every catalog has its own translation");
         String resolved = Messages.getString(NOTICE);
+        assertFalse(resolved.startsWith("!"), "resolved by the RCP catalogs: " + resolved);
+    }
+
+    @Test
+    void theNoticeOfTheDataFolderInUseIsTranslatedInTheSixDesktopCatalogs() throws IOException {
+        Path dir = findLocalizationDir();
+        assumeTrue(dir != null, "localization folder not found from " + System.getProperty("user.dir"));
+        Set<String> texts = new HashSet<>();
+        for (String locale : LOCALES) {
+            Properties catalog = load(dir.resolve("iped-desktop-messages" + locale + ".properties"));
+            String value = catalog.getProperty(DATA_FOLDER_NOTICE);
+            assertNotNull(value, "missing in iped-desktop-messages" + locale + ": " + DATA_FOLDER_NOTICE);
+            assertFalse(value.isBlank(), locale + ": blank");
+            assertTrue(value.contains("IPED"), locale + ": the notice names IPED: " + value);
+            assertFalse(value.contains("WebView2") || value.contains("WebKitGTK"),
+                    locale + ": the engine is not missing, no engine named: " + value);
+            assertFalse(value.contains("{0}") || value.contains("''"), locale + ": read without MessageFormat");
+            assertFalse(value.equals(catalog.getProperty(NOTICE)), locale + ": not the notice of the missing engine");
+            texts.add(value);
+        }
+        assertEquals(LOCALES.size(), texts.size(), "every catalog has its own translation");
+        String resolved = Messages.getString(DATA_FOLDER_NOTICE);
         assertFalse(resolved.startsWith("!"), "resolved by the RCP catalogs: " + resolved);
     }
 

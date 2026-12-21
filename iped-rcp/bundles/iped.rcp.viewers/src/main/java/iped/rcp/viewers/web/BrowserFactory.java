@@ -1,5 +1,6 @@
 package iped.rcp.viewers.web;
 
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.e4.core.contexts.IEclipseContext;
@@ -38,6 +39,17 @@ import iped.rcp.core.web.BrowserDataFolder;
  * VW-10 ({@link WebSurface}), and the product stays up. The engine, its
  * version and its user agent go to the log once per process; the first
  * degradation goes to the log at WARN, the next ones at DEBUG.
+ *
+ * <p>
+ * One failure has a notice of its own (task T262): WebView2 shares a data
+ * folder only between processes with the same environment options, so a UI
+ * whose {@code EdgeArgs} differ from those of another UI that already uses
+ * the folder (an older build, before the dead proxy of task T128 (c) or the
+ * Google hosts of task T137 (b), or a newer one that changes
+ * {@link BrowserDataFolder#EDGE_ARGS}) gets an {@link SWTError} 0x8007139F
+ * when it makes a browser ({@link #isDataFolderInUseWithOtherOptions}): the
+ * degraded viewer then says that another window of IPED uses the data folder
+ * of the web content, not that the web engine is missing.
  *
  * <p>
  * Before the first {@code Browser} the data folder of the engine exists
@@ -84,6 +96,13 @@ public final class BrowserFactory {
 
     /** Widget data key of the model element the e4 renderers set on the widgets of a part or window. */
     static final String MODEL_ELEMENT_KEY = "modelElement"; //$NON-NLS-1$
+
+    /**
+     * The HRESULT with which the WebView2 runtime refuses the environment of a
+     * data folder that another process uses with other environment options
+     * ({@code HRESULT_FROM_WIN32(ERROR_INVALID_STATE)}; task T262).
+     */
+    static final int DATA_FOLDER_IN_USE_HRESULT = 0x8007139F;
 
     private static final AtomicBoolean ENGINE_REPORTED = new AtomicBoolean();
     private static final AtomicBoolean DEGRADED_REPORTED = new AtomicBoolean();
@@ -214,14 +233,45 @@ public final class BrowserFactory {
     }
 
     /**
+     * Whether {@code cause}, the failure of the creation of a browser, is the
+     * refusal of the WebView2 runtime to share the data folder with another
+     * process that uses it with other environment options (task T262; research
+     * R15.1). The {@code Edge} of SWT 3.126 reports the HRESULT of an
+     * environment or a controller it could not make as an {@link SWTError}
+     * with the code {@link SWT#ERROR_NO_HANDLES} and the HRESULT at the end of
+     * its message ({@code Edge.error}: {@code " [0x%08x]"},
+     * {@code Edge.java:195-196,349,389}), here {@code 0x8007139f}; the
+     * {@code Browser} constructor lets it through. No other failure is: the
+     * missing runtime ({@link SWT#ERROR_NOT_IMPLEMENTED}), the hook
+     * {@value #FORCE_FAILURE_PROP}, an engine that is not supported, a native
+     * link failure or another HRESULT.
+     */
+    public static boolean isDataFolderInUseWithOtherOptions(Throwable cause) {
+        if (!(cause instanceof SWTError error) || error.code != SWT.ERROR_NO_HANDLES) {
+            return false;
+        }
+        String message = error.getMessage();
+        return message != null && message.toLowerCase(Locale.ROOT)
+                .contains(String.format(Locale.ROOT, "[0x%08x]", DATA_FOLDER_IN_USE_HRESULT)); //$NON-NLS-1$
+    }
+
+    /**
      * Logs why a web control degraded: at WARN the first time in the process,
-     * at DEBUG afterwards.
+     * at DEBUG afterwards; the refusal of a data folder another UI uses with
+     * other options (task T262) names the folder.
      */
     static void reportDegraded(Throwable cause) {
         String reason = cause == null ? "unknown" : cause.toString(); //$NON-NLS-1$
+        boolean sharedFolder = isDataFolderInUseWithOtherOptions(cause);
         if (DEGRADED_REPORTED.compareAndSet(false, true)) {
-            LOGGER.warn("Web content shown in the degraded viewer (no usable web engine or local delivery): {}", //$NON-NLS-1$
-                    reason);
+            if (sharedFolder) {
+                LOGGER.warn("Web content shown in the degraded viewer: another UI uses the web engine data folder {}" //$NON-NLS-1$
+                        + " with other options (another version of IPED, or other web engine arguments), and the" //$NON-NLS-1$
+                        + " engine refuses to share it until that UI ends: {}", BrowserDataFolder.folder(), reason); //$NON-NLS-1$
+            } else {
+                LOGGER.warn("Web content shown in the degraded viewer (no usable web engine or local delivery): {}", //$NON-NLS-1$
+                        reason);
+            }
         } else {
             LOGGER.debug("Web content shown in the degraded viewer: {}", reason); //$NON-NLS-1$
         }
