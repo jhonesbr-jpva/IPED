@@ -492,14 +492,14 @@ public class ReportPropertiesTest {
             assertEquals("a click checks the box", Boolean.TRUE, thumbsOnly(table, beta));
             assertTrue("the checked box",
                     checkMarkPixels(cellImage(table, beta, ReportWizard.THUMBS_ONLY_COLUMN)) > 0);
-            waitUntil("the screen shows the checked box", () -> darkPixels(onScreen(table,
-                    widget -> cellImageArea(widget, beta, ReportWizard.THUMBS_ONLY_COLUMN))) > 0);
+            waitUntil("the screen shows the checked box", () -> showsBox(onScreen(table,
+                    widget -> cellImageArea(widget, beta, ReportWizard.THUMBS_ONLY_COLUMN)), true));
             clickThumbsOnly(table, beta);
             assertEquals("a click unchecks the box", Boolean.FALSE, thumbsOnly(table, beta));
             assertEquals("the unchecked box", 0,
                     checkMarkPixels(cellImage(table, beta, ReportWizard.THUMBS_ONLY_COLUMN)));
-            waitUntil("the screen shows the unchecked box", () -> darkPixels(onScreen(table,
-                    widget -> cellImageArea(widget, beta, ReportWizard.THUMBS_ONLY_COLUMN))) == 0);
+            waitUntil("the screen shows the unchecked box", () -> showsBox(onScreen(table,
+                    widget -> cellImageArea(widget, beta, ReportWizard.THUMBS_ONLY_COLUMN)), false));
             selectRow(table, abc);
             boolean abcChecked = rowChecked(table, abc);
             assertFalse("the space bar does not run the native toggle of the check box", pressSpace(table, SWT.NONE));
@@ -533,7 +533,7 @@ public class ReportPropertiesTest {
             // the header box: unchecked when the wizard opens; it marks every bookmark, then unmarks them
             assertEquals("the header box unchecked when the wizard opens", 0, checkMarkPixels(headerImage(table)));
             waitUntil("the screen shows the header box unchecked",
-                    () -> darkPixels(onScreen(table, ReportPropertiesTest::headerBoxArea)) == 0);
+                    () -> showsBox(onScreen(table, ReportPropertiesTest::headerBoxArea), false));
             clickThumbsOnly(table, beta);
             assertEquals("a click checks the box again", Boolean.TRUE, thumbsOnly(table, beta));
             List<String> sortedNames = new ArrayList<>(names);
@@ -545,7 +545,7 @@ public class ReportPropertiesTest {
                         checkMarkPixels(headerImage(table)) > 0);
                 // what the native header paints, not only the image of the column
                 waitUntil("the screen shows the header box " + (inReport ? "checked" : "unchecked"),
-                        () -> darkPixels(onScreen(table, ReportPropertiesTest::headerBoxArea)) > 0 == inReport);
+                        () -> showsBox(onScreen(table, ReportPropertiesTest::headerBoxArea), inReport));
                 assertTrue("every row " + state, everyRowChecked(table, inReport));
                 assertEquals("the header box leaves the ThumbsOnly box", Boolean.TRUE, thumbsOnly(table, beta));
                 if (inReport) {
@@ -882,21 +882,30 @@ public class ReportPropertiesTest {
         });
     }
 
-    /** The dark pixels (every channel below 64) of an image: the check mark of a box; 0 without an image. */
-    private static int darkPixels(ImageData data) {
+    /**
+     * Whether the screen shows the box of {@code CheckBoxImages} in an area,
+     * checked or not: the gray of its border (most of its 48 pixels, which a
+     * scaled monitor blends) and, only when checked, the dark pixels of its
+     * check mark. Another image, such as the one a Windows header paints from
+     * another image list, does not pass.
+     */
+    private static boolean showsBox(ImageData data, boolean checked) {
         if (data == null) {
-            return 0;
+            return false;
         }
-        int count = 0;
+        int border = 0;
+        int dark = 0;
         for (int y = 0; y < data.height; y++) {
             for (int x = 0; x < data.width; x++) {
                 RGB rgb = data.palette.getRGB(data.getPixel(x, y));
-                if (rgb.red < 64 && rgb.green < 64 && rgb.blue < 64) {
-                    count++;
+                if (Math.abs(rgb.red - 96) <= 24 && Math.abs(rgb.green - 96) <= 24 && Math.abs(rgb.blue - 96) <= 24) {
+                    border++;
+                } else if (rgb.red < 64 && rgb.green < 64 && rgb.blue < 64) {
+                    dark++;
                 }
             }
         }
-        return count;
+        return border >= 24 && (dark > 0) == checked;
     }
 
     /** The opaque pixels of a color in an image; 0 without an image (as {@code TableIconsTest}). */
