@@ -31,8 +31,10 @@ import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.ImageLoader;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Button;
@@ -68,6 +70,8 @@ import org.osgi.framework.ServiceReference;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.event.EventConstants;
 import org.osgi.service.event.EventHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import iped.data.IBookmarks;
 import iped.engine.data.BitmapBookmarks;
@@ -133,6 +137,8 @@ import iped.rcp.views.report.ReportWizard;
  */
 public class ReportPropertiesTest {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReportPropertiesTest.class);
+
     private static final long TIMEOUT_MS = 120_000;
     private static final long OPEN_TIMEOUT_MS = 300_000;
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
@@ -156,6 +162,9 @@ public class ReportPropertiesTest {
 
     /** The opaque pixels of its color an icon must have (as {@code TableIconsTest}). */
     private static final int MIN_PIXELS = 10;
+
+    /** Folder of the evidence screenshots of task T259, under {@code target/}. */
+    private static final String SCREENSHOT_DIR = "t259-screenshots";
 
     /** The results part ({@code ResultsTablePart}; contract of the tests with the views bundle). */
     private static final String RESULTS_PART_ID = TextHitsViewerTest.RESULTS_PART_ID;
@@ -514,6 +523,8 @@ public class ReportPropertiesTest {
 
             // the header box: unchecked when the wizard opens; it marks every bookmark, then unmarks them
             assertEquals("the header box unchecked when the wizard opens", 0, checkMarkPixels(headerImage(table)));
+            clickThumbsOnly(table, beta);
+            assertEquals("a click checks the box again", Boolean.TRUE, thumbsOnly(table, beta));
             List<String> sortedNames = new ArrayList<>(names);
             Collections.sort(sortedNames);
             for (boolean inReport : new boolean[] { true, false }) {
@@ -522,6 +533,10 @@ public class ReportPropertiesTest {
                 assertEquals("the header box " + (inReport ? "checked" : "unchecked"), inReport,
                         checkMarkPixels(headerImage(table)) > 0);
                 assertTrue("every row " + state, everyRowChecked(table, inReport));
+                assertEquals("the header box leaves the ThumbsOnly box", Boolean.TRUE, thumbsOnly(table, beta));
+                if (inReport) {
+                    saveScreenshot(wizard.widget, "t259-report-bookmarks.png");
+                }
                 waitUntil("every bookmark " + state + " for the report",
                         () -> names.stream().allMatch(name -> bookmarks.isInReport(name) == inReport));
                 waitUntil("the bookmark file of the case has every bookmark " + state,
@@ -541,7 +556,8 @@ public class ReportPropertiesTest {
             SWTBotTable reopened = again.bot().tableWithId(ReportWizard.BOOKMARKS_TABLE_WIDGET_ID);
             assertTrue("no bookmark marked when the wizard opens again", everyRowChecked(reopened, false));
             assertEquals("the header box unchecked again", 0, checkMarkPixels(headerImage(reopened)));
-            assertEquals("ThumbsOnly unchecked again", Boolean.FALSE, thumbsOnly(reopened, abc));
+            assertEquals("ThumbsOnly unchecked again, as a new legacy dialog", Boolean.FALSE,
+                    thumbsOnly(reopened, beta));
             again.bot().button(IDialogConstants.CANCEL_LABEL).click();
             waitUntil("the wizard must close", () -> !again.isOpen());
             assertEquals("no change when the wizard opens or closes", List.of(), List.copyOf(changes));
@@ -829,6 +845,53 @@ public class ReportPropertiesTest {
             return data.getTransparencyMask().getPixel(x, y) == 0 ? 0 : 255;
         }
         return data.getAlpha(x, y);
+    }
+
+    /**
+     * Saves what a shell shows under {@code target/t259-screenshots}, for the
+     * evidence of task T259 (as {@code TableIconsTest} saves its own); nothing
+     * without the harness folder.
+     */
+    private static void saveScreenshot(Shell shell, String name) {
+        String recentCases = System.getProperty("iped.rcp.recentcases.file");
+        if (recentCases == null || recentCases.isBlank()) {
+            return;
+        }
+        // the harness puts the Recent Cases file in target/ (pom.xml of this module)
+        Path file = Path.of(recentCases).toAbsolutePath().getParent().resolve(SCREENSHOT_DIR).resolve(name);
+        ImageData data = UIThreadRunnable.syncExec((Result<ImageData>) () -> {
+            if (shell.isDisposed()) {
+                return null;
+            }
+            Rectangle area = shell.getClientArea();
+            if (area.width <= 0 || area.height <= 0) {
+                return null;
+            }
+            shell.redraw(area.x, area.y, area.width, area.height, true);
+            shell.update();
+            GC gc = new GC(shell);
+            Image shot = new Image(shell.getDisplay(), area.width, area.height);
+            try {
+                gc.copyArea(shot, area.x, area.y);
+                return shot.getImageData();
+            } finally {
+                shot.dispose();
+                gc.dispose();
+            }
+        });
+        if (data == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            ImageLoader loader = new ImageLoader();
+            loader.data = new ImageData[] { data };
+            loader.save(file.toString(), SWT.IMAGE_PNG);
+            LOGGER.info("Screenshot {}", file);
+        } catch (IOException | RuntimeException e) {
+            // evidence only: the test does not depend on it
+            LOGGER.warn("Could not save the screenshot {}", file, e);
+        }
     }
 
     /** Waits until the jobs of the wizard that write report marks are done (tasks T226 and T259). */
