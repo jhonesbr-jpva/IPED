@@ -41,8 +41,13 @@ public final class BrowserDataSettings {
     /** Key of the choice in the file. */
     public static final String KEY = "clearOnExit"; //$NON-NLS-1$
 
-    private static final String COMMENT = "IPED analysis UI: delete the data of the web engine (cookies, cache, map " //$NON-NLS-1$
-            + "tiles) when the UI exits: true or false"; //$NON-NLS-1$
+    /**
+     * The comment of the file: the data folder holds the profile of the engine
+     * (cookies, cache); the map tiles come through the local tile delivery of
+     * the map, with {@code no-store}, and never reach it (task T137; DV-133 (d)).
+     */
+    private static final String COMMENT = "IPED analysis UI: delete the data of the web engine (cookies, cache and " //$NON-NLS-1$
+            + "the rest of its profile) when the UI exits: true or false"; //$NON-NLS-1$
 
     private static final Logger LOGGER = LoggerFactory.getLogger(BrowserDataSettings.class);
 

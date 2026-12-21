@@ -15,9 +15,11 @@ import org.slf4j.LoggerFactory;
  * records the user's choice ({@link BrowserDataSettings},
  * {@code ~/.iped/UiBrowserData.txt}, off by default). With it on, the exit of
  * the UI hands the data of the web engine of the {@code Browser} (cookies,
- * cache, map tiles) to a helper process that deletes it once the UI ended,
- * unless another UI uses it ({@code BrowserDataFolder}); off, the data stays
- * and the next session reads the map tiles from the cache. The e4 renderer
+ * cache and the rest of its profile) to a helper process that deletes it once
+ * the UI ended, unless another UI uses it ({@code BrowserDataFolder}); off,
+ * the data stays for the next session. The map tiles are not in it: they come
+ * through the local tile delivery of the map, with {@code no-store} (task
+ * T137; DV-133 (d)). The e4 renderer
  * sets the selected state of the item from its widget before the handler
  * runs; the start of the UI sets it from the file ({@link #syncMenuSelection}),
  * which the other UIs of the user share.

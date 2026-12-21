@@ -44,8 +44,12 @@ import com.google.gson.JsonParser;
  * 3.126). {@link #configure()} sets the property, before the first
  * {@code Browser} (the e4 life cycle calls it first thing at startup). The
  * folder holds no content of the evidence: the local delivery of the viewers
- * sends {@code Cache-Control: no-store}; it holds the map tiles and the Google
- * resources. The other environment options of WebView2
+ * sends {@code Cache-Control: no-store}. Nor does it hold the map tiles: they
+ * come through the local tile delivery of the map, also with
+ * {@code no-store} (task T137; DV-133 (d)). It holds the profile of the
+ * engine: its preferences, cookies and cache (the resources of the Google
+ * mode of the map, which the engine fetches itself, among them). The other
+ * environment options of WebView2
  * ({@code EdgeArgs}, {@code EdgeLanguage}) must be the same in every UI that
  * shares the folder, so they are fixed, never per case: {@link #configure()}
  * also sets {@code org.eclipse.swt.browser.EdgeArgs} to {@link #EDGE_ARGS}
