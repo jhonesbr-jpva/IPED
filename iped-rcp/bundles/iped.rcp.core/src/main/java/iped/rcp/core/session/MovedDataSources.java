@@ -199,6 +199,28 @@ public final class MovedDataSources {
         }
     }
 
+    /**
+     * Whether {@code failure} is the refusal of a case whose open the user
+     * cancelled at the question about a moved data source container or a
+     * moved Sleuthkit image (task T264, inventory CI-01): a
+     * {@link CaseOpenException.Reason#EVIDENCE_NOT_FOUND} whose cause is a
+     * {@link NotRelocated} of reason {@link NotRelocated.Why#CANCELLED}. The
+     * entries that open cases (the boot, Open Case and Recent Cases) log that
+     * refusal at INFO, without the stack: an action of the user, not a
+     * failure (the legacy UI logs nothing when its question is cancelled, and
+     * the items of the source stay without content). Read-only media, a
+     * missing segment, no resolver, a missing image that is not asked for and
+     * every other failure are not.
+     *
+     * @param failure what the open threw, or {@code null}
+     * @return true for the refusal that the user's Cancel caused
+     */
+    public static boolean cancelledByUser(Throwable failure) {
+        return failure instanceof CaseOpenException open
+                && open.getReason() == CaseOpenException.Reason.EVIDENCE_NOT_FOUND
+                && open.getCause() instanceof NotRelocated moved && moved.why() == NotRelocated.Why.CANCELLED;
+    }
+
     private MovedDataSources() {
     }
 

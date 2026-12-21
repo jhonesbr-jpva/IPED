@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -42,6 +43,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.eclipse.swt.widgets.Button;
@@ -75,6 +78,7 @@ import iped.engine.config.FileSystemConfig;
 import iped.engine.data.IPEDSource;
 import iped.engine.sleuthkit.SleuthkitInputStreamFactory;
 import iped.rcp.api.ItemId;
+import iped.rcp.app.LifeCycle;
 import iped.rcp.app.MovedDataSourceDialog;
 import iped.rcp.app.MovedDataSourceDialog.ChooserRequest;
 import iped.rcp.casecreation.CaseOpener;
@@ -82,6 +86,8 @@ import iped.rcp.casecreation.RecentCasesMenu;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.processing.RecentCasesStore;
+import iped.rcp.core.session.CaseOpenException;
+import iped.rcp.core.session.CaseOpenMessages;
 import iped.rcp.core.session.CaseSessionService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.IMovedDataSourceResolver;
@@ -146,6 +152,17 @@ import iped.rcp.core.session.SessionState;
  * question), of the multicase A+M: M is asked for once, its new path written,
  * and both cases read.</li>
  * </ul>
+ * Task T264 (inventory CI-01): the log of the refusals, read through
+ * {@link UiLogCapture} ({@link OpenLog}). The user's Cancel of the warning,
+ * about the container and about the image, leaves one INFO line of the entry
+ * that opened the case, without the stack, and no WARN or ERROR of the open
+ * (the session, the checks of the moved data sources, the question): through
+ * Recent Cases ({@code CaseOpener}) and in the open of a case given at startup
+ * ({@code LifeCycle.openCasesGivenAtStartup}, the method the boot runs, on the
+ * UI thread as the boot runs it: {@link BootOpen}; its failure is the text of
+ * the error dialog of the boot). Read-only media and a missing segment of the
+ * image chosen keep the log of a failure: WARN (Recent Cases) or ERROR (the
+ * boot), with the stack of the refusal.
  * Opening these cases turns the robust image reading of the engine off until
  * the process ends (task T220: they have a {@code sleuth.db} of their own), so
  * their items are read in this process; the class puts the flag back at the
@@ -374,38 +391,69 @@ public class MovedDataSourceDialogTest {
     /**
      * Cancel on the warning, and read-only media: the case is refused with the
      * localized text naming the container, no case stays open, and no mapping
-     * is written; read-only media are refused without the question.
+     * is written; read-only media are refused without the question. Task T264:
+     * the Cancel, through Recent Cases and in the open of a case given at
+     * startup, leaves one INFO line and no WARN or ERROR; read-only media keep
+     * the WARN (Recent Cases) and the ERROR (the boot) with the stack.
      */
     @Test
     public void cancelAndReadOnlyMediaRefuseTheCase() throws Exception {
         ICaseSessionManager sessions = sessionManager();
         String line = MovedDataSources.warningText(evidence);
+        String title = Messages.getString("OpenCase.movedSource.title");
+        String cancelled = Messages.getString("OpenCase.error.evidenceNotFound", (Object) line);
+        String readOnly = Messages.getString("OpenCase.error.movedSourceReadOnly", (Object) line);
 
-        openFromRecentCases();
-        SWTBotShell warning = waitForShell(Messages.getString("OpenCase.movedSource.title"));
-        assertTrue(dialogText(warning).contains(line));
-        QuietButton.click(warning.bot().button(Messages.getString("Cancel")));
-        SWTBotShell refusal = waitForShell(Messages.getString("OpenCase.error.title"));
-        assertTrue(dialogText(refusal),
-                dialogText(refusal).contains(Messages.getString("OpenCase.error.evidenceNotFound", (Object) line)));
-        refusal.close();
-        waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
-                OPEN_TIMEOUT_MS);
+        try (OpenLog log = new OpenLog(CaseOpener.class)) {
+            openFromRecentCases();
+            SWTBotShell warning = waitForShell(title);
+            assertTrue(dialogText(warning).contains(line));
+            QuietButton.click(warning.bot().button(Messages.getString("Cancel")));
+            SWTBotShell refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+            assertTrue(dialogText(refusal), dialogText(refusal).contains(cancelled));
+            refusal.close();
+            waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
+                    OPEN_TIMEOUT_MS);
+            log.assertCancelledAtInfo();
+        }
+        assertEquals("the native chooser must not be asked", List.of(), REQUESTS);
+        assertFalse("a refused open writes no mapping", Files.exists(mapping()));
+
+        // T264: the open of a case given at startup, cancelled
+        try (OpenLog log = new OpenLog(LifeCycle.class)) {
+            BootOpen boot = BootOpen.start(sessions, caseDir);
+            SWTBotShell warning = waitForShell(title);
+            assertTrue(dialogText(warning), dialogText(warning).contains(line));
+            QuietButton.click(warning.bot().button(Messages.getString("Cancel")));
+            CaseOpenException failure = boot.failure();
+            assertEquals("the text of the error dialog of the boot", cancelled, CaseOpenMessages.describe(failure));
+            assertEquals(SessionState.CLOSED, sessions.getState());
+            log.assertCancelledAtInfo();
+        }
         assertEquals("the native chooser must not be asked", List.of(), REQUESTS);
         assertFalse("a refused open writes no mapping", Files.exists(mapping()));
 
         Path data = caseDir.resolve(IPEDSource.MODULE_DIR).resolve("data");
         try (Denied denied = Denied.newFiles(data)) {
             assumeTrue("this file system lets the test write into a denied folder", denied.refusesNewFiles());
-            openFromRecentCases();
-            refusal = waitForShell(Messages.getString("OpenCase.error.title"));
-            assertTrue(dialogText(refusal), dialogText(refusal)
-                    .contains(Messages.getString("OpenCase.error.movedSourceReadOnly", (Object) line)));
-            assertTrue("read-only media are refused without the question",
-                    shellsTitled(Messages.getString("OpenCase.movedSource.title")).isEmpty());
-            refusal.close();
-            waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
-                    OPEN_TIMEOUT_MS);
+            try (OpenLog log = new OpenLog(CaseOpener.class)) {
+                openFromRecentCases();
+                SWTBotShell refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+                assertTrue(dialogText(refusal), dialogText(refusal).contains(readOnly));
+                assertTrue("read-only media are refused without the question", shellsTitled(title).isEmpty());
+                refusal.close();
+                waitUntil("the refused open must leave no case open",
+                        () -> sessions.getState() == SessionState.CLOSED, OPEN_TIMEOUT_MS);
+                log.assertFailureWithStack("WARN", "Could not open case ");
+            }
+            // T264: in the open of a case given at startup too, the log of a failure
+            try (OpenLog log = new OpenLog(LifeCycle.class)) {
+                CaseOpenException failure = BootOpen.start(sessions, caseDir).failure();
+                assertEquals("the text of the error dialog of the boot", readOnly, CaseOpenMessages.describe(failure));
+                assertTrue("read-only media are refused without the question", shellsTitled(title).isEmpty());
+                assertEquals(SessionState.CLOSED, sessions.getState());
+                log.assertFailureWithStack("ERROR", "Could not open case session");
+            }
         }
         assertFalse("a refused open writes no mapping", Files.exists(mapping()));
     }
@@ -472,6 +520,10 @@ public class MovedDataSourceDialogTest {
      * moved first segment chosen, the segments written to the
      * {@code sleuth.db} and the files read; Recent Cases again, not asked; the
      * startup open, on the UI thread, of the multicase A+M, asked once for M.
+     * Task T264, before the open of Open Case: the log of the Cancel and of
+     * the read-only media of Recent Cases, the Cancel in the open of a case
+     * given at startup, and a missing segment of the file chosen (Recent
+     * Cases), which keeps the WARN with the stack.
      */
     @Test
     public void aMovedImageIsAskedForAFileAndItsNewPathsWrittenToTheSleuthDb() throws Exception {
@@ -479,44 +531,93 @@ public class MovedDataSourceDialogTest {
         String title = Messages.getString("OpenCase.movedSource.title");
         String file = Messages.getString("OpenCase.movedSource.file");
         String lineA = MovedDataSources.warningText(a001);
+        String cancelledA = Messages.getString("OpenCase.error.evidenceNotFound", (Object) lineA);
         List<String> recordedA = List.of(a001.toString(), a002.toString());
         List<String> relocatedA = List.of(moved001.toFile().getAbsolutePath(), moved002.toFile().getAbsolutePath());
+        ChooserRequest requestA = new ChooserRequest(a001, false, MovedDataSources.chooserTitle(a001), ".001",
+                images.toString());
         assertEquals("the processing must record both segments", recordedA, imageRows(caseA));
 
-        // Recent Cases: a file only, and Cancel refuses
-        openFromRecentCases(caseA);
-        SWTBotShell warning = waitForShell(title);
-        assertTrue(dialogText(warning), dialogText(warning).contains(lineA));
-        assertEquals(List.of(file, Messages.getString("Cancel")), buttons(warning));
-        assertEquals("Enter picks File... for an image", file, defaultButton(warning));
-        QuietButton.click(warning.bot().button(Messages.getString("Cancel")));
-        SWTBotShell refusal = waitForShell(Messages.getString("OpenCase.error.title"));
-        assertTrue(dialogText(refusal),
-                dialogText(refusal).contains(Messages.getString("OpenCase.error.evidenceNotFound", (Object) lineA)));
-        refusal.close();
-        waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
-                OPEN_TIMEOUT_MS);
+        // Recent Cases: a file only, and Cancel refuses (T264: at INFO)
+        SWTBotShell warning;
+        SWTBotShell refusal;
+        try (OpenLog log = new OpenLog(CaseOpener.class)) {
+            openFromRecentCases(caseA);
+            warning = waitForShell(title);
+            assertTrue(dialogText(warning), dialogText(warning).contains(lineA));
+            assertEquals(List.of(file, Messages.getString("Cancel")), buttons(warning));
+            assertEquals("Enter picks File... for an image", file, defaultButton(warning));
+            QuietButton.click(warning.bot().button(Messages.getString("Cancel")));
+            refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+            assertTrue(dialogText(refusal), dialogText(refusal).contains(cancelledA));
+            refusal.close();
+            waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
+                    OPEN_TIMEOUT_MS);
+            log.assertCancelledAtInfo();
+        }
         assertEquals("the native chooser must not be asked", List.of(), REQUESTS);
         assertEquals("a refused open writes nothing", recordedA, imageRows(caseA));
 
-        // read-only media: refused without the question
+        // read-only media: refused without the question (T264: the WARN of a failure)
         List<AclEntry> aclBefore = acl(caseA);
         try (Denied denied = Denied.newFiles(caseA)) {
             if (denied.refusesNewFiles()) {
-                openFromRecentCases(caseA);
-                refusal = waitForShell(Messages.getString("OpenCase.error.title"));
-                assertTrue(dialogText(refusal), dialogText(refusal)
-                        .contains(Messages.getString("OpenCase.error.movedSourceReadOnly", (Object) lineA)));
-                assertTrue("read-only media are refused without the question", shellsTitled(title).isEmpty());
-                refusal.close();
-                waitUntil("the refused open must leave no case open",
-                        () -> sessions.getState() == SessionState.CLOSED, OPEN_TIMEOUT_MS);
+                try (OpenLog log = new OpenLog(CaseOpener.class)) {
+                    openFromRecentCases(caseA);
+                    refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+                    assertTrue(dialogText(refusal), dialogText(refusal)
+                            .contains(Messages.getString("OpenCase.error.movedSourceReadOnly", (Object) lineA)));
+                    assertTrue("read-only media are refused without the question", shellsTitled(title).isEmpty());
+                    refusal.close();
+                    waitUntil("the refused open must leave no case open",
+                            () -> sessions.getState() == SessionState.CLOSED, OPEN_TIMEOUT_MS);
+                    log.assertFailureWithStack("WARN", "Could not open case ");
+                }
             } else {
                 LOGGER.warn("This file system lets the test write into a denied folder: read-only leg skipped");
             }
         }
         assertEquals("the access control list of the case folder comes back", aclBefore, acl(caseA));
         assertEquals("a refused open writes nothing", recordedA, imageRows(caseA));
+
+        // T264: the open of the case given at startup, cancelled: INFO
+        try (OpenLog log = new OpenLog(LifeCycle.class)) {
+            BootOpen boot = BootOpen.start(sessions, caseA);
+            warning = waitForShell(title);
+            assertTrue(dialogText(warning), dialogText(warning).contains(lineA));
+            assertEquals(List.of(file, Messages.getString("Cancel")), buttons(warning));
+            QuietButton.click(warning.bot().button(Messages.getString("Cancel")));
+            CaseOpenException failure = boot.failure();
+            assertEquals("the text of the error dialog of the boot", cancelledA, CaseOpenMessages.describe(failure));
+            assertEquals(SessionState.CLOSED, sessions.getState());
+            log.assertCancelledAtInfo();
+        }
+        assertEquals("the native chooser must not be asked", List.of(), REQUESTS);
+        assertEquals("a refused open writes nothing", recordedA, imageRows(caseA));
+
+        // T264: a file chosen whose next segment is not there (a copy of the
+        // first moved segment alone) keeps the WARN of a failure
+        Path lonely = Files.copy(moved001,
+                Files.createDirectories(work.resolve("lonely")).resolve("t209-lonely.001"));
+        ANSWERS.add(lonely.toString());
+        try (OpenLog log = new OpenLog(CaseOpener.class)) {
+            openFromRecentCases(caseA);
+            warning = waitForShell(title);
+            QuietButton.click(warning.bot().button(file));
+            refusal = waitForShell(Messages.getString("OpenCase.error.title"));
+            String segment = MovedDataSources.segmentText(lonely.resolveSibling("t209-lonely.002"));
+            assertTrue(dialogText(refusal), dialogText(refusal)
+                    .contains(Messages.getString("OpenCase.error.evidenceNotFound", (Object) segment)));
+            refusal.close();
+            waitUntil("the refused open must leave no case open", () -> sessions.getState() == SessionState.CLOSED,
+                    OPEN_TIMEOUT_MS);
+            log.assertFailureWithStack("WARN", "Could not open case ");
+        } finally {
+            Files.deleteIfExists(lonely);
+        }
+        assertEquals("the file chooser was asked once", List.of(requestA), REQUESTS);
+        assertEquals("a refused open writes nothing", recordedA, imageRows(caseA));
+        REQUESTS.clear();
 
         // the open of Open Case once its folder dialog answered: the chooser
         // cancelled once goes back to the warning, the moved segment opens it
@@ -531,8 +632,6 @@ public class MovedDataSourceDialogTest {
         QuietButton.click(again.bot().button(file));
         waitUntil("the case of the moved image must open", () -> sessions.isOpen()
                 && sessions.getCasePaths().stream().anyMatch(path -> sameCase(path, caseA)), OPEN_TIMEOUT_MS);
-        ChooserRequest requestA = new ChooserRequest(a001, false, MovedDataSources.chooserTitle(a001), ".001",
-                images.toString());
         assertEquals(List.of(requestA, requestA), REQUESTS);
         assertEquals("the sleuth.db names the moved segments, in order", relocatedA, imageRows(caseA));
         assertEquals(digests(IMAGE_A_FILES), readFiles(sessions));
@@ -960,6 +1059,162 @@ public class MovedDataSourceDialogTest {
             });
         } catch (IOException e) {
             // best effort
+        }
+    }
+
+    /**
+     * The open of a case given at startup (task T264):
+     * {@code LifeCycle.openCasesGivenAtStartup}, the method the boot runs, on
+     * the UI thread as the boot runs it (here with the workbench window up,
+     * which parents the question). Its failure, already logged, is what the
+     * boot explains in its error dialog before it exits.
+     */
+    private static final class BootOpen {
+
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final CountDownLatch ended = new CountDownLatch(1);
+
+        private BootOpen() {
+        }
+
+        static BootOpen start(ICaseSessionManager sessions, Path target) {
+            BootOpen boot = new BootOpen();
+            UIThreadRunnable.asyncExec(() -> {
+                try {
+                    LifeCycle.openCasesGivenAtStartup(sessions, List.of(target));
+                } catch (Throwable e) {
+                    boot.failure.set(e);
+                } finally {
+                    boot.ended.countDown();
+                }
+            });
+            return boot;
+        }
+
+        /** Waits for the open to end; it must have been refused. */
+        CaseOpenException failure() {
+            waitUntil("the open of the case given at startup must end", () -> ended.getCount() == 0,
+                    OPEN_TIMEOUT_MS);
+            Throwable thrown = failure.get();
+            assertTrue("the open of the case given at startup must be refused: " + thrown,
+                    thrown instanceof CaseOpenException);
+            return (CaseOpenException) thrown;
+        }
+    }
+
+    /**
+     * Task T264: the log of an open, through {@link UiLogCapture}: the entry
+     * that logs the refusal ({@code CaseOpener} for Open Case and Recent
+     * Cases, {@code LifeCycle} for the boot) from INFO up, and the session,
+     * the checks of the moved data sources and the question from WARN up. The
+     * lines are read by record (a line {@code LEVEL logger - message} and the
+     * lines of its stack, the pattern of the capture) and by level, so the
+     * more verbose levels a {@code -Dui.log4j} may give these loggers are left
+     * out.
+     */
+    private static final class OpenLog implements AutoCloseable {
+
+        private static final Pattern RECORD = Pattern.compile("(TRACE|DEBUG|INFO|WARN|ERROR|FATAL) (\\S+) - (.*)");
+
+        private static final List<String> LEVELS = List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL");
+
+        private final Class<?> entry;
+        private final List<UiLogCapture> captures = new ArrayList<>();
+
+        OpenLog(Class<?> entry) {
+            this.entry = entry;
+            try {
+                captures.add(UiLogCapture.start(entry, "INFO"));
+                for (Class<?> logger : List.of(CaseSessionService.class, MovedDataSources.class,
+                        MovedDataSourceDialog.class)) {
+                    captures.add(UiLogCapture.start(logger, "WARN"));
+                }
+            } catch (RuntimeException | Error e) {
+                close();
+                throw e;
+            }
+        }
+
+        /**
+         * The user's Cancel: one line of the entry, at INFO, without the
+         * stack, naming the Cancel of the question, and no WARN or ERROR of
+         * the open.
+         */
+        void assertCancelledAtInfo() {
+            List<String> record = onlyRecordOfTheEntry();
+            Matcher line = RECORD.matcher(record.get(0));
+            assertTrue(record.get(0), line.matches());
+            assertEquals("the refusal of the user's Cancel is logged at INFO: " + record, "INFO", line.group(1));
+            assertEquals("without the stack: " + record, 1, record.size());
+            assertTrue(record.get(0), line.group(3).contains("the user cancelled the question")
+                    && line.group(3).contains("(CANCELLED)"));
+            assertNoWarningOfTheSession();
+        }
+
+        /** Another refusal: the log of before, one line of the entry at {@code level}, with the stack. */
+        void assertFailureWithStack(String level, String message) {
+            List<String> record = onlyRecordOfTheEntry();
+            Matcher line = RECORD.matcher(record.get(0));
+            assertTrue(record.get(0), line.matches());
+            assertEquals("the log of a failure: " + record, level, line.group(1));
+            assertTrue(record.get(0), line.group(3).startsWith(message));
+            assertTrue("with the stack of the refusal: " + record,
+                    record.size() > 1 && String.join("\n", record).contains(CaseOpenException.class.getName()));
+            assertNoWarningOfTheSession();
+        }
+
+        private List<String> onlyRecordOfTheEntry() {
+            List<List<String>> records = records(captures.get(0), "INFO");
+            assertEquals("one line of " + entry.getName() + " at INFO or above: " + records, 1, records.size());
+            Matcher line = RECORD.matcher(records.get(0).get(0));
+            assertTrue(records.toString(), line.matches() && entry.getName().equals(line.group(2)));
+            return records.get(0);
+        }
+
+        private void assertNoWarningOfTheSession() {
+            for (UiLogCapture capture : captures.subList(1, captures.size())) {
+                assertEquals("no WARN or ERROR of the open", List.of(), records(capture, "WARN"));
+            }
+        }
+
+        /** The records of {@code capture} at {@code least} or above, each its line and the lines of its stack. */
+        private static List<List<String>> records(UiLogCapture capture, String least) {
+            int from = LEVELS.indexOf(least);
+            List<List<String>> records = new ArrayList<>();
+            List<String> current = null;
+            for (String line : capture.text().split("\\R")) {
+                Matcher record = RECORD.matcher(line);
+                if (record.matches()) {
+                    current = LEVELS.indexOf(record.group(1)) >= from ? new ArrayList<>() : null;
+                    if (current != null) {
+                        records.add(current);
+                    }
+                }
+                if (current != null && !line.isEmpty()) {
+                    current.add(line);
+                }
+            }
+            return records;
+        }
+
+        @Override
+        public void close() {
+            RuntimeException failure = null;
+            for (int i = captures.size() - 1; i >= 0; i--) {
+                try {
+                    captures.get(i).close();
+                } catch (RuntimeException e) {
+                    if (failure == null) {
+                        failure = e;
+                    } else {
+                        failure.addSuppressed(e);
+                    }
+                }
+            }
+            captures.clear();
+            if (failure != null) {
+                throw failure;
+            }
         }
     }
 

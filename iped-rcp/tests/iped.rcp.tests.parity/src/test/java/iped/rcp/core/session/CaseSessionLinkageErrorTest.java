@@ -119,8 +119,12 @@ class CaseSessionLinkageErrorTest {
         assertNull(CaseSessionService.missingImage(error));
     }
 
-    /** A folder with the layout the engine checks for a case folder ({@link IPEDSource#checkIfIsCaseFolder}). */
-    private static Path caseLayout(Path folder) throws IOException {
+    /**
+     * A folder with the layout the engine checks for a case folder
+     * ({@link IPEDSource#checkIfIsCaseFolder}); also for
+     * {@code CaseSessionReloadErrorTest} (task T254).
+     */
+    static Path caseLayout(Path folder) throws IOException {
         Path module = folder.resolve(IPEDSource.MODULE_DIR);
         for (String dir : List.of(IPEDSource.INDEX_DIR, IPEDSource.LIB_DIR, IPEDSource.DATA_DIR)) {
             Files.createDirectories(module.resolve(dir));

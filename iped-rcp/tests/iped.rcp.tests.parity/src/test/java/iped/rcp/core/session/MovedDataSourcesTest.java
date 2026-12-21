@@ -230,6 +230,44 @@ class MovedDataSourcesTest {
         assertFalse(Files.exists(mappingOf(readOnly)));
     }
 
+    /**
+     * Task T264 (inventory CI-01): the open entries log at INFO, without the
+     * stack, only the refusal that the user's Cancel causes (the refusals of
+     * {@code relocate} are checked by {@link #assertRefusal}, the ones of the
+     * moved image by {@code MovedImagesTest}); every other failure keeps its
+     * WARN (Open Case, Recent Cases) or ERROR (the boot) with the stack: a
+     * missing image that is not asked for, the image check after the load, a
+     * failed load, a path that is missing or holds no case, a cause that is
+     * not the direct one, and anything that is not a {@link CaseOpenException}.
+     */
+    @Test
+    void onlyTheRefusalOfTheUsersCancelIsAnActionOfTheUser(@TempDir Path tmp) throws Exception {
+        Path image = tmp.resolve("evidence").resolve("t264.E01");
+        NotRelocated cancelled = new NotRelocated(NotRelocated.Why.CANCELLED, null);
+        assertTrue(MovedDataSources.cancelledByUser(new CaseOpenException(Reason.EVIDENCE_NOT_FOUND, image,
+                "Data source container not found and not relocated (CANCELLED): " + image, cancelled)));
+
+        List<Throwable> failures = List.of(
+                // the missing image that is not asked for (no resolver): the refusal of before
+                new MissingImageException(tmp.toFile(),
+                        new RuntimeException(CaseSessionService.ENGINE_IMAGE_NOT_FOUND + image)),
+                CaseSessionService.openFailure(new RuntimeException(CaseSessionService.ENGINE_IMAGE_NOT_FOUND + image)),
+                // the image check after the load, with the localized message of the engine
+                new CaseOpenException(Reason.EVIDENCE_NOT_FOUND, null, "Evidence image check failed: " + image,
+                        new IllegalStateException(image.toString())),
+                CaseSessionService.openFailure(new UnsatisfiedLinkError("no tsk_jni")),
+                new CaseOpenException(Reason.PATH_NOT_FOUND, tmp.resolve("missing"), "Case path not found"),
+                new NotACaseException(tmp, "not a case"),
+                // the Cancel deeper than the direct cause, or under another reason
+                new CaseOpenException(Reason.EVIDENCE_NOT_FOUND, image, "wrapped", new RuntimeException(cancelled)),
+                new CaseOpenException(Reason.LOAD_FAILED, image, "another reason", cancelled),
+                new RuntimeException("not a case open failure", cancelled), cancelled);
+        for (Throwable failure : failures) {
+            assertFalse(MovedDataSources.cancelledByUser(failure), failure.toString());
+        }
+        assertFalse(MovedDataSources.cancelledByUser(null));
+    }
+
     // ------------------------------------------------------------------
 
     /** A resolver that gives its answers in order (null = cancel) and records what it was asked. */
@@ -298,5 +336,7 @@ class MovedDataSourcesTest {
         assertEquals(container.shown(), refusal.getPath());
         NotRelocated cause = assertInstanceOf(NotRelocated.class, refusal.getCause());
         assertEquals(why, cause.why());
+        // T264: only the refusal of the user's Cancel is logged as an action of the user (INFO, no stack)
+        assertEquals(why == NotRelocated.Why.CANCELLED, MovedDataSources.cancelledByUser(refusal), why.toString());
     }
 }

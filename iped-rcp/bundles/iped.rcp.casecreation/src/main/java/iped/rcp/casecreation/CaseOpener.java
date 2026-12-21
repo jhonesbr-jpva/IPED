@@ -18,6 +18,7 @@ import iped.rcp.core.session.CaseOpenException;
 import iped.rcp.core.session.CaseOpenMessages;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.MovedDataSources;
 import iped.rcp.core.session.SessionState;
 
 /**
@@ -37,7 +38,11 @@ import iped.rcp.core.session.SessionState;
  *
  * <p>
  * Failures are explained in the UI language ({@link CaseOpenMessages}); the
- * technical message goes to the log. The dialogs are parented to the shell the
+ * technical message goes to the log, at WARN with the stack, except a path
+ * that is missing or holds no case and the refusal that the user's Cancel of
+ * the question about a moved data source causes
+ * ({@link MovedDataSources#cancelledByUser}, task T264), which are logged at
+ * INFO without it. The dialogs are parented to the shell the
  * caller passes, normally the workbench window: after a long wait (the near-live
  * offer of New Case), the active shell may be another application's or none.
  *
@@ -168,7 +173,14 @@ public final class CaseOpener {
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             Outcome outcome = classify(cause);
-            if (outcome == Outcome.FAILED) {
+            if (MovedDataSources.cancelledByUser(cause)) {
+                // the user cancelled the question about a moved data source
+                // container or Sleuthkit image (T264): the case is refused as
+                // before, with the same dialog, but an action of the user is
+                // no failure to log with a stack
+                LOGGER.info("Case {} not opened: the user cancelled the question ({})", casePaths,
+                        cause.getMessage());
+            } else if (outcome == Outcome.FAILED) {
                 LOGGER.warn("Could not open case {}", casePaths, cause);
             } else {
                 LOGGER.info("Case {} not opened: {}", casePaths, cause.getMessage());

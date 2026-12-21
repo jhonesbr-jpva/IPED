@@ -561,10 +561,11 @@ public class CaseSessionService implements ICaseSessionManager {
      * orders of magnitude longer than any UI read).
      *
      * <p>
-     * Called by the {@link CommitMonitor}; failures keep the previous source
-     * active and are retried on the next consolidation. Public only for the
-     * monitor and the headless parity harness — not part of the extension
-     * API ({@code x-internal} package).
+     * Called by the {@link CommitMonitor}; failures (a {@link CaseOpenException},
+     * a {@link RuntimeException} and, since task T254, a {@link LinkageError})
+     * keep the previous source active and are retried on the next
+     * consolidation. Public only for the monitor and the headless parity
+     * harness — not part of the extension API ({@code x-internal} package).
      *
      * @return true when the swap happened
      */
@@ -593,9 +594,15 @@ public class CaseSessionService implements ICaseSessionManager {
                 newSource = sourcesOpener.open(caseDirs);
                 configurePreviewRepositories(newSource);
                 LOGGER.info("Near-live reload: source reopened in {}ms", System.currentTimeMillis() - start);
-            } catch (CaseOpenException | RuntimeException e) {
+            } catch (CaseOpenException | RuntimeException | LinkageError e) {
                 // index/storages mid-move or mid-commit: normal transient
-                // state during processing, retry on the next consolidation
+                // state during processing, retry on the next consolidation. A
+                // native library that cannot be loaded or linked fails the
+                // reopen the same way (task T254), as it fails the open since
+                // task T239: the UnsatisfiedLinkError of the Sleuthkit, for
+                // one, when the first sleuth.db of the process only shows up
+                // in a reload and the jar of tskJarPath has no library of this
+                // system; before, it ended the thread of the commit monitor
                 LOGGER.warn("Near-live reload failed, keeping the previous source: {}", e.toString());
                 return false;
             }

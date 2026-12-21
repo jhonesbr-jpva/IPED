@@ -53,6 +53,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.EnginePlugins;
 import iped.rcp.core.session.EngineTempFolder;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.MovedDataSources;
 import iped.rcp.core.web.BrowserDataFolder;
 import iped.utils.ExternalImageConverter;
 
@@ -210,16 +211,47 @@ public class LifeCycle {
                 // Blocking on purpose: there is no workbench yet and the native
                 // splash gives the startup feedback (FR-027). Runtime open of a
                 // different case goes through the File menu and a Job (US1/US2).
-                CaseSession session = sessionManager.open(casePaths);
-                recordRecentCase(casePaths, session);
+                openCasesGivenAtStartup(sessionManager, casePaths);
             } catch (CaseOpenException e) {
-                // the exception (technical English) goes to the log only; the
-                // dialog explains the failure in the UI language (T147), also
-                // for a case path that does not exist (T177)
-                LOGGER.error("Could not open case session", e);
+                // logged by the open; the dialog explains the failure in the UI
+                // language (T147), also for a case path that does not exist
+                // (T177)
                 failStartup(display, CaseOpenMessages.describe(e));
             }
         }
+    }
+
+    /**
+     * Opens the cases given at startup, on the thread of the caller (the UI
+     * thread of the boot, before the workbench renders), and records them in
+     * Recent Cases. A failure goes to the log, the exception (technical
+     * English) only there, and is thrown for the error dialog of the caller:
+     * at ERROR with the stack, except the refusal that the user's Cancel of
+     * the question about a moved data source container or Sleuthkit image
+     * causes ({@link MovedDataSources#cancelledByUser}, task T264, inventory
+     * CI-01), an action of the user logged at INFO without it, as the open
+     * entries of the File menu log it. Public for the SWTBot test of task
+     * T264, which runs it on the UI thread as the boot does.
+     *
+     * @param sessionManager the case session service
+     * @param casePaths      the case paths of the program arguments
+     * @throws CaseOpenException the failure of the open, already logged
+     */
+    public static void openCasesGivenAtStartup(ICaseSessionManager sessionManager, List<Path> casePaths)
+            throws CaseOpenException {
+        CaseSession session;
+        try {
+            session = sessionManager.open(casePaths);
+        } catch (CaseOpenException e) {
+            if (MovedDataSources.cancelledByUser(e)) {
+                LOGGER.info("Case session not opened for {}: the user cancelled the question ({})", casePaths,
+                        e.getMessage());
+            } else {
+                LOGGER.error("Could not open case session", e);
+            }
+            throw e;
+        }
+        recordRecentCase(casePaths, session);
     }
 
     /**
@@ -574,7 +606,9 @@ public class LifeCycle {
 
     /**
      * Wires the {@link ExternalImageConverter} system properties for the
-     * bridged image viewer and gallery thumbnailer. During processing this is
+     * image viewer of the Preview and the gallery thumbnailer (the headless
+     * image boundary {@code iped.rcp.core.awt.AwtImages}, which creates the
+     * converter on first use). During processing this is
      * done by {@code ImageThumbTask.init()}, which never runs in the analysis
      * UI; without it the converter is built with an empty tool path, so bare
      * {@code magick} (not on the Equinox launcher PATH) fails and every image

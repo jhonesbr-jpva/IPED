@@ -107,7 +107,24 @@ class CommitMonitor {
         }
     }
 
+    /**
+     * The thread of the monitor. A failed reload (also the {@link LinkageError}
+     * of a reopen, task T254) keeps the previous source and is retried on the
+     * next consolidation; any other {@link Error} ends the thread, and goes to
+     * the log of the UI at ERROR first (task T254): before, only the trace of
+     * the default handler on {@code stderr} told why the case stopped
+     * reloading.
+     */
     private void run() {
+        try {
+            watch();
+        } catch (Error e) {
+            LOGGER.error("Near-live commit monitor stopped by an error: the case is no longer reloaded", e);
+            throw e;
+        }
+    }
+
+    private void watch() {
         int polls = 0;
         while (!stopped && service.isOpen()) {
             try {

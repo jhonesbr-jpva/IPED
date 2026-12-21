@@ -209,6 +209,8 @@ class MovedImagesTest {
         assertSame(missing, refusal);
         assertEquals(Reason.EVIDENCE_NOT_FOUND, refusal.getReason());
         assertEquals(Path.of(original), refusal.getPath());
+        // T264: the missing image keeps the log of a failure (WARN or ERROR with the stack)
+        assertFalse(MovedDataSources.cancelledByUser(refusal));
         assertEquals(List.of(original), databases.paths(caseDir, 1L));
         assertEquals(0, databases.opened, "without a resolver the database is not even read");
         // also on read-only media: the refusal of before, not the read-only one
@@ -383,6 +385,8 @@ class MovedImagesTest {
         assertEquals(path, refusal.getPath());
         NotRelocated cause = assertInstanceOf(NotRelocated.class, refusal.getCause());
         assertEquals(why, cause.why());
+        // T264: only the refusal of the user's Cancel is logged as an action of the user (INFO, no stack)
+        assertEquals(why == NotRelocated.Why.CANCELLED, MovedDataSources.cancelledByUser(refusal), why.toString());
     }
 
     /** A resolver that gives its answers in order (null = cancel) and records what it was asked. */
