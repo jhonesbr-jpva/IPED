@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
@@ -35,6 +36,7 @@ import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageLoader;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Button;
@@ -473,6 +475,9 @@ public class ReportPropertiesTest {
                     countColor(cellImage(table, beta, ReportWizard.NAME_COLUMN), BETA_COLOR) >= MIN_PIXELS);
             assertTrue("the icon of " + abc + ", without a color, in the default one", countColor(
                     cellImage(table, abc, ReportWizard.NAME_COLUMN), BookmarkColors.DEFAULT) >= MIN_PIXELS);
+            waitUntil("the screen shows the icon of " + acao + " in its color", () -> countColor(
+                    onScreen(table, widget -> cellImageArea(widget, acao, ReportWizard.NAME_COLUMN)),
+                    ACAO_COLOR) >= MIN_PIXELS);
 
             // "ThumbsOnly": unchecked boxes, toggled by a click and by the space bar
             counter = countBookmarkChanges(changes);
@@ -487,10 +492,14 @@ public class ReportPropertiesTest {
             assertEquals("a click checks the box", Boolean.TRUE, thumbsOnly(table, beta));
             assertTrue("the checked box",
                     checkMarkPixels(cellImage(table, beta, ReportWizard.THUMBS_ONLY_COLUMN)) > 0);
+            waitUntil("the screen shows the checked box", () -> darkPixels(onScreen(table,
+                    widget -> cellImageArea(widget, beta, ReportWizard.THUMBS_ONLY_COLUMN))) > 0);
             clickThumbsOnly(table, beta);
             assertEquals("a click unchecks the box", Boolean.FALSE, thumbsOnly(table, beta));
             assertEquals("the unchecked box", 0,
                     checkMarkPixels(cellImage(table, beta, ReportWizard.THUMBS_ONLY_COLUMN)));
+            waitUntil("the screen shows the unchecked box", () -> darkPixels(onScreen(table,
+                    widget -> cellImageArea(widget, beta, ReportWizard.THUMBS_ONLY_COLUMN))) == 0);
             selectRow(table, abc);
             boolean abcChecked = rowChecked(table, abc);
             assertFalse("the space bar does not run the native toggle of the check box", pressSpace(table, SWT.NONE));
@@ -523,6 +532,8 @@ public class ReportPropertiesTest {
 
             // the header box: unchecked when the wizard opens; it marks every bookmark, then unmarks them
             assertEquals("the header box unchecked when the wizard opens", 0, checkMarkPixels(headerImage(table)));
+            waitUntil("the screen shows the header box unchecked",
+                    () -> darkPixels(onScreen(table, ReportPropertiesTest::headerBoxArea)) == 0);
             clickThumbsOnly(table, beta);
             assertEquals("a click checks the box again", Boolean.TRUE, thumbsOnly(table, beta));
             List<String> sortedNames = new ArrayList<>(names);
@@ -532,6 +543,9 @@ public class ReportPropertiesTest {
                 String state = inReport ? "marked" : "unmarked";
                 assertEquals("the header box " + (inReport ? "checked" : "unchecked"), inReport,
                         checkMarkPixels(headerImage(table)) > 0);
+                // what the native header paints, not only the image of the column
+                waitUntil("the screen shows the header box " + (inReport ? "checked" : "unchecked"),
+                        () -> darkPixels(onScreen(table, ReportPropertiesTest::headerBoxArea)) > 0 == inReport);
                 assertTrue("every row " + state, everyRowChecked(table, inReport));
                 assertEquals("the header box leaves the ThumbsOnly box", Boolean.TRUE, thumbsOnly(table, beta));
                 if (inReport) {
@@ -817,6 +831,72 @@ public class ReportPropertiesTest {
     /** The black pixels of the check mark in the image of a box; 0 for the unchecked box or no image. */
     private static int checkMarkPixels(ImageData data) {
         return countColor(data, 0x000000);
+    }
+
+    /**
+     * The area of the header box in the coordinates of the table: the header of
+     * the first column, above the top row (inside the client area on Windows,
+     * above it on GTK). UI thread.
+     */
+    private static Rectangle headerBoxArea(Table table) {
+        int headerHeight = table.getHeaderHeight();
+        int top = table.getItemCount() == 0 ? 0
+                : table.getItem(table.getTopIndex()).getBounds().y - headerHeight;
+        return new Rectangle(0, top, table.getColumn(ReportWizard.REPORT_COLUMN).getWidth(), headerHeight);
+    }
+
+    /** The area of the image of a cell of the row of a bookmark, scrolled into view. UI thread. */
+    private static Rectangle cellImageArea(Table table, String name, int column) {
+        TableItem item = rowOf(table, name);
+        table.showItem(item);
+        return item.getImageBounds(column);
+    }
+
+    /**
+     * The pixels of an area of the bookmark table as the screen shows it,
+     * repainted first (as {@code TableIconsTest} captures them): the native
+     * header of a Windows table can show another image than the one of its
+     * column, which the image of the column does not tell. {@code null} for
+     * an empty area.
+     */
+    private static ImageData onScreen(SWTBotTable table, Function<Table, Rectangle> area) {
+        return UIThreadRunnable.syncExec((Result<ImageData>) () -> {
+            Table widget = table.widget;
+            Rectangle bounds = area.apply(widget);
+            if (bounds.width <= 0 || bounds.height <= 0) {
+                return null;
+            }
+            widget.redraw();
+            widget.update();
+            Shell shell = widget.getShell();
+            Point origin = shell.toControl(widget.toDisplay(bounds.x, bounds.y));
+            GC gc = new GC(shell);
+            Image shot = new Image(widget.getDisplay(), bounds.width, bounds.height);
+            try {
+                gc.copyArea(shot, origin.x, origin.y);
+                return shot.getImageData();
+            } finally {
+                shot.dispose();
+                gc.dispose();
+            }
+        });
+    }
+
+    /** The dark pixels (every channel below 64) of an image: the check mark of a box; 0 without an image. */
+    private static int darkPixels(ImageData data) {
+        if (data == null) {
+            return 0;
+        }
+        int count = 0;
+        for (int y = 0; y < data.height; y++) {
+            for (int x = 0; x < data.width; x++) {
+                RGB rgb = data.palette.getRGB(data.getPixel(x, y));
+                if (rgb.red < 64 && rgb.green < 64 && rgb.blue < 64) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     /** The opaque pixels of a color in an image; 0 without an image (as {@code TableIconsTest}). */

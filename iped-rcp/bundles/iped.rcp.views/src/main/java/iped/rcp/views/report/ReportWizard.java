@@ -57,6 +57,7 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.core.session.SessionTempFiles;
 import iped.rcp.views.SearchBarPart;
+import iped.rcp.views.bookmarks.BookmarkIconRaster;
 import iped.rcp.views.bookmarks.BookmarkIcons;
 import iped.rcp.views.common.CheckBoxImages;
 import iped.rcp.views.export.ExportPropertiesDialog;
@@ -431,10 +432,13 @@ public class ReportWizard extends Wizard {
             tableData.heightHint = 240;
             bookmarksTable.setLayoutData(tableData);
 
+            // the boxes have the size of the bookmark icons: on Windows the header
+            // ends up drawing its image from the image list of the items, so a box
+            // of another size would show the image of the same index in that list
             Display display = bookmarksTable.getDisplay();
             icons = new BookmarkIcons(display);
-            checkedBox = new Image(display, CheckBoxImages.checked());
-            uncheckedBox = new Image(display, CheckBoxImages.unchecked());
+            checkedBox = new Image(display, CheckBoxImages.checked(BookmarkIconRaster.CANVAS));
+            uncheckedBox = new Image(display, CheckBoxImages.unchecked(BookmarkIconRaster.CANVAS));
             bookmarksTable.addListener(SWT.Dispose, event -> {
                 icons.dispose();
                 checkedBox.dispose();
