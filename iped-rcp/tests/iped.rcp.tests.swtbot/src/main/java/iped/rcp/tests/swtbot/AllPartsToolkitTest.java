@@ -135,9 +135,11 @@ import iped.utils.UTF8Properties;
  * does not have, a plain text and, with LibreOffice ({@code -DlibreOfficePath}),
  * the Office documents — and the Text, Metadata and Hex parts show one;</li>
  * <li>{@code f_}: the probe sees what it denies: a thread named as a toolkit
- * thread, a denied class loaded ({@code SWT_AWT}, never initialized) and an
- * AWT component class initialized ({@code java.awt.Canvas}, never
- * instantiated), each reported once, by the first call after it.</li>
+ * thread, a denied class loaded ({@code SWT_AWT}, never initialized) and a
+ * denied class initialized (the sentinel of the probe,
+ * {@code ToolkitProbe.InitSentinel}: a real AWT component class, initialized
+ * once per JVM, would blind the probe to it in every class that runs after
+ * this one), each reported once, by the first call after it.</li>
  * </ul>
  *
  * <p>
@@ -531,9 +533,11 @@ public class AllPartsToolkitTest {
         try {
             // loaded, not initialized: the bridge class of the SWT fragment
             Class.forName(ToolkitProbe.SWT_AWT, false, AllPartsToolkitTest.class.getClassLoader());
-            // initialized, never instantiated: no component is made, headless or not
-            Class.forName("java.awt.Canvas", true, null); //$NON-NLS-1$
-            List<String> wanted = List.of("\"AWT-EventQueue-T145\"", ToolkitProbe.SWT_AWT, "'java/awt/Canvas'"); //$NON-NLS-1$ //$NON-NLS-2$
+            // initialized: the sentinel of the probe, denied like the AWT and Swing component classes,
+            // which stay uninitialized for the classes that run after this one
+            Class.forName(ToolkitProbe.InitSentinel.class.getName(), true, AllPartsToolkitTest.class.getClassLoader());
+            List<String> wanted = List.of("\"AWT-EventQueue-T145\"", ToolkitProbe.SWT_AWT, //$NON-NLS-1$
+                    "'" + ToolkitProbe.INIT_SENTINEL + "'"); //$NON-NLS-1$ //$NON-NLS-2$
             AtomicReference<String> report = new AtomicReference<>("");
             waitFor("the probe reports the thread, the load and the initialization", () -> { //$NON-NLS-1$
                 try {

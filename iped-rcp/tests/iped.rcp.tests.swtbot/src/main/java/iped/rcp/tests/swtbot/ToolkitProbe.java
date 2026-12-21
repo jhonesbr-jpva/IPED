@@ -80,6 +80,26 @@ public final class ToolkitProbe {
     /** The class of the SWT_AWT bridge (T143 deleted the RCP code that used it). */
     static final String SWT_AWT = "org.eclipse.swt.awt.SWT_AWT"; //$NON-NLS-1$
 
+    /** Internal name of {@link InitSentinel}, whose initialization the probe denies like the component classes. */
+    static final String INIT_SENTINEL = "iped/rcp/tests/swtbot/ToolkitProbe$InitSentinel"; //$NON-NLS-1$
+
+    /**
+     * A class of the harness whose initialization the probe reports like that
+     * of a component class: {@code AllPartsToolkitTest.f_} initializes it to
+     * show that the initialization record is read, instead of a real AWT
+     * component class, which a JVM initializes once and the probe could then
+     * no longer see in the classes that run after it (review of wave 6 lane
+     * C). Nothing else uses it.
+     */
+    static final class InitSentinel {
+
+        /** Gives the class an initializer of its own. */
+        static final long INITIALIZED = System.nanoTime();
+
+        private InitSentinel() {
+        }
+    }
+
     /** The most lines of a record a failure lists. */
     private static final int MAX_LINES = 40;
 
@@ -126,7 +146,8 @@ public final class ToolkitProbe {
             List<String> initialized = new ArrayList<>();
             initOffset = read(inits, initOffset, line -> {
                 String name = initializedClass(line);
-                if (name != null && (DENIED_INITIALIZATIONS.contains(name) || name.startsWith("javafx/"))) { //$NON-NLS-1$
+                if (name != null && (DENIED_INITIALIZATIONS.contains(name) || name.startsWith("javafx/") //$NON-NLS-1$
+                        || INIT_SENTINEL.equals(name))) {
                     initialized.add(line);
                 }
             });
