@@ -257,7 +257,7 @@ public final class TimelineCanvas extends Canvas {
             mouseX = -1;
             mouseY = -1;
             hoverText = null;
-            setHoverAxis(0);
+            setHoverAxis(0, -1);
             redraw();
         });
         addListener(SWT.MouseVerticalWheel, event -> wheel(event, false));

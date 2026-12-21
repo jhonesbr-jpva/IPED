@@ -34,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.TimeZone;
 import java.util.TreeMap;
@@ -68,10 +69,12 @@ import org.jfree.data.time.Year;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.roaringbitmap.RoaringBitmap;
 
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.ItemId;
+import iped.engine.data.MultiBitmapBookmarks;
 import iped.engine.lucene.SlowCompositeReaderWrapper;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
@@ -135,6 +138,22 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * while the chart filters, the listing without the chart's filter; (4) counting
  * writes nothing to the case nor to {@code ~/.iped} (no {@code timecache}).
  * The seams of the fork that task T143 removes are not used (DS-07(h)).
+ *
+ * <p>
+ * Task T100 (inventory TL-03; FR-012): split by bookmark, (5) on the copy of
+ * the case, each subplot counts the items of the base in its bookmark — for
+ * bookmarks the test makes, two that share items and one without items, with
+ * the listing narrowed by a filter of another slot and with the chart's own
+ * filter on top — equal to the oracle in the three zones and to the legacy rule
+ * in a child JVM in UTC and Etc/GMT+3: the base intersected with the engine's
+ * {@code MultiBitmapBookmarks.getBookmarksUnions({name})} as the legacy
+ * {@code FilterManager.applyFilter} filters it ({@code IpedTimelineDataset.java:180-190,337-345}),
+ * the legacy math of the timeline dataset over those items, with
+ * {@code iped.app.timelinegraph.DateUtil} (no {@code IpedChartsPanel}); the
+ * items of the bars of a subplot are those of its bookmark, and the legend
+ * lists the events of every subplot once, in the order of the events of the
+ * case. The bookmark files of the copy are restored byte for byte
+ * ({@link CaseBookmarkFiles}).
  */
 class TimelineAggregatorParityTest {
 
@@ -507,6 +526,7 @@ class TimelineAggregatorParityTest {
     private static SearchService search;
     private static CaseBookmarkFiles caseBookmarks;
     private static TimelineAggregator aggregator;
+    private static BookmarkService bookmarks;
 
     private static void openCase() throws Exception {
         String caseDir = System.getProperty("case.dir");
@@ -515,7 +535,7 @@ class TimelineAggregatorParityTest {
             sessions = new CaseSessionService();
             filters = new FilterStateService(sessions);
             search = new SearchService(sessions, filters);
-            new BookmarkService(sessions);
+            bookmarks = new BookmarkService(sessions);
             aggregator = new TimelineAggregator(sessions);
             sessions.open(List.of(Path.of(caseDir)));
             caseBookmarks = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
@@ -650,8 +670,8 @@ class TimelineAggregatorParityTest {
                 Path out = work.resolve("legacy-" + zone.getId().replace('/', '_') + ".tsv");
                 List<String> lines = ChildJvm.run(LegacyChild.class, CHILD_TIMEOUT, Map.of(),
                         List.of("-Duser.timezone=" + zone.getId(), "-Duser.language=pt", "-Duser.country=BR"),
-                        index.toString(), docsFile.toString(), out.toString(),
-                        Long.toString(window.first() - DAY), Long.toString(window.last() + DAY));
+                        index.toString(), Long.toString(window.first() - DAY), Long.toString(window.last() + DAY),
+                        docsFile.toString(), out.toString());
                 lines.stream().filter(line -> line.startsWith(LegacyChild.LINE)).forEach(System.out::println);
                 Map<TimePeriodUnit, Map<String, Map<Long, Integer>>> legacy = readLegacy(out);
                 long[] years = { java1900(zone), java10000(zone) };
@@ -798,6 +818,255 @@ class TimelineAggregatorParityTest {
                 + " files of the case unchanged");
     }
 
+    // ------------------------------------------------------------------
+    // the split by bookmark (task T100)
+
+    /** The bookmarks of the split legs: two that share items and one without items. */
+    private static final String SPLIT_A = "T100 split A";
+    private static final String SPLIT_B = "T100 split B";
+    private static final String SPLIT_EMPTY = "T100 split empty";
+
+    /** Without bookmarks a split has no subplot; the legend of one count is its events. */
+    @Test
+    void aSplitOfNoBookmarkHasNoSubplotAndTheLegendOfOneCountIsItsEvents() throws IOException {
+        try (Memory memory = new Memory(handMade())) {
+            Request days = Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null);
+            assertTrue(memory.aggregator.count(memory.all(), days, List.of(), null).isEmpty());
+            Counts whole = memory.aggregator.count(memory.all(), days, null);
+            assertNull(whole.bookmark(), "the counts of the whole base name no bookmark");
+            assertEquals(whole.events(), TimelineAggregator.legendEvents(List.of(whole)));
+        }
+    }
+
+    /**
+     * (5) Task T100 on the copy of the case: with bookmarks made by the test,
+     * each subplot counts the items of the base in its bookmark, equal to the
+     * oracle in every scale and zone and to the legacy rule in a zone of fixed
+     * offset, also with the listing narrowed by a filter of another slot and
+     * with the chart's own filter on top; the items of its bars are those of
+     * its bookmark; the legend lists the events of every subplot once.
+     */
+    @Test
+    void onTheCaseEachBookmarkCountsItsItemsOfTheBaseAsTheLegacyRule() throws Exception {
+        openCase();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        for (String name : List.of(SPLIT_A, SPLIT_B, SPLIT_EMPTY)) {
+            assumeTrue(!bookmarks.getBookmarkNames().contains(name), "the copy has no bookmark " + name);
+        }
+        Base all = listedBase();
+        MultiSearchResult listed = all.result();
+        // A: every 7th item of the first 140,000; B: every 5th of the next 140,000 from 70,000, so
+        // the items of 70,000 to 140,000 that are a multiple of 35 are in both
+        List<iped.rcp.api.ItemId> a = new ArrayList<>();
+        List<iped.rcp.api.ItemId> b = new ArrayList<>();
+        for (int i = 0; i < Math.min(listed.getLength(), 210_000); i++) {
+            IItemId item = listed.getItem(i);
+            if (i < 140_000 && i % 7 == 0) {
+                a.add(new iped.rcp.api.ItemId(item.getSourceId(), item.getId()));
+            }
+            if (i >= 70_000 && i % 5 == 0) {
+                b.add(new iped.rcp.api.ItemId(item.getSourceId(), item.getId()));
+            }
+        }
+        assumeTrue(!a.isEmpty() && !b.isEmpty(), "the copy lists enough items");
+        List<String> names = List.of(SPLIT_A, SPLIT_B, SPLIT_EMPTY);
+        try {
+            bookmarks.addToBookmark(SPLIT_A, a);
+            bookmarks.addToBookmark(SPLIT_B, b);
+            bookmarks.createBookmark(SPLIT_EMPTY);
+
+            // the whole listing
+            List<Counts> days = aggregator.count(all, Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null), names, null);
+            assertEquals(names, days.stream().map(Counts::bookmark).toList(), "one subplot per bookmark, in order");
+            assertTrue(days.get(2).isEmpty(), "a bookmark without items: an empty subplot");
+            assertEquals(0, days.get(2).items());
+            Map<String, BitSet> legacyDocs = new LinkedHashMap<>();
+            for (String name : names) {
+                legacyDocs.put(name, legacyItemsOf(source, listed, name));
+            }
+            assertEquals(a.size(), legacyDocs.get(SPLIT_A).cardinality(), "the items put in the bookmark");
+            BitSet both = (BitSet) legacyDocs.get(SPLIT_A).clone();
+            both.and(legacyDocs.get(SPLIT_B));
+            assertFalse(both.isEmpty(), "the two bookmarks share items");
+            for (int k = 0; k < names.size(); k++) {
+                assertEquals(legacyDocs.get(names.get(k)).cardinality(), days.get(k).items(),
+                        "the items of the base in " + names.get(k));
+            }
+            Counts whole = aggregator.count(all, Request.of(TimePeriodUnit.DAY, UTC, PT_BR, null), null);
+            List<String> legend = TimelineAggregator.legendEvents(days);
+            assertEquals(whole.events().stream().filter(e -> days.stream().anyMatch(c -> c.events().contains(e)))
+                    .toList(), legend, "the legend: the events of every subplot once, in the order of the case");
+            assertSplitEqualsTheOracle(all, names, legacyDocs, days, "the whole listing");
+            assertSplitEqualsTheLegacy(all, names, legacyDocs, days);
+
+            // the items of the bars of a subplot are those of its bookmark
+            Request month = Request.of(TimePeriodUnit.MONTH, UTC, PT_BR, null);
+            BitSet everyBar = aggregator.items(all, month, (p, e) -> true, null);
+            for (String name : names) {
+                BitSet expected = (BitSet) everyBar.clone();
+                expected.and(legacyDocs.get(name));
+                assertEquals(expected, aggregator.items(all, month, (p, e) -> true, List.of(name), null),
+                        "the items of the bars of " + name);
+            }
+            BitSet union = (BitSet) legacyDocs.get(SPLIT_A).clone();
+            union.or(legacyDocs.get(SPLIT_B));
+            union.and(everyBar);
+            assertEquals(union, aggregator.items(all, month, (p, e) -> true, List.of(SPLIT_A, SPLIT_B), null),
+                    "the bars of two subplots: the items of either bookmark");
+
+            // a filter of another slot narrows the base of every subplot
+            Query half = new QueryBuilder(source).getQuery("type:jpg OR type:png OR type:gif OR type:html");
+            filters.setQueryFilter(FilterStateService.CATEGORIES, half, "T100 narrowed");
+            ResultSet narrowed = search.refresh();
+            assertTrue(narrowed.size() < listed.getLength(), "the filter narrows the listing");
+            Base narrowedBase = TimelineAggregator.base(sessions, search, filters);
+            Map<String, BitSet> narrowedDocs = new LinkedHashMap<>();
+            for (String name : names) {
+                narrowedDocs.put(name, legacyItemsOf(source, narrowedBase.result(), name));
+            }
+            List<Counts> narrowedSplit = aggregator.count(narrowedBase,
+                    Request.of(TimePeriodUnit.MONTH, UTC, PT_BR, null), names, null);
+            assertSplitEqualsTheOracle(narrowedBase, names, narrowedDocs, narrowedSplit, "the narrowed listing");
+
+            // the chart's own filter on top: the subplots count what they counted before it
+            Counts narrowedMonths = aggregator.count(narrowedBase, Request.of(TimePeriodUnit.MONTH, UTC, PT_BR, null),
+                    null);
+            assumeTrue(!narrowedMonths.isEmpty(), "the narrowed items have time stamps");
+            TimelineState state = new TimelineState(UTC, PT_BR);
+            long oldest = narrowedMonths.periodStart(0);
+            state.addInterval(
+                    Interval.of(oldest, PeriodMath.of(TimePeriodUnit.MONTH, UTC, PT_BR).lastMillisecond(oldest)));
+            state.setApplyFilters(true);
+            state.publish(filters, source);
+            ResultSet charted = search.refresh();
+            assertTrue(charted.size() < narrowed.size(), "the chart narrows the listing");
+            Base without = TimelineAggregator.base(sessions, search, filters);
+            List<Counts> withoutSplit = aggregator.count(without, Request.of(TimePeriodUnit.MONTH, UTC, PT_BR, null),
+                    names, null);
+            for (int k = 0; k < names.size(); k++) {
+                assertEquals(narrowedSplit.get(k).byEvent(), withoutSplit.get(k).byEvent(),
+                        names.get(k) + ": the chart's own filter is left out of the base of the subplot");
+            }
+            for (int k = 0; k < names.size(); k++) {
+                System.out.println("T100 subplot of " + names.get(k) + ": " + days.get(k).items() + " items of the listing ("
+                        + days.get(k).periodCount() + " days, " + days.get(k).events().size() + " events), "
+                        + narrowedSplit.get(k).items() + " of the narrowed listing; equal to the oracle and the legacy");
+            }
+        } finally {
+            filters.clearAll();
+            for (String name : names) {
+                if (bookmarks.getBookmarkNames().contains(name)) {
+                    bookmarks.deleteBookmark(name);
+                }
+            }
+        }
+    }
+
+    /**
+     * The lucene ids of the items of {@code result} in the bookmark
+     * {@code name} by the legacy rule (task T100): the engine's unions of the
+     * bookmark, {@code MultiBitmapBookmarks.getBookmarksUnions({name})}, and
+     * the membership test of the legacy {@code FilterManager.applyFilter}
+     * ({@code resultBitSet[sourceId].contains(id)}), which filters the search
+     * of the dataset of a subplot ({@code CaseSearcherFilter.addBitmapFilter}).
+     */
+    private static BitSet legacyItemsOf(IPEDMultiSource source, MultiSearchResult result, String name) {
+        RoaringBitmap[] unions = ((MultiBitmapBookmarks) source.getMultiBookmarks()).getBookmarksUnions(Set.of(name));
+        BitSet docs = new BitSet();
+        for (int i = 0; i < result.getLength(); i++) {
+            IItemId item = result.getItem(i);
+            if (unions[item.getSourceId()].contains(item.getId())) {
+                docs.set(source.getLuceneId(item));
+            }
+        }
+        return docs;
+    }
+
+    /**
+     * Every scale in UTC, America/Sao_Paulo and Europe/Berlin: each subplot of
+     * the split equals the brute-force oracle over the items of its bookmark,
+     * Minute and Second in the window of the busiest period of the bookmark in
+     * {@code counted}, a count of the split in UTC.
+     */
+    private static void assertSplitEqualsTheOracle(Base base, List<String> names, Map<String, BitSet> docs,
+            List<Counts> counted, String what) throws IOException {
+        LeafReader reader = base.basis().source().getLeafReader();
+        for (int k = 0; k < names.size(); k++) {
+            String name = names.get(k);
+            TimelineOracle.Values values = TimelineOracle.Values.of(reader, docs.get(name));
+            Counts busy = counted.get(k);
+            long busiest = busy.isEmpty() ? at("2020-01-01T00:00:00Z") : busiestDay(busy);
+            Window window = Window.around(busiest, busiest + DAY - 1);
+            for (ZoneId zone : ZONES) {
+                for (TimePeriodUnit unit : TimePeriodUnit.values()) {
+                    Window w = unit.isWindowed() ? window : null;
+                    Counts counts = aggregator.count(base, Request.of(unit, zone, PT_BR, w), List.of(name), null)
+                            .get(0);
+                    assertEquals(name, counts.bookmark());
+                    Map<String, Map<Long, Integer>> expected = values.counts(unit, zone, SUNDAY,
+                            w == null ? Long.MIN_VALUE : w.first(), w == null ? Long.MAX_VALUE : w.last());
+                    assertSameCounts(expected, counts.byEvent(), what + ": " + name + " " + unit + " " + zone);
+                }
+            }
+        }
+    }
+
+    /**
+     * In UTC and Etc/GMT+3 (fixed offsets, DS-07(a)), each subplot equals the
+     * legacy math over the items of its bookmark, in a child JVM in that zone
+     * ({@link LegacyChild}), for the periods of 1900 to 9999; Minute and Second
+     * in the window of the busiest day of the first bookmark with items.
+     */
+    private static void assertSplitEqualsTheLegacy(Base base, List<String> names, Map<String, BitSet> docs,
+            List<Counts> days) throws Exception {
+        Counts first = days.stream().filter(c -> !c.isEmpty()).findFirst().orElseThrow();
+        long busiest = busiestDay(first);
+        Window window = Window.around(busiest, busiest + DAY - 1);
+        Path work = Files.createTempDirectory("iped-rcp-t100-legacy-");
+        try {
+            Path index = Path.of(System.getProperty("case.dir"), "iped", "index");
+            for (ZoneId zone : List.of(UTC, WEST_OF_UTC)) {
+                List<String> args = new ArrayList<>(List.of(index.toString(), Long.toString(window.first() - DAY),
+                        Long.toString(window.last() + DAY)));
+                Map<String, Path> outs = new LinkedHashMap<>();
+                for (int k = 0; k < names.size(); k++) {
+                    Path docsFile = work.resolve("docs-" + k + ".bin");
+                    writeDocs(docs.get(names.get(k)), docsFile);
+                    Path out = work.resolve("legacy-" + k + "-" + zone.getId().replace('/', '_') + ".tsv");
+                    args.add(docsFile.toString());
+                    args.add(out.toString());
+                    outs.put(names.get(k), out);
+                }
+                List<String> lines = ChildJvm.run(LegacyChild.class, CHILD_TIMEOUT, Map.of(),
+                        List.of("-Duser.timezone=" + zone.getId(), "-Duser.language=pt", "-Duser.country=BR"),
+                        args.toArray(new String[0]));
+                lines.stream().filter(line -> line.startsWith(LegacyChild.LINE)).forEach(System.out::println);
+                long[] years = { java1900(zone), java10000(zone) };
+                for (String name : names) {
+                    Map<TimePeriodUnit, Map<String, Map<Long, Integer>>> legacy = readLegacy(outs.get(name));
+                    int equal = 0;
+                    for (TimePeriodUnit unit : TimePeriodUnit.values()) {
+                        Window w = unit.isWindowed() ? window : null;
+                        Counts counts = aggregator.count(base, Request.of(unit, zone, PT_BR, w), List.of(name), null)
+                                .get(0);
+                        PeriodMath math = PeriodMath.of(unit, zone, PT_BR);
+                        long firstPeriod = w == null ? years[0] : Math.max(years[0], math.floor(w.first()));
+                        long lastPeriod = w == null ? years[1] - 1 : Math.min(years[1] - 1, w.last());
+                        Map<String, Map<Long, Integer>> ours = restricted(counts.byEvent(), firstPeriod, lastPeriod);
+                        Map<String, Map<Long, Integer>> theirs = restricted(legacy.getOrDefault(unit, Map.of()),
+                                firstPeriod, lastPeriod);
+                        assertSameCounts(theirs, ours, "legacy " + name + " " + unit + " " + zone);
+                        equal += count(ours);
+                    }
+                    System.out.println("T100 subplot of " + name + " in " + zone + ": " + equal
+                            + " counts of the 8 scales equal to the legacy rule");
+                }
+            }
+        } finally {
+            deleteTree(work);
+        }
+    }
+
     /** The files under {@code root}: their relative path and their size and time; empty when absent. */
     private static Map<String, String> listing(Path root) throws IOException {
         Map<String, String> files = new TreeMap<>();
@@ -878,8 +1147,11 @@ class TimelineAggregatorParityTest {
      * scales write the periods of the window given only.
      *
      * <p>
-     * Arguments: the index folder of the case, the file of the items of the
-     * base, the output file and the first and last instant of the window.
+     * Arguments: the index folder of the case, the first and last instant of
+     * the window, then pairs of the file of the items of a base and its output
+     * file — the base of the whole chart (task T140), or the items of the base
+     * in a bookmark, the dataset of a subplot (task T100) —, all read by one
+     * JVM.
      */
     static final class LegacyChild {
 
@@ -887,19 +1159,26 @@ class TimelineAggregatorParityTest {
 
         public static void main(String[] args) throws Exception {
             Path index = Path.of(args[0]);
-            BitSet docs = readDocs(Path.of(args[1]));
-            Path out = Path.of(args[2]);
-            long windowFirst = Long.parseLong(args[3]);
-            long windowLast = Long.parseLong(args[4]);
+            long windowFirst = Long.parseLong(args[1]);
+            long windowLast = Long.parseLong(args[2]);
+            try (FSDirectory directory = FSDirectory.open(index);
+                    DirectoryReader reader = DirectoryReader.open(directory)) {
+                LeafReader leaf = SlowCompositeReaderWrapper.wrap(reader);
+                for (int pair = 3; pair + 1 < args.length; pair += 2) {
+                    write(leaf, readDocs(Path.of(args[pair])), Path.of(args[pair + 1]), windowFirst, windowLast);
+                }
+            }
+        }
+
+        /** The legacy counts of the items {@code docs} of {@code leaf}, in {@code out}. */
+        private static void write(LeafReader leaf, BitSet docs, Path out, long windowFirst, long windowLast)
+                throws IOException {
             TimeZone zone = TimeZone.getDefault();
             Calendar calendar = Calendar.getInstance(zone);
             List<Class<? extends TimePeriod>> classes = List.of(Year.class, Quarter.class, Month.class, Week.class,
                     Day.class, Hour.class, iped.jfextensions.model.Minute.class, Second.class);
             int skipped = 0;
-            try (FSDirectory directory = FSDirectory.open(index);
-                    DirectoryReader reader = DirectoryReader.open(directory);
-                    BufferedWriter writer = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
-                LeafReader leaf = SlowCompositeReaderWrapper.wrap(reader);
+            try (BufferedWriter writer = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
                 Map<String, String> events = TimelineOracle.eventFields(leaf);
                 for (Class<? extends TimePeriod> type : classes) {
                     String name = type.getSimpleName();
@@ -952,8 +1231,9 @@ class TimelineAggregatorParityTest {
                     }
                 }
             }
-            System.out.println(LINE + "zone " + zone.getID() + ", raw offset " + zone.getRawOffset() + " ms, "
-                    + skipped + " distinct values (per scale) outside 1900..9999 or not dates left out");
+            System.out.println(LINE + out.getFileName() + ": zone " + zone.getID() + ", raw offset "
+                    + zone.getRawOffset() + " ms, " + docs.cardinality() + " items, " + skipped
+                    + " distinct values (per scale) outside 1900..9999 or not dates left out");
         }
 
         /** A value the legacy chart does not draw (see {@link #legacyPeriod}). */

@@ -5,6 +5,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -59,6 +60,8 @@ import org.eclipse.swt.widgets.Sash;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.Text;
+import org.eclipse.swt.widgets.Tree;
+import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
@@ -81,6 +84,7 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
+import iped.engine.search.MultiSearchResult;
 import iped.engine.search.TimelineResults.TimeItemId;
 import iped.localization.LocaleResolver;
 import iped.rcp.api.ItemId;
@@ -116,6 +120,7 @@ import iped.rcp.specialized.timeline.TimelineActions.FailurePoint;
 import iped.rcp.specialized.timeline.TimelineMenus;
 import iped.rcp.views.ResultMenu;
 import iped.rcp.views.ResultsTablePart;
+import iped.rcp.views.trees.BookmarkTreePart;
 
 /**
  * SWTBot flow of the SWT time chart of the timeline (task T141;
@@ -187,7 +192,15 @@ import iped.rcp.views.ResultsTablePart;
  * (task T261, TL-04, TL-06; DV-16 for insufficient memory);</li>
  * <li>{@code v_}: in Portuguese and in English, the end of "after a date" in the
  * dialog of the intervals shows, reads and puts back in {@code dd/MM/yyyy}
- * (task T269, TL-11, DV-144).</li>
+ * (task T269, TL-11, DV-144);</li>
+ * <li>{@code w_}: a click on the items axis, or left of it, opens the menu of
+ * the split by bookmark, on by default, and each choice counts again (task
+ * T100, TL-03);</li>
+ * <li>{@code x_}: the subplots follow the bookmarks selected in the tree, one
+ * per bookmark, each over the items of its bookmark, with its own range axis
+ * and the same height, the date axis shared; the root with a bookmark splits
+ * without a listing; no bookmark, the single series "Items"; the event items
+ * of a bar of a subplot are those of its bookmark (task T100, TL-03, TL-01).</li>
  * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -205,6 +218,16 @@ public class TimelinePartTest {
     /** Longest the UI thread may be held while the table highlights a day of the chart (the Aceite of T263). */
     private static final long MAX_HOLD_MS = 1_000;
 
+    /** The part of the bookmark tree (task T100). */
+    private static final String BOOKMARK_PART_ID = "iped.rcp.views.part.bookmarktree";
+    /** The name the legs give the root of the bookmark tree (task T100). */
+    private static final String ROOT = "<root>";
+    /** The bookmarks of the split legs (task T100): in the order of the tree, A before B. */
+    private static final String SUBPLOT_A = "T100 subplot A";
+    private static final String SUBPLOT_B = "T100 subplot B";
+    /** A click on the range axis: this many points left of the data area (the axis ticks are 4 points long). */
+    private static final int TICK_POINTS = 6;
+
     private final SWTBot bot = MainWindow.bot();
     private final List<Menu> opened = new CopyOnWriteArrayList<>();
     private MWindow window;
@@ -219,6 +242,11 @@ public class TimelinePartTest {
     private ICaseSessionManager sessions;
     private SearchService search;
     private FilterStateService filters;
+
+    /** The bookmarks the split legs make (task T100), deleted after the leg. */
+    private final List<String> createdBookmarks = new ArrayList<>();
+    /** Whether a leg selected nodes of the bookmark tree (task T100): the root is selected again after it. */
+    private boolean bookmarkTreeTouched;
 
     @Before
     public void showTheChart() {
@@ -273,6 +301,8 @@ public class TimelinePartTest {
             }
             TimelineCanvas.setConfirmer(previousConfirmer);
             closeDialogs();
+            // task T100: the bookmark tree and the bookmarks of the split legs
+            putTheBookmarkTreeBack();
             if (part != null) {
                 ui(() -> {
                     state().clearFilters();
@@ -1750,6 +1780,372 @@ public class TimelinePartTest {
                     return null;
                 });
             }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // w_ and x_ (task T100)
+
+    /**
+     * Task T100 (inventory TL-03): a click on the items axis, or to the left
+     * of it, opens the menu of the split — "Do not split chart" and "Split
+     * chart by bookmark", the second chosen by default — and each choice
+     * counts the chart again: not split, the single series "Items" with the
+     * bookmark selected in the tree; split again, its subplot.
+     */
+    @Test
+    public void w_theMenuOfTheItemsAxisSplitsByBookmarkOrNot() throws Exception {
+        Set<ItemId> a = makeSubplotBookmarks().get(0);
+        Tree tree = bookmarkTree();
+        long installs = ui(canvas::installs);
+        ResultSet listed = search.getCurrent();
+        selectInBookmarkTree(tree, List.of(SUBPLOT_A));
+        waitListing(listed);
+        waitSubplots(List.of(SUBPLOT_A), installs);
+        assertTrue("split by bookmark by default", ui(() -> state().isSplitByBookmark()));
+
+        // the items axis: left of the data area, beside the subplot
+        Rectangle area = ui(() -> {
+            canvas.render();
+            return canvas.subplotAreas().get(0);
+        });
+        opened.clear();
+        clickAt(area.x - TICK_POINTS, area.y + area.height / 2, 1, 0);
+        Menu menu = lastMenu();
+        assertEquals("the menu of the items axis", List.of("TimeLineGraph.donotBreak", "TimeLineGraph.breakByBookmark"),
+                keys(menu));
+        assertEquals(List.of(Messages.getString("TimeLineGraph.donotBreak"),
+                Messages.getString("TimeLineGraph.breakByBookmark")), ui(() -> texts(menu)));
+        assertEquals("split by bookmark chosen", Messages.getString("TimeLineGraph.breakByBookmark"),
+                ui(() -> chosen(menu)));
+
+        installs = ui(canvas::installs);
+        click(menu, "TimeLineGraph.donotBreak");
+        String items = Messages.getString("TimeLineGraph.itemsSeries");
+        waitSubplots(List.of(items), installs);
+        assertFalse(ui(() -> state().isSplitByBookmark()));
+        Counts single = ui(canvas::counts);
+        assertNull("the single series names no bookmark", single.bookmark());
+        assertEquals("the single series counts the listing (the items of the bookmark)",
+                countOfListed(null, single.request()).byEvent(), single.byEvent());
+
+        // to the left of the axis, below the data area: the menu again, "do not split" chosen
+        Rectangle plot = ui(canvas::plotArea);
+        opened.clear();
+        clickAt(2, plot.y + plot.height + 10, 1, 0);
+        Menu again = lastMenu();
+        assertEquals(Messages.getString("TimeLineGraph.donotBreak"), ui(() -> chosen(again)));
+        installs = ui(canvas::installs);
+        click(again, "TimeLineGraph.breakByBookmark");
+        waitSubplots(List.of(SUBPLOT_A), installs);
+        assertTrue(ui(() -> state().isSplitByBookmark()));
+        Counts subplot = ui(canvas::counts);
+        assertEquals(SUBPLOT_A, subplot.bookmark());
+        assertEquals(countOfListed(a, subplot.request()).byEvent(), subplot.byEvent());
+        LOGGER.info("T100 menu of the items axis: not split and split again over {} items of {}", subplot.items(),
+                SUBPLOT_A);
+    }
+
+    /**
+     * Task T100 (inventory TL-03, TL-01): the subplots follow the selection
+     * of the bookmark tree, one per bookmark selected, in the order of the
+     * tree, each counting the items of the listing in its bookmark, with its
+     * own range axis named after it and the same height as the others over
+     * the date axis they share; the root with a bookmark filters nothing and
+     * splits the chart all the same, without a listing; with no bookmark
+     * selected, the single series "Items". The event items of a bar of a
+     * subplot are those of its bookmark.
+     */
+    @Test
+    public void x_theSubplotsFollowTheBookmarksSelectedInTheTree() throws Exception {
+        List<Set<ItemId>> made = makeSubplotBookmarks();
+        Set<ItemId> a = made.get(0);
+        Set<ItemId> b = made.get(1);
+        Tree tree = bookmarkTree();
+
+        // one bookmark: one subplot
+        long installs = ui(canvas::installs);
+        ResultSet listed = search.getCurrent();
+        selectInBookmarkTree(tree, List.of(SUBPLOT_A));
+        ResultSet onlyA = waitListing(listed);
+        waitSubplots(List.of(SUBPLOT_A), installs);
+        assertEquals("the listing is the bookmark", a.size(), onlyA.size());
+
+        // two bookmarks: two subplots, in the order of the tree, each of its own items
+        installs = ui(canvas::installs);
+        selectInBookmarkTree(tree, List.of(SUBPLOT_B, SUBPLOT_A));
+        ResultSet both = waitListing(onlyA);
+        waitSubplots(List.of(SUBPLOT_A, SUBPLOT_B), installs);
+        Set<ItemId> union = new HashSet<>(a);
+        union.addAll(b);
+        assertEquals("the listing is the union of the bookmarks", union.size(), both.size());
+        List<Counts> subplots = ui(canvas::subplotCounts);
+        assertEquals(countOfListed(a, subplots.get(0).request()).byEvent(), subplots.get(0).byEvent());
+        assertEquals(countOfListed(b, subplots.get(1).request()).byEvent(), subplots.get(1).byEvent());
+        assertEquals(a.size(), subplots.get(0).items());
+        assertEquals(b.size(), subplots.get(1).items());
+        assertEquals("the legend lists the events of both subplots", TimelineAggregator.legendEvents(subplots),
+                ui(() -> part.legend().getItems()));
+
+        // the layout: the same height, the gap of the legacy combined plot, the date axis shared
+        Rectangle plot = ui(() -> {
+            canvas.render();
+            return canvas.plotArea();
+        });
+        List<Rectangle> areas = ui(canvas::subplotAreas);
+        assertEquals(2, areas.size());
+        for (Rectangle r : areas) {
+            assertEquals("the date axis is shared: the same x", plot.x, r.x);
+            assertEquals("and the same width", plot.width, r.width);
+        }
+        assertTrue("the same height: " + areas, Math.abs(areas.get(0).height - areas.get(1).height) <= 1);
+        assertEquals(plot.y, areas.get(0).y);
+        assertEquals(plot.y + plot.height, areas.get(1).y + areas.get(1).height);
+        int gap = areas.get(1).y - (areas.get(0).y + areas.get(0).height);
+        assertTrue("the gap between the subplots: " + gap, gap >= 4 && gap <= 6);
+        double[] tops = ui(canvas::subplotYTops);
+        for (int k = 0; k < 2; k++) {
+            assertEquals("each subplot has its own range axis", Math.max(1.3, highestStack(subplots.get(k)) * 1.1),
+                    tops[k], 1e-9);
+        }
+        List<Bar> bars = ui(canvas::bars);
+        for (Bar bar : bars) {
+            Rectangle r = areas.get(SUBPLOT_A.equals(bar.bookmark()) ? 0 : 1);
+            assertTrue("a bar inside its subplot: " + bar, bar.bounds().y >= r.y - 1
+                    && bar.bounds().y + bar.bounds().height <= r.y + r.height + 1);
+        }
+
+        // the event items of a bar of subplot B are the items of B in the bar
+        long period = subplots.get(1).periodStart(busiestIndex(subplots.get(1)));
+        showRange(period - 3 * DAY, period + 4 * DAY);
+        Bar barOfB = ui(() -> {
+            canvas.render();
+            Bar tallest = null;
+            for (Bar candidate : canvas.bars()) {
+                if (SUBPLOT_B.equals(candidate.bookmark()) && candidate.periodStart() == period
+                        && (tallest == null || candidate.bounds().height > tallest.bounds().height)) {
+                    tallest = candidate;
+                }
+            }
+            return tallest;
+        });
+        assertNotNull("a bar of subplot B", barOfB);
+        Set<ItemId> inBar = listedItems(TimelineActions.bar(barOfB.periodStart(), barOfB.event()));
+        Set<ItemId> expected = new HashSet<>(inBar);
+        expected.retainAll(b);
+        assertEquals("the bar counts the items of B in it", barOfB.count(), expected.size());
+        opened.clear();
+        clickAt(barOfB.bounds().x + barOfB.bounds().width / 2, barOfB.bounds().y + barOfB.bounds().height - 1, 1, 0);
+        click(lastMenu(), "TimeLineGraph.highlightEventItensOnPeriod");
+        waitFor("the shared selection is the highlight of the bar of B", () -> {
+            Object selection = ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY));
+            return selection instanceof SelectionContext context
+                    && "iped.rcp.specialized.timeline".equals(context.originPartId())
+                    && new HashSet<>(context.selectedItems()).equals(expected);
+        });
+        waitFor("the table highlights the bar", () -> Job.getJobManager()
+                .find(ResultsTablePart.SPECIALIZED_SELECTION_FAMILY).length == 0);
+        unhighlight();
+
+        // the root with a bookmark: the filter goes (a listing), the chart still splits by the bookmark
+        installs = ui(canvas::installs);
+        selectInBookmarkTree(tree, List.of(ROOT, SUBPLOT_A));
+        ResultSet whole = waitListing(both);
+        waitSubplots(List.of(SUBPLOT_A), installs);
+        assertTrue("the root filters nothing", whole.size() > union.size());
+        Counts overWhole = ui(canvas::counts);
+        assertEquals(countOfListed(a, overWhole.request()).byEvent(), overWhole.byEvent());
+
+        // no bookmark selected: the single series "Items", without a listing
+        installs = ui(canvas::installs);
+        selectInBookmarkTree(tree, List.of(ROOT));
+        String items = Messages.getString("TimeLineGraph.itemsSeries");
+        waitSubplots(List.of(items), installs);
+        assertSame("no listing: the tree filtered nothing", whole, search.getCurrent());
+        Counts single = ui(canvas::counts);
+        assertNull(single.bookmark());
+        assertEquals("the single series counts the listing", countOfListed(null, single.request()).byEvent(),
+                single.byEvent());
+
+        // the root with a bookmark again: no listing, the subplot comes all the same
+        installs = ui(canvas::installs);
+        selectInBookmarkTree(tree, List.of(ROOT, SUBPLOT_A));
+        waitSubplots(List.of(SUBPLOT_A), installs);
+        assertSame("no listing: the filter did not change", whole, search.getCurrent());
+        LOGGER.info("T100 subplots: {} ({} items) and {} ({} items) of the union of {} listed; the root with a"
+                + " bookmark split the whole listing without a listing", SUBPLOT_A, a.size(), SUBPLOT_B, b.size(),
+                union.size());
+    }
+
+    /**
+     * Makes the two bookmarks of the split legs on items of the copy with
+     * time stamps (task T100): the items of a quiet day of the listing, the
+     * first two thirds in {@link #SUBPLOT_A}, the last two thirds in
+     * {@link #SUBPLOT_B} (the middle third in both); the bookmark files are
+     * snapshot first and put back by {@link #putBack}.
+     */
+    private List<Set<ItemId>> makeSubplotBookmarks() throws Exception {
+        files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
+        BookmarkService bookmarks = service(BookmarkService.class);
+        for (String name : List.of(SUBPLOT_A, SUBPLOT_B)) {
+            assumeTrue("the copy has no bookmark " + name, !bookmarks.getBookmarkNames().contains(name));
+        }
+        long day = quietDay();
+        List<ItemId> items = new ArrayList<>(listedItems((p, e) -> p == day));
+        assertTrue("a day of at least three items: " + items.size(), items.size() >= 3);
+        int third = items.size() / 3;
+        List<ItemId> a = items.subList(0, items.size() - third);
+        List<ItemId> b = items.subList(third, items.size());
+        createdBookmarks.add(SUBPLOT_A);
+        bookmarks.addToBookmark(SUBPLOT_A, a);
+        createdBookmarks.add(SUBPLOT_B);
+        bookmarks.addToBookmark(SUBPLOT_B, b);
+        return List.of(new LinkedHashSet<>(a), new LinkedHashSet<>(b));
+    }
+
+    /** The bookmark tree, shown in its stack (the chart stays shown in its own). */
+    private Tree bookmarkTree() {
+        ui(() -> {
+            partService().showPart(BOOKMARK_PART_ID, PartState.VISIBLE);
+            return null;
+        });
+        bookmarkTreeTouched = true;
+        return (Tree) bot.treeWithId(BookmarkTreePart.TREE_WIDGET_ID).widget;
+    }
+
+    /**
+     * Selects the nodes of the bookmark tree named {@code names} ({@link #ROOT}
+     * for the root), as a click with Ctrl does: the items selected, then one
+     * selection event; waits for the nodes first.
+     */
+    private void selectInBookmarkTree(Tree tree, List<String> names) {
+        waitFor("the bookmark tree shows " + names, () -> ui(() -> nodes(tree, names) != null));
+        ui(() -> {
+            TreeItem[] items = nodes(tree, names);
+            tree.setSelection(items);
+            Event event = new Event();
+            event.item = items[items.length - 1];
+            tree.notifyListeners(SWT.Selection, event);
+            return null;
+        });
+    }
+
+    /** UI thread: the items of the nodes {@code names}, the root expanded, or {@code null} while one is missing. */
+    private static TreeItem[] nodes(Tree tree, List<String> names) {
+        if (tree.isDisposed() || tree.getItemCount() == 0) {
+            return null;
+        }
+        TreeItem root = tree.getItem(0);
+        if (!root.getExpanded()) {
+            Event event = new Event();
+            event.item = root;
+            tree.notifyListeners(SWT.Expand, event);
+            root.setExpanded(true);
+        }
+        List<TreeItem> found = new ArrayList<>();
+        for (String name : names) {
+            TreeItem match = null;
+            if (ROOT.equals(name)) {
+                match = root;
+            } else {
+                for (TreeItem child : root.getItems()) {
+                    if (name.equals(child.getData())) {
+                        match = child;
+                    }
+                }
+            }
+            if (match == null) {
+                return null;
+            }
+            found.add(match);
+        }
+        return found.toArray(TreeItem[]::new);
+    }
+
+    /**
+     * Waits until the chart counted again after {@code installs} and shows the
+     * subplots named {@code labels}, top to bottom (task T100).
+     */
+    private void waitSubplots(List<String> labels, long installs) {
+        waitFor("the chart shows the subplots " + labels, () -> ui(() -> canvas.installs() > installs
+                && !canvas.isLoading() && !part.isDirty() && labels.equals(canvas.rangeAxisLabels())));
+    }
+
+    /**
+     * The counts of the core of the items of the listing in {@code within}
+     * ({@code null}: every item), over a base the test makes, independent of
+     * the split (task T100).
+     */
+    private Counts countOfListed(Set<ItemId> within, Request request) {
+        CaseSession session = sessions.getSession();
+        IPEDMultiSource source = session.getSource();
+        ResultSet listing = search.getCurrent();
+        List<IItemId> kept = new ArrayList<>();
+        for (int i = 0; i < listing.size(); i++) {
+            IItemId item = listing.result().getItem(i);
+            if (within == null || within.contains(new ItemId(item.getSourceId(), item.getId()))) {
+                kept.add(item);
+            }
+        }
+        MultiSearchResult result = new MultiSearchResult(kept.toArray(new IItemId[0]), new float[kept.size()]);
+        result.setIPEDSource(source);
+        return part.chart().aggregator().count(new Base(new iped.rcp.core.session.SourceSnapshot(session, source),
+                result), request, null);
+    }
+
+    /** The highest stack of {@code counts}: the most items of a period, every event. */
+    private static int highestStack(Counts counts) {
+        int highest = 0;
+        for (int p = 0; p < counts.periodCount(); p++) {
+            int total = 0;
+            for (int e = 0; e < counts.events().size(); e++) {
+                total += counts.count(p, e);
+            }
+            highest = Math.max(highest, total);
+        }
+        return highest;
+    }
+
+    /** The period of {@code counts} with the most items after the epoch, or the first. */
+    private static int busiestIndex(Counts counts) {
+        int best = 0;
+        int most = -1;
+        for (int p = 0; p < counts.periodCount(); p++) {
+            int total = 0;
+            for (int e = 0; e < counts.events().size(); e++) {
+                total += counts.count(p, e);
+            }
+            if (total > most && counts.periodStart(p) > 30 * DAY) {
+                most = total;
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Puts the bookmark tree and the bookmarks of the split legs back (task
+     * T100): the root selected (no bookmark filter, no subplot for the legs and
+     * classes after), the listing it asks ended, the bookmarks deleted.
+     */
+    private void putTheBookmarkTreeBack() {
+        if (bookmarkTreeTouched) {
+            bookmarkTreeTouched = false;
+            Tree tree = (Tree) MainWindow.control(BookmarkTreePart.TREE_WIDGET_ID);
+            if (tree != null) {
+                selectInBookmarkTree(tree, List.of(ROOT));
+            }
+            waitFor("the listing of the root of the bookmark tree ends", () -> !hasJob(
+                    Messages.getString("SearchBar.Searching")));
+        }
+        if (!createdBookmarks.isEmpty()) {
+            BookmarkService bookmarks = service(BookmarkService.class);
+            for (String name : createdBookmarks) {
+                if (bookmarks.getBookmarkNames().contains(name)) {
+                    bookmarks.deleteBookmark(name);
+                }
+            }
+            createdBookmarks.clear();
         }
     }
 
