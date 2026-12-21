@@ -13,6 +13,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Hashtable;
@@ -23,18 +24,26 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
 
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
+import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
@@ -48,6 +57,7 @@ import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotRootMenu;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotTableItem;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
@@ -66,6 +76,7 @@ import iped.engine.task.index.IndexItem;
 import iped.engine.util.Util;
 import iped.properties.BasicProps;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.core.bookmarks.BookmarkColors;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.export.ReportPropertySelection;
 import iped.rcp.core.i18n.Messages;
@@ -112,6 +123,13 @@ import iped.rcp.views.report.ReportWizard;
  * copy put back ({@link CaseBookmarkFiles}). The engine of the Swing UI
  * reading the marks the RCP wrote is the parity harness
  * {@code BookmarkReportMarkRoundTripTest}.
+ *
+ * <p>
+ * Task T259 (inventory EX-03): the bookmark table is the legacy one, in the
+ * order of the collator, with the icon of each bookmark, without the column of
+ * counts, with the "ThumbsOnly" box toggled by a click and by the space bar,
+ * and with the header box that marks or unmarks every bookmark, each mark
+ * written to the case.
  */
 public class ReportPropertiesTest {
 
@@ -123,6 +141,21 @@ public class ReportPropertiesTest {
     /** The bookmarks of the T226 test: one marked for the report, one not. */
     private static final String IN_REPORT = "T226 no relatório";
     private static final String OUT_OF_REPORT = "T226 fora do relatório";
+
+    /**
+     * The bookmarks of the T259 test in the order of the collator, which the
+     * natural order of the names does not follow: there the capitals come
+     * before the small letters and the accented letters after "z".
+     */
+    private static final List<String> COLLATED = List.of("T259 abc", "T259 Acao", "T259 ação", "T259 beta",
+            "T259 Zeta");
+
+    /** The colors of two of the T259 bookmarks (legacy standard colors); the others have none. */
+    private static final int ACAO_COLOR = 0x26A65B;
+    private static final int BETA_COLOR = 0xCF000F;
+
+    /** The opaque pixels of its color an icon must have (as {@code TableIconsTest}). */
+    private static final int MIN_PIXELS = 10;
 
     /** The results part ({@code ResultsTablePart}; contract of the tests with the views bundle). */
     private static final String RESULTS_PART_ID = TextHitsViewerTest.RESULTS_PART_ID;
@@ -312,12 +345,12 @@ public class ReportPropertiesTest {
 
             // each click goes to the case: the mark, the change, the bookmark file
             counter = countBookmarkChanges(changes);
-            table.getTableItem(OUT_OF_REPORT).check();
+            itemOf(table, OUT_OF_REPORT).check();
             waitUntil("the click marks the bookmark for the report", () -> bookmarks.isInReport(OUT_OF_REPORT));
             waitUntil("the change of the bookmark is posted", () -> changes.contains(OUT_OF_REPORT));
             waitUntil("the bookmark file of the case has the mark",
                     () -> Boolean.TRUE.equals(savedInReport(caseDir, OUT_OF_REPORT)));
-            table.getTableItem(IN_REPORT).uncheck();
+            itemOf(table, IN_REPORT).uncheck();
             waitUntil("the click takes the bookmark out of the report", () -> !bookmarks.isInReport(IN_REPORT));
             waitUntil("the change of the bookmark is posted", () -> changes.contains(IN_REPORT));
             waitUntil("the bookmark file of the case has the mark taken off",
@@ -341,6 +374,192 @@ public class ReportPropertiesTest {
             closeOpenDialogs();
             try {
                 for (String name : List.of(IN_REPORT, OUT_OF_REPORT)) {
+                    if (bookmarks.getBookmarkNames().contains(name)) {
+                        bookmarks.deleteBookmark(name);
+                    }
+                }
+                bookmarks.flush();
+            } finally {
+                files.restore();
+            }
+        }
+    }
+
+    /**
+     * Task T259 (inventory EX-03): the bookmark table is the one of the legacy
+     * {@code ReportDialog}.
+     * <ul>
+     * <li>The bookmarks of the case in the order of the collator
+     * ({@code ReportDialog.java:150-151}), in the three legacy columns, without
+     * the column of counts; each with the icon of its color, the default color
+     * without one ({@code :193-203}).</li>
+     * <li>The "ThumbsOnly" box, unchecked when the wizard opens, toggled by a
+     * click on it and by the space bar on the selected row, which leaves the
+     * check box of the row as it is; it stays in the wizard: no change goes to
+     * the case. Ctrl+Space toggles the report mark of the selected row, written
+     * to the case as a click on its check box.</li>
+     * <li>The box in the header of the first column, unchecked when the wizard
+     * opens, marks every bookmark and then unmarks them all
+     * ({@code :170-191,264-268}): each mark is written to the case, with one
+     * {@code bookmarks/CHANGED} per bookmark, and the engine reads it back from
+     * the bookmark file of the copy; the wizard opened again shows the marks
+     * and its boxes unchecked.</li>
+     * </ul>
+     * The keys and the clicks are events sent to the table, never global input
+     * (task T145). The report marks of the bookmarks of the case are put back,
+     * the bookmarks of the test deleted and the bookmark files put back
+     * ({@link CaseBookmarkFiles}).
+     */
+    @Test
+    public void theBookmarkTableIsTheLegacyOneWithItsHeaderBoxAndItsThumbsOnlyBox() throws Exception {
+        ICaseSessionManager sessions = service(ICaseSessionManager.class);
+        BookmarkService bookmarks = service(BookmarkService.class);
+        CaseSession session = sessions.getSession();
+        for (String name : COLLATED) {
+            assumeTrue("the case already has the bookmark " + name, !bookmarks.getBookmarkNames().contains(name));
+        }
+        Map<String, Boolean> marksBefore = new LinkedHashMap<>();
+        for (String name : bookmarks.getBookmarkNames()) {
+            marksBefore.put(name, bookmarks.isInReport(name));
+        }
+        Path caseDir = session.getCasePaths().get(0);
+        CaseBookmarkFiles files = CaseBookmarkFiles.snapshot(session.getCasePaths());
+        List<String> changes = Collections.synchronizedList(new ArrayList<>());
+        ServiceRegistration<EventHandler> counter = null;
+        try {
+            // created out of order, so the order of the table comes from its sort
+            for (int index : new int[] { 4, 2, 0, 3, 1 }) {
+                bookmarks.createBookmark(COLLATED.get(index));
+            }
+            String abc = COLLATED.get(0);
+            String acao = COLLATED.get(1);
+            String beta = COLLATED.get(3);
+            bookmarks.setColor(acao, ACAO_COLOR);
+            bookmarks.setColor(beta, BETA_COLOR);
+            List<String> names = new ArrayList<>(bookmarks.getBookmarkNames());
+
+            SWTBotShell wizard = openTheWizard();
+            SWTBotTable table = wizard.bot().tableWithId(ReportWizard.BOOKMARKS_TABLE_WIDGET_ID);
+
+            // the order of the collator; the three legacy columns, without the counts
+            List<String> collated = new ArrayList<>(names);
+            collated.sort(Collator.getInstance());
+            List<String> rows = rowNames(table);
+            assertEquals("the bookmarks of the case in the order of the collator", collated, rows);
+            assertEquals("the bookmarks of the test in the order of the collator", COLLATED,
+                    rows.stream().filter(COLLATED::contains).toList());
+            assertNotEquals("the natural order of the names is another one", COLLATED,
+                    new ArrayList<>(new TreeSet<>(COLLATED)));
+            assertEquals("the three columns of the legacy table",
+                    List.of("", legacy("ReportDialog.TableHeader1"), legacy("ReportDialog.TableHeader2")),
+                    columnTexts(table));
+
+            // the icon of the color of each bookmark, the default color without one
+            for (String name : rows) {
+                assertNotNull("the icon of " + name, cellImage(table, name, ReportWizard.NAME_COLUMN));
+            }
+            assertTrue("the icon of " + acao + " in its color",
+                    countColor(cellImage(table, acao, ReportWizard.NAME_COLUMN), ACAO_COLOR) >= MIN_PIXELS);
+            assertTrue("the icon of " + beta + " in its color",
+                    countColor(cellImage(table, beta, ReportWizard.NAME_COLUMN), BETA_COLOR) >= MIN_PIXELS);
+            assertTrue("the icon of " + abc + ", without a color, in the default one", countColor(
+                    cellImage(table, abc, ReportWizard.NAME_COLUMN), BookmarkColors.DEFAULT) >= MIN_PIXELS);
+
+            // "ThumbsOnly": unchecked boxes, toggled by a click and by the space bar
+            counter = countBookmarkChanges(changes);
+            for (String name : rows) {
+                assertEquals("ThumbsOnly unchecked when the wizard opens: " + name, Boolean.FALSE,
+                        thumbsOnly(table, name));
+                ImageData box = cellImage(table, name, ReportWizard.THUMBS_ONLY_COLUMN);
+                assertNotNull("the box of " + name, box);
+                assertEquals("the unchecked box of " + name, 0, checkMarkPixels(box));
+            }
+            clickThumbsOnly(table, beta);
+            assertEquals("a click checks the box", Boolean.TRUE, thumbsOnly(table, beta));
+            assertTrue("the checked box",
+                    checkMarkPixels(cellImage(table, beta, ReportWizard.THUMBS_ONLY_COLUMN)) > 0);
+            clickThumbsOnly(table, beta);
+            assertEquals("a click unchecks the box", Boolean.FALSE, thumbsOnly(table, beta));
+            assertEquals("the unchecked box", 0,
+                    checkMarkPixels(cellImage(table, beta, ReportWizard.THUMBS_ONLY_COLUMN)));
+            selectRow(table, abc);
+            boolean abcChecked = rowChecked(table, abc);
+            assertFalse("the space bar does not run the native toggle of the check box", pressSpace(table, SWT.NONE));
+            assertEquals("the space bar checks the box of the selected row", Boolean.TRUE, thumbsOnly(table, abc));
+            assertTrue("the checked box", checkMarkPixels(cellImage(table, abc, ReportWizard.THUMBS_ONLY_COLUMN)) > 0);
+            assertEquals("the space bar leaves the check box of the row", abcChecked, rowChecked(table, abc));
+            assertEquals("the box of another row stays", Boolean.FALSE, thumbsOnly(table, beta));
+            pressSpace(table, SWT.NONE);
+            assertEquals("the space bar unchecks the box", Boolean.FALSE, thumbsOnly(table, abc));
+            assertFalse("ThumbsOnly does not mark the bookmark for the report", bookmarks.isInReport(abc));
+            // a change posted late would also show in the exact list of the Ctrl+Space below
+            assertEquals("ThumbsOnly stays in the wizard: no change of the bookmarks", List.of(),
+                    List.copyOf(changes));
+
+            // Ctrl+Space: the report mark of the selected row, written to the case
+            assertFalse("Ctrl+Space does not run the native toggle of the check box", pressSpace(table, SWT.MOD1));
+            assertTrue("Ctrl+Space checks the check box of the row", rowChecked(table, abc));
+            assertEquals("Ctrl+Space leaves the ThumbsOnly box", Boolean.FALSE, thumbsOnly(table, abc));
+            waitUntil("Ctrl+Space marks the bookmark for the report", () -> bookmarks.isInReport(abc));
+            waitUntil("the bookmark file of the case has the mark",
+                    () -> Boolean.TRUE.equals(savedInReport(caseDir, abc)));
+            pressSpace(table, SWT.MOD1);
+            assertFalse("Ctrl+Space unchecks the check box of the row", rowChecked(table, abc));
+            waitUntil("Ctrl+Space takes the bookmark out of the report", () -> !bookmarks.isInReport(abc));
+            waitUntil("the bookmark file of the case has the mark taken off",
+                    () -> Boolean.FALSE.equals(savedInReport(caseDir, abc)));
+            waitUntil("one change per Ctrl+Space", () -> changes.size() >= 2);
+            assertEquals("one change per Ctrl+Space", List.of(abc, abc), List.copyOf(changes));
+            changes.clear();
+
+            // the header box: unchecked when the wizard opens; it marks every bookmark, then unmarks them
+            assertEquals("the header box unchecked when the wizard opens", 0, checkMarkPixels(headerImage(table)));
+            List<String> sortedNames = new ArrayList<>(names);
+            Collections.sort(sortedNames);
+            for (boolean inReport : new boolean[] { true, false }) {
+                clickHeaderBox(table);
+                String state = inReport ? "marked" : "unmarked";
+                assertEquals("the header box " + (inReport ? "checked" : "unchecked"), inReport,
+                        checkMarkPixels(headerImage(table)) > 0);
+                assertTrue("every row " + state, everyRowChecked(table, inReport));
+                waitUntil("every bookmark " + state + " for the report",
+                        () -> names.stream().allMatch(name -> bookmarks.isInReport(name) == inReport));
+                waitUntil("the bookmark file of the case has every bookmark " + state,
+                        () -> savedMarksAre(caseDir, names, inReport));
+                waitUntil("one change per bookmark", () -> changes.size() >= names.size());
+                waitForTheMarkWrites();
+                List<String> posted = new ArrayList<>(changes);
+                Collections.sort(posted);
+                assertEquals("one change per bookmark", sortedNames, posted);
+                changes.clear();
+            }
+
+            // cancelled and opened again: the marks of the case, the boxes unchecked
+            wizard.bot().button(IDialogConstants.CANCEL_LABEL).click();
+            waitUntil("the wizard must close", () -> !wizard.isOpen());
+            SWTBotShell again = openTheWizard();
+            SWTBotTable reopened = again.bot().tableWithId(ReportWizard.BOOKMARKS_TABLE_WIDGET_ID);
+            assertTrue("no bookmark marked when the wizard opens again", everyRowChecked(reopened, false));
+            assertEquals("the header box unchecked again", 0, checkMarkPixels(headerImage(reopened)));
+            assertEquals("ThumbsOnly unchecked again", Boolean.FALSE, thumbsOnly(reopened, abc));
+            again.bot().button(IDialogConstants.CANCEL_LABEL).click();
+            waitUntil("the wizard must close", () -> !again.isOpen());
+            assertEquals("no change when the wizard opens or closes", List.of(), List.copyOf(changes));
+        } finally {
+            if (counter != null) {
+                counter.unregister();
+            }
+            closeOpenDialogs();
+            try {
+                waitForTheMarkWrites();
+                // the report marks of the bookmarks of the case as they were
+                for (Map.Entry<String, Boolean> mark : marksBefore.entrySet()) {
+                    if (bookmarks.getBookmarkNames().contains(mark.getKey())
+                            && bookmarks.isInReport(mark.getKey()) != mark.getValue()) {
+                        bookmarks.setInReport(session, mark.getKey(), mark.getValue());
+                    }
+                }
+                for (String name : COLLATED) {
                     if (bookmarks.getBookmarkNames().contains(name)) {
                         bookmarks.deleteBookmark(name);
                     }
@@ -420,15 +639,202 @@ public class ReportPropertiesTest {
         return waitForShell(legacy("ReportDialog.Title"));
     }
 
-    /** The check state of the rows of the bookmark table of the wizard, by bookmark name. */
+    /**
+     * The check state of the rows of the bookmark table of the wizard, by
+     * bookmark name (each row keeps the name of its bookmark as its data, task
+     * T259).
+     */
     private static Map<String, Boolean> rowChecks(SWTBotTable table) {
         return UIThreadRunnable.syncExec((Result<Map<String, Boolean>>) () -> {
             Map<String, Boolean> rows = new LinkedHashMap<>();
             for (TableItem item : table.widget.getItems()) {
-                rows.put(item.getText(0), item.getChecked());
+                rows.put((String) item.getData(), item.getChecked());
             }
             return rows;
         });
+    }
+
+    /** The bookmarks of the rows of the bookmark table of the wizard, in their order (task T259). */
+    private static List<String> rowNames(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<List<String>>) () -> {
+            List<String> names = new ArrayList<>();
+            for (TableItem item : table.widget.getItems()) {
+                names.add((String) item.getData());
+            }
+            return names;
+        });
+    }
+
+    /** The texts of the headers of the columns of a table, in their order. */
+    private static List<String> columnTexts(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<List<String>>) () -> {
+            List<String> texts = new ArrayList<>();
+            for (TableColumn column : table.widget.getColumns()) {
+                texts.add(column.getText());
+            }
+            return texts;
+        });
+    }
+
+    /** The row of a bookmark in the bookmark table of the wizard; {@code null} without one. UI thread. */
+    private static TableItem rowOf(Table table, String name) {
+        for (TableItem item : table.getItems()) {
+            if (name.equals(item.getData())) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    /** The row of a bookmark in the bookmark table of the wizard, for the clicks on its check box. */
+    private static SWTBotTableItem itemOf(SWTBotTable table, String name) {
+        int row = UIThreadRunnable.syncExec((Result<Integer>) () -> {
+            TableItem[] items = table.widget.getItems();
+            for (int i = 0; i < items.length; i++) {
+                if (name.equals(items[i].getData())) {
+                    return i;
+                }
+            }
+            return -1;
+        });
+        assertTrue("the bookmark table lists " + name, row >= 0);
+        return table.getTableItem(row);
+    }
+
+    /** Whether the check box of the row of a bookmark (its report mark in the wizard) is checked. */
+    private static boolean rowChecked(SWTBotTable table, String name) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> rowOf(table.widget, name).getChecked());
+    }
+
+    /** Whether every row of the bookmark table of the wizard has the check box state {@code checked}. */
+    private static boolean everyRowChecked(SWTBotTable table, boolean checked) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            for (TableItem item : table.widget.getItems()) {
+                if (item.getChecked() != checked) {
+                    return false;
+                }
+            }
+            return true;
+        });
+    }
+
+    /** The "ThumbsOnly" state of the row of a bookmark ({@link ReportWizard#THUMBS_ONLY_KEY}). */
+    private static Boolean thumbsOnly(SWTBotTable table, String name) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> (Boolean) rowOf(table.widget, name)
+                .getData(ReportWizard.THUMBS_ONLY_KEY));
+    }
+
+    /** The pixels of the image of a cell of the row of a bookmark, at 100%; {@code null} without an image. */
+    private static ImageData cellImage(SWTBotTable table, String name, int column) {
+        return UIThreadRunnable.syncExec((Result<ImageData>) () -> {
+            TableItem item = rowOf(table.widget, name);
+            Image image = item == null ? null : item.getImage(column);
+            return image == null || image.isDisposed() ? null : image.getImageData(100);
+        });
+    }
+
+    /** The pixels of the image of the header of the first column (the box that marks every row), at 100%. */
+    private static ImageData headerImage(SWTBotTable table) {
+        return UIThreadRunnable.syncExec((Result<ImageData>) () -> {
+            Image image = table.widget.getColumn(ReportWizard.REPORT_COLUMN).getImage();
+            return image == null || image.isDisposed() ? null : image.getImageData(100);
+        });
+    }
+
+    /** Selects the row of a bookmark, as a click on it does, for the keys of the table. */
+    private static void selectRow(SWTBotTable table, String name) {
+        UIThreadRunnable.syncExec((VoidResult) () -> table.widget.setSelection(rowOf(table.widget, name)));
+    }
+
+    /**
+     * A click of the first button on the "ThumbsOnly" box of the row of a
+     * bookmark: the mouse events of a click, sent to the table at the center of
+     * the box, the row scrolled into view first.
+     */
+    private static void clickThumbsOnly(SWTBotTable table, String name) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            TableItem item = rowOf(table.widget, name);
+            table.widget.showItem(item);
+            Rectangle box = item.getImageBounds(ReportWizard.THUMBS_ONLY_COLUMN);
+            int x = box.x + box.width / 2;
+            int y = box.y + box.height / 2;
+            table.widget.notifyListeners(SWT.MouseDown, mouseEvent(x, y, 0));
+            table.widget.notifyListeners(SWT.MouseUp, mouseEvent(x, y, SWT.BUTTON1));
+        });
+    }
+
+    private static Event mouseEvent(int x, int y, int stateMask) {
+        Event event = new Event();
+        event.button = 1;
+        event.count = 1;
+        event.x = x;
+        event.y = y;
+        event.stateMask = stateMask;
+        return event;
+    }
+
+    /**
+     * The space bar on the bookmark table of the wizard, with the modifiers
+     * {@code stateMask}: the key event sent to the table, never global input
+     * (task T145).
+     *
+     * @return whether the native handling of the key may still run
+     *         ({@code doit})
+     */
+    private static boolean pressSpace(SWTBotTable table, int stateMask) {
+        return UIThreadRunnable.syncExec((Result<Boolean>) () -> {
+            Event event = new Event();
+            event.character = ' ';
+            event.keyCode = ' ';
+            event.stateMask = stateMask;
+            table.widget.notifyListeners(SWT.KeyDown, event);
+            return event.doit;
+        });
+    }
+
+    /** A click on the header of the first column of the bookmark table (the box that marks every row). */
+    private static void clickHeaderBox(SWTBotTable table) {
+        UIThreadRunnable.syncExec((VoidResult) () -> table.widget.getColumn(ReportWizard.REPORT_COLUMN)
+                .notifyListeners(SWT.Selection, new Event()));
+    }
+
+    /** The black pixels of the check mark in the image of a box; 0 for the unchecked box or no image. */
+    private static int checkMarkPixels(ImageData data) {
+        return countColor(data, 0x000000);
+    }
+
+    /** The opaque pixels of a color in an image; 0 without an image (as {@code TableIconsTest}). */
+    private static int countColor(ImageData data, int color) {
+        if (data == null) {
+            return 0;
+        }
+        int count = 0;
+        for (int y = 0; y < data.height; y++) {
+            for (int x = 0; x < data.width; x++) {
+                RGB rgb = data.palette.getRGB(data.getPixel(x, y));
+                if ((rgb.red << 16 | rgb.green << 8 | rgb.blue) == color && alpha(data, x, y) == 255) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private static int alpha(ImageData data, int x, int y) {
+        int transparency = data.getTransparencyType();
+        if (transparency == SWT.TRANSPARENCY_PIXEL) {
+            return data.getPixel(x, y) == data.transparentPixel ? 0 : 255;
+        }
+        if (transparency == SWT.TRANSPARENCY_MASK) {
+            return data.getTransparencyMask().getPixel(x, y) == 0 ? 0 : 255;
+        }
+        return data.getAlpha(x, y);
+    }
+
+    /** Waits until the jobs of the wizard that write report marks are done (tasks T226 and T259). */
+    private void waitForTheMarkWrites() {
+        waitUntil("the report marks of the wizard must be written",
+                () -> Job.getJobManager().find(ReportWizard.IN_REPORT_WRITES_FAMILY).length == 0);
     }
 
     /**
@@ -461,6 +867,38 @@ public class ReportPropertiesTest {
      * has no such bookmark.
      */
     private static Boolean savedInReport(Path caseDir, String name) {
+        IBookmarks saved = readSaved(caseDir);
+        if (saved == null) {
+            return null;
+        }
+        int id = saved.getBookmarkId(name);
+        return id == -1 ? null : saved.isInReport(id);
+    }
+
+    /**
+     * Whether the bookmark file of the case, read by the engine as
+     * {@link #savedInReport} reads it, has the report mark {@code inReport}
+     * for every bookmark of {@code names} (task T259).
+     */
+    private static boolean savedMarksAre(Path caseDir, List<String> names, boolean inReport) {
+        IBookmarks saved = readSaved(caseDir);
+        if (saved == null) {
+            return false;
+        }
+        for (String name : names) {
+            int id = saved.getBookmarkId(name);
+            if (id == -1 || saved.isInReport(id) != inReport) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The bookmark state the engine would load from the case (its cookie when
+     * newer), or {@code null} while the file cannot be read.
+     */
+    private static IBookmarks readSaved(Path caseDir) {
         Path state = caseDir.resolve(IPEDSource.MODULE_DIR).resolve(BitmapBookmarks.STATEFILENAME);
         Path cookie = CaseBookmarkFiles.cookieOf(caseDir);
         try {
@@ -469,9 +907,7 @@ public class ReportPropertiesTest {
                     || Files.getLastModifiedTime(cookie).compareTo(Files.getLastModifiedTime(state)) > 0)) {
                 file = cookie;
             }
-            IBookmarks saved = (IBookmarks) Util.readObject(file.toString());
-            int id = saved.getBookmarkId(name);
-            return id == -1 ? null : saved.isInReport(id);
+            return (IBookmarks) Util.readObject(file.toString());
         } catch (IOException | ClassNotFoundException | RuntimeException e) {
             return null; // replaced while read: read again
         }

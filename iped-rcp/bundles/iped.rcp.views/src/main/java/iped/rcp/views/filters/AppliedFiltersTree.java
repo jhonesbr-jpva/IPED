@@ -15,9 +15,7 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
-import org.eclipse.swt.graphics.PaletteData;
 import org.eclipse.swt.graphics.Point;
-import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Event;
@@ -33,6 +31,7 @@ import iped.rcp.core.filters.AppliedFilters.Filterer;
 import iped.rcp.core.filters.SimilarityReference;
 import iped.rcp.core.image.ArgbImage;
 import iped.rcp.views.SearchBarPart;
+import iped.rcp.views.common.CheckBoxImages;
 import iped.rcp.views.common.SwtImageData;
 
 /**
@@ -101,7 +100,7 @@ public final class AppliedFiltersTree {
     private final UISynchronize uiSync;
     private final Actions actions;
     private final Color alert;
-    /** The checked box of a filterer with filters. */
+    /** The checked box of a filterer with filters ({@link CheckBoxImages#checked()}). */
     private final Image box;
 
     /** The filterers shown, to show them again once a thumbnail is decoded. */
@@ -136,7 +135,7 @@ public final class AppliedFiltersTree {
         tree = new Tree(parent, SWT.SINGLE | SWT.FULL_SELECTION | SWT.H_SCROLL | SWT.V_SCROLL | SWT.BORDER);
         tree.setData(SearchBarPart.SWTBOT_KEY, widgetId);
         alert = new Color(tree.getDisplay(), ALERT_RED, ALERT_GREEN, ALERT_BLUE);
-        box = new Image(tree.getDisplay(), checkedBox());
+        box = new Image(tree.getDisplay(), CheckBoxImages.checked());
         tree.addListener(SWT.MouseDown, this::onMouseDown);
         tree.addListener(SWT.KeyDown, this::onKeyDown);
         tree.addListener(SWT.MenuDetect, this::onMenuDetect);
@@ -358,30 +357,5 @@ public final class AppliedFiltersTree {
         if (node != null) {
             actions.openMenu(node, location);
         }
-    }
-
-    /**
-     * The checked box: a white square with a dark border and a black check
-     * mark, on a transparent background, {@value #ICON_SIZE} x
-     * {@value #ICON_SIZE}.
-     */
-    static ImageData checkedBox() {
-        RGB transparent = new RGB(255, 0, 255);
-        PaletteData palette = new PaletteData(new RGB[] { transparent, new RGB(255, 255, 255), new RGB(96, 96, 96),
-                new RGB(0, 0, 0) });
-        ImageData data = new ImageData(ICON_SIZE, ICON_SIZE, 8, palette);
-        data.transparentPixel = 0;
-        for (int y = 2; y <= 14; y++) {
-            for (int x = 2; x <= 14; x++) {
-                data.setPixel(x, y, x == 2 || x == 14 || y == 2 || y == 14 ? 2 : 1);
-            }
-        }
-        // the check mark, two pixels thick: down to (7, 11), then up to (12, 6)
-        for (int x = 4; x <= 12; x++) {
-            int y = x <= 7 ? x + 4 : 18 - x;
-            data.setPixel(x, y, 3);
-            data.setPixel(x, y - 1, 3);
-        }
-        return data;
     }
 }
