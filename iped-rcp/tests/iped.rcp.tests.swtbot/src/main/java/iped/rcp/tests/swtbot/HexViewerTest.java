@@ -899,7 +899,20 @@ public class HexViewerTest {
         assumeTrue("no theme engine in the workbench under test", engine != null);
         ITheme before = ui(engine::getActiveTheme);
         assumeTrue("no active theme to put back", before != null);
-        Map<Control, RGB> others = ui(() -> otherCanvasColors(canvas.getShell()));
+        Map<Control, RGB> others = ui(() -> {
+            // a subclass of Canvas that css/dark.css does not name, besides those of the application
+            Shell probe = new Shell(Display.getDefault());
+            probe.setText("T267 other canvas"); //$NON-NLS-1$
+            probeShells.add(probe);
+            probe.setLayout(new FillLayout());
+            new org.eclipse.swt.widgets.Canvas(probe, SWT.NONE) {
+                // nothing of its own: it only must keep its colors
+            };
+            probe.setSize(160, 100);
+            probe.open();
+            return otherCanvasColors();
+        });
+        assertFalse("a subclass of Canvas that the dark theme does not name is checked", others.isEmpty());
         try {
             long stamp = switchTheme(engine, ThemeManager.DARK_THEME_ID, shownStamp());
             RGB background = ui(() -> canvas.getBackground().getRGB());
@@ -921,8 +934,10 @@ public class HexViewerTest {
             assertTrue("no color saved in the dark theme either (DV-106): " + written,
                     written.stringPropertyNames().stream().noneMatch(key -> key.startsWith("color."))); //$NON-NLS-1$
             dark.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
-            assertEquals("the other subclasses of Canvas keep their colors", others,
-                    ui(() -> colorsOf(others.keySet())));
+            Map<Control, RGB> kept = ui(() -> colorsOf(others.keySet()));
+            Map<Control, RGB> keptBefore = new LinkedHashMap<>(others);
+            keptBefore.keySet().retainAll(kept.keySet());
+            assertEquals("the other subclasses of Canvas keep their colors", keptBefore, kept);
 
             switchTheme(engine, ThemeManager.NATIVE_THEME_ID, stamp);
             RGB light = ui(() -> canvas.getBackground().getRGB());
@@ -1099,13 +1114,15 @@ public class HexViewerTest {
 
     /**
      * The backgrounds of the subclasses of {@code Canvas} of the application
-     * under {@code shell} other than the code area and the gallery, which the
-     * dark theme names (the timeline, its legend and the image viewer, when
-     * created). UI thread.
+     * and of this test, in every shell, other than the code area and the
+     * gallery, which the dark theme names (the timeline, its legend and the
+     * image viewer, when created, and the probe of the test). UI thread.
      */
-    private static Map<Control, RGB> otherCanvasColors(Shell shell) {
+    private static Map<Control, RGB> otherCanvasColors() {
         Map<Control, RGB> colors = new LinkedHashMap<>();
-        collectOtherCanvases(shell, colors);
+        for (Shell shell : Display.getDefault().getShells()) {
+            collectOtherCanvases(shell, colors);
+        }
         return colors;
     }
 
