@@ -1727,6 +1727,14 @@ public class SearchService implements ISearchService {
      * clearing it refresh the result set, and a new search keeps the facet
      * filter, as the legacy panel kept its selection across searches.
      *
+     * <p>
+     * A result set without a searcher has no query and gives no term of its
+     * query text: the empty result set of a query that does not parse (task
+     * T257), which the legacy never highlights (its listing fails before
+     * {@code saveHighlightTerms}) and whose text the engine parser would only
+     * fail to read, printing each failure on the console
+     * ({@code QueryBuilder.getQueryStrings}; review of wave 6 lane D).
+     *
      * @return the highlight, or {@link ResultHighlight#NONE} when there is no
      *         result set or no open session, or the highlight cannot be
      *         derived; never throws
@@ -1835,7 +1843,9 @@ public class SearchService implements ISearchService {
     private static ResultHighlight highlightOf(ResultSet resultSet, FacetHighlight facet, IPEDMultiSource source) {
         Set<String> terms = new HashSet<>();
         String text = resultSet.queryText();
-        if (text != null && !text.isBlank()) {
+        // no searcher, no query to take terms from: the empty result set of a query that does not
+        // parse (T257), whose text the engine parser would only fail to read, printing the failures
+        if (text != null && !text.isBlank() && resultSet.result().getIpedSearcher() != null) {
             terms.addAll(new QueryBuilder(source).getQueryStrings(text));
         }
         if (facet != null) {

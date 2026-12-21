@@ -10,6 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
@@ -392,5 +395,32 @@ class SearchServiceUnparsableQueryTest {
         assertSame(session, filtering.basis().session());
         assertSame(session.getSource(), filtering.basis().source());
         assertEquals(new Run("search", session.getSource(), UNPARSABLE, TimelineState.SLOT), engine.lastRun());
+    }
+
+    /**
+     * The empty result set of a query that does not parse has no searcher, so
+     * the highlight of the viewers takes no term of its query and has no query
+     * (review of wave 6 lane D): the engine parser, which would only fail to
+     * read the text and print each failure on the console
+     * ({@code QueryBuilder.getQueryStrings}), is not asked. The legacy never
+     * highlights a listing that failed: its {@code saveHighlightTerms} runs
+     * only at the end of a search.
+     */
+    @Test
+    void theHighlightOfTheEmptyListingTakesNoTermOfItsQuery() {
+        ResultSet listed = searchTheUnparsableQuery();
+        assertNull(listed.result().getIpedSearcher(), "the empty listing has no searcher");
+        PrintStream console = System.err;
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        ResultHighlight highlight;
+        try {
+            System.setErr(new PrintStream(printed, true, StandardCharsets.UTF_8));
+            highlight = search.getHighlight();
+        } finally {
+            System.setErr(console);
+        }
+        assertTrue(highlight.terms().isEmpty(), "no term of the query that does not parse: " + highlight.terms());
+        assertNull(highlight.query(), "no query to mark the hits with");
+        assertEquals("", printed.toString(StandardCharsets.UTF_8), "nothing printed on the console");
     }
 }
