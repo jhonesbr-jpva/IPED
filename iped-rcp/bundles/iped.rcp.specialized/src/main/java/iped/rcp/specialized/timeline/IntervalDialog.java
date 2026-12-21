@@ -49,10 +49,17 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * JVM). Editing a date keeps the time of day (correction (f), DV-102; the
  * legacy reads the 12-hour {@code Calendar.HOUR} and loses 12 hours in the
  * afternoon). A date out of the range of the native picker — the end
- * {@link Long#MAX_VALUE} of "after a date", the year 292278994 — is a text of
- * the date pattern of the catalogs ({@code IntervalDefinitionDialog.dateFormat}),
- * validated, its year without a sign; the open start of "before a date" is an
- * empty text (correction (b), DV-101), with a tip.
+ * {@link Long#MAX_VALUE} of "after a date", the year 292278994, or any date
+ * before 1752 — is a text in {@code dd/MM/yyyy} in every language
+ * ({@link TimelineFormats#DIALOG_DATE_PATTERN}, task T269), shown, read and put
+ * back on Esc in it, as the legacy {@code JDateChooser} shows and reads every
+ * date ({@code IntervalDefinitionDialog.java:245,254}), validated, its year
+ * without a sign; the pattern of the catalogs
+ * ({@code IntervalDefinitionDialog.dateFormat}, {@code MM/dd/yyyy} in English
+ * and in Portuguese), with which the legacy Esc puts the text of a date back
+ * ({@code IntervalDefinitionDialog.java:164,328}), is not used (DV-144). The
+ * open start of "before a date" is an empty text (correction (b), DV-101),
+ * with a tip; a date typed in it is read in the same pattern.
  *
  * <p>
  * The intervals edited are read after the dialog closes
@@ -80,7 +87,6 @@ public final class IntervalDialog extends Dialog {
     private final List<Interval> intervals;
     private final ZoneId zone;
     private final PeriodMath math;
-    private final String datePattern = Messages.getString("IntervalDefinitionDialog.dateFormat");
     private final String timePattern = Messages.getString("IntervalDefinitionDialog.hourFormat");
     private ScrolledComposite scroller;
     private Composite lines;
@@ -213,6 +219,7 @@ public final class IntervalDialog extends Dialog {
             noEscapeNorReturn(picker);
             return;
         }
+        // T269: out of the picker, the date is a text in dd/MM/yyyy in every language (DV-144)
         Text text = new Text(lines, SWT.BORDER);
         text.setData(TimelineCanvas.SWTBOT_KEY, id);
         text.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
@@ -221,21 +228,14 @@ public final class IntervalDialog extends Dialog {
             text.setMessage(tip);
             text.setToolTipText(tip);
         } else {
-            text.setText(TimelineFormats.formatDate(at.toLocalDate(), datePattern));
+            text.setText(dateText(instant));
         }
-        Runnable restore = () -> {
-            Long now = bound(line, start);
-            text.setText(now == null ? "" : TimelineFormats.formatDate(Instant.ofEpochMilli(now).atZone(zone)
-                    .toLocalDate(), datePattern));
-        };
+        Runnable restore = () -> text.setText(dateText(bound(line, start)));
         Runnable apply = () -> {
-            Long now = bound(line, start);
-            String shown = now == null ? ""
-                    : TimelineFormats.formatDate(Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), datePattern);
-            if (text.getText().equals(shown)) {
+            if (text.getText().equals(dateText(bound(line, start)))) {
                 return;
             }
-            LocalDate date = TimelineFormats.parseDate(text.getText(), datePattern);
+            LocalDate date = TimelineFormats.parseDialogDate(text.getText());
             if (date == null || !setDate(line, start, date)) {
                 alert(text);
                 text.setFocus();
@@ -275,6 +275,16 @@ public final class IntervalDialog extends Dialog {
     private String timeOf(Long instant) {
         return instant == null ? ""
                 : TimelineFormats.formatTime(Instant.ofEpochMilli(instant).atZone(zone).toLocalTime(), timePattern);
+    }
+
+    /**
+     * The text of the date of a bound out of the range of the picker, in the
+     * zone of the chart and in {@code dd/MM/yyyy} whatever the language (task
+     * T269); empty for an open start.
+     */
+    private String dateText(Long instant) {
+        return instant == null ? ""
+                : TimelineFormats.dialogDate(Instant.ofEpochMilli(instant).atZone(zone).toLocalDate());
     }
 
     /** Enter and the loss of the focus apply the text; Esc puts it back (legacy); neither closes the dialog. */

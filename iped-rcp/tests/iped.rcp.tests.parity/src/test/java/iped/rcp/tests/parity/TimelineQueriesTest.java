@@ -370,8 +370,9 @@ class TimelineQueriesTest {
      * the intervals and the events left out when the slot loses that filter
      * from outside (the clear of all the filters; a clear of the slot, the
      * check box and the menu of the list of the applied filters), but not when
-     * another slot changes nor when it takes its own filter out; the listing
-     * through the slot lists the items of the interval.
+     * another slot changes nor when it takes its own filter out, also when it
+     * withdraws a filter that does not parse (task T261); the listing through
+     * the slot lists the items of the interval.
      */
     @Test
     void theStateFollowsItsSlot() throws Exception {
@@ -420,6 +421,27 @@ class TimelineQueriesTest {
             state.publish(filters, source);
             assertFalse(filters.getActiveFilters().containsKey(TimelineState.SLOT));
             assertEquals(List.of(interval), state.getIntervals(), "the intervals stay drawn, not applied");
+
+            // task T261: a filter of the chart that does not parse is withdrawn — out of the slot, the intervals
+            // kept, as the legacy getQuery gives no filter and keeps them —, and the state does not take the
+            // empty slot for a filter cleared from outside
+            state.setApplyFilters(true);
+            state.publish(filters, source);
+            assertTrue(filters.getActiveFilters().containsKey(TimelineState.SLOT));
+            state.withdraw(filters);
+            assertFalse(filters.getActiveFilters().containsKey(TimelineState.SLOT), "the filter left its slot");
+            assertEquals(List.of(interval), state.getIntervals(), "the intervals stay");
+            assertTrue(state.isApplyFilters(), "the chart still applies its filters, as the legacy");
+            filters.setQueryFilter(FilterStateService.CATEGORIES, new MatchAllDocsQuery(), "all");
+            filters.clear(FilterStateService.CATEGORIES);
+            assertEquals(List.of(interval), state.getIntervals(), "a change of the filters after it keeps them");
+            assertEquals(new IPEDSearcher(source, "").multiSearch().getLength(), search.refresh().size(),
+                    "the listing goes on without the filter of the chart");
+            // the next publish that parses puts the filter back
+            state.publish(filters, source);
+            assertTrue(filters.getActiveFilters().containsKey(TimelineState.SLOT));
+            filters.clear(TimelineState.SLOT);
+            assertFalse(state.hasFilters(), "a clear of the slot from outside clears the state again");
         } finally {
             unbind.run();
         }

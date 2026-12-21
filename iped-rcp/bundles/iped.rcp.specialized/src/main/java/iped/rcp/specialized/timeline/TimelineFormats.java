@@ -22,7 +22,9 @@ import java.util.regex.Pattern;
  * chart (correction (a) of the user decision DS-07, DV-100): the date of the
  * items of the plot menu, the ISO texts of the rotated labels, the offset and
  * the name of a zone, and the date and time fields of the dialog of the
- * intervals. A year is written without the {@code +} a
+ * intervals (a date out of the range of the native picker in
+ * {@link #DIALOG_DATE_PATTERN} in every language, task T269). A year is
+ * written without the {@code +} a
  * {@code DateTimeFormatter} puts on a year of more than four digits, so the
  * end of "after a date" ({@code Long.MAX_VALUE}, the year 292278994) reads as
  * the legacy wrote it.
@@ -93,8 +95,41 @@ public final class TimelineFormats {
     // ------------------------------------------------------------------
     // the fields of the dialog of the intervals
 
+    /**
+     * The pattern of a date of the dialog of the intervals out of the range of
+     * the native picker (task T269; inventory TL-11): {@code dd/MM/yyyy} in
+     * every language, the pattern in which the legacy {@code JDateChooser}
+     * shows and reads every date of the dialog
+     * ({@code IntervalDefinitionDialog.java:245,254}). The pattern of the
+     * catalogs ({@code IntervalDefinitionDialog.dateFormat}: {@code MM/dd/yyyy}
+     * in the root and in the pt-BR catalogs, {@code dd/MM/yyyy} in the other
+     * four) is not used: the legacy uses it only to put the text of a date back
+     * on Esc ({@code IntervalDefinitionDialog.java:164,328}), which then mixes
+     * the two patterns in the same field (divergence DV-144).
+     */
+    public static final String DIALOG_DATE_PATTERN = "dd/MM/yyyy";
+
     /** A field of a date or time pattern of the catalogs. */
     private record Token(char letter, int count, String literal) {
+    }
+
+    /**
+     * The text of a date of the dialog of the intervals out of the range of
+     * the native picker, in {@link #DIALOG_DATE_PATTERN} whatever the language
+     * (task T269); the year with at least four digits and no sign.
+     */
+    public static String dialogDate(LocalDate date) {
+        return formatDate(date, DIALOG_DATE_PATTERN);
+    }
+
+    /**
+     * The date {@code text} writes in {@link #DIALOG_DATE_PATTERN}, strictly,
+     * or {@code null} (task T269): a text in another pattern, such as the
+     * {@code MM/dd/yyyy} of the root catalog, is refused when it is not a date
+     * in this one.
+     */
+    public static LocalDate parseDialogDate(String text) {
+        return parseDate(text, DIALOG_DATE_PATTERN);
     }
 
     /**

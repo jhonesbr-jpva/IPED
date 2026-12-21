@@ -42,6 +42,7 @@ import iped.rcp.core.timeline.TimelineAggregator.Request;
 import iped.rcp.core.timeline.TimelineState;
 import iped.rcp.specialized.timeline.LegendStrip;
 import iped.rcp.specialized.timeline.TimelineActions;
+import iped.rcp.specialized.timeline.TimelineActions.FailurePoint;
 import iped.rcp.specialized.timeline.TimelineCanvas;
 import iped.rcp.specialized.timeline.TimelineMenus;
 import iped.rcp.specialized.timeline.TimelineSession;
@@ -61,7 +62,10 @@ import jakarta.inject.Named;
  * Job, only while the part shows — a listing that changes while it is hidden
  * is counted when it shows again, as the legacy chart loads only with its tab
  * visible ({@code IpedChartsPanel.java:579-606,764-787}) — and nothing is
- * written to the case nor to the user's folder (DS-07(g), DV-103).
+ * written to the case nor to the user's folder (DS-07(g), DV-103). A count
+ * that fails leaves the chart without bars and without text, with the error
+ * in the log, as the legacy only prints it (task T261); insufficient memory
+ * keeps the warning of the catalogs (DV-16).
  *
  * <p>
  * Same class and part id as the bridged chart it replaces
@@ -81,6 +85,9 @@ public class TimelinePart {
 
     /** The SWTBot id of the divider between the chart and the legend. */
     public static final String DIVIDER_ID = "iped.rcp.specialized.timeline.divider";
+
+    /** The name of the Job of the counts (the SWTBot harness waits for it). */
+    public static final String COUNT_JOB_NAME = "Time chart";
 
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
 
@@ -308,10 +315,11 @@ public class TimelinePart {
         Request asked = counted;
         canvas.setLoading(true);
         Display display = canvas.getDisplay();
-        Job job = new Job("Time chart") {
+        Job job = new Job(COUNT_JOB_NAME) {
             @Override
             protected IStatus run(IProgressMonitor monitor) {
                 try {
+                    TimelineActions.failurePoint(FailurePoint.COUNT);
                     Base base = TimelineAggregator.base(sessionManager, searchService, filterState);
                     Counts counts = chart.aggregator().count(base, asked, monitor::isCanceled);
                     display.asyncExec(() -> install(request, counts));
@@ -326,12 +334,12 @@ public class TimelinePart {
                     return Status.CANCEL_STATUS;
                 } catch (OutOfMemoryError e) {
                     LOGGER.error("Insufficient memory to count the time chart", e);
-                    display.asyncExec(() -> failed(request, Messages.getString("TimeLineGraph.insufficientMemory"),
-                            true));
+                    display.asyncExec(() -> outOfMemory(request));
                     return Status.CANCEL_STATUS;
                 } catch (RuntimeException e) {
+                    // T261: as the legacy, which only prints it, no text of the exception on screen
                     LOGGER.error("Error counting the time chart", e);
-                    display.asyncExec(() -> failed(request, String.valueOf(e.getMessage()), false));
+                    display.asyncExec(() -> countFailed(request));
                     return Status.CANCEL_STATUS;
                 }
             }
@@ -355,14 +363,31 @@ public class TimelinePart {
         legend.setItems(counts.events());
     }
 
-    private void failed(long request, String message, boolean dialog) {
+    /**
+     * A count that failed (task T261; inventory TL-04): the chart without bars
+     * and without text — the legacy prints the failure of its count and draws
+     * no chart ({@code IpedChartsPanel.createDataSets}) —, the legend empty;
+     * the error is in the log. The next listing counts again.
+     */
+    private void countFailed(long request) {
         if (canvas.isDisposed() || request != requests) {
             return;
         }
-        canvas.setMessage(message);
-        if (dialog) {
-            MessageDialog.openError(canvas.getShell(), Messages.getString("TimeLineGraph.errorTitle"), message);
+        canvas.clearCounts();
+        legend.setItems(List.of());
+    }
+
+    /**
+     * A count that ran out of memory: the warning of the catalogs in place of
+     * the chart and in a dialog, as the legacy warns in a dialog (DV-16).
+     */
+    private void outOfMemory(long request) {
+        if (canvas.isDisposed() || request != requests) {
+            return;
         }
+        String message = Messages.getString("TimeLineGraph.insufficientMemory");
+        canvas.setMessage(message);
+        MessageDialog.openError(canvas.getShell(), Messages.getString("TimeLineGraph.errorTitle"), message);
     }
 
     // ------------------------------------------------------------------

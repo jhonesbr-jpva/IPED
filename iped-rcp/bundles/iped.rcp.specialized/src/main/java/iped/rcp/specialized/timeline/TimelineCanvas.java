@@ -363,7 +363,7 @@ public final class TimelineCanvas extends Canvas {
         return new long[] { min, max };
     }
 
-    /** Empties the chart (the case closed). */
+    /** Empties the chart, without bars and without text (the case closed; a count failed, task T261). */
     public void clearCounts() {
         counts = null;
         lasts = new long[0];
@@ -383,7 +383,11 @@ public final class TimelineCanvas extends Canvas {
         redraw();
     }
 
-    /** A message drawn in place of the chart (an error of the count). */
+    /**
+     * A message drawn in place of the chart: a text of the catalogs (the
+     * warning of insufficient memory, DV-16), never the text of an exception
+     * (task T261).
+     */
     public void setMessage(String text) {
         message = text;
         loading = false;

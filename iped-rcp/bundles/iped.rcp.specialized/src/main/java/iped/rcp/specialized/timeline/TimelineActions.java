@@ -72,6 +72,19 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * behind a {@link ProgressMonitorDialog}, cancelable, as the legacy modal
  * progress dialog; the listing in a Job. UI thread, unless a method says
  * otherwise.
+ *
+ * <p>
+ * No text of an exception reaches the screen (task T261; inventories TL-04 and
+ * TL-06): the legacy chart only prints its failures — the count
+ * ({@code IpedChartsPanel.createDataSets}), the query of the chart that does
+ * not parse ({@code IpedChartsPanel.getQuery}) and the workers that highlight
+ * and check ({@code BitSetHighlightWorker.java:160-161,190-191}). A filter of
+ * the chart that does not parse leaves its slot and the listing goes on
+ * without it ({@link #listAgain}); a failure reading the items of the bars
+ * goes to the log ({@link #listedItems(Bars, String)}); the count that fails is
+ * the part's ({@code TimelinePart}). Insufficient memory keeps the warning of
+ * the catalogs (DV-16). The SWTBot harness forces each failure through
+ * {@link #setFailureHook}.
  */
 public final class TimelineActions {
 
@@ -88,7 +101,25 @@ public final class TimelineActions {
         TOGGLE
     }
 
+    /** Where the test hook of the SWTBot harness can force a failure of the chart (task T261). */
+    public enum FailurePoint {
+        /** the count of the chart, at the start of its Job ({@code TimelinePart}) */
+        COUNT,
+        /**
+         * the filter of the chart, in the Job of {@link #listAgain}, right before
+         * it goes to its slot: an {@link IllegalArgumentException} thrown there
+         * is a filter that does not parse, as {@code TimelineQueries.filterQuery}
+         * throws it
+         */
+        FILTER,
+        /** the reading of the items of the bars, behind the progress dialog, before the items are read */
+        BAR_ITEMS
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(TimelineActions.class);
+
+    /** The test hook of the SWTBot harness, or {@code null} (task T261). */
+    private static volatile Consumer<FailurePoint> failureHook;
 
     private final TimelineSession chart;
     private final ICaseSessionManager sessions;
@@ -131,6 +162,27 @@ public final class TimelineActions {
         return Messages.getString("TimeLineGraph.filterLabel");
     }
 
+    /**
+     * Test hook of the SWTBot harness (task T261): {@code hook} runs at each
+     * {@link FailurePoint}, on the thread of the work, and may throw there to
+     * force the failure of that path; {@code null} for none (the default).
+     *
+     * @return the previous hook
+     */
+    public static Consumer<FailurePoint> setFailureHook(Consumer<FailurePoint> hook) {
+        Consumer<FailurePoint> previous = failureHook;
+        failureHook = hook;
+        return previous;
+    }
+
+    /** Runs the test hook at {@code point}, if there is one ({@link #setFailureHook}). Any thread. */
+    public static void failurePoint(FailurePoint point) {
+        Consumer<FailurePoint> hook = failureHook;
+        if (hook != null) {
+            hook.accept(point);
+        }
+    }
+
     // ------------------------------------------------------------------
     // the filter of the chart
 
@@ -143,11 +195,16 @@ public final class TimelineActions {
      *
      * <p>
      * Only a failure to put the filter is the chart's own: a filter of the
-     * chart that does not parse ({@code TimelineQueries.filterQuery}). A
-     * listing that fails after the filter is in its slot is not: the query of
-     * the listings, the newest search of the bar (task T222), may not parse.
-     * The filter of the chart then stays in its slot, as the filters of the
-     * other filterers do, and no dialog opens, as the legacy listings show none
+     * chart that does not parse ({@code TimelineQueries.filterQuery}). As the
+     * legacy, whose {@code getQuery} then prints the failure and gives no
+     * filter, and with no dialog (task T261), the filter of the chart leaves
+     * its slot ({@link TimelineState#withdraw}: the intervals and the events
+     * left out stay, as the legacy keeps them), the ERROR goes to the log, and
+     * the listing goes on without it. A listing that fails after the filter is
+     * in its slot is not the chart's: the query of the listings, the newest
+     * search of the bar (task T222), may not parse. The filter of the chart
+     * then stays in its slot, as the filters of the other filterers do, and no
+     * dialog opens, as the legacy listings show none
      * ({@code AppListener.updateFileListing}); one WARN with the message of the
      * parser (wave 5 integration, 2026-12-18; the empty listing of such a
      * query is task T257).
@@ -163,6 +220,7 @@ public final class TimelineActions {
         }
         Job job = Job.create("timeline-filter", monitor -> {
             try {
+                failurePoint(FailurePoint.FILTER);
                 if (!state().publishFor(sessions, session, filters, slotLabel())) {
                     return Status.CANCEL_STATUS;
                 }
@@ -170,9 +228,12 @@ public final class TimelineActions {
                 LOGGER.debug("Time chart filter not applied: {}", e.getMessage());
                 return Status.CANCEL_STATUS;
             } catch (IllegalArgumentException e) {
-                LOGGER.error("The filter of the time chart does not parse", e);
-                error(e.getMessage());
-                return Status.error(e.getMessage(), e);
+                // T261: the filter that does not parse leaves its slot, and the listing goes on without it
+                LOGGER.error("The filter of the time chart does not parse: the listing goes on without it", e);
+                if (sessions.getSession() != session) {
+                    return Status.CANCEL_STATUS;
+                }
+                state().withdraw(filters);
             } catch (RuntimeException e) {
                 LOGGER.error("Error applying the filter of the time chart", e);
                 return Status.error(String.valueOf(e.getMessage()), e);
@@ -388,7 +449,9 @@ public final class TimelineActions {
     /**
      * The items the table lists with a time stamp in {@code bars}, in the
      * order of the rows, each once, read behind a cancelable progress dialog;
-     * {@code null} when canceled or failed.
+     * {@code null} when canceled or failed. A failure goes to the log, with no
+     * dialog, as the legacy workers only print theirs (task T261); insufficient
+     * memory shows the warning of the catalogs (DV-16), the one of the count.
      */
     private List<IItemId> listedItems(Bars bars, String task) {
         AtomicReference<List<IItemId>> found = new AtomicReference<>();
@@ -397,6 +460,7 @@ public final class TimelineActions {
             new ProgressMonitorDialog(shell.get()).run(true, true, monitor -> {
                 monitor.beginTask(task, IProgressMonitor.UNKNOWN);
                 try {
+                    failurePoint(FailurePoint.BAR_ITEMS);
                     found.set(listedItems(bars, request, monitor));
                 } catch (CancellationException | SessionClosedException e) {
                     throw new InterruptedException(e.getMessage());
@@ -406,8 +470,12 @@ public final class TimelineActions {
             });
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
-            LOGGER.error("Error reading the items of the time chart", cause);
-            error(String.valueOf(cause.getMessage()));
+            if (cause instanceof OutOfMemoryError) {
+                LOGGER.error("Insufficient memory to read the items of the time chart", cause);
+                error(Messages.getString("TimeLineGraph.insufficientMemory"));
+            } else {
+                LOGGER.error("Error reading the items of the time chart", cause);
+            }
             return null;
         } catch (InterruptedException e) {
             LOGGER.debug("Time chart action canceled: {}", e.getMessage());
@@ -529,7 +597,10 @@ public final class TimelineActions {
 
     // ------------------------------------------------------------------
 
-    /** An error dialog with the title of the chart, on the UI thread. Any thread. */
+    /**
+     * An error dialog with the title of the chart, on the UI thread: a text of
+     * the catalogs, never the text of an exception (task T261). Any thread.
+     */
     void error(String message) {
         Shell parent = shell.get();
         if (parent == null || parent.isDisposed()) {

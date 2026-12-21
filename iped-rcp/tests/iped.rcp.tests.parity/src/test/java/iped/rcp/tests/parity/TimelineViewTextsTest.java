@@ -21,6 +21,7 @@ import java.util.TimeZone;
 import org.jfree.chart.ChartColor;
 import org.junit.jupiter.api.Test;
 
+import iped.rcp.core.i18n.Messages;
 import iped.rcp.specialized.timeline.SeriesPalette;
 import iped.rcp.specialized.timeline.TimeAxisTicks;
 import iped.rcp.specialized.timeline.TimeAxisTicks.Field;
@@ -36,8 +37,9 @@ import iped.rcp.specialized.timeline.TimelineFormats;
  * zone of the chart (DV-101: the legacy week year shows 31/12/2024 as
  * 31/12/2025); the texts of the dialog of the intervals read and write the
  * year 292278994 of the end of "after a date" without a sign and refuse what
- * does not exist; the ticks of the date axis have the labels in two levels of
- * the legacy axis.
+ * does not exist, a date out of the native picker in {@code dd/MM/yyyy} in
+ * every language (task T269); the ticks of the date axis have the labels in two
+ * levels of the legacy axis.
  */
 class TimelineViewTextsTest {
 
@@ -88,9 +90,55 @@ class TimelineViewTextsTest {
     }
 
     /**
-     * The fields of the dialog of the intervals: the patterns of the catalogs,
-     * the year of more than four digits written and read without a sign, and
-     * nothing that does not exist.
+     * Task T269 (inventory TL-11; DV-144): the date of the dialog of the
+     * intervals out of the range of the native picker — the end of "after a
+     * date", the year 292278994, or a date before 1752 — is written, read and
+     * put back in {@code dd/MM/yyyy} in each of the six languages of the UI,
+     * the pattern of the legacy {@code JDateChooser}
+     * ({@code IntervalDefinitionDialog.java:245,254}), whatever the pattern of
+     * the catalog of the language ({@code IntervalDefinitionDialog.dateFormat}):
+     * in English and in Portuguese the catalog says {@code MM/dd/yyyy}, which
+     * the dialog wrote before ({@code 08/17/292278994}); in the other four it
+     * says {@code dd/MM/yyyy}, and the text is the one of before. A text in the
+     * pattern of the root catalog is refused when it is not a date in
+     * {@code dd/MM/yyyy}.
+     */
+    @Test
+    void theDateOutOfTheNativePickerIsDayMonthYearInEveryLanguage() throws Throwable {
+        LocalDate far = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(Long.MAX_VALUE), UTC).toLocalDate();
+        // the legacy JDateChooser of the dialog shows and reads every date in dd/MM/yyyy
+        SimpleDateFormat chooser = new SimpleDateFormat("dd/MM/yyyy", Locale.ROOT);
+        chooser.setTimeZone(TimeZone.getTimeZone("UTC"));
+        assertEquals("17/08/292278994", chooser.format(new Date(Long.MAX_VALUE)), "the legacy date chooser");
+        assertEquals("dd/MM/yyyy", TimelineFormats.DIALOG_DATE_PATTERN);
+        for (String tag : List.of("en", "pt-BR", "de-DE", "es-AR", "fr-FR", "it-IT")) {
+            Locale locale = Locale.forLanguageTag(tag);
+            UiLocale.run(locale, () -> {
+                String catalog = Messages.getString("IntervalDefinitionDialog.dateFormat");
+                assertEquals("17/08/292278994", TimelineFormats.dialogDate(far), tag + ": the end of 'after a date'");
+                assertEquals(far, TimelineFormats.parseDialogDate("17/08/292278994"), tag + ": read back");
+                assertNull(TimelineFormats.parseDialogDate("08/17/292278994"),
+                        tag + ": the pattern of the root catalog is refused (the 17th month)");
+                assertEquals("05/03/1500", TimelineFormats.dialogDate(LocalDate.of(1500, 3, 5)),
+                        tag + ": any date out of the picker");
+                assertEquals(LocalDate.of(1500, 3, 5), TimelineFormats.parseDialogDate("05/03/1500"), tag);
+                if (locale.getLanguage().equals("en") || locale.getLanguage().equals("pt")) {
+                    assertEquals("MM/dd/yyyy", catalog, tag + ": the pattern of the catalog");
+                    assertEquals("08/17/292278994", TimelineFormats.formatDate(far, catalog),
+                            tag + ": the text before T269");
+                } else {
+                    assertEquals("dd/MM/yyyy", catalog, tag + ": the pattern of the catalog");
+                    assertEquals(TimelineFormats.formatDate(far, catalog), TimelineFormats.dialogDate(far),
+                            tag + ": the text of before");
+                }
+            });
+        }
+    }
+
+    /**
+     * The fields of the dialog of the intervals: the patterns of the date and
+     * of the time, the year of more than four digits written and read without
+     * a sign, and nothing that does not exist.
      */
     @Test
     void theFieldsOfTheDialogReadWhatTheyWriteAndRefuseTheRest() {

@@ -421,6 +421,25 @@ public final class TimelineState {
     }
 
     /**
+     * Takes the filter of the chart out of slot {@link #SLOT} of
+     * {@code filters} and keeps the intervals and the events left out (task
+     * T261): the filter of the chart that does not parse
+     * ({@link TimelineQueries#filterQuery} threw), for which the legacy
+     * {@code getQuery} prints the failure and gives no filter, its intervals
+     * kept. This state no longer counts its filter as published, so
+     * {@link #bind} does not take its intervals for a filter cleared from
+     * outside. The caller lists the results again. Any thread.
+     */
+    public void withdraw(FilterStateService filters) {
+        Objects.requireNonNull(filters, "filters");
+        synchronized (lock) {
+            // under the lock, as in publish: the listener of bind sees the state it follows
+            published = false;
+            filters.clear(SLOT);
+        }
+    }
+
+    /**
      * Follows the slot of {@code filters} (task T140): once the filter this
      * state published leaves the slot from outside, the intervals and the
      * events left out go ({@link #clearFilters}). Returns the unsubscriber.
