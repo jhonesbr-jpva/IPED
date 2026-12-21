@@ -1171,7 +1171,8 @@ public class HexViewerTest {
      * color a control reports does not tell it ({@link #recolored}). UI thread.
      */
     private static boolean coloredByTheme(IThemeEngine engine, Control control) {
-        // the engine has a style only for the widgets it met: one of a part never shown is new to it
+        // getStyle answers null also for a widget the engine never styled, which would pass for one without a rule:
+        // style it first, as the skin listener of the engine does when a widget is created
         engine.applyStyles(control, false);
         CSSStyleDeclaration style = engine.getStyle(control);
         return style != null && Stream.of("background", "background-color", "color") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
