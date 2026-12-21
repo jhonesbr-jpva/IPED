@@ -23,11 +23,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.MatchAllDocsQuery;
@@ -80,6 +80,7 @@ import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.w3c.dom.css.CSSStyleDeclaration;
 
 import iped.data.IItem;
 import iped.data.IItemId;
@@ -879,8 +880,9 @@ public class HexViewerTest {
      * ({@code HexViewerPlus.java:432-442}): the font and the cursor in the
      * foreground, the backgrounds and the header mixed with gray, on the
      * printed canvas too; the color boxes of the settings dialog show the same
-     * colors; "save default" in the dark theme writes no color; the other
-     * subclasses of {@code Canvas} of the application keep their colors; in the
+     * colors; "save default" in the dark theme writes no color; no rule of the
+     * dark theme gives a color to the other subclasses of {@code Canvas} of the
+     * application, whichever parts exist by then ({@link #recolored}); in the
      * light theme the code area paints with the legacy defaults, as before.
      */
     @Test
@@ -900,14 +902,19 @@ public class HexViewerTest {
         ITheme before = ui(engine::getActiveTheme);
         assumeTrue("no active theme to put back", before != null);
         Map<Control, RGB> others = ui(() -> {
-            // a subclass of Canvas that css/dark.css does not name, besides those of the application
+            // two subclasses of Canvas that css/dark.css does not name, besides those of the application, in a window
+            // with the background mode of the workbench windows, so that the leg meets both cases on its own: the one
+            // without scroll bars reports the background around it, as the chart of the timeline, the other its own
             Shell probe = new Shell(Display.getDefault());
             probe.setText("T267 other canvas"); //$NON-NLS-1$
             probeShells.add(probe);
+            probe.setBackgroundMode(SWT.INHERIT_DEFAULT);
             probe.setLayout(new FillLayout());
-            new org.eclipse.swt.widgets.Canvas(probe, SWT.NONE) {
-                // nothing of its own: it only must keep its colors
-            };
+            for (int style : new int[] { SWT.NONE, SWT.V_SCROLL }) {
+                new org.eclipse.swt.widgets.Canvas(probe, style) {
+                    // nothing of its own: the dark theme must give it no color
+                };
+            }
             probe.setSize(160, 100);
             probe.open();
             return otherCanvasColors();
@@ -934,10 +941,10 @@ public class HexViewerTest {
             assertTrue("no color saved in the dark theme either (DV-106): " + written,
                     written.stringPropertyNames().stream().noneMatch(key -> key.startsWith("color."))); //$NON-NLS-1$
             dark.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
-            Map<Control, RGB> kept = ui(() -> colorsOf(others.keySet()));
-            Map<Control, RGB> keptBefore = new LinkedHashMap<>(others);
-            keptBefore.keySet().retainAll(kept.keySet());
-            assertEquals("the other subclasses of Canvas keep their colors", keptBefore, kept);
+            assertTrue("the CSS engine tells that the dark theme names the code area",
+                    ui(() -> coloredByTheme(engine, canvas)));
+            assertEquals("the dark theme gives no color to the other subclasses of Canvas", List.of(),
+                    ui(() -> recolored(engine, others)));
 
             switchTheme(engine, ThemeManager.NATIVE_THEME_ID, stamp);
             RGB light = ui(() -> canvas.getBackground().getRGB());
@@ -948,8 +955,8 @@ public class HexViewerTest {
             SWTBot lightDialog = openSettings(viewer);
             assertSwatches(lightDialog, legacy, "the light theme");
             lightDialog.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
-            LOGGER.info("T267: hex code area {} / {} under the dark theme, palette {}; {} other Canvas subclasses kept"
-                    + " their colors", background, foreground, mix, others.size());
+            LOGGER.info("T267: hex code area {} / {} under the dark theme, palette {}; no color of the theme for {}"
+                    + " other Canvas subclasses", background, foreground, mix, others.size());
         } finally {
             ui(() -> {
                 engine.setTheme(before, false);
@@ -1116,7 +1123,7 @@ public class HexViewerTest {
      * The backgrounds of the subclasses of {@code Canvas} of the application
      * and of this test, in every shell, other than the code area and the
      * gallery, which the dark theme names (the timeline, its legend and the
-     * image viewer, when created, and the probe of the test). UI thread.
+     * image viewer, when created, and the probes of the test). UI thread.
      */
     private static Map<Control, RGB> otherCanvasColors() {
         Map<Control, RGB> colors = new LinkedHashMap<>();
@@ -1126,15 +1133,48 @@ public class HexViewerTest {
         return colors;
     }
 
-    /** The backgrounds of {@code controls}, those still alive. UI thread. */
-    private static Map<Control, RGB> colorsOf(Set<Control> controls) {
-        Map<Control, RGB> colors = new LinkedHashMap<>();
-        for (Control control : controls) {
-            if (!control.isDisposed()) {
-                colors.put(control, control.getBackground().getRGB());
+    /**
+     * The canvases of {@code before}, of those still alive, that the theme in
+     * use recolored: a rule of its style sheet gives them a color, or they
+     * report a background that is neither the one they had then nor that of
+     * the composite around them. The background around them is no color of
+     * their own: the renderer makes the workbench windows with
+     * {@code SWT.INHERIT_DEFAULT} ({@code WBWRenderer}), and in them SWT gives
+     * a composite without scroll bars the background of its parent
+     * ({@code Control.findBackgroundControl}). So the chart of the timeline
+     * reports that of its {@code SashForm}, which the theme darkens, and its
+     * legend, which has a scroll bar, the default of the widget. UI thread.
+     */
+    private static List<String> recolored(IThemeEngine engine, Map<Control, RGB> before) {
+        List<String> recolored = new ArrayList<>();
+        before.forEach((canvas, former) -> {
+            if (canvas.isDisposed()) {
+                return;
             }
-        }
-        return colors;
+            boolean colored = coloredByTheme(engine, canvas);
+            RGB shown = canvas.getBackground().getRGB();
+            RGB around = canvas.getParent().getBackground().getRGB();
+            String found = canvas.getClass().getName() + ": colored by a rule " + colored + ", background " + former
+                    + " -> " + shown + ", around it " + around;
+            LOGGER.info("T267: {}", found);
+            if (colored || !shown.equals(former) && !shown.equals(around)) {
+                recolored.add(found);
+            }
+        });
+        return recolored;
+    }
+
+    /**
+     * Whether a rule of the style sheet in use gives {@code control} itself a
+     * background or a text color, as the CSS engine computes its style. The
+     * color a control reports does not tell it ({@link #recolored}). UI thread.
+     */
+    private static boolean coloredByTheme(IThemeEngine engine, Control control) {
+        // the engine has a style only for the widgets it met: one of a part never shown is new to it
+        engine.applyStyles(control, false);
+        CSSStyleDeclaration style = engine.getStyle(control);
+        return style != null && Stream.of("background", "background-color", "color") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                .anyMatch(property -> style.getPropertyCSSValue(property) != null);
     }
 
     private static void collectOtherCanvases(Composite parent, Map<Control, RGB> colors) {

@@ -35,4 +35,5 @@ Import-Package: jakarta.annotation,
  org.osgi.framework,
  org.osgi.framework.hooks.weaving,
  org.osgi.service.event,
- org.sleuthkit.datamodel
+ org.sleuthkit.datamodel,
+ org.w3c.dom.css
