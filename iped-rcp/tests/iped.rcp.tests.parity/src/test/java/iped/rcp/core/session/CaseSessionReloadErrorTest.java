@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ import org.apache.logging.log4j.core.config.Property;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
+import org.apache.lucene.index.MultiReader;
 import org.apache.lucene.store.FSDirectory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -91,8 +93,8 @@ class CaseSessionReloadErrorTest {
     @Test
     void aLinkageErrorOfAReloadKeepsThePreviousSourceAndTheNextReloadSwapsIt() throws Exception {
         Path caseDir = CaseSessionLinkageErrorTest.caseLayout(tmp.resolve("case"));
-        FakeSource first = new FakeSource();
-        FakeSource second = new FakeSource();
+        FakeSource first = new FakeSource(caseDir);
+        FakeSource second = new FakeSource(caseDir);
         List<Object> script = Collections.synchronizedList(new ArrayList<>(List.of(first,
                 new UnsatisfiedLinkError(SLEUTHKIT_ERROR),
                 new NoClassDefFoundError("org/sleuthkit/datamodel/SleuthkitJNI"), second)));
@@ -132,7 +134,8 @@ class CaseSessionReloadErrorTest {
             assertEquals(1, reloaded.get());
             assertEquals(0, first.closed.get(), "the replaced source is retired until the next reload");
             assertEquals(List.of(), log.lines(Level.WARN));
-            assertTrue(log.lines(Level.INFO).stream().anyMatch(line -> line.startsWith("INFO Near-live reload: source reopened")),
+            assertTrue(log.lines(Level.INFO).stream()
+                    .anyMatch(line -> line.startsWith("INFO Near-live reload: source reopened")),
                     log.lines(Level.INFO).toString());
         } finally {
             sessions.close();
@@ -152,8 +155,8 @@ class CaseSessionReloadErrorTest {
     @Test
     void theCommitMonitorRetriesAfterALinkageErrorOfAReload() throws Exception {
         Path caseDir = nearLiveCase(tmp.resolve("case"));
-        FakeSource first = new FakeSource();
-        FakeSource second = new FakeSource();
+        FakeSource first = new FakeSource(caseDir);
+        FakeSource second = new FakeSource(caseDir);
         MonitorThreads monitor = new MonitorThreads();
         AtomicInteger calls = new AtomicInteger();
         CaseSessionService sessions = new CaseSessionService(caseDirs -> {
@@ -170,7 +173,7 @@ class CaseSessionReloadErrorTest {
 
         try (LogCapture log = new LogCapture(CaseSessionService.class, CommitMonitor.class);
                 FSDirectory directory = FSDirectory.open(indexOf(caseDir));
-                IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig())) {
+                IndexWriter writer = new IndexWriter(directory, consolidations())) {
             CaseSession session = sessions.open(List.of(caseDir));
             assertTrue(session.isInteractive(), "the case is still being processed: near-live mode");
             log.clear();
@@ -198,6 +201,7 @@ class CaseSessionReloadErrorTest {
             sessions.close();
         }
         monitor.assertEnded(null);
+        assertEquals(3, calls.get(), "no other reload than the ones of the two consolidations");
         assertEquals(1, first.closed.get());
         assertEquals(1, second.closed.get());
     }
@@ -211,7 +215,7 @@ class CaseSessionReloadErrorTest {
     @Test
     void anotherErrorEndsTheCommitMonitorWithAnErrorInTheLog() throws Exception {
         Path caseDir = nearLiveCase(tmp.resolve("case"));
-        FakeSource first = new FakeSource();
+        FakeSource first = new FakeSource(caseDir);
         OutOfMemoryError error = new OutOfMemoryError("Java heap space (T254 test)");
         MonitorThreads monitor = new MonitorThreads();
         AtomicInteger calls = new AtomicInteger();
@@ -225,7 +229,7 @@ class CaseSessionReloadErrorTest {
 
         try (LogCapture log = new LogCapture(CaseSessionService.class, CommitMonitor.class);
                 FSDirectory directory = FSDirectory.open(indexOf(caseDir));
-                IndexWriter writer = new IndexWriter(directory, new IndexWriterConfig())) {
+                IndexWriter writer = new IndexWriter(directory, consolidations())) {
             CaseSession session = sessions.open(List.of(caseDir));
             assertTrue(session.isInteractive(), "the case is still being processed: near-live mode");
             log.clear();
@@ -289,6 +293,15 @@ class CaseSessionReloadErrorTest {
         return caseDir.resolve(IPEDSource.MODULE_DIR).resolve(IPEDSource.INDEX_DIR);
     }
 
+    /**
+     * The writer of the consolidations of a test: it does not commit when it
+     * closes, so the monitor, alive until the session closes, sees no other
+     * consolidation than the ones of the test.
+     */
+    private static IndexWriterConfig consolidations() {
+        return new IndexWriterConfig().setCommitOnClose(false);
+    }
+
     /** A new consolidation: a new commit generation of the index. */
     private static void consolidate(IndexWriter writer) throws IOException {
         writer.addDocument(new Document());
@@ -315,23 +328,54 @@ class CaseSessionReloadErrorTest {
         }
     }
 
-    /** A source without an index, whose closes are counted. */
+    /**
+     * A source of one case without an index, whose closes are counted. The
+     * session takes its case folders from the atomic sources (the paths the
+     * reloads reopen and the monitor watches), so it has one, over the case
+     * folder, made without the constructor of {@link IPEDSource} (which opens
+     * the case on disk), as {@code InMemoryCase} makes its own: only what the
+     * open and the reloads read is set, the case and module folders and an
+     * empty reader (no data source to check, no Sleuthkit image).
+     */
     private static final class FakeSource extends IPEDMultiSource {
 
         final AtomicInteger closed = new AtomicInteger();
 
-        FakeSource() {
-            super(new ArrayList<IIPEDSource>());
+        FakeSource(Path caseDir) {
+            super(new ArrayList<IIPEDSource>(List.of(atomic(caseDir))));
         }
 
         @Override
         public void init() {
-            // nothing to open: no atomic sources, no configuration loaded
+            // nothing to open: no index, no configuration loaded
         }
 
         @Override
         public void close() {
             closed.incrementAndGet();
+        }
+
+        private static IPEDSource atomic(Path caseDir) {
+            try {
+                Class<?> unsafeType = Class.forName("sun.misc.Unsafe");
+                Field theUnsafe = unsafeType.getDeclaredField("theUnsafe");
+                theUnsafe.setAccessible(true);
+                Object unsafe = theUnsafe.get(null);
+                IPEDSource atomic = (IPEDSource) unsafeType.getMethod("allocateInstance", Class.class)
+                        .invoke(unsafe, IPEDSource.class);
+                set(atomic, "casePath", caseDir.toFile());
+                set(atomic, "moduleDir", caseDir.resolve(IPEDSource.MODULE_DIR).toFile());
+                set(atomic, "reader", new MultiReader());
+                return atomic;
+            } catch (ReflectiveOperationException | IOException e) {
+                throw new IllegalStateException("Could not make the atomic source of the test case", e);
+            }
+        }
+
+        private static void set(IPEDSource atomic, String name, Object value) throws ReflectiveOperationException {
+            Field field = IPEDSource.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.set(atomic, value);
         }
     }
 
