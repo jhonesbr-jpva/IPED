@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -17,6 +18,7 @@ import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
@@ -35,6 +37,7 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItem;
 import iped.io.SeekableInputStream;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.viewers.hex.HexSettings.ColorKey;
 import iped.rcp.viewers.spi.ContentViewer;
 import iped.rcp.viewers.spi.HitNavigator;
 import iped.rcp.viewers.spi.ViewerHost;
@@ -762,8 +765,17 @@ public final class HexViewer implements ContentViewer {
             public void save(HexSettings values) {
                 saveDefaultSettings(values);
             }
-        }, this::applySettings, canvas::paletteOf);
+        }, this::applySettings, this::shownColors);
         dialog.open();
+    }
+
+    /**
+     * The colors the code area paints with for {@code values} under the theme
+     * of now (task T267), which the color boxes of the settings dialog show;
+     * the colors of {@code values} once the code area is gone.
+     */
+    private Map<ColorKey, RGB> shownColors(HexSettings values) {
+        return canvas == null || canvas.isDisposed() ? values.palette(null, null) : canvas.paletteOf(values);
     }
 
     /** Applies the settings while the dialog changes them (the legacy dialog applied each change at once). */
