@@ -28,6 +28,7 @@ import iped.rcp.core.session.SourceSnapshot;
 import iped.rcp.core.trees.AiFiltersModel;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.common.FilterClearWatch;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -39,6 +40,15 @@ import jakarta.inject.Inject;
  * (legacy {@code AIFiltersLoader} via {@link AiFiltersModel}); selection is
  * combined as SHOULD node queries (legacy {@code AIFiltersTreeListener}).
  * Cases without the AI filters config simply render an empty tree.
+ *
+ * <p>
+ * A clear of the filter of the tree that the tree did not make — "Clear" of
+ * the filters panel, the box and "Clear filters" of the tree in the list of
+ * the applied filters — takes the selection out without listing again, as the
+ * legacy {@code AIFiltersTreeListener.clearFilter}
+ * ({@code AIFiltersTreeListener.java:97-103}; task T260, inventory FI-15;
+ * {@link FilterClearWatch}): a later click on the node that was selected
+ * applies the filter again.
  */
 public class AiFiltersTreePart {
 
@@ -66,6 +76,9 @@ public class AiFiltersTreePart {
     /** The topics of the tree (task T195); closed when the part goes. */
     private UiEventSubscriptions subscriptions;
 
+    /** Takes the selection out when the filter of the tree is cleared (task T260); closed when the part goes. */
+    private FilterClearWatch clears;
+
     private TreeViewer viewer;
     private AiFiltersModel model;
     private boolean filterApplied;
@@ -84,6 +97,8 @@ public class AiFiltersTreePart {
         parent.setLayout(new FillLayout());
         viewer = new TreeViewer(parent, SWT.MULTI | SWT.H_SCROLL | SWT.V_SCROLL | SWT.BORDER);
         viewer.getTree().setData(SearchBarPart.SWTBOT_KEY, TREE_WIDGET_ID);
+        clears = new FilterClearWatch(filterState, parent.getDisplay(), this::emptySelection,
+                FilterStateService.AI_FILTERS);
         viewer.setContentProvider(new NodeContentProvider());
         viewer.setLabelProvider(new LabelProvider() {
             @Override
@@ -108,11 +123,14 @@ public class AiFiltersTreePart {
         }
     }
 
-    /** The part goes: no event reaches it any more (task T195). */
+    /** The part goes: no event nor clear of the filters reaches it any more (tasks T195 and T260). */
     @PreDestroy
     void unsubscribe() {
         if (subscriptions != null) {
             subscriptions.close();
+        }
+        if (clears != null) {
+            clears.close();
         }
     }
 
@@ -197,7 +215,8 @@ public class AiFiltersTreePart {
         if (query == null) {
             if (filterApplied) {
                 filterApplied = false;
-                filterState.clear(FilterStateService.AI_FILTERS);
+                // the tree takes its own filter out: its selection stays (task T260)
+                clears.own(() -> filterState.clear(FilterStateService.AI_FILTERS));
                 SearchJobs.refresh(searchService);
             }
             return;
@@ -208,6 +227,22 @@ public class AiFiltersTreePart {
         filterState.setQueryFilter(FilterStateService.AI_FILTERS, query, selectionLabel(selected),
                 DefinedFilter.of(selected.stream().map(AiFiltersTreePart::localizedName).toList()));
         SearchJobs.refresh(searchService);
+    }
+
+    /**
+     * The filter of the tree was cleared by "Clear" of the filters panel or by
+     * the list of the applied filters (task T260; legacy
+     * {@code AIFiltersTreeListener.clearFilter}): the selection goes, without
+     * a selection event, so nothing lists again (the clear lists); a click on
+     * the node selected before is a new choice, which filters again. UI
+     * thread.
+     */
+    private void emptySelection() {
+        if (viewer == null || viewer.getTree().isDisposed()) {
+            return;
+        }
+        filterApplied = false;
+        viewer.getTree().deselectAll();
     }
 
     private static String localizedName(SimpleFilterNode node) {

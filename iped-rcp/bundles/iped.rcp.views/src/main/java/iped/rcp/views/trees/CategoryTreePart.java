@@ -31,6 +31,7 @@ import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.common.FilterClearWatch;
 import iped.rcp.views.common.IconSizes;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -42,6 +43,15 @@ import jakarta.inject.Inject;
  * {@code name (count)} labels), multi-selection combined as SHOULD term
  * queries — the exact filter of the legacy {@code CategoryTreeListener}.
  * Selecting the root (or nothing) clears the filter.
+ *
+ * <p>
+ * A clear of the filter of the tree that the tree did not make — "Clear" of
+ * the filters panel, the box and "Clear filters" of the tree in the list of
+ * the applied filters — takes the selection out without listing again, as the
+ * legacy {@code CategoryTreeListener.clearFilter}
+ * ({@code CategoryTreeListener.java:101-107}; task T260, inventory FI-15;
+ * {@link FilterClearWatch}): a later click on the category that was selected
+ * applies the filter again.
  */
 public class CategoryTreePart {
 
@@ -71,6 +81,9 @@ public class CategoryTreePart {
     /** The topics of the tree (task T195); closed when the part goes. */
     private UiEventSubscriptions subscriptions;
 
+    /** Takes the selection out when the filter of the tree is cleared (task T260); closed when the part goes. */
+    private FilterClearWatch clears;
+
     private TreeViewer viewer;
     private Query lastApplied;
 
@@ -85,6 +98,8 @@ public class CategoryTreePart {
         parent.setLayout(new FillLayout());
         viewer = new TreeViewer(parent, SWT.MULTI | SWT.H_SCROLL | SWT.V_SCROLL | SWT.BORDER);
         viewer.getTree().setData(SearchBarPart.SWTBOT_KEY, TREE_WIDGET_ID);
+        clears = new FilterClearWatch(filterState, parent.getDisplay(), this::emptySelection,
+                FilterStateService.CATEGORIES);
         viewer.setContentProvider(new CategoryContentProvider());
         icons = new CategoryIcons(parent.getDisplay());
         viewer.setLabelProvider(new CategoryLabelProvider());
@@ -107,11 +122,14 @@ public class CategoryTreePart {
         }
     }
 
-    /** The part goes: no event reaches it any more (task T195). */
+    /** The part goes: no event nor clear of the filters reaches it any more (tasks T195 and T260). */
     @PreDestroy
     void unsubscribe() {
         if (subscriptions != null) {
             subscriptions.close();
+        }
+        if (clears != null) {
+            clears.close();
         }
     }
 
@@ -171,11 +189,28 @@ public class CategoryTreePart {
         }
         lastApplied = query;
         if (query == null) {
-            filterState.clear(FilterStateService.CATEGORIES);
+            // the tree takes its own filter out: its selection stays (task T260)
+            clears.own(() -> filterState.clear(FilterStateService.CATEGORIES));
         } else {
             filterState.setQueryFilter(FilterStateService.CATEGORIES, query, selectionLabel(selected));
         }
         SearchJobs.refresh(searchService);
+    }
+
+    /**
+     * The filter of the tree was cleared by "Clear" of the filters panel or by
+     * the list of the applied filters (task T260; legacy
+     * {@code CategoryTreeListener.clearFilter}): the selection goes, without a
+     * selection event, so nothing lists again (the clear lists); a click on
+     * the category selected before is a new choice, which filters again. UI
+     * thread.
+     */
+    private void emptySelection() {
+        if (viewer == null || viewer.getTree().isDisposed()) {
+            return;
+        }
+        lastApplied = null;
+        viewer.getTree().deselectAll();
     }
 
     private static String selectionLabel(List<Category> selected) {

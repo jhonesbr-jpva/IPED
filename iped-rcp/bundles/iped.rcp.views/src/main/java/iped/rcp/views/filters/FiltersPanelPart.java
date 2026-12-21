@@ -57,6 +57,7 @@ import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.ResultSelectionLink;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.common.FilterClearWatch;
 import iped.rcp.views.similarity.SimilarityActions;
 import iped.viewers.api.IQueryFilter;
 import iped.viewers.api.IResultSetFilter;
@@ -140,6 +141,18 @@ import jakarta.inject.Inject;
  * {@link FilterStateService#getNumFilters}, the timeline view of the results
  * table included): "Clear Filter" with one, "Clear Filters" with more, and
  * out of the layout without a filter, from the creation of the part on.
+ *
+ * <p>
+ * A clear of the filter of the combo that the panel did not make itself —
+ * "Clear" of every filter, the box and "Clear filters" of the combo filterer
+ * in the list of the applied filters, which take out the saved filter and the
+ * special entry — takes the choice of the list of the saved filters out, with
+ * the expression emptied, without listing again, as the legacy combo goes back
+ * to its first entry, {@code [No filter]} ({@code FilterManager.java:554-559};
+ * task T260, inventory FI-15; {@link FilterClearWatch}): here no row is
+ * selected and the expression is empty, the state "Update" applies as
+ * {@code [No filter]}. A saved filter and a special entry that replace each
+ * other through "Update" keep the row chosen.
  */
 public class FiltersPanelPart {
 
@@ -186,6 +199,12 @@ public class FiltersPanelPart {
 
     /** The topics of the panel (task T195); closed when the part goes. */
     private UiEventSubscriptions subscriptions;
+
+    /**
+     * Takes the choice of the saved filters out when the filter of the combo
+     * is cleared (task T260); closed when the part goes.
+     */
+    private FilterClearWatch comboClears;
 
     private SavedFiltersStore store;
     private List savedList;
@@ -255,6 +274,9 @@ public class FiltersPanelPart {
         expressionText.setLayoutData(expressionData);
         expressionText.setToolTipText(Messages.getString("FilterManager.Expression.Tip"));
         expressionText.setData(SearchBarPart.SWTBOT_KEY, EXPRESSION_WIDGET_ID);
+        // T260: the saved filter and the special entry are the slots of the legacy combo filterer
+        comboClears = new FilterClearWatch(filterState, parent.getDisplay(), this::emptySavedChoice,
+                FilterStateService.SAVED_FILTER, FilterStateService.COMBO);
         // an expression typed with a special entry chosen is an expression of its own
         expressionText.addListener(SWT.Modify, event -> {
             if (!expressionText.getText().isEmpty() && selectedEntry() instanceof ComboFilters.Entry) {
@@ -495,16 +517,19 @@ public class FiltersPanelPart {
         if (session == null) {
             return;
         }
+        // the panel's own changes of the slots of the combo: the list keeps its choice (task T260)
         if (selectedEntry() instanceof ComboFilters.Entry entry) {
             // a special entry of the combo replaces the saved filter (task T112)
-            ComboFilters.apply(filterState, entry);
+            comboClears.own(() -> ComboFilters.apply(filterState, entry));
             SearchJobs.refresh(searchService);
             return;
         }
         if (expression.isBlank()) {
             // no special entry and no expression: the legacy [No filter] of the combo
-            filterState.clear(FilterStateService.SAVED_FILTER);
-            ComboFilters.apply(filterState, null);
+            comboClears.own(() -> {
+                filterState.clear(FilterStateService.SAVED_FILTER);
+                ComboFilters.apply(filterState, null);
+            });
             SearchJobs.refresh(searchService);
             return;
         }
@@ -512,14 +537,32 @@ public class FiltersPanelPart {
             Query query = new QueryBuilder(session.getSource()).getQuery(expression);
             String raw = selectedRawName();
             // the saved filter replaces the special entry of the combo (task T112)
-            ComboFilters.apply(filterState, null);
-            filterState.setQueryFilter(FilterStateService.SAVED_FILTER, query,
-                    raw != null ? SavedFiltersStore.localizedName(raw) : expression);
+            comboClears.own(() -> {
+                ComboFilters.apply(filterState, null);
+                filterState.setQueryFilter(FilterStateService.SAVED_FILTER, query,
+                        raw != null ? SavedFiltersStore.localizedName(raw) : expression);
+            });
             SearchJobs.refresh(searchService);
         } catch (Exception e) {
             MessageDialog.openError(savedList.getShell(), Messages.getString("UISearcher.Error.Title"),
                     Messages.getString("UISearcher.Error.Msg") + " " + e.getMessage());
         }
+    }
+
+    /**
+     * The filter of the combo was cleared by "Clear" of every filter or by the
+     * list of the applied filters (task T260; legacy
+     * {@code FilterManager.clearFilter}, which puts the combo back on its
+     * first entry, {@code [No filter]}, without listing again): no row of the
+     * list is chosen and the expression is empty, the {@code [No filter]} of
+     * "Update"; nothing lists again (the clear lists). UI thread.
+     */
+    private void emptySavedChoice() {
+        if (savedList == null || savedList.isDisposed()) {
+            return;
+        }
+        savedList.deselectAll();
+        expressionText.setText(""); //$NON-NLS-1$
     }
 
     /**
@@ -905,6 +948,10 @@ public class FiltersPanelPart {
         // T195: no event reaches the part any more
         if (subscriptions != null) {
             subscriptions.close();
+        }
+        // T260: nor a clear of the filter of the combo
+        if (comboClears != null) {
+            comboClears.close();
         }
         if (unsubscribe != null) {
             unsubscribe.run();

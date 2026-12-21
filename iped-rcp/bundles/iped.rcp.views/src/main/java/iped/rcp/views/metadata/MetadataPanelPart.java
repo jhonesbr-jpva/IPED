@@ -53,6 +53,7 @@ import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
+import iped.rcp.views.common.FilterClearWatch;
 import iped.rcp.views.common.SelectAllKey;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -123,7 +124,12 @@ import jakarta.inject.Inject;
  * property, the sort, the scale and the filter fields stay, and so do the
  * values counted ({@link FacetValues#cleared()}), which another sort or the
  * value filter list again, as in the legacy panel; the next count lists the
- * values anew.
+ * values anew. The box and "Clear filters" of the panel in the list of the
+ * applied filters, which clear only the facet filter, empty the list the same
+ * way, as the legacy {@code clearFilter} they call (task T260, inventory
+ * FI-15; {@link FilterClearWatch}); the facet filter the panel takes out
+ * itself — "Clear" of the panel, the suspension of a recount — leaves the list
+ * to the panel.
  */
 public class MetadataPanelPart {
 
@@ -172,8 +178,11 @@ public class MetadataPanelPart {
     /** The topics of the panel (task T195); closed when the part goes. */
     private UiEventSubscriptions subscriptions;
 
-    /** Takes the clear-all listener of the panel out of the filters (task T193). */
-    private Runnable stopClearAll;
+    /**
+     * Empties the list of values when the facet filter, or every filter, is
+     * cleared (tasks T193 and T260); closed when the part goes.
+     */
+    private FilterClearWatch clears;
 
     private Combo groupCombo;
     private Combo fieldCombo;
@@ -335,19 +344,20 @@ public class MetadataPanelPart {
                 .on(UiEventTopics.CASE_OPENED, Object.class, this::onCaseOpened)
                 .on(UiEventTopics.CASE_RELOADED, Object.class, this::onCaseReloaded)
                 .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed);
-        // T193: the clear of all the filters empties the list of values
-        stopClearAll = filterState.addClearAllListener(this::filtersClearedAll);
+        // T193 and T260: the clear of all the filters and of the facet filter empty the list of values
+        clears = new FilterClearWatch(filterState, parent.getDisplay(), this::emptyValues,
+                FilterStateService.METADATA);
         loadGroups();
     }
 
-    /** The part goes: no event nor clear of the filters reaches it any more (tasks T195 and T193). */
+    /** The part goes: no event nor clear of the filters reaches it any more (tasks T195, T193 and T260). */
     @PreDestroy
     void unsubscribe() {
         if (subscriptions != null) {
             subscriptions.close();
         }
-        if (stopClearAll != null) {
-            stopClearAll.run();
+        if (clears != null) {
+            clears.close();
         }
     }
 
@@ -433,7 +443,8 @@ public class MetadataPanelPart {
         }
         FacetScale countScale = currentScale();
         scale = countScale;
-        FacetRecount.Request rows = recount.start(trigger, filterState);
+        // the suspension of the facet filter is the panel's own clear: the values stay (task T260)
+        FacetRecount.Request rows = clears.ownGet(() -> recount.start(trigger, filterState));
         String label = fieldCombo.getText();
         String field = null;
         if (!label.isBlank()) {
@@ -750,23 +761,19 @@ public class MetadataPanelPart {
     }
 
     /**
-     * Every filter was cleared (task T193), on the thread that cleared them:
-     * the list of values follows on the UI thread ({@link #emptyValues}).
-     */
-    private void filtersClearedAll() {
-        uiSync.asyncExec(this::emptyValues);
-    }
-
-    /**
      * "Clear" of the filters panel (task T193, inventory MD-11; legacy
      * {@code MetadataPanel.clearFilter}, which the "clear all filters" button
-     * calls with or without a facet filter): the list of values and its
-     * selection are emptied. The group, the property, the sort, the scale and
-     * the filter fields stay, and so do the values counted, as the legacy
-     * arrays ({@link FacetValues#cleared()}); the last action of the panel
-     * (task T175) is left as it is, as the legacy {@code clearFilter} leaves
-     * it, and a count in progress shows its values when it ends, as the
-     * legacy count does. UI thread.
+     * calls with or without a facet filter), and the box and "Clear filters"
+     * of the panel in the list of the applied filters, which clear only the
+     * facet filter (task T260, inventory FI-15; the same legacy
+     * {@code clearFilter}), told by the {@link FilterClearWatch}: the list of
+     * values and its selection are emptied, without listing again (the clear
+     * lists). The group, the property, the sort, the scale and the filter
+     * fields stay, and so do the values counted, as the legacy arrays
+     * ({@link FacetValues#cleared()}); the last action of the panel (task
+     * T175) is left as it is, as the legacy {@code clearFilter} leaves it, and
+     * a count in progress shows its values when it ends, as the legacy count
+     * does. UI thread.
      */
     private void emptyValues() {
         if (valuesTable == null || valuesTable.isDisposed()) {
@@ -781,7 +788,8 @@ public class MetadataPanelPart {
     /** "Clear": removes the facet filter and resets the panel, as the legacy reset does. */
     private void clearFilter() {
         resetPanel();
-        filterState.clear(FilterStateService.METADATA);
+        // the panel's own clear: the reset above already emptied it (task T260)
+        clears.own(() -> filterState.clear(FilterStateService.METADATA));
         SearchJobs.refresh(searchService);
     }
 

@@ -34,6 +34,7 @@ import iped.rcp.core.trees.BookmarkTreeSelectionState;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
 import iped.rcp.views.bookmarks.BookmarkIcons;
+import iped.rcp.views.common.FilterClearWatch;
 import iped.rcp.views.common.ItemIconImages;
 import iped.utils.LocalizedFormat;
 import jakarta.annotation.PostConstruct;
@@ -62,6 +63,17 @@ import jakarta.inject.Inject;
  * ({@code BookmarksTreeListener.java:39-41}) —, with whether the filter changed
  * and the results are listed again; none when the case closes or the part
  * goes.
+ *
+ * <p>
+ * A clear of the bookmark filter that the tree did not make — "Clear" of the
+ * filters panel, the box and "Clear filters" of the tree in the list of the
+ * applied filters — takes the selection out without listing again, as the
+ * legacy {@code BookmarksTreeListener.clearFilter}
+ * ({@code BookmarksTreeListener.java:150-155}; task T260, inventory FI-15;
+ * {@link FilterClearWatch}): a later click on the node that was selected
+ * applies the filter again. No bookmark is selected for the chart then, which
+ * is told that the results are listed again — the listing of the clear — so it
+ * counts once, at that listing.
  */
 public class BookmarkTreePart {
 
@@ -94,6 +106,9 @@ public class BookmarkTreePart {
     /** The topics of the tree (task T195); closed when the part goes. */
     private UiEventSubscriptions subscriptions;
 
+    /** Takes the selection out when the bookmark filter is cleared (task T260); closed when the part goes. */
+    private FilterClearWatch clears;
+
     /** Root node icon (legacy {@code IconManager.getTreeIcon("bookmarks-root")}). */
     private static final String ROOT_ICON = "bookmarks-root";
 
@@ -122,6 +137,8 @@ public class BookmarkTreePart {
         parent.setLayout(new FillLayout());
         viewer = new TreeViewer(parent, SWT.MULTI | SWT.H_SCROLL | SWT.V_SCROLL | SWT.BORDER);
         viewer.getTree().setData(SearchBarPart.SWTBOT_KEY, TREE_WIDGET_ID);
+        clears = new FilterClearWatch(filterState, parent.getDisplay(), this::emptySelection,
+                FilterStateService.BOOKMARKS);
         treeIcons = new ItemIconImages(parent.getDisplay());
         bookmarkIcons = new BookmarkIcons(parent.getDisplay());
         viewer.getTree().addListener(SWT.Dispose, event -> {
@@ -148,11 +165,17 @@ public class BookmarkTreePart {
         }
     }
 
-    /** The part goes: no event reaches it any more (task T195), and no bookmark is selected (task T100). */
+    /**
+     * The part goes: no event nor clear of the filters reaches it any more
+     * (tasks T195 and T260), and no bookmark is selected (task T100).
+     */
     @PreDestroy
     void unsubscribe() {
         if (subscriptions != null) {
             subscriptions.close();
+        }
+        if (clears != null) {
+            clears.close();
         }
         publishSelection(List.of(), false);
     }
@@ -190,7 +213,8 @@ public class BookmarkTreePart {
         if (!active) {
             if (filterApplied) {
                 filterApplied = false;
-                filterState.clear(FilterStateService.BOOKMARKS);
+                // the tree takes its own filter out: its selection stays (task T260)
+                clears.own(() -> filterState.clear(FilterStateService.BOOKMARKS));
                 SearchJobs.refresh(searchService);
             }
             return;
@@ -201,6 +225,27 @@ public class BookmarkTreePart {
         filterState.setResultSetFilter(FilterStateService.BOOKMARKS,
                 BookmarkFilters.selection(names, noBookmarksSelected), label);
         SearchJobs.refresh(searchService);
+    }
+
+    /**
+     * The bookmark filter was cleared by "Clear" of the filters panel or by
+     * the list of the applied filters (task T260; legacy
+     * {@code BookmarksTreeListener.clearFilter}): the selection goes, without
+     * a selection event, so nothing lists again (the clear lists), and a click
+     * on the node selected before is a new choice, which filters again. The
+     * chart splits by no bookmark then (task T100), told that the results are
+     * listed again: every clear of the filter lists (the panel and the list of
+     * the applied filters list after it) or closes the case, so the chart
+     * counts once, at that listing, and not first with the listing of before.
+     * UI thread.
+     */
+    private void emptySelection() {
+        if (viewer == null || viewer.getTree().isDisposed()) {
+            return;
+        }
+        filterApplied = false;
+        viewer.getTree().deselectAll();
+        publishSelection(List.of(), true);
     }
 
     private void onBookmarksChanged(Object payload) {
