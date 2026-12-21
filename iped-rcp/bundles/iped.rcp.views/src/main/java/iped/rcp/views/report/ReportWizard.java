@@ -557,7 +557,7 @@ public class ReportWizard extends Wizard {
             } finally {
                 gc.dispose();
             }
-            int thumbsOnlyWidth = Math.min(Math.max(header, CheckBoxImages.SIZE) + 24, THUMBS_ONLY_MAX_WIDTH);
+            int thumbsOnlyWidth = Math.min(Math.max(header, BookmarkIconRaster.CANVAS) + 24, THUMBS_ONLY_MAX_WIDTH);
             reportColumn.setWidth(REPORT_COLUMN_WIDTH);
             thumbsOnlyColumn.setWidth(thumbsOnlyWidth);
             nameColumn.setWidth(
