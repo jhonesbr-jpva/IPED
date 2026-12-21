@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.eclipse.jface.dialogs.Dialog;
 import org.eclipse.jface.dialogs.IDialogConstants;
@@ -79,6 +80,14 @@ import iped.rcp.viewers.hex.HexSettings.ViewMode;
  * {@code HexViewerPlus.failSaveFile}. A font the system does not have, from
  * a file or the default, gives the platform text font. No {@code .hvp} file of
  * the legacy viewer is read (DV-105).
+ *
+ * <p>
+ * Task T267: the color boxes, the first color of the color dialog and the
+ * cursor example show the colors the viewer paints with, so, while the user
+ * picked none, the legacy mix of the dark theme under it, as the legacy dialog
+ * showed the colors its settings took from the theme
+ * ({@code HexViewerPlus.java:418-446}); the first color picked keeps the
+ * others as shown ({@link HexSettings#setColor(ColorKey, RGB, Map)}).
  */
 public final class HexSettingsDialog extends Dialog {
 
@@ -112,6 +121,8 @@ public final class HexSettingsDialog extends Dialog {
     private final HexSettings settings;
     private final Defaults defaults;
     private final Consumer<HexSettings> apply;
+    /** The colors the viewer paints with for some settings (task T267). */
+    private final Function<HexSettings, Map<ColorKey, RGB>> shownColors;
     /** Set while the widgets are filled from the settings: their events change nothing. */
     private boolean updating;
 
@@ -141,15 +152,30 @@ public final class HexSettingsDialog extends Dialog {
     private List<String> fontNames;
 
     /**
-     * @param settings the settings of the viewer, changed in place
-     * @param defaults the default settings of "load default" and "save default"
-     * @param apply    called after each change with {@code settings}
+     * @param settings    the settings of the viewer, changed in place
+     * @param defaults    the default settings of "load default" and "save default"
+     * @param apply       called after each change with {@code settings}
+     * @param shownColors the colors the viewer paints with for some settings,
+     *                    under the theme of now ({@link HexCanvas#paletteOf})
      */
-    public HexSettingsDialog(Shell parent, HexSettings settings, Defaults defaults, Consumer<HexSettings> apply) {
+    public HexSettingsDialog(Shell parent, HexSettings settings, Defaults defaults, Consumer<HexSettings> apply,
+            Function<HexSettings, Map<ColorKey, RGB>> shownColors) {
         super(parent);
         this.settings = settings;
         this.defaults = defaults;
         this.apply = apply;
+        this.shownColors = shownColors;
+    }
+
+    /** The colors the viewer paints with for the settings of now (task T267). */
+    private Map<ColorKey, RGB> shownPalette() {
+        return shownColors.apply(settings);
+    }
+
+    /** The color the viewer paints {@code key} with (task T267): what its box shows. */
+    private RGB shown(ColorKey key) {
+        RGB rgb = shownPalette().get(key);
+        return rgb != null ? rgb : settings.color(key);
     }
 
     @Override
@@ -455,11 +481,14 @@ public final class HexSettingsDialog extends Dialog {
     private void pickColor(ColorKey key) {
         ColorDialog dialog = new ColorDialog(getShell());
         dialog.setText(HexViewer.text("HexViewerPlus.selectColor")); //$NON-NLS-1$
-        dialog.setRGB(settings.color(key));
+        dialog.setRGB(shown(key));
         RGB chosen = dialog.open();
         if (chosen != null) {
-            settings.setColor(key, chosen);
-            updateSwatch(key);
+            // the first pick keeps the other colors as their boxes show them (T267)
+            settings.setColor(key, chosen, shownPalette());
+            for (ColorKey shownKey : colorButtons.keySet()) {
+                updateSwatch(shownKey);
+            }
             changed();
         }
     }
@@ -469,7 +498,7 @@ public final class HexSettingsDialog extends Dialog {
         Image old = button.getImage();
         Image swatch = new Image(button.getDisplay(), SWATCH_SIZE, SWATCH_SIZE);
         GC gc = new GC(swatch);
-        Color color = new Color(settings.color(key));
+        Color color = new Color(shown(key));
         try {
             gc.setBackground(color);
             gc.fillRectangle(0, 0, SWATCH_SIZE, SWATCH_SIZE);
@@ -572,8 +601,8 @@ public final class HexSettingsDialog extends Dialog {
 
     private void paintCursorExample(Event event) {
         Rectangle area = cursorExample.getClientArea();
-        Color back = new Color(settings.color(ColorKey.BACKGROUND_MAIN));
-        Color fore = new Color(settings.color(ColorKey.CURSOR));
+        Color back = new Color(shown(ColorKey.BACKGROUND_MAIN));
+        Color fore = new Color(shown(ColorKey.CURSOR));
         event.gc.setBackground(back);
         event.gc.fillRectangle(area);
         if (cursorExampleOn) {

@@ -30,6 +30,24 @@ Table, Tree, List, StyledText {
     color: #DDDDDD;
 }
 
+/* Subclasses of Canvas (task T267): the CSS engine of e4 matches a type
+ * selector by the simple class name of the widget only, so the Canvas rule
+ * above does not reach them. The code area of the hex viewer takes the colors
+ * of the text areas (its palette mixes them as the legacy viewer did); the
+ * gallery takes the background and the text color of the legacy DarkTheme
+ * (Gallery.background, text), its cells the Gallery.* colors in the renderer.
+ * Name only these two: the other subclasses of Canvas keep their own colors
+ * (the chart and the legend of the timeline read the SashForm around them). */
+HexCanvas {
+    background-color: #2F2F2F;
+    color: #DDDDDD;
+}
+
+ResultGallery {
+    background-color: #272B2F;
+    color: #F9F9FA;
+}
+
 Text, Combo, CCombo, Spinner {
     background-color: #383838;
     color: #DDDDDD;

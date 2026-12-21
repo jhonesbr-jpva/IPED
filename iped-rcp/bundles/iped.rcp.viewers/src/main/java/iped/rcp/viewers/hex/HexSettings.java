@@ -233,6 +233,24 @@ public final class HexSettings {
         customColors = true;
     }
 
+    /**
+     * Sets a color the user picked while the viewer showed {@code shown} (task
+     * T267): the first color picked over colors that follow the theme keeps
+     * the other ones as they were shown, the mix of a dark theme too, as the
+     * legacy viewer, whose settings already held the colors of its theme
+     * ({@code HexViewerPlus.java:432-442}); from then on the colors no longer
+     * follow the theme.
+     *
+     * @param shown the colors the viewer paints with ({@link #palette}), or
+     *              {@code null} for the colors of these settings
+     */
+    public void setColor(ColorKey key, RGB rgb, Map<ColorKey, RGB> shown) {
+        if (!customColors && shown != null) {
+            colors.putAll(shown);
+        }
+        setColor(key, rgb);
+    }
+
     /** Whether the user picked the colors (they then ignore the theme). */
     public boolean hasCustomColors() {
         return customColors;

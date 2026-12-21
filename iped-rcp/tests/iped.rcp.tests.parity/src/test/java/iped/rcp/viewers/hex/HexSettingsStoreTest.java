@@ -372,6 +372,52 @@ class HexSettingsStoreTest {
         assertEquals(snapshot(picked), snapshot(pickedLoaded.settings()));
     }
 
+    /**
+     * Task T267: the first color the user picks while the colors follow the
+     * theme keeps the other colors as the viewer showed them — the legacy mix
+     * of a dark theme too, as the legacy settings already held the colors of
+     * the theme ({@code HexViewerPlus.java:432-442}) —, and the settings file
+     * then holds them all; under a light theme the others stay the legacy
+     * defaults; a later pick changes its color only.
+     */
+    @Test
+    void theFirstColorPickedOverTheThemeKeepsTheOthersAsShown() throws IOException {
+        RGB background = new RGB(0x2F, 0x2F, 0x2F);
+        RGB foreground = new RGB(0xDD, 0xDD, 0xDD);
+        HexSettings settings = HexSettings.defaults();
+        Map<ColorKey, RGB> shown = settings.palette(background, foreground);
+        assertEquals(foreground, shown.get(ColorKey.FONT_MAIN), "the dark theme paints with its foreground");
+        RGB red = new RGB(255, 0, 0);
+        settings.setColor(ColorKey.CURSOR, red, shown);
+        assertTrue(settings.hasCustomColors());
+        Map<ColorKey, RGB> after = settings.palette(background, foreground);
+        for (ColorKey key : ColorKey.values()) {
+            assertEquals(key == ColorKey.CURSOR ? red : shown.get(key), after.get(key), key.name());
+            assertEquals(after.get(key), settings.color(key), key.name() + " is the color of the settings");
+        }
+        Path file = folder.resolve("picked-dark.properties");
+        HexSettingsStore.write(file, settings);
+        Loaded loaded = HexSettingsStore.read(file);
+        assertTrue(loaded.settings().hasCustomColors());
+        for (ColorKey key : ColorKey.values()) {
+            assertEquals(after.get(key), loaded.settings().color(key), key.name() + " in the file");
+        }
+
+        // a later pick changes only its color, whatever the theme then
+        RGB blue = new RGB(0, 0, 200);
+        settings.setColor(ColorKey.FONT_MAIN, blue, settings.palette(new RGB(250, 250, 250), new RGB(0, 0, 0)));
+        assertEquals(blue, settings.color(ColorKey.FONT_MAIN));
+        assertEquals(shown.get(ColorKey.BACKGROUND_MAIN), settings.color(ColorKey.BACKGROUND_MAIN));
+
+        // under a light theme the others stay the legacy defaults
+        HexSettings light = HexSettings.defaults();
+        light.setColor(ColorKey.CURSOR, red, light.palette(new RGB(255, 255, 255), new RGB(0, 0, 0)));
+        for (ColorKey key : ColorKey.values()) {
+            assertEquals(key == ColorKey.CURSOR ? red : HexSettings.defaults().color(key), light.color(key),
+                    key.name());
+        }
+    }
+
     // ------------------------------------------------------------------
     // writing
 

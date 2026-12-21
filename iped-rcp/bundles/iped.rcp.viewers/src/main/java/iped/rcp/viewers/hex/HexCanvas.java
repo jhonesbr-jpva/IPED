@@ -48,6 +48,12 @@ import iped.rcp.viewers.hex.HexSettings.ViewMode;
  * set from a block includes its end).
  *
  * <p>
+ * Colors (task T267): while the user picked none, the code area mixes its own
+ * background and foreground as the legacy viewer mixed those of its theme
+ * ({@link HexSettings#palette}); the dark theme of the application gives them
+ * by the class name of this canvas ({@code css/dark.css}).
+ *
+ * <p>
  * UI thread only.
  */
 public final class HexCanvas extends Canvas {
@@ -365,6 +371,16 @@ public final class HexCanvas extends Canvas {
     /** Lines that fit in the view. */
     public int visibleLines() {
         return visibleLines;
+    }
+
+    /** Height of a line, in points. */
+    public int lineHeight() {
+        return lineHeight;
+    }
+
+    /** Height of the header above the lines, in points (0 without the header). */
+    public int headerHeight() {
+        return headerHeight;
     }
 
     // ------------------------------------------------------------------
@@ -808,6 +824,27 @@ public final class HexCanvas extends Canvas {
     private static void corner(GC gc, int x, int y, int length, int dx, int dy) {
         gc.drawLine(x, y, x + dx * length, y);
         gc.drawLine(x, y, x, y + dy * length);
+    }
+
+    /**
+     * The colors the code area paints with now (task T267): those the user
+     * picked, or, while there are none, the legacy mix of the colors the theme
+     * gives the code area ({@link #paletteOf}). UI thread.
+     */
+    public Map<ColorKey, RGB> palette() {
+        return paletteOf(settings);
+    }
+
+    /**
+     * The colors a code area with {@code values} paints with under the theme
+     * of now (task T267, {@link HexSettings#palette}): the dark theme of the
+     * application styles this canvas by its class name ({@code css/dark.css},
+     * whose {@code Canvas} rule does not reach a subclass), so its own
+     * background and foreground follow the theme, at the start and on a live
+     * switch; the native theme leaves the widget defaults. UI thread.
+     */
+    public Map<ColorKey, RGB> paletteOf(HexSettings values) {
+        return values.palette(getBackground().getRGB(), getForeground().getRGB());
     }
 
     private void updatePalette() {

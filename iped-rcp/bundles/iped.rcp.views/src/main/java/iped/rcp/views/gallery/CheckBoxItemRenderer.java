@@ -7,12 +7,14 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 import org.eclipse.nebula.widgets.gallery.DefaultGalleryItemRenderer;
+import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.nebula.widgets.gallery.RendererHelper;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.graphics.Region;
 import org.eclipse.swt.widgets.Display;
@@ -52,6 +54,20 @@ import iped.rcp.views.bookmarks.BookmarkIconRaster;
  * icon and the text centered as one in the area, as the legacy label with an
  * icon and an HTML text centered ({@code <center>}) lays them out. What was
  * drawn is kept on the cell ({@link GalleryPart#FACE_KEY}).
+ *
+ * <p>
+ * Task T267 (inventory AN-06; legacy {@code GalleryCellRenderer.java:69-90,113-122}
+ * with the {@code Gallery.*} colors of {@code DarkTheme.java:24-28}): when the
+ * gallery is dark — the dark theme of the application gives it the
+ * {@code Gallery.background} and text colors of the legacy theme by its class
+ * name, {@code css/dark.css} — each cell of an item is the legacy cell panel:
+ * filled with {@code Gallery.cellBackground} and outlined with
+ * {@code Gallery.cellBorder}, or {@code Gallery.cellSelected} and
+ * {@code Gallery.cellSelectBorder} when highlighted, the names in the text
+ * color of the gallery, highlighted or not, as the legacy names kept their
+ * color, and the check box dark, with its outline and mark in that color.
+ * Under a light theme the cells are drawn as before, on the background of the
+ * gallery with the system colors of a list.
  */
 final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
 
@@ -109,6 +125,15 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
     /** Corner radius of the selection background (the default renderer's). */
     private static final int SELECTION_RADIUS = 15;
 
+    /** {@code Gallery.cellBackground} of the legacy {@code DarkTheme} (task T267). */
+    static final RGB DARK_CELL = new RGB(29, 38, 47);
+    /** {@code Gallery.cellBorder} of the legacy {@code DarkTheme} (task T267). */
+    static final RGB DARK_CELL_BORDER = new RGB(53, 60, 67);
+    /** {@code Gallery.cellSelected} of the legacy {@code DarkTheme} (task T267). */
+    static final RGB DARK_SELECTED = new RGB(100, 130, 160);
+    /** {@code Gallery.cellSelectBorder} of the legacy {@code DarkTheme} (task T267). */
+    static final RGB DARK_SELECTED_BORDER = new RGB(130, 160, 220);
+
     private final Predicate<GalleryItem> checked;
     private final Consumer<GalleryItem> drawn;
     private final Function<GalleryItem, Image> bookmarkIcon;
@@ -116,6 +141,15 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
 
     /** Height of the label row of the last cell drawn, 0 before the first one. UI thread. */
     private int labelRow;
+
+    /** Whether the gallery was dark at the start of the last paint (task T267). UI thread. */
+    private boolean dark;
+
+    /** The colors of the legacy dark cells, made on the first dark paint (task T267). UI thread. */
+    private Color darkCell;
+    private Color darkCellBorder;
+    private Color darkSelected;
+    private Color darkSelectedBorder;
 
     /**
      * @param checked      answers the checked state of a cell that shows an item
@@ -134,6 +168,60 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
         this.face = face;
         // the label row of the cells of items is drawn here (T171)
         setShowLabels(false);
+    }
+
+    /**
+     * Before each paint of the gallery (task T267): the colors of the theme,
+     * told by the background of the gallery, which the dark theme sets
+     * ({@code css/dark.css}); the light theme keeps the system colors of a
+     * list, the defaults of the Nebula renderer.
+     */
+    @Override
+    public void preDraw(GC gc) {
+        super.preDraw(gc);
+        Gallery owner = getGallery();
+        Display display = gc.getDevice() instanceof Display d ? d : Display.getCurrent();
+        dark = owner != null && GalleryPart.isDark(owner.getBackground().getRGB());
+        if (dark) {
+            if (darkCell == null) {
+                darkCell = new Color(display, DARK_CELL);
+                darkCellBorder = new Color(display, DARK_CELL_BORDER);
+                darkSelected = new Color(display, DARK_SELECTED);
+                darkSelectedBorder = new Color(display, DARK_SELECTED_BORDER);
+            }
+            // the legacy names keep the color of the text on a highlighted cell
+            Color text = owner.getForeground();
+            setForegroundColor(text);
+            setSelectionForegroundColor(text);
+            setSelectionBackgroundColor(darkSelected);
+        } else {
+            setForegroundColor(display.getSystemColor(SWT.COLOR_LIST_FOREGROUND));
+            setSelectionForegroundColor(display.getSystemColor(SWT.COLOR_LIST_SELECTION_TEXT));
+            setSelectionBackgroundColor(display.getSystemColor(SWT.COLOR_LIST_SELECTION));
+        }
+    }
+
+    @Override
+    public void dispose() {
+        super.dispose();
+        for (Color color : new Color[] { darkCell, darkCellBorder, darkSelected, darkSelectedBorder }) {
+            if (color != null) {
+                color.dispose();
+            }
+        }
+        darkCell = null;
+        darkCellBorder = null;
+        darkSelected = null;
+        darkSelectedBorder = null;
+    }
+
+    /** The colors of the cells of the last paint (task T267; {@link GalleryPart#cellColors}). UI thread. */
+    GalleryPart.CellColors cellColors() {
+        Gallery owner = getGallery();
+        RGB background = owner == null ? null : owner.getBackground().getRGB();
+        return new GalleryPart.CellColors(background, dark ? DARK_CELL : null, dark ? DARK_CELL_BORDER : null,
+                getSelectionBackgroundColor().getRGB(), dark ? DARK_SELECTED_BORDER : null,
+                getForegroundColor().getRGB(), getSelectionForegroundColor().getRGB());
     }
 
     /** Box of the cell whose bounds are {@code cell} (gallery coordinates). */
@@ -163,6 +251,20 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
             // the session is closing: the cell is drawn without a thumbnail
             LOGGER.debug("Thumbnail of a gallery cell not requested: {}", e.toString());
         }
+        if (dark) {
+            // T267: the legacy cell panel of the dark theme, under what the cell draws
+            Color oldBackground = gc.getBackground();
+            int oldAntialias = gc.getAntialias();
+            if (gc.getAdvanced()) {
+                gc.setAntialias(SWT.OFF);
+            }
+            gc.setBackground(isSelected() ? darkSelected : darkCell);
+            gc.fillRectangle(x, y, width, height);
+            if (gc.getAdvanced()) {
+                gc.setAntialias(oldAntialias);
+            }
+            gc.setBackground(oldBackground);
+        }
         gc.setFont(getFont(item));
         labelRow = Math.max(gc.getFontMetrics().getHeight(), BookmarkIconRaster.CANVAS);
         super.draw(gc, item, index, x, y, width, height - labelRow - LABEL_GAP);
@@ -187,14 +289,34 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
             icon = null;
         }
         drawLabel(gc, item, icon, x, y + height - labelRow, width, labelRow);
-        boolean isChecked;
+        Boolean isChecked;
         try {
             isChecked = checked.test(item);
         } catch (RuntimeException e) {
             // the session is closing: draw no box
-            return;
+            isChecked = null;
         }
-        drawBox(gc, x + BOX_INSET, y + BOX_INSET, isChecked);
+        if (isChecked != null) {
+            drawBox(gc, x + BOX_INSET, y + BOX_INSET, isChecked);
+        }
+        if (dark) {
+            // T267: the outline of the legacy cell panel, over the selection of
+            // the default renderer, one point wide and crisp as the legacy border
+            Color oldForeground = gc.getForeground();
+            int oldLineWidth = gc.getLineWidth();
+            int oldAntialias = gc.getAntialias();
+            if (gc.getAdvanced()) {
+                gc.setAntialias(SWT.OFF);
+            }
+            gc.setLineWidth(1);
+            gc.setForeground(isSelected() ? darkSelectedBorder : darkCellBorder);
+            gc.drawRectangle(x, y, width - 1, height - 1);
+            gc.setLineWidth(oldLineWidth);
+            if (gc.getAdvanced()) {
+                gc.setAntialias(oldAntialias);
+            }
+            gc.setForeground(oldForeground);
+        }
     }
 
     /**
@@ -385,20 +507,26 @@ final class CheckBoxItemRenderer extends DefaultGalleryItemRenderer {
         }
     }
 
-    private static void drawBox(GC gc, int x, int y, boolean isChecked) {
+    /**
+     * The check box: white with a dark outline and mark under a light theme
+     * (the system colors of a list), dark ({@code Gallery.cellBackground}) with
+     * the outline and the mark in the text color of the gallery under a dark
+     * one (task T267).
+     */
+    private void drawBox(GC gc, int x, int y, boolean isChecked) {
         Display display = gc.getDevice() instanceof Display d ? d : Display.getCurrent();
         Color oldForeground = gc.getForeground();
         Color oldBackground = gc.getBackground();
         int oldLineWidth = gc.getLineWidth();
         int oldAntialias = gc.getAntialias();
         try {
-            gc.setBackground(display.getSystemColor(SWT.COLOR_LIST_BACKGROUND));
+            gc.setBackground(dark ? darkCell : display.getSystemColor(SWT.COLOR_LIST_BACKGROUND));
             gc.fillRectangle(x, y, BOX_SIZE, BOX_SIZE);
-            gc.setForeground(display.getSystemColor(SWT.COLOR_WIDGET_DARK_SHADOW));
+            gc.setForeground(dark ? getForegroundColor() : display.getSystemColor(SWT.COLOR_WIDGET_DARK_SHADOW));
             gc.drawRectangle(x, y, BOX_SIZE - 1, BOX_SIZE - 1);
             if (isChecked) {
                 gc.setAntialias(SWT.ON);
-                gc.setForeground(display.getSystemColor(SWT.COLOR_LIST_FOREGROUND));
+                gc.setForeground(dark ? getForegroundColor() : display.getSystemColor(SWT.COLOR_LIST_FOREGROUND));
                 gc.setLineWidth(2);
                 gc.drawPolyline(new int[] { x + 3, y + 6, x + 5, y + 9, x + 10, y + 3 });
             }

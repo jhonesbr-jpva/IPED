@@ -15,9 +15,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
@@ -31,6 +33,8 @@ import org.apache.lucene.index.Term;
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.TermQuery;
+import org.eclipse.e4.ui.css.swt.theme.ITheme;
+import org.eclipse.e4.ui.css.swt.theme.IThemeEngine;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
@@ -42,6 +46,9 @@ import org.eclipse.swt.SWTException;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
@@ -62,6 +69,7 @@ import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.junit.After;
 import org.junit.AfterClass;
@@ -81,6 +89,7 @@ import iped.io.SeekableInputStream;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemAccessService;
 import iped.rcp.core.session.CaseSession;
@@ -134,7 +143,13 @@ import iped.rcp.viewers.spi.ViewerInput;
  * <li>a virtual 5 GiB content (no case needed) is browsed with Ctrl+End,
  * Page Up, Ctrl+Home, the scroll bar and thousands of jumps, at one byte per
  * line too (more lines than an {@code int} scroll bar holds), keeping at most
- * 2000 pages of 4 KiB in memory.</li>
+ * 2000 pages of 4 KiB in memory;</li>
+ * <li>task T268: the "Options" button stays whole against the right edge of
+ * the position bar at the width of the hex part in the default layout and
+ * narrower, and opens the menu of the viewer;</li>
+ * <li>task T267: under the dark theme the code area paints with the legacy mix
+ * of the colors of the text areas, its settings dialog shows them, and "save
+ * default" writes no color; the light theme as before.</li>
  * </ul>
  * The positions themselves are compared with the legacy search by the parity
  * harness ({@code HexViewerParityTest}).
@@ -848,6 +863,276 @@ public class HexViewerTest {
             SWTBot dialog = dialog("HexViewerPlus.settings"); //$NON-NLS-1$
             dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
         }
+    }
+
+    // ------------------------------------------------------------------
+    // T267: the dark theme
+
+    /**
+     * Task T267 (inventory VW-02, AN-06, DV-106): under the dark theme of the
+     * application, switched through the theme engine of the workbench as the
+     * theme menu switches it live (never through the preference file of the
+     * user), the code area of the hex part takes the colors of the text areas,
+     * which the {@code Canvas} rule of {@code css/dark.css} does not give a
+     * subclass, and, without colors picked, paints with the legacy mix of them
+     * ({@code HexViewerPlus.java:432-442}): the font and the cursor in the
+     * foreground, the backgrounds and the header mixed with gray, on the
+     * printed canvas too; the color boxes of the settings dialog show the same
+     * colors; "save default" in the dark theme writes no color; the other
+     * subclasses of {@code Canvas} of the application keep their colors; in the
+     * light theme the code area paints with the legacy defaults, as before.
+     */
+    @Test
+    public void theDarkThemeGivesTheCodeAreaTheLegacyMixOfItsColors() throws Exception {
+        Path file = startWithoutDefaultFile();
+        Shown shown = showAnItem();
+        HexViewer viewer = shown.viewer();
+        HexCanvas canvas = shown.canvas();
+        // the legacy defaults of a start without the settings file: no color picked
+        SWTBot loading = openSettings(viewer);
+        loading.buttonWithId(HexViewer.ID_PREFIX + "settings.load.default").click(); //$NON-NLS-1$
+        loading.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+        assertFalse("no color picked", ui(viewer::settings).hasCustomColors());
+
+        IThemeEngine engine = ui(() -> window.getContext().get(IThemeEngine.class));
+        assumeTrue("no theme engine in the workbench under test", engine != null);
+        ITheme before = ui(engine::getActiveTheme);
+        assumeTrue("no active theme to put back", before != null);
+        Map<Control, RGB> others = ui(() -> otherCanvasColors(canvas.getShell()));
+        try {
+            long stamp = switchTheme(engine, ThemeManager.DARK_THEME_ID, shownStamp());
+            RGB background = ui(() -> canvas.getBackground().getRGB());
+            RGB foreground = ui(() -> canvas.getForeground().getRGB());
+            assertEquals("the dark theme gives the code area the background of the text areas", TEXT_AREA_BACKGROUND,
+                    background);
+            assertEquals("the dark theme gives the code area the text color of the text areas", TEXT_AREA_FOREGROUND,
+                    foreground);
+            Map<ColorKey, RGB> mix = legacyDarkMix(background, foreground);
+            assertEquals("the palette of the code area is the legacy mix of the theme", mix, ui(canvas::palette));
+            assertPainted(canvas, mix, "the dark theme");
+
+            SWTBot dark = openSettings(viewer);
+            assertSwatches(dark, mix, "the dark theme");
+            dark.buttonWithId(HexViewer.ID_PREFIX + "settings.save.default").click(); //$NON-NLS-1$
+            waitFor("save default wrote no file " + file, () -> Files.isRegularFile(file));
+            Properties written = properties(file);
+            assertEquals("false", written.getProperty("colors.custom")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("no color saved in the dark theme either (DV-106): " + written,
+                    written.stringPropertyNames().stream().noneMatch(key -> key.startsWith("color."))); //$NON-NLS-1$
+            dark.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+            assertEquals("the other subclasses of Canvas keep their colors", others,
+                    ui(() -> colorsOf(others.keySet())));
+
+            switchTheme(engine, ThemeManager.NATIVE_THEME_ID, stamp);
+            RGB light = ui(() -> canvas.getBackground().getRGB());
+            assertFalse("the native theme gives the code area its light default back: " + light, isDark(light));
+            Map<ColorKey, RGB> legacy = legacyColors();
+            assertEquals("the light theme paints with the legacy defaults", legacy, ui(canvas::palette));
+            assertPainted(canvas, legacy, "the light theme");
+            SWTBot lightDialog = openSettings(viewer);
+            assertSwatches(lightDialog, legacy, "the light theme");
+            lightDialog.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+            LOGGER.info("T267: hex code area {} / {} under the dark theme, palette {}; {} other Canvas subclasses kept"
+                    + " their colors", background, foreground, mix, others.size());
+        } finally {
+            ui(() -> {
+                engine.setTheme(before, false);
+                return null;
+            });
+        }
+    }
+
+    /** {@code #2F2F2F} and {@code #DDDDDD}: the text areas of {@code css/dark.css} (Table, Tree, List, StyledText). */
+    private static final RGB TEXT_AREA_BACKGROUND = new RGB(0x2F, 0x2F, 0x2F);
+    private static final RGB TEXT_AREA_FOREGROUND = new RGB(0xDD, 0xDD, 0xDD);
+
+    /** {@code java.awt.Color.gray}, which the legacy viewer mixed the theme colors with. */
+    private static final RGB GRAY = new RGB(128, 128, 128);
+
+    /** The colors of the legacy {@code HVPSettings} ({@code HexViewerPlus.java:3234-3249}). */
+    private static Map<ColorKey, RGB> legacyColors() {
+        Map<ColorKey, RGB> colors = new EnumMap<>(ColorKey.class);
+        RGB black = new RGB(0, 0, 0);
+        RGB white = new RGB(255, 255, 255);
+        colors.put(ColorKey.FONT_MAIN, black);
+        colors.put(ColorKey.FONT_ALT, black);
+        colors.put(ColorKey.BACKGROUND_MAIN, new RGB(246, 248, 253));
+        colors.put(ColorKey.BACKGROUND_ALT, new RGB(230, 232, 237));
+        colors.put(ColorKey.SELECTION_MAIN_TEXT, white);
+        colors.put(ColorKey.SELECTION_MAIN_BACKGROUND, new RGB(0, 0, 255));
+        colors.put(ColorKey.SELECTION_MIRROR_TEXT, white);
+        colors.put(ColorKey.SELECTION_MIRROR_BACKGROUND, new RGB(149, 149, 149));
+        colors.put(ColorKey.FOUND_MATCH_TEXT, black);
+        colors.put(ColorKey.FOUND_MATCH_BACKGROUND, new RGB(255, 255, 0));
+        colors.put(ColorKey.CURRENT_MATCH_TEXT, black);
+        colors.put(ColorKey.CURRENT_MATCH_BACKGROUND, new RGB(0, 255, 0));
+        colors.put(ColorKey.CURSOR, black);
+        colors.put(ColorKey.HEADER_TEXT, new RGB(28, 31, 37));
+        colors.put(ColorKey.HEADER_BACKGROUND, new RGB(188, 191, 197));
+        return colors;
+    }
+
+    /**
+     * The colors of the legacy viewer under a dark theme without a settings
+     * file ({@code HexViewerPlus.java:432-442}, with {@code UiUtil.mix}): the
+     * theme colors of the viewer, mixed with gray.
+     */
+    private static Map<ColorKey, RGB> legacyDarkMix(RGB background, RGB foreground) {
+        Map<ColorKey, RGB> colors = legacyColors();
+        colors.put(ColorKey.FONT_MAIN, foreground);
+        colors.put(ColorKey.FONT_ALT, foreground);
+        colors.put(ColorKey.BACKGROUND_MAIN, legacyMix(background, GRAY, 0.9));
+        colors.put(ColorKey.BACKGROUND_ALT, legacyMix(background, GRAY, 0.8));
+        colors.put(ColorKey.CURSOR, foreground);
+        colors.put(ColorKey.HEADER_TEXT, legacyMix(foreground, GRAY, 0.4));
+        colors.put(ColorKey.HEADER_BACKGROUND, legacyMix(background, GRAY, 0.4));
+        return colors;
+    }
+
+    /** {@code UiUtil.mix}: {@code c1 * weight + c2 * (1 - weight)}, rounded. */
+    private static RGB legacyMix(RGB c1, RGB c2, double weight) {
+        return new RGB((int) Math.round(c1.red * weight + c2.red * (1 - weight)),
+                (int) Math.round(c1.green * weight + c2.green * (1 - weight)),
+                (int) Math.round(c1.blue * weight + c2.blue * (1 - weight)));
+    }
+
+    private static boolean isDark(RGB rgb) {
+        return 0.299 * rgb.red + 0.587 * rgb.green + 0.114 * rgb.blue < 128;
+    }
+
+    /** The stamp of the input the hex part shows. */
+    private long shownStamp() {
+        return ui(() -> part.multiViewer().shownInput().stamp());
+    }
+
+    /**
+     * Switches the CSS theme as the theme menu does live, and waits until the
+     * hex part shows its item again (the coordinator re-renders the viewers
+     * on a theme change); returns the stamp of the input shown then.
+     */
+    private long switchTheme(IThemeEngine engine, String themeId, long stamp) {
+        ui(() -> {
+            engine.setTheme(themeId, false);
+            return null;
+        });
+        AtomicReference<Long> shownAgain = new AtomicReference<>();
+        waitFor("the hex part did not show its item again after the theme change", () -> ui(() -> {
+            ViewerInput shown = part.multiViewer().shownInput();
+            if (shown != null && shown.stamp() > stamp && part.multiViewer().currentViewer() instanceof HexViewer hex
+                    && hex.canvas().getDataSource().size() > 0) {
+                shownAgain.set(shown.stamp());
+                return true;
+            }
+            return false;
+        }));
+        return shownAgain.get();
+    }
+
+    /**
+     * The printed code area has the line backgrounds and the header of
+     * {@code colors}: the right end of the first two lines, after the text
+     * preview (the line break leaves room there), and of the header.
+     */
+    private static void assertPainted(HexCanvas canvas, Map<ColorKey, RGB> colors, String what) {
+        PaintedLines painted = ui(() -> {
+            ImageData printed = print(canvas);
+            if (printed == null) {
+                return null;
+            }
+            int offset = canvas.getBorderWidth();
+            int x = canvas.getClientArea().width - 2 + offset;
+            int header = canvas.headerHeight();
+            int line = canvas.lineHeight();
+            return new PaintedLines(pixel(printed, x, header / 2 + offset), pixel(printed, x, header + line / 2 + offset),
+                    pixel(printed, x, header + line + line / 2 + offset), (canvas.topLine() & 1) == 1);
+        });
+        assumeTrue("Control.print is not supported here", painted != null);
+        // the stripes of the legacy layout: the odd lines in the alternate background
+        assertEquals(what + ": the header", colors.get(ColorKey.HEADER_BACKGROUND), painted.header());
+        assertEquals(what + ": the first line",
+                colors.get(painted.firstOdd() ? ColorKey.BACKGROUND_ALT : ColorKey.BACKGROUND_MAIN), painted.first());
+        assertEquals(what + ": the second line",
+                colors.get(painted.firstOdd() ? ColorKey.BACKGROUND_MAIN : ColorKey.BACKGROUND_ALT), painted.second());
+    }
+
+    /** Pixels of the printed code area: the header and the first two lines shown, and whether the first is odd. */
+    private record PaintedLines(RGB header, RGB first, RGB second, boolean firstOdd) {
+    }
+
+    /** The color boxes of the settings dialog show {@code colors}. */
+    private static void assertSwatches(SWTBot dialog, Map<ColorKey, RGB> colors, String what) {
+        for (ColorKey key : ColorKey.values()) {
+            SWTBotButton button = dialog
+                    .buttonWithId(HexViewer.ID_PREFIX + "settings.color." + key.name().toLowerCase(Locale.ROOT)); //$NON-NLS-1$
+            RGB shown = ui(() -> {
+                ImageData data = button.widget.getImage().getImageData();
+                return pixel(data, data.width / 2, data.height / 2);
+            });
+            assertEquals(what + ": the box of " + key, colors.get(key), shown);
+        }
+    }
+
+    /**
+     * The backgrounds of the subclasses of {@code Canvas} of the application
+     * under {@code shell} other than the code area and the gallery, which the
+     * dark theme names (the timeline, its legend and the image viewer, when
+     * created). UI thread.
+     */
+    private static Map<Control, RGB> otherCanvasColors(Shell shell) {
+        Map<Control, RGB> colors = new LinkedHashMap<>();
+        collectOtherCanvases(shell, colors);
+        return colors;
+    }
+
+    /** The backgrounds of {@code controls}, those still alive. UI thread. */
+    private static Map<Control, RGB> colorsOf(Set<Control> controls) {
+        Map<Control, RGB> colors = new LinkedHashMap<>();
+        for (Control control : controls) {
+            if (!control.isDisposed()) {
+                colors.put(control, control.getBackground().getRGB());
+            }
+        }
+        return colors;
+    }
+
+    private static void collectOtherCanvases(Composite parent, Map<Control, RGB> colors) {
+        for (Control child : parent.getChildren()) {
+            String type = child.getClass().getName();
+            if (child instanceof org.eclipse.swt.widgets.Canvas && type.startsWith("iped.rcp.") //$NON-NLS-1$
+                    && !(child instanceof HexCanvas) && !type.endsWith(".ResultGallery")) { //$NON-NLS-1$
+                colors.put(child, child.getBackground().getRGB());
+            }
+            if (child instanceof Composite composite) {
+                collectOtherCanvases(composite, colors);
+            }
+        }
+    }
+
+    /**
+     * The control as it draws itself, through {@code Control.print} (it works
+     * with the desktop locked, where a window gets no paint), or {@code null}
+     * when the platform cannot print it. UI thread.
+     */
+    private static ImageData print(Control control) {
+        Rectangle size = control.getBounds();
+        Image image = new Image(control.getDisplay(), Math.max(1, size.width), Math.max(1, size.height));
+        try {
+            GC gc = new GC(image);
+            try {
+                if (!control.print(gc)) {
+                    return null;
+                }
+            } finally {
+                gc.dispose();
+            }
+            return image.getImageData();
+        } finally {
+            image.dispose();
+        }
+    }
+
+    private static RGB pixel(ImageData data, int x, int y) {
+        return data.palette.getRGB(data.getPixel(x, y));
     }
 
     // ------------------------------------------------------------------

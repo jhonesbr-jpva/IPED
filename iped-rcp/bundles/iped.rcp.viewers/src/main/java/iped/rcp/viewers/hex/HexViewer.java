@@ -762,7 +762,7 @@ public final class HexViewer implements ContentViewer {
             public void save(HexSettings values) {
                 saveDefaultSettings(values);
             }
-        }, this::applySettings);
+        }, this::applySettings, canvas::paletteOf);
         dialog.open();
     }
 

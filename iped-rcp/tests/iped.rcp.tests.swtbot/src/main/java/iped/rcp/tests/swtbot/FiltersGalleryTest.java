@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -17,12 +18,18 @@ import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.e4.ui.css.swt.theme.ITheme;
+import org.eclipse.e4.ui.css.swt.theme.IThemeEngine;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Event;
@@ -62,6 +69,7 @@ import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
+import iped.rcp.app.theme.ThemeManager;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemAccessService;
@@ -105,7 +113,10 @@ import iped.rcp.views.gallery.GalleryPart;
  * gallery selects; in a small result Ctrl+A selects every cell. The checked
  * states the tests change are put back, and so are the bookmark files of the
  * case ({@link CaseBookmarkFiles}). The T183 tests look the widgets up under
- * the main window shell.
+ * the main window shell. Task T267 (AN-06): under the dark theme the gallery
+ * takes the background, the cell, highlight, outline and text colors of the
+ * legacy {@code DarkTheme}, and the notice its dark warning color; the light
+ * theme as before.
  */
 public class FiltersGalleryTest {
 
@@ -1267,6 +1278,192 @@ public class FiltersGalleryTest {
         if (!checkedBefore.isEmpty()) {
             bookmarks.setCheckedEngine(checkedBefore, true);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // T267: the dark theme
+
+    /** {@code Gallery.background} and {@code text} of the legacy {@code DarkTheme}, given by {@code css/dark.css}. */
+    private static final RGB DARK_BACKGROUND = new RGB(39, 43, 47);
+    private static final RGB DARK_TEXT = new RGB(249, 249, 250);
+    /** {@code Gallery.cellBackground}, {@code cellBorder}, {@code cellSelected}, {@code cellSelectBorder}, {@code warning} ({@code DarkTheme.java:24-29}). */
+    private static final RGB DARK_CELL = new RGB(29, 38, 47);
+    private static final RGB DARK_CELL_BORDER = new RGB(53, 60, 67);
+    private static final RGB DARK_SELECTED = new RGB(100, 130, 160);
+    private static final RGB DARK_SELECTED_BORDER = new RGB(130, 160, 220);
+    private static final RGB DARK_WARNING = new RGB(200, 100, 100);
+    /** The red of the notice under the legacy light themes ({@code GalleryCellRenderer.java:151-156}). */
+    private static final RGB LIGHT_WARNING = new RGB(255, 0, 0);
+
+    /**
+     * Task T267 (inventory AN-06, GA-08): under the dark theme of the
+     * application, switched through the theme engine of the workbench as the
+     * theme menu switches it live (never through the preference file of the
+     * user), the gallery takes the {@code Gallery.background} and the text
+     * color of the legacy {@code DarkTheme}, which the {@code Canvas} rule of
+     * {@code css/dark.css} does not give a subclass, and each cell the legacy
+     * dark cell panel — {@code Gallery.cellBackground} with the
+     * {@code Gallery.cellBorder} outline, {@code Gallery.cellSelected} with the
+     * {@code Gallery.cellSelectBorder} outline when highlighted, the names in
+     * the text color —, on the printed gallery too, and the notice of T189 the
+     * dark warning color; in the light theme the gallery is drawn as before,
+     * the cells on its background with the system colors of a list, also after
+     * the dark theme.
+     */
+    @Test
+    public void theDarkThemeGivesTheGalleryTheColorsOfTheLegacyDarkTheme() throws Exception {
+        assumeCase();
+        SWTBotTable table = SearchBarDriver.runSearch(bot, "", SEARCH_TIMEOUT_MS);
+        int rows = table.rowCount();
+        assumeTrue("the case needs two items", rows >= 2);
+        Gallery gallery = showGallery(rows);
+        MWindow window = UIThreadRunnable.syncExec((Result<MWindow>) () -> (MWindow) mainShell().getData("modelElement")); //$NON-NLS-1$
+        IThemeEngine engine = UIThreadRunnable
+                .syncExec((Result<IThemeEngine>) () -> window.getContext().get(IThemeEngine.class));
+        assumeTrue("no theme engine in the workbench under test", engine != null);
+        ITheme before = UIThreadRunnable.syncExec((Result<ITheme>) engine::getActiveTheme);
+        assumeTrue("no active theme to put back", before != null);
+        try {
+            switchTheme(engine, ThemeManager.NATIVE_THEME_ID);
+            // the second cell highlighted, the first not
+            click(gallery, 1, 0);
+            waitUntil("the gallery must highlight the second cell",
+                    () -> Arrays.equals(new int[] { 1 }, selectedRows(gallery)));
+            PaintedCells light = paintedCells(gallery);
+            assumeTrue("Control.print is not supported here", light != null);
+            assertFalse("the light theme keeps the light background of the gallery: " + light,
+                    isDark(light.colors().background()));
+            assertNull("no cell panel in the light theme: " + light, light.colors().cell());
+            assertEquals("the selection of a list in the light theme", systemColor(SWT.COLOR_LIST_SELECTION),
+                    light.colors().selection());
+            assertEquals("the text of a list in the light theme", systemColor(SWT.COLOR_LIST_FOREGROUND),
+                    light.colors().text());
+            assertEquals("a cell lies on the background of the gallery in the light theme: " + light,
+                    light.colors().background(), light.cell());
+            assertNoticeColor(light, LIGHT_WARNING, "the light theme");
+
+            switchTheme(engine, ThemeManager.DARK_THEME_ID);
+            PaintedCells dark = paintedCells(gallery);
+            assertEquals("the dark theme gives the gallery the legacy colors of its cells: " + dark,
+                    new GalleryPart.CellColors(DARK_BACKGROUND, DARK_CELL, DARK_CELL_BORDER, DARK_SELECTED,
+                            DARK_SELECTED_BORDER, DARK_TEXT, DARK_TEXT),
+                    dark.colors());
+            assertEquals("the printed cell", DARK_CELL, dark.cell());
+            assertEquals("the printed outline of the cell", DARK_CELL_BORDER, dark.cellBorder());
+            assertEquals("the printed highlighted cell", DARK_SELECTED, dark.selected());
+            assertEquals("the printed outline of the highlighted cell", DARK_SELECTED_BORDER, dark.selectedBorder());
+            if (dark.margin() != null) {
+                assertEquals("the printed background between the cells", DARK_BACKGROUND, dark.margin());
+            }
+            assertNoticeColor(dark, DARK_WARNING, "the dark theme");
+
+            switchTheme(engine, ThemeManager.NATIVE_THEME_ID);
+            PaintedCells again = paintedCells(gallery);
+            assertEquals("back in the light theme the cells are drawn as before", light.colors(), again.colors());
+            assertEquals("back in the light theme a cell lies on the background", light.cell(), again.cell());
+            LOGGER.info("T267: gallery cells {} in the dark theme (notice {}), {} in the light theme", dark.colors(),
+                    dark.notice(), light.colors());
+        } finally {
+            UIThreadRunnable.syncExec((VoidResult) () -> engine.setTheme(before, false));
+        }
+    }
+
+    /**
+     * Pixels of the printed gallery and the colors its renderer drew with:
+     * the first cell (not highlighted) and its outline, the second
+     * (highlighted) and its outline, at the right end of their label rows
+     * (clear of the name), the background between the two when they share a
+     * row ({@code null} otherwise), and the color of a notice drawn
+     * ({@code null} when no cell on the screen drew one).
+     */
+    private record PaintedCells(GalleryPart.CellColors colors, RGB cell, RGB cellBorder, RGB selected,
+            RGB selectedBorder, RGB margin, RGB notice) {
+    }
+
+    /** The gallery printed now, scrolled to its first cell; {@code null} when the platform cannot print it. */
+    private static PaintedCells paintedCells(Gallery gallery) {
+        return UIThreadRunnable.syncExec((Result<PaintedCells>) () -> {
+            GalleryItem group = gallery.getItem(0);
+            GalleryItem first = group.getItem(0);
+            GalleryItem second = group.getItem(1);
+            gallery.showItem(first);
+            ImageData printed = print(gallery);
+            if (printed == null) {
+                return null;
+            }
+            int offset = gallery.getBorderWidth();
+            Rectangle a = first.getBounds();
+            Rectangle b = second.getBounds();
+            Rectangle labelA = GalleryPart.labelBounds(first);
+            Rectangle labelB = GalleryPart.labelBounds(second);
+            int ya = labelA.y + labelA.height / 2 + offset;
+            int yb = labelB.y + labelB.height / 2 + offset;
+            RGB margin = b.y == a.y && b.x > a.x + a.width + 1
+                    ? pixel(printed, (a.x + a.width + b.x) / 2 + offset, ya)
+                    : null;
+            String notice = Messages.getString("UnsupportedIcon.Unavailable"); //$NON-NLS-1$
+            RGB noticeColor = null;
+            Rectangle area = gallery.getClientArea();
+            for (int row = 0; row < Math.min(group.getItemCount(), 200) && noticeColor == null; row++) {
+                GalleryItem cell = group.getItem(row);
+                if (cell.getBounds().intersects(area) && cell.getData(GalleryPart.FACE_KEY) instanceof GalleryPart.CellFace face
+                        && notice.equals(face.text())) {
+                    noticeColor = face.textColor();
+                }
+            }
+            return new PaintedCells(GalleryPart.cellColors(gallery), pixel(printed, a.x + a.width - 3 + offset, ya),
+                    pixel(printed, a.x + a.width - 1 + offset, ya), pixel(printed, b.x + b.width - 3 + offset, yb),
+                    pixel(printed, b.x + b.width - 1 + offset, yb), margin, noticeColor);
+        });
+    }
+
+    /** The notice of a cell without a thumbnail, when one is on the screen, has the warning color of the theme. */
+    private static void assertNoticeColor(PaintedCells painted, RGB warning, String what) {
+        if (painted.notice() == null) {
+            LOGGER.info("T267: no cell on the screen drew the notice in {}", what);
+            return;
+        }
+        assertEquals(what + ": the notice in the warning color of the theme", warning, painted.notice());
+    }
+
+    /** Switches the CSS theme as the theme menu does live. */
+    private static void switchTheme(IThemeEngine engine, String themeId) {
+        UIThreadRunnable.syncExec((VoidResult) () -> engine.setTheme(themeId, false));
+    }
+
+    private static RGB systemColor(int id) {
+        return UIThreadRunnable.syncExec((Result<RGB>) () -> Display.getDefault().getSystemColor(id).getRGB());
+    }
+
+    private static boolean isDark(RGB rgb) {
+        return rgb != null && 0.299 * rgb.red + 0.587 * rgb.green + 0.114 * rgb.blue < 128;
+    }
+
+    /**
+     * The control as it draws itself, through {@code Control.print} (it works
+     * with the desktop locked, where a window gets no paint), or {@code null}
+     * when the platform cannot print it. UI thread.
+     */
+    private static ImageData print(Control control) {
+        Rectangle size = control.getBounds();
+        Image image = new Image(control.getDisplay(), Math.max(1, size.width), Math.max(1, size.height));
+        try {
+            GC gc = new GC(image);
+            try {
+                if (!control.print(gc)) {
+                    return null;
+                }
+            } finally {
+                gc.dispose();
+            }
+            return image.getImageData();
+        } finally {
+            image.dispose();
+        }
+    }
+
+    private static RGB pixel(ImageData data, int x, int y) {
+        return data.palette.getRGB(data.getPixel(x, y));
     }
 
     /** Shows the gallery tab of the main window and waits until it lists {@code rows} cells. */

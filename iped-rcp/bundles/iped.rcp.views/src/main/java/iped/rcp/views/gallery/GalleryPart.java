@@ -17,6 +17,7 @@ import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.workbench.modeling.ESelectionService;
+import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.nebula.widgets.gallery.NoGroupRenderer;
 import org.eclipse.swt.SWT;
@@ -141,6 +142,15 @@ import jakarta.inject.Inject;
  * failed. A cell with a thumbnail shows it, a folder with an image too, as
  * the legacy label paints the image alone when it has one. What a cell drew
  * is kept on it ({@link #FACE_KEY}).
+ *
+ * <p>
+ * Task T267 (AN-06, legacy {@code DarkTheme.java:24-29} and
+ * {@code GalleryCellRenderer.java:69-90}): the dark theme gives the gallery
+ * the legacy {@code Gallery.background} and text colors by the class name of
+ * its widget ({@code css/dark.css}, whose {@code Canvas} rule does not reach a
+ * subclass), at the start and on a live switch; the renderer then draws each
+ * cell as the legacy dark cell panel ({@link CellColors}), and the warning
+ * color of T189 follows the background.
  */
 public class GalleryPart {
 
@@ -209,6 +219,42 @@ public class GalleryPart {
      */
     public record CellFace(String text, RGB textColor, Rectangle textBounds, String icon, Image iconImage,
             Rectangle iconBounds) {
+    }
+
+    /**
+     * The colors the cells of the gallery were drawn with in the last paint
+     * (task T267, inventory AN-06): under the dark theme, the {@code Gallery.*}
+     * colors of the legacy {@code DarkTheme}; under a light one, the system
+     * colors of a list, as before.
+     *
+     * @param background
+     *            the background of the gallery (the dark theme gives the
+     *            legacy {@code Gallery.background}, {@code css/dark.css})
+     * @param cell
+     *            the fill of a cell that is not highlighted, {@code null}
+     *            when the cells have no panel of their own (light theme)
+     * @param cellBorder
+     *            its outline, {@code null} without a panel
+     * @param selection
+     *            the fill of a highlighted cell
+     * @param selectionBorder
+     *            its outline, {@code null} without a panel
+     * @param text
+     *            the color of the names
+     * @param selectionText
+     *            the color of a highlighted name
+     */
+    public record CellColors(RGB background, RGB cell, RGB cellBorder, RGB selection, RGB selectionBorder, RGB text,
+            RGB selectionText) {
+    }
+
+    /**
+     * The colors the cells of {@code gallery} were drawn with in its last
+     * paint (task T267), or {@code null} for a gallery of another part. UI
+     * thread.
+     */
+    public static CellColors cellColors(Gallery gallery) {
+        return gallery.getItemRenderer() instanceof CheckBoxItemRenderer renderer ? renderer.cellColors() : null;
     }
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GalleryPart.class);
