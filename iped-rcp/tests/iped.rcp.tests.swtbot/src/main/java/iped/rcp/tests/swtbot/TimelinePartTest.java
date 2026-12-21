@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -21,6 +22,7 @@ import java.util.Calendar;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -42,12 +44,15 @@ import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.CLabel;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Label;
+import org.eclipse.swt.widgets.Link;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Sash;
@@ -77,6 +82,7 @@ import iped.data.IItemId;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.TimelineResults.TimeItemId;
+import iped.localization.LocaleResolver;
 import iped.rcp.api.ItemId;
 import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
@@ -106,6 +112,7 @@ import iped.rcp.specialized.timeline.LegendStrip;
 import iped.rcp.specialized.timeline.TimelineCanvas;
 import iped.rcp.specialized.timeline.TimelineCanvas.Bar;
 import iped.rcp.specialized.timeline.TimelineActions;
+import iped.rcp.specialized.timeline.TimelineActions.FailurePoint;
 import iped.rcp.specialized.timeline.TimelineMenus;
 import iped.rcp.views.ResultMenu;
 import iped.rcp.views.ResultsTablePart;
@@ -170,7 +177,17 @@ import iped.rcp.views.ResultsTablePart;
  * 1 s (task T263, TL-06; the probe of T168, {@link UiThreadHold});</li>
  * <li>{@code s_}: the same in the timeline view of the table, where an item has
  * a row per time stamp and event: every row of each of those items (task T263,
- * TB-08).</li>
+ * TB-08);</li>
+ * <li>{@code t_}: while the table highlights in slices, the keys, the menus and
+ * the bookmark manager act on the items of the highlight (review of wave 6
+ * lane C);</li>
+ * <li>{@code u_}: with a failure forced by the test hook of the chart in the
+ * count, in the reading of the items of the bars and in the filter of the
+ * chart, no text of the exception reaches the screen and the log has the error
+ * (task T261, TL-04, TL-06; DV-16 for insufficient memory);</li>
+ * <li>{@code v_}: in Portuguese and in English, the end of "after a date" in the
+ * dialog of the intervals shows, reads and puts back in {@code dd/MM/yyyy}
+ * (task T269, TL-11, DV-144).</li>
  * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -249,6 +266,8 @@ public class TimelinePartTest {
     @After
     public void putBack() throws Exception {
         try {
+            // task T261: no failure forced after a leg
+            TimelineActions.setFailureHook(null);
             if (previousOpener != null) {
                 ui(() -> TimelineMenus.setOpener(previousOpener));
             }
@@ -1380,6 +1399,358 @@ public class TimelinePartTest {
             }
         }
         return Arrays.copyOf(rows, found);
+    }
+
+    // ------------------------------------------------------------------
+    // u_ (task T261)
+
+    /**
+     * Task T261 (inventories TL-04 and TL-06): no text of an exception reaches
+     * the screen, as the legacy chart only prints its failures. A failure is
+     * forced in each path by the test hook of the chart
+     * ({@link TimelineActions#setFailureHook}): the count that fails leaves the
+     * chart without bars and without text, the legend empty; a failure reading
+     * the items of the bars highlights nothing; the filter of the chart that
+     * does not parse leaves its slot, the intervals kept, and the listing goes
+     * on without it. No dialog opens, no window shows the text of the
+     * exception, and the log has each error. Insufficient memory keeps the
+     * warning of the catalogs (DV-16), in the count and in the reading of the
+     * items, never the text of the error. The UI log gets the five ERROR lines
+     * of these forced failures, their exceptions saying "T261 forced".
+     */
+    @Test
+    public void u_aFailureOfTheChartShowsNoTextOfTheExceptionAndGoesToTheLog() throws Exception {
+        String errorTitle = Messages.getString("TimeLineGraph.errorTitle");
+        String lackOfMemory = Messages.getString("TimeLineGraph.insufficientMemory");
+        TimelineActions.setFailureHook(null);
+        try (UiLogCapture partLog = UiLogCapture.start(TimelinePart.class);
+                UiLogCapture actionsLog = UiLogCapture.start(TimelineActions.class)) {
+            // (1) the count: no bars, no text, the legend empty, the error in the log
+            String countFailure = "T261 forced failure of the count (test hook)";
+            assertFalse("the chart shows bars before the failure", ui(() -> {
+                canvas.render();
+                return canvas.bars();
+            }).isEmpty());
+            long installs = ui(canvas::installs);
+            failAt(FailurePoint.COUNT, () -> new IllegalStateException(countFailure));
+            ui(() -> {
+                part.refreshChart();
+                return null;
+            });
+            waitFor("the count fails", () -> partLog.text().contains(countFailure));
+            waitFor("the Job of the count ends", () -> !hasJob(TimelinePart.COUNT_JOB_NAME));
+            ui(() -> null);
+            assertEquals("no count installed", installs, (long) ui(canvas::installs));
+            assertNull("no counts", ui(canvas::counts));
+            assertTrue("no bars drawn", ui(() -> {
+                canvas.render();
+                return canvas.bars();
+            }).isEmpty());
+            assertFalse("not loading", ui(canvas::isLoading));
+            assertTrue("the legend is empty", ui(() -> part.legend().getItems()).isEmpty());
+            assertNoTextOf(countFailure, errorTitle);
+            assertTrue(partLog.text(), partLog.text()
+                    .contains("ERROR " + TimelinePart.class.getName() + " - Error counting the time chart"));
+            countAgain();
+
+            // (1b) the count out of memory: the warning of the catalogs on the chart and in a dialog (DV-16)
+            String countMemory = "T261 forced lack of memory in the count (test hook)";
+            failAt(FailurePoint.COUNT, () -> new OutOfMemoryError(countMemory));
+            ui(() -> {
+                part.refreshChart();
+                return null;
+            });
+            assertTheWarningOfMemory(errorTitle, lackOfMemory, countMemory);
+            assertEquals("the warning of the catalogs in place of the chart", lackOfMemory, ui(canvas::message));
+            countAgain();
+            assertNull("the counts take the place of the warning", ui(canvas::message));
+
+            // (2) the items of the bars: nothing highlighted, no dialog, the error in the log
+            long period = dayOf(200, 5_000);
+            showRange(period - 3 * DAY, period + 4 * DAY);
+            Bar bar = tallestBar();
+            assertNotNull("a bar to click", bar);
+            SelectionContext before = new SelectionContext(null, List.of(), "iped.rcp.views.results.table");
+            ui(() -> {
+                application().getContext().set(UiEventTopics.SELECTION_KEY, before);
+                return null;
+            });
+            String itemsFailure = "T261 forced failure reading the items of the bars (test hook)";
+            failAt(FailurePoint.BAR_ITEMS, () -> new IllegalStateException(itemsFailure));
+            opened.clear();
+            clickAt(bar.bounds().x + bar.bounds().width / 2, bar.bounds().y + bar.bounds().height - 1, 1, 0);
+            click(lastMenu(), "TimeLineGraph.highlightItensOnPeriod");
+            waitFor("the reading of the items fails", () -> actionsLog.text().contains(itemsFailure));
+            ui(() -> null);
+            assertNoTextOf(itemsFailure, errorTitle);
+            assertTrue("nothing highlighted from the chart",
+                    ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY)) == before);
+            assertTrue(actionsLog.text(), actionsLog.text()
+                    .contains("ERROR " + TimelineActions.class.getName() + " - Error reading the items of the time chart"));
+
+            // (2b) the items of the bars out of memory: the warning of the catalogs in a dialog (DV-16)
+            String itemsMemory = "T261 forced lack of memory reading the items of the bars (test hook)";
+            failAt(FailurePoint.BAR_ITEMS, () -> new OutOfMemoryError(itemsMemory));
+            opened.clear();
+            clickAt(bar.bounds().x + bar.bounds().width / 2, bar.bounds().y + bar.bounds().height - 1, 1, 0);
+            click(lastMenu(), "TimeLineGraph.highlightItensOnPeriod");
+            assertTheWarningOfMemory(errorTitle, lackOfMemory, itemsMemory);
+            assertTrue("nothing highlighted from the chart",
+                    ui(() -> application().getContext().get(UiEventTopics.SELECTION_KEY)) == before);
+
+            // (3) the filter of the chart that does not parse: out of its slot, the listing goes on without it
+            TimelineActions.setFailureHook(null);
+            ResultSet all = search.getCurrent();
+            PeriodMath math = ui(() -> state().periodMath());
+            Interval interval = Interval.of(period, math.lastMillisecond(period));
+            ui(() -> {
+                state().addInterval(interval);
+                part.actions().filterIntervals();
+                return null;
+            });
+            ResultSet filtered = waitListing(all);
+            assertTrue("the filter of the chart is in its slot",
+                    ui(() -> filters.getActiveFilters().containsKey(TimelineState.SLOT)));
+            assertTrue("the filter narrows the listing", filtered.size() < all.size());
+            String filterFailure = "T261 forced failure: the filter of the chart does not parse (test hook)";
+            failAt(FailurePoint.FILTER, () -> new IllegalArgumentException(filterFailure));
+            ui(() -> {
+                part.actions().filterIntervals();
+                return null;
+            });
+            ResultSet without = waitListing(filtered);
+            waitFor("the Job of the filter of the chart ends", () -> !hasJob("timeline-filter"));
+            ui(() -> null);
+            assertFalse("the filter of the chart left its slot",
+                    ui(() -> filters.getActiveFilters().containsKey(TimelineState.SLOT)));
+            assertEquals("the listing goes on without it", all.size(), without.size());
+            assertEquals("the intervals stay, as the legacy keeps them", List.of(interval),
+                    ui(() -> state().getIntervals()));
+            assertNoTextOf(filterFailure, errorTitle);
+            assertTrue(actionsLog.text(), actionsLog.text().contains("ERROR " + TimelineActions.class.getName()
+                    + " - The filter of the time chart does not parse: the listing goes on without it"));
+            assertTrue(actionsLog.text(), actionsLog.text().contains(filterFailure));
+            LOGGER.info("T261: the count, the items of the bars and the filter of the chart failed by the hook with no"
+                    + " text of the exception on screen; the filter left its slot and the listing went back from {}"
+                    + " to {} items", filtered.size(), without.size());
+        } finally {
+            TimelineActions.setFailureHook(null);
+        }
+    }
+
+    /** The test hook of the chart throws {@code failure} at {@code point}, and nowhere else (task T261). */
+    private static void failAt(FailurePoint point, Supplier<? extends Throwable> failure) {
+        TimelineActions.setFailureHook(at -> {
+            if (at == point) {
+                Throwable thrown = failure.get();
+                if (thrown instanceof Error error) {
+                    throw error;
+                }
+                throw (RuntimeException) thrown;
+            }
+        });
+    }
+
+    /** Without the test hook, the chart counts again and shows the counts of the session. */
+    private void countAgain() {
+        TimelineActions.setFailureHook(null);
+        long installs = ui(canvas::installs);
+        ui(() -> {
+            part.refreshChart();
+            return null;
+        });
+        waitInstall(installs);
+        settle();
+    }
+
+    /**
+     * Task T261: the dialog of the chart shows the warning of insufficient
+     * memory of the catalogs (DV-16), not the text of the error
+     * ({@code forced}), and is closed.
+     */
+    private void assertTheWarningOfMemory(String errorTitle, String lackOfMemory, String forced) {
+        waitFor("the warning of insufficient memory", () -> ui(() -> findShell(errorTitle)) != null);
+        try {
+            String shown = ui(() -> textsUnder(findShell(errorTitle)));
+            assertTrue("the warning of the catalogs: " + shown, shown.contains(lackOfMemory));
+            assertFalse("not the text of the error: " + shown, shown.contains(forced));
+        } finally {
+            ui(() -> {
+                Shell warning = findShell(errorTitle);
+                if (warning != null) {
+                    warning.close();
+                }
+                return null;
+            });
+        }
+        waitFor("the warning closes", () -> ui(() -> findShell(errorTitle)) == null);
+    }
+
+    /**
+     * Task T261: no dialog of the chart, no text in place of the chart, and no
+     * window shows {@code text}, the message of a forced exception.
+     */
+    private void assertNoTextOf(String text, String errorTitle) {
+        assertNull("no dialog of the chart", ui(() -> findShell(errorTitle)));
+        assertNull("no text in place of the chart", ui(canvas::message));
+        String shown = ui(() -> {
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && textsUnder(shell).contains(text)) {
+                    return shell.getText() + ": " + textsUnder(shell);
+                }
+            }
+            return null;
+        });
+        assertNull("a window shows the text of the exception", shown);
+    }
+
+    /**
+     * UI thread: the texts of {@code parent} and of the controls under it that
+     * show a short text (the title of a shell, labels, text fields and links),
+     * one per line.
+     */
+    private static String textsUnder(Control parent) {
+        StringBuilder texts = new StringBuilder();
+        if (parent instanceof Shell shell) {
+            texts.append(shell.getText()).append('\n');
+        } else if (parent instanceof Label label) {
+            texts.append(label.getText()).append('\n');
+        } else if (parent instanceof CLabel label) {
+            texts.append(label.getText()).append('\n');
+        } else if (parent instanceof Text field) {
+            texts.append(field.getText()).append('\n');
+        } else if (parent instanceof Link link) {
+            texts.append(link.getText()).append('\n');
+        }
+        if (parent instanceof Composite composite) {
+            for (Control child : composite.getChildren()) {
+                if (!child.isDisposed()) {
+                    texts.append(textsUnder(child));
+                }
+            }
+        }
+        return texts.toString();
+    }
+
+    // ------------------------------------------------------------------
+    // v_ (task T269)
+
+    /**
+     * Task T269 (inventory TL-11; DV-144): in Portuguese and in English, whose
+     * catalogs give the dialog the date pattern {@code MM/dd/yyyy}, the end of
+     * "after a date" — out of the range of the native picker, the year
+     * 292278994 — shows in the dialog of the intervals as
+     * {@code 17/08/292278994}, the {@code dd/MM/yyyy} of the legacy
+     * {@code JDateChooser}; a date typed in that pattern applies (the time of
+     * the bound kept), the text in the pattern of the catalog flashes red and
+     * applies nothing, and Esc puts the text back in {@code dd/MM/yyyy}. The
+     * chart in UTC, so the end is the 17th of August at 07:12:55.807.
+     */
+    @Test
+    public void v_theEndOfAfterADateShowsReadsAndPutsBackDayMonthYearInPortugueseAndInEnglish() throws Exception {
+        ZoneId utc = ZoneId.of("UTC");
+        long cut = ZonedDateTime.of(2022, 1, 1, 0, 0, 0, 0, utc).toInstant().toEpochMilli();
+        ui(() -> {
+            state().setZone(utc);
+            return null;
+        });
+        for (String tag : List.of("pt-BR", "en")) {
+            withUiLocale(Locale.forLanguageTag(tag), () -> {
+                assertEquals(tag + ": the pattern of the catalog", "MM/dd/yyyy",
+                        Messages.getString("IntervalDefinitionDialog.dateFormat"));
+                ui(() -> {
+                    state().setIntervals(List.of(Interval.after(cut)));
+                    return null;
+                });
+                String title = Messages.getString("IntervalDefinitionDialog.Title");
+                String endId = IntervalDialog.ID_PREFIX + "0.endDate";
+                SWTBot dialog = openIntervalDialog(title);
+                Shell dialogShell = ui(() -> findShell(title));
+                Text farEnd = (Text) dialog.textWithId(endId).widget;
+                assertEquals(tag + ": the end of 'after a date'", "17/08/292278994", ui(farEnd::getText));
+                assertTrue(tag + ": editable", ui(farEnd::getEditable));
+
+                // a date typed in dd/MM/yyyy applies: the line is made again with it
+                ui(() -> {
+                    farEnd.setText("16/08/292278994");
+                    traverse(farEnd, SWT.TRAVERSE_RETURN);
+                    return null;
+                });
+                waitFor(tag + ": the date typed applies", () -> ui(() -> farEnd.isDisposed()
+                        && findById(dialogShell, endId) instanceof Text field && "16/08/292278994".equals(field.getText())));
+                Text edited = (Text) ui(() -> findById(dialogShell, endId));
+
+                // the text in the pattern of the catalog is not a date in dd/MM/yyyy: it flashes red
+                int alerts = IntervalDialog.alerts();
+                ui(() -> {
+                    edited.setText("08/17/292278994");
+                    traverse(edited, SWT.TRAVERSE_RETURN);
+                    return null;
+                });
+                assertEquals(tag + ": the pattern of the catalog flashes red", alerts + 1, IntervalDialog.alerts());
+                assertFalse(tag + ": and applies nothing", ui(edited::isDisposed));
+                // Esc puts the date back in dd/MM/yyyy, not in the pattern of the catalog (DV-144)
+                ui(() -> {
+                    traverse(edited, SWT.TRAVERSE_ESCAPE);
+                    return null;
+                });
+                assertEquals(tag + ": Esc puts the date back in dd/MM/yyyy", "16/08/292278994", ui(edited::getText));
+
+                dialog.button(Messages.getString("IntervalDefinitionDialog.Exit")).click();
+                waitFor(tag + ": the dialog closes", () -> ui(() -> findShell(title)) == null);
+                assertEquals(tag + ": the end edited, its time kept",
+                        List.of(Interval.of(cut, Long.MAX_VALUE - DAY)), ui(() -> state().getIntervals()));
+            });
+        }
+    }
+
+    /** Opens the dialog of the intervals through the menu of the chart, and gives its bot. */
+    private SWTBot openIntervalDialog(String title) {
+        opened.clear();
+        clickButton();
+        MenuItem open = item(lastMenu(), "TimeLineGraph.openIntervalsDialogMenu");
+        Display.getDefault().asyncExec(() -> open.notifyListeners(SWT.Selection, new Event()));
+        return dialog(title);
+    }
+
+    /** A body of a leg that may throw. */
+    private interface LegBody {
+        void run() throws Exception;
+    }
+
+    /**
+     * Runs {@code body} with the UI in {@code locale} (task T269): the
+     * {@code iped-locale} the catalogs of the RCP resolve, which the menus and
+     * the dialogs made meanwhile read; then closes the dialog of the intervals
+     * left open, puts the language of the UI back and has the chart drawn
+     * again in it. The default locale of the JVM does not change: the catalogs
+     * of the RCP have no fallback to it.
+     */
+    private void withUiLocale(Locale locale, LegBody body) throws Exception {
+        String previous = System.getProperty(LocaleResolver.LOCALE_SYS_PROP);
+        try {
+            System.setProperty(LocaleResolver.LOCALE_SYS_PROP, locale.toLanguageTag());
+            Messages.reset();
+            assertEquals("the language of the UI", locale, Messages.getLocale());
+            body.run();
+        } finally {
+            try {
+                closeDialogs();
+            } finally {
+                if (previous == null) {
+                    System.clearProperty(LocaleResolver.LOCALE_SYS_PROP);
+                } else {
+                    System.setProperty(LocaleResolver.LOCALE_SYS_PROP, previous);
+                }
+                Messages.reset();
+                Messages.getLocale();
+                ui(() -> {
+                    canvas.invalidate();
+                    canvas.redraw();
+                    return null;
+                });
+            }
+        }
     }
 
     /**
