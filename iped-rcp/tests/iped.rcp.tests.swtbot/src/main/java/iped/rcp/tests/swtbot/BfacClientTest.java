@@ -256,6 +256,8 @@ public class BfacClientTest {
                 assertEquals("the real ~/.bfac of the user is untouched", realBfacBefore, snapshot(realBfac));
             }
         });
+        // task T145: the toolkit probe, after the clean-up
+        attempt(failures, ToolkitProbe::assertToolkitFree);
         if (!failures.isEmpty()) {
             AssertionError error = new AssertionError("BfacClientTest tear-down: " + failures.get(0), failures.get(0));
             failures.stream().skip(1).forEach(error::addSuppressed);

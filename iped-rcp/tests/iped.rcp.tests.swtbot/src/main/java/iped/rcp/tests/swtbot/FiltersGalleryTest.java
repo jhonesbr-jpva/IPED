@@ -48,6 +48,7 @@ import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTree;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTreeItem;
+import org.junit.AfterClass;
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
@@ -1495,5 +1496,11 @@ public class FiltersGalleryTest {
         T service = ref != null ? context.getService(ref) : null;
         assertNotNull(type.getSimpleName() + " must be registered", service);
         return service;
+    }
+
+    /** Task T145: the toolkit probe ({@link ToolkitProbe}) after the tests of this class; a leak fails the class that caused it. */
+    @AfterClass
+    public static void toolkitProbe() {
+        ToolkitProbe.assertToolkitFree();
     }
 }

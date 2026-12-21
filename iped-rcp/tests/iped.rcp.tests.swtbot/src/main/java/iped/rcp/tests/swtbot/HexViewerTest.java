@@ -58,6 +58,7 @@ import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
@@ -1307,5 +1308,11 @@ public class HexViewerTest {
             position += n;
             return n;
         }
+    }
+
+    /** Task T145: the toolkit probe ({@link ToolkitProbe}) after the tests of this class; a leak fails the class that caused it. */
+    @AfterClass
+    public static void toolkitProbe() {
+        ToolkitProbe.assertToolkitFree();
     }
 }

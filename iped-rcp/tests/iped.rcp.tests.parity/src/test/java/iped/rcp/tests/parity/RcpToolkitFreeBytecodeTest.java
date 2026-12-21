@@ -65,8 +65,10 @@ import org.slf4j.LoggerFactory;
  * image and value API used from {@code iped/rcp/core/awt/} only (T122),
  * {@code migration:Txxx} for the debt the cited task removes. No entry accepts
  * a path of the iped-app art. The list only shrinks: an entry that matches no
- * reference fails the test, and with {@code -Diped.rcp.toolkit.strict=true}
- * (the default from T145) every {@code migration:} entry fails it too.
+ * reference fails the test, and the strict mode, the default since task T145
+ * (only {@code -Diped.rcp.toolkit.strict=false} turns it off), fails it on
+ * every {@code migration:} entry too: since T143 the allowlist has none, only
+ * {@code permitted} and {@code boundary} entries.
  *
  * <p>
  * Wired like {@link RcpReactorLockstepTest}: it runs in the {@code test} phase
@@ -91,7 +93,10 @@ class RcpToolkitFreeBytecodeTest {
             "iped.rcp.viewers", "iped.rcp.specialized", "iped.rcp.casecreation", "iped.rcp.app", "iped.rcp.progress",
             "iped.rcp.sample.view");
 
-    /** System property of the strict mode, which rejects every {@code migration:} entry. */
+    /**
+     * System property of the strict mode, which rejects every
+     * {@code migration:} entry: on unless set to {@code false} (task T145).
+     */
     static final String STRICT_PROPERTY = "iped.rcp.toolkit.strict";
 
     /** Allowlist resource, next to this class. */
@@ -101,7 +106,7 @@ class RcpToolkitFreeBytecodeTest {
 
     @Test
     void rcpProductionClassesReferenceNoToolkitNorLegacyUi() throws IOException {
-        boolean strict = Boolean.getBoolean(STRICT_PROPERTY);
+        boolean strict = strictMode();
         List<ScannedClass> classes = rcpClasses();
         Allowlist allowlist = Allowlist.load();
         LOGGER.info("Toolkit guard: {} classes, {} denied references, {} allowlist entries ({} migration), strict={}",
@@ -109,6 +114,16 @@ class RcpToolkitFreeBytecodeTest {
                 allowlist.entries().size(), allowlist.entries().stream().filter(Entry::isMigration).count(), strict);
         List<String> problems = Guard.check(classes, allowlist, strict);
         assertTrue(problems.isEmpty(), () -> Guard.report(problems, strict));
+    }
+
+    /** The strict mode: on by default since task T145, off only with {@code -Diped.rcp.toolkit.strict=false}. */
+    static boolean strictMode() {
+        return strictMode(System.getProperty(STRICT_PROPERTY));
+    }
+
+    /** The strict mode for a value of {@link #STRICT_PROPERTY}: off only for {@code false}. */
+    static boolean strictMode(String value) {
+        return value == null || !"false".equalsIgnoreCase(value.trim());
     }
 
     /** Scans the RCP modules once per JVM (the guard and a unit test read them). */
@@ -654,8 +669,8 @@ class RcpToolkitFreeBytecodeTest {
             if (strict) {
                 for (Entry entry : allowlist.entries()) {
                     if (entry.isMigration()) {
-                        problems.add("strict mode (-D" + STRICT_PROPERTY + "=true) rejects the migration entry: "
-                                + entry);
+                        problems.add("strict mode (the default since T145; -D" + STRICT_PROPERTY
+                                + "=false turns it off) rejects the migration entry: " + entry);
                     }
                 }
             }
@@ -1030,6 +1045,16 @@ class RcpToolkitFreeBytecodeTest {
             assertTrue(problems.get(0).contains("matches no reference")
                     && problems.get(0).contains("line 2: iped/rcp/views/Gone -> java/awt/Color ; migration:T122"),
                     problems::toString);
+        }
+
+        @Test
+        void theStrictModeIsTheDefaultSinceT145() {
+            assertTrue(strictMode(null), "no property: strict");
+            assertTrue(strictMode("true"), "true: strict");
+            assertTrue(strictMode(" TRUE "), "TRUE: strict");
+            assertTrue(strictMode(""), "an empty value is not false: strict");
+            assertFalse(strictMode("false"), "only false turns it off");
+            assertFalse(strictMode("False"), "only false turns it off, in any case");
         }
 
         @Test

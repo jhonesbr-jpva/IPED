@@ -22,9 +22,10 @@
        SWT_AWT bridge (research R4), it no longer has javafx.* (no bundle loads
        JavaFX), and the Linux launcher no longer sets sun.awt.xembedserver.
        Also osgi.bundlefile.limit raised well above the
-       ~600 bundle files. The iped.rcp.libs fat bundle alone has a 475-entry
-       Bundle-ClassPath (engine + Lucene + Tika + all deps embedded as nested
-       jars); under the default MRU limit Equinox evicted and reopened those
+       ~600 bundle files. The iped.rcp.libs fat bundle alone has a
+       Bundle-ClassPath of 323 entries since T144 (475 before; engine + Lucene
+       + Tika + all deps embedded as nested jars); under the default MRU limit
+       Equinox evicted and reopened those
        nested jars during class loading, re-parsing each ZIP central directory
        and pinning one core for tens of seconds at startup. Keeping them all
        open removes the thrashing (startup CPU settles in ~5s, RSS ~217MB vs
@@ -47,6 +48,14 @@
        client of task T114. The web engine of the Browser does not follow
        it (the dead proxy of T128 (c); the Google mode of the map goes
        direct, T137 (b), DV-136).
+     - -Djava.awt.headless=true (T145, FR-031): the UI JVM is headless. The
+       RCP uses only SWT/JFace; the AWT it still loads is the headless image
+       and value API behind iped.rcp.core.awt (research R17), and the Swing
+       and JavaFX classes of the engine modules embedded in iped.rcp.libs stay
+       dormant (loaded at most). No AWT window, dialog or Robot can be made in
+       it, and the toolkit probe of the SWTBot suite (ToolkitProbe) runs on the
+       same flag. On Windows the JDK still starts the AWT-Windows thread when
+       some code calls Toolkit.getDefaultToolkit(), headless or not.
      - programArgs: -nosplash (below) and, since T228, the launcher option
        appendVmargs (two leading hyphens, which an XML comment cannot hold):
        the VM arguments of a -vmargs on the command line (the user's own,
@@ -88,6 +97,7 @@
 -Dorg.osgi.framework.bootdelegation=com.sun.*,jdk.*
 -Dfile.encoding=UTF-8
 -Djava.net.useSystemProxies=true
+-Djava.awt.headless=true
 -Dosgi.bundlefile.limit=2000
 -Dosgi.instance.area.default=@user.home/.iped/ui-workspaces/default
       </vmArgs>

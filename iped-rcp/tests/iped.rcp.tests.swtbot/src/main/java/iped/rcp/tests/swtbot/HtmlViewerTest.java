@@ -13,9 +13,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Writer;
-import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -24,7 +21,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
@@ -37,8 +33,6 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-
-import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.eclipse.e4.core.contexts.ContextInjectionFactory;
 import org.eclipse.e4.core.contexts.IEclipseContext;
@@ -67,6 +61,7 @@ import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotMenu;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
@@ -74,14 +69,8 @@ import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.w3c.dom.DOMException;
-import org.w3c.dom.Document;
-import org.w3c.dom.Element;
-import org.w3c.dom.Node;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import iped.data.IItem;
@@ -113,8 +102,6 @@ import iped.rcp.viewers.web.ContentServer;
 import iped.rcp.viewers.web.WebSurface;
 import iped.rcp.views.common.ExternalOpenUi;
 import iped.utils.FileContentSource;
-import iped.viewers.HtmlViewer;
-import iped.viewers.api.AbstractViewer;
 
 /**
  * Tasks T133 and T127 (inventory VW-05, VW-21, VW-25, VW-28 and VW-29;
@@ -127,7 +114,9 @@ import iped.viewers.api.AbstractViewer;
  * that start at the same position, entities, foreign content, many hits) and
  * on HTML items of the case copy found by a query, the legacy
  * {@code highlightNode} runs — the legacy code itself, on an instance made
- * without its constructor, which would build a {@code JFXPanel} — over the
+ * without its constructor, which would build a {@code JFXPanel}, in a JVM of
+ * its own since task T145 ({@link LegacyHighlightChild}: the legacy viewer
+ * loads JavaFX classes, which the toolkit probe of this JVM denies) — over the
  * document the web engine built for the page, read back without the hits;
  * count and texts of the hits are the same;</li>
  * <li>the scripts of the page never run, and the page loads nothing: a
@@ -796,13 +785,17 @@ public class HtmlViewerTest {
 
     /**
      * The legacy highlight ({@code HtmlViewer.highlightNode}, the legacy code)
-     * over a document: an instance of the legacy viewer made without its
-     * constructor (which builds a {@code JFXPanel} and starts JavaFX), with the
-     * fields the walk reads, and the document rebuilt as a W3C DOM. The walk
-     * reaches the web engine only to open the {@code details} of a hit
-     * ({@code isNavigableTree}) and to scroll to the first hit
-     * ({@code shouldScrollToHit()}): both are kept off, and neither changes
-     * the hits.
+     * over a document, computed by the oracle JVM of task T145
+     * ({@link LegacyHighlightChild}, which runs
+     * {@code iped.rcp.tests.swtbot.oracle.LegacyHighlightOracle}): an instance
+     * of the legacy viewer made without its constructor (which builds a
+     * {@code JFXPanel} and starts JavaFX), with the fields the walk reads, and
+     * the document rebuilt as a W3C DOM. The walk reaches the web engine only
+     * to open the {@code details} of a hit ({@code isNavigableTree}) and to
+     * scroll to the first hit ({@code shouldScrollToHit()}): both are kept off,
+     * and neither changes the hits. Loading the legacy viewer loads the JavaFX
+     * classes of its fields, so it never runs in this JVM, which the toolkit
+     * probe of T145 watches.
      */
     static final class LegacyHighlight {
 
@@ -811,79 +804,7 @@ public class HtmlViewerTest {
 
         /** The legacy hits of the document of {@code json} for {@code terms}. */
         static Highlight of(String json, Set<String> terms) throws Exception {
-            Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
-            document.appendChild(build(document, JsonParser.parseString(json).getAsJsonObject()));
-            HtmlViewer viewer = allocate();
-            // the terms in the order of the HashSet of the legacy FileProcessor
-            Set<String> legacyTerms = new HashSet<>();
-            legacyTerms.addAll(terms);
-            Object exec = new Object();
-            set(HtmlViewer.class, viewer, "doc", document); //$NON-NLS-1$
-            set(HtmlViewer.class, viewer, "highlightTerms", legacyTerms); //$NON-NLS-1$
-            set(HtmlViewer.class, viewer, "hits", new ArrayList<Object>()); //$NON-NLS-1$
-            set(HtmlViewer.class, viewer, "currExec", exec); //$NON-NLS-1$
-            set(HtmlViewer.class, viewer, "isNavigableTree", false); //$NON-NLS-1$
-            set(HtmlViewer.class, viewer, "scrollToPositionDone", true); //$NON-NLS-1$
-            set(AbstractViewer.class, viewer, "totalHits", 0); //$NON-NLS-1$
-            set(AbstractViewer.class, viewer, "currentHit", -1); //$NON-NLS-1$
-            Method walk = HtmlViewer.class.getDeclaredMethod("highlightNode", Node.class, boolean.class, Object.class); //$NON-NLS-1$
-            walk.setAccessible(true);
-            try {
-                walk.invoke(viewer, document, false, exec);
-            } catch (InvocationTargetException e) {
-                throw new AssertionError("the legacy highlight failed: " + e.getCause(), e.getCause());
-            }
-            int total = (Integer) get(AbstractViewer.class, viewer, "totalHits"); //$NON-NLS-1$
-            List<String> texts = new ArrayList<>();
-            for (Object hit : (List<?>) get(HtmlViewer.class, viewer, "hits")) { //$NON-NLS-1$
-                texts.add(((Element) hit).getTextContent());
-            }
-            return new Highlight(total, texts);
-        }
-
-        private static Node build(Document document, JsonObject node) {
-            int type = node.get("t").getAsInt(); //$NON-NLS-1$
-            if (type == Node.TEXT_NODE) {
-                return document.createTextNode(node.get("v").getAsString()); //$NON-NLS-1$
-            }
-            if (type != Node.ELEMENT_NODE) {
-                // a comment, a processing instruction...: the legacy walk only
-                // goes through it, it holds no text node
-                return document.createComment(""); //$NON-NLS-1$
-            }
-            Element element;
-            try {
-                element = document.createElement(node.get("n").getAsString()); //$NON-NLS-1$
-            } catch (DOMException e) {
-                // a name HTML accepts and XML does not: only body, script and style matter to the walk
-                element = document.createElement("x-invalid-name"); //$NON-NLS-1$
-            }
-            JsonArray children = node.getAsJsonArray("c"); //$NON-NLS-1$
-            for (JsonElement child : children) {
-                element.appendChild(build(document, child.getAsJsonObject()));
-            }
-            return element;
-        }
-
-        private static HtmlViewer allocate() throws ReflectiveOperationException {
-            Class<?> unsafeClass = Class.forName("sun.misc.Unsafe", true, ClassLoader.getPlatformClassLoader()); //$NON-NLS-1$
-            Field field = unsafeClass.getDeclaredField("theUnsafe"); //$NON-NLS-1$
-            field.setAccessible(true);
-            Object unsafe = field.get(null);
-            return (HtmlViewer) unsafeClass.getMethod("allocateInstance", Class.class).invoke(unsafe, HtmlViewer.class); //$NON-NLS-1$
-        }
-
-        private static void set(Class<?> owner, Object target, String name, Object value)
-                throws ReflectiveOperationException {
-            Field field = owner.getDeclaredField(name);
-            field.setAccessible(true);
-            field.set(target, value);
-        }
-
-        private static Object get(Class<?> owner, Object target, String name) throws ReflectiveOperationException {
-            Field field = owner.getDeclaredField(name);
-            field.setAccessible(true);
-            return field.get(target);
+            return LegacyHighlightChild.of(json, terms);
         }
     }
 
@@ -1322,5 +1243,11 @@ public class HtmlViewerTest {
     private static boolean near(RGB actual, RGB expected) {
         return actual != null && Math.abs(actual.red - expected.red) <= 24
                 && Math.abs(actual.green - expected.green) <= 24 && Math.abs(actual.blue - expected.blue) <= 24;
+    }
+
+    /** Task T145: the toolkit probe ({@link ToolkitProbe}) after the tests of this class; a leak fails the class that caused it. */
+    @AfterClass
+    public static void toolkitProbe() {
+        ToolkitProbe.assertToolkitFree();
     }
 }

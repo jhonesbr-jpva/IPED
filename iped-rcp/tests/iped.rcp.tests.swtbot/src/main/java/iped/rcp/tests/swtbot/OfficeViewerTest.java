@@ -367,9 +367,14 @@ public class OfficeViewerTest {
                 failures.add(t);
             }
         }
+        AssertionError error = null;
         if (!failures.isEmpty()) {
-            AssertionError error = new AssertionError("the workbench was not put back");
+            error = new AssertionError("the workbench was not put back");
             failures.forEach(error::addSuppressed);
+        }
+        // task T145: the toolkit probe, after the clean-up (its failure added to the one of the clean-up)
+        ToolkitProbe.assertToolkitFree(error);
+        if (error != null) {
             throw error;
         }
     }

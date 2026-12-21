@@ -2,6 +2,7 @@ package iped.rcp.tests.swtbot;
 
 import static org.junit.Assert.assertNotNull;
 
+import org.junit.AfterClass;
 import org.junit.Test;
 
 /**
@@ -19,5 +20,11 @@ public class SwtBotHarnessSmokeTest {
     @Test
     public void swtBotIsOnTheTestClasspath() throws Exception {
         assertNotNull(Class.forName("org.eclipse.swtbot.swt.finder.SWTBot"));
+    }
+
+    /** Task T145: the toolkit probe ({@link ToolkitProbe}) after the tests of this class; a leak fails the class that caused it. */
+    @AfterClass
+    public static void toolkitProbe() {
+        ToolkitProbe.assertToolkitFree();
     }
 }

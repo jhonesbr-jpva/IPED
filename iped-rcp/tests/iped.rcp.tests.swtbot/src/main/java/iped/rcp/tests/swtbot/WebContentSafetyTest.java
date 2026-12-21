@@ -86,6 +86,7 @@ import org.eclipse.swtbot.swt.finder.results.VoidResult;
 import org.eclipse.swtbot.swt.finder.waits.Conditions;
 import org.eclipse.swtbot.swt.finder.waits.WaitForObjectCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
+import org.junit.AfterClass;
 import org.junit.Test;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
@@ -2186,5 +2187,11 @@ public class WebContentSafetyTest {
         } else {
             System.setProperty(key, value);
         }
+    }
+
+    /** Task T145: the toolkit probe ({@link ToolkitProbe}) after the tests of this class; a leak fails the class that caused it. */
+    @AfterClass
+    public static void toolkitProbe() {
+        ToolkitProbe.assertToolkitFree();
     }
 }

@@ -435,9 +435,11 @@
         <case.dir></case.dir>
         <case.dir2></case.dir2>
         <iped.install.dir></iped.install.dir>
-        <!-- T121 toolkit guard: true rejects every migration: entry of
-             toolkit-allowlist.txt (the default from T145) -->
-        <iped.rcp.toolkit.strict>false</iped.rcp.toolkit.strict>
+        <!-- T121 toolkit guard: the strict mode rejects every migration:
+             entry of toolkit-allowlist.txt; the default since T145, which
+             found the allowlist without any (only -Diped.rcp.toolkit.strict=false
+             turns it off) -->
+        <iped.rcp.toolkit.strict>true</iped.rcp.toolkit.strict>
         <!-- T152 export parity: the Swing golden of the exports and the RCP
              HTML report (export-golden-roteiro.md); empty = golden legs
              skipped -->

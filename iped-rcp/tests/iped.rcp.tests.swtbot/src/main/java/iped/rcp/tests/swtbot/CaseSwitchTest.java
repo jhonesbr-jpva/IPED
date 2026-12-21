@@ -132,12 +132,21 @@ public class CaseSwitchTest {
 
     @AfterClass
     public static void restoreStore() {
-        if (savedStoreFile == null) {
-            System.clearProperty(RecentCasesStore.FILE_PROP);
-        } else {
-            System.setProperty(RecentCasesStore.FILE_PROP, savedStoreFile);
+        Throwable failure = null;
+        try {
+            if (savedStoreFile == null) {
+                System.clearProperty(RecentCasesStore.FILE_PROP);
+            } else {
+                System.setProperty(RecentCasesStore.FILE_PROP, savedStoreFile);
+            }
+            deleteTree(storeDir);
+        } catch (Throwable t) {
+            failure = t;
+            throw t;
+        } finally {
+            // task T145: the toolkit probe, after the clean-up
+            ToolkitProbe.assertToolkitFree(failure);
         }
-        deleteTree(storeDir);
     }
 
     /** The other UI tests of this workbench expect the reference case open. */

@@ -6,6 +6,7 @@ Bundle-Version: 4.4.0.qualifier
 Bundle-Vendor: IPED
 Bundle-RequiredExecutionEnvironment: JavaSE-21
 Automatic-Module-Name: iped.rcp.tests.swtbot
+Bundle-Activator: iped.rcp.tests.swtbot.SwtBotHarnessActivator
 Require-Bundle: org.eclipse.swtbot.swt.finder,
  org.eclipse.swt,
  org.eclipse.jface,
@@ -32,5 +33,6 @@ Require-Bundle: org.eclipse.swtbot.swt.finder,
 Import-Package: jakarta.annotation,
  jakarta.inject,
  org.osgi.framework,
+ org.osgi.framework.hooks.weaving,
  org.osgi.service.event,
  org.sleuthkit.datamodel

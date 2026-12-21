@@ -298,36 +298,45 @@ public class MovedDataSourceDialogTest {
 
     @AfterClass
     public static void restore() throws Exception {
-        if (registration != null) {
-            registration.unregister();
-            registration = null;
-            waitUntil("the session must bind the product's question again",
-                    () -> boundResolver() instanceof MovedDataSourceDialog && boundResolver() != scripted,
-                    UI_TIMEOUT_MS);
-        }
-        if (work != null) {
-            if (savedStoreFile == null) {
-                System.clearProperty(RecentCasesStore.FILE_PROP);
-            } else {
-                System.setProperty(RecentCasesStore.FILE_PROP, savedStoreFile);
+        Throwable failure = null;
+        try {
+            if (registration != null) {
+                registration.unregister();
+                registration = null;
+                waitUntil("the session must bind the product's question again",
+                        () -> boundResolver() instanceof MovedDataSourceDialog && boundResolver() != scripted,
+                        UI_TIMEOUT_MS);
             }
-            // the engine keeps the SleuthkitCase of each case it opened for the
-            // process, with its database and the images it read open: closed
-            // here, so the folder of the class can be deleted (no other test
-            // opens these temporary cases)
-            for (Path imageCase : java.util.Arrays.asList(caseA, caseM)) {
-                closeSleuthkitCase(imageCase);
+            if (work != null) {
+                if (savedStoreFile == null) {
+                    System.clearProperty(RecentCasesStore.FILE_PROP);
+                } else {
+                    System.setProperty(RecentCasesStore.FILE_PROP, savedStoreFile);
+                }
+                // the engine keeps the SleuthkitCase of each case it opened for the
+                // process, with its database and the images it read open: closed
+                // here, so the folder of the class can be deleted (no other test
+                // opens these temporary cases)
+                for (Path imageCase : java.util.Arrays.asList(caseA, caseM)) {
+                    closeSleuthkitCase(imageCase);
+                }
+                FileSystemConfig config = fileSystemConfig();
+                if (robustReadingBefore != null && config != null
+                        && config.isRobustImageReading() != robustReadingBefore) {
+                    config.setRobustImageReading(robustReadingBefore);
+                    LOGGER.info("Robust image reading put back to {} for the classes that come after", robustReadingBefore);
+                }
+                deleteTree(work);
+                if (Files.exists(work)) {
+                    LOGGER.warn("Could not delete all of the folder of the class: {}", work);
+                }
             }
-            FileSystemConfig config = fileSystemConfig();
-            if (robustReadingBefore != null && config != null
-                    && config.isRobustImageReading() != robustReadingBefore) {
-                config.setRobustImageReading(robustReadingBefore);
-                LOGGER.info("Robust image reading put back to {} for the classes that come after", robustReadingBefore);
-            }
-            deleteTree(work);
-            if (Files.exists(work)) {
-                LOGGER.warn("Could not delete all of the folder of the class: {}", work);
-            }
+        } catch (Throwable t) {
+            failure = t;
+            throw t;
+        } finally {
+            // task T145: the toolkit probe, after the clean-up
+            ToolkitProbe.assertToolkitFree(failure);
         }
     }
 
@@ -662,10 +671,11 @@ public class MovedDataSourceDialogTest {
     }
 
     /**
-     * The probe of the Swing dialog of the engine in this JVM, which is not
-     * headless until task T145 (the headless probe of task T145 is in the
-     * child JVMs of {@code MovedDataSourceCaseTest}): no thread inside
-     * {@code SelectImagePathWithDialog} and no AWT dialog showing.
+     * The probe of the Swing dialog of the engine in this JVM: no thread
+     * inside {@code SelectImagePathWithDialog}, and the toolkit probe of task
+     * T145 ({@link ToolkitProbe}): the JVM is headless, so no AWT window or
+     * dialog can exist (the look-up of the AWT windows it replaces would load
+     * and initialize the AWT window classes), and no AWT thread runs.
      */
     private static void assertNoSwingDialog() {
         List<String> inDialog = Thread.getAllStackTraces().entrySet().stream()
@@ -673,10 +683,7 @@ public class MovedDataSourceDialogTest {
                         .anyMatch(frame -> frame.getClassName().startsWith(SWING_DIALOG)))
                 .map(entry -> entry.getKey().getName()).toList();
         assertEquals("no thread may be in the Swing dialog of the engine", List.of(), inDialog);
-        List<String> dialogs = Arrays.stream(java.awt.Window.getWindows())
-                .filter(window -> window instanceof java.awt.Dialog && window.isShowing())
-                .map(window -> ((java.awt.Dialog) window).getTitle()).toList();
-        assertEquals("no AWT dialog may show", List.of(), dialogs);
+        ToolkitProbe.assertToolkitFree();
     }
 
     /** The question the case session holds now (its greedy reference), read by reflection. */

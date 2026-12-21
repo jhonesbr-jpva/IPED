@@ -181,12 +181,21 @@ public class ManageProfilesTest {
 
     @AfterClass
     public static void leaveNoProfileBehind() {
-        if (profilesDir == null) {
-            return; // skipped before the release was resolved
+        Throwable failure = null;
+        try {
+            if (profilesDir == null) {
+                return; // skipped before the release was resolved
+            }
+            deleteTestProfiles();
+            List<String> left = listProfileNames().stream().filter(ManageProfilesTest::isTestProfile).toList();
+            assertTrue("test profiles left in " + profilesDir + ": " + left, left.isEmpty());
+        } catch (Throwable t) {
+            failure = t;
+            throw t;
+        } finally {
+            // task T145: the toolkit probe, after the clean-up
+            ToolkitProbe.assertToolkitFree(failure);
         }
-        deleteTestProfiles();
-        List<String> left = listProfileNames().stream().filter(ManageProfilesTest::isTestProfile).toList();
-        assertTrue("test profiles left in " + profilesDir + ": " + left, left.isEmpty());
     }
 
     @Test

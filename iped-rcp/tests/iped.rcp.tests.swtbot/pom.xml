@@ -16,7 +16,9 @@
          reference case and a display. Opt in with:
            mvn -f iped-rcp/pom.xml verify -DskipUiTests=false \
                -Dcase.dir=<path-to-reference-case>
-         The first real flow (TriageFlowTest) lands with T014. -->
+         The first real flow (TriageFlowTest) lands with T014. Without
+         -Dcase.dir, -DskipUiTests=false runs only the variant without a case
+         (AllPartsToolkitTest, task T145; profile swtbot-no-case below). -->
     <artifactId>iped.rcp.tests.swtbot</artifactId>
     <packaging>eclipse-test-plugin</packaging>
 
@@ -83,9 +85,31 @@
              are skipped by assumption. -Dlo.dir=<folder> points the legs at
              an office extracted elsewhere. -->
         <lo.dir>${project.build.directory}/libreoffice6</lo.dir>
+        <!-- Task T145: the classes of the suite. Every SWTBot class ends with
+             "Test"; without -Dcase.dir the profile swtbot-no-case below
+             restricts the suite to the variant without a case,
+             AllPartsToolkitTest (empty workbench: every part, the dialogs that
+             need no case, the keyboard of SWT events and the toolkit probe),
+             the one the rcp.yml CI runs with -DskipUiTests=false. -Dtest=<class>
+             still picks any class (tycho-surefire then ignores the includes). -->
+        <swtbot.includes>**/*Test.java</swtbot.includes>
     </properties>
 
     <profiles>
+        <profile>
+            <!-- Task T145: no -Dcase.dir on the command line (the property of
+                 the pom does not count for the activation): the variant
+                 without a case only. -->
+            <id>swtbot-no-case</id>
+            <activation>
+                <property>
+                    <name>!case.dir</name>
+                </property>
+            </activation>
+            <properties>
+                <swtbot.includes>**/AllPartsToolkitTest.java</swtbot.includes>
+            </properties>
+        </profile>
         <profile>
             <id>ui-log4j</id>
             <activation>
@@ -154,6 +178,9 @@
                 <configuration>
                     <skipTests>${skipUiTests}</skipTests>
                     <failIfNoTests>false</failIfNoTests>
+                    <includes>
+                        <include>${swtbot.includes}</include>
+                    </includes>
                     <!-- SWTBot discipline: harness owns the UI, tests run off
                          the UI thread. The UI harness insists on provisioning
                          org.eclipse.ui.ide.application (3.x IDE app) even
@@ -167,8 +194,9 @@
                     <appArgLine>${case.dir}</appArgLine>
                     <!-- osgi.bundlefile.limit: same value as the product vmArgs
                          (iped-ui.product). Under the Equinox default MRU limit
-                         the ~475 nested jars of iped.rcp.libs are evicted and
-                         reopened during class loading, so the first case open
+                         the nested jars of iped.rcp.libs (323 since task T144;
+                         ~475 before) are evicted and reopened during class
+                         loading, so the first case open
                          in the harness JVM took 40-50 s instead of seconds (the
                          New Case near-live open then missed the processing
                          window when started from an empty workbench), and the
@@ -205,7 +233,21 @@
                          it deleted. Task T114: the folder of the BFAC client
                          (BfacHome.HOME_PROP) goes to target/bfac-home: its
                          BfacConfig is made there, and no test reads or writes
-                         the ~/.bfac of the user (BfacClientTest checks it). -->
+                         the ~/.bfac of the user (BfacClientTest checks it).
+                         Task T145: the JVM is headless, as the product
+                         (iped-ui.product), and every class ends with the
+                         toolkit probe (ToolkitProbe), which reads the class
+                         load record and the class initialization record
+                         (-Xlog:class+init, target/swtbot-class-init.log); both
+                         records start empty with each JVM and never rotate
+                         (filecount=0). The keyboard of SWTBot is pinned to SWT
+                         events sent to the widget (MockKeyboardStrategy: the
+                         default of SWTBot 4.2 is the AWTKeyboardStrategy of
+                         java.awt.Robot, impossible headless, and the
+                         SWTKeyboardStrategy posts global input with
+                         Display.post, SendInput on win32, which also fails on
+                         a locked desktop), with the layout EN_US (SWTBot has
+                         none for the default locale of the tests, pt_BR). -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -224,10 +266,14 @@
                         -Diped.rcp.map.tileserver.file=${project.build.directory}/last_tileserver.txt
                         -Diped.rcp.map.googlekey.file=${project.build.directory}/googleApi.key
                         -DlibreOfficePath=${lo.dir}
-                        -Xlog:class+load=info:file=${project.build.directory}/swtbot-class-load.log
+                        -Xlog:class+load=info:file=${project.build.directory}/swtbot-class-load.log::filecount=0
                         -Dorg.eclipse.swt.browser.DefaultType=edge
                         -Dorg.osgi.framework.bootdelegation=com.sun.*,jdk.*
                         -Diped.rcp.bfac.home=${project.build.directory}/bfac-home
+                        -Djava.awt.headless=true
+                        -Dorg.eclipse.swtbot.keyboard.strategy=org.eclipse.swtbot.swt.finder.keyboard.MockKeyboardStrategy
+                        -Dorg.eclipse.swtbot.keyboard.layout=EN_US
+                        -Xlog:class+init=info:file=${project.build.directory}/swtbot-class-init.log::filecount=0
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED

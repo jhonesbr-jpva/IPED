@@ -19,9 +19,10 @@
 #                           a toolkit one nor a member
 #           boundary        headless AWT image/value API, only from iped/rcp/core/awt/ (T122);
 #                           names what it accepts, never * nor a member
-#           migration:Txxx  debt that task Txxx removes; -Diped.rcp.toolkit.strict=true
-#                           rejects it (the default from T145); the only kind that may name a
-#                           denied member (they open Swing dialogs)
+#           migration:Txxx  debt that task Txxx removes; the strict mode rejects it (the
+#                           default since T145; only -Diped.rcp.toolkit.strict=false turns it
+#                           off); the only kind that may name a denied member (they open Swing
+#                           dialogs)
 #
 # The list only shrinks: an entry that matches no reference fails the test. A change that
 # removes, moves or adds a denied reference updates this file in the same commit: it deletes

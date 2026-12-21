@@ -51,16 +51,29 @@ jobs:
     # modules and the Java UNO runtime (the jars and the native jpipe that the
     # child-first UNO class loader of the viewer finds through
     # 'unoinfo java'), without the recommended JRE (the Liberica JDK above
-    # runs the UI). The SWTBot Office legs (OfficeViewerTest) point at it with
-    # -Dlo.dir=/usr/lib/libreoffice (-DlibreOfficePath) once the SWTBot step
-    # without a case runs here (task T145); until then the UI tests stay
-    # skipped on CI and this only checks that the packages install.
+    # runs the UI). The SWTBot step without a case below points the harness
+    # at it with -Dlo.dir=/usr/lib/libreoffice (-DlibreOfficePath): the
+    # Preview, shown by the variant without a case, starts its office (task
+    # T145); the Office legs (OfficeViewerTest) need a case, which CI does not
+    # have.
     - name: Install the LibreOffice of the Office preview
       run: sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw libreoffice-java-common
 
     # xvfb provides the X display that SWT/SWTBot tests require on GTK.
-    # UI tests (iped.rcp.tests.swtbot) stay skipped until a reference case
-    # is available on CI (-DskipUiTests=false -Dcase.dir=...); the headless
-    # parity tests that need no case data run here (T013).
+    # This step builds the reactor with the UI tests (iped.rcp.tests.swtbot)
+    # skipped, their default; the headless parity tests that need no case
+    # data run here (T013), the toolkit guards among them (T121, T145).
     - name: Build RCP reactor
       run: xvfb-run -a mvn -B -f iped-rcp/pom.xml clean verify
+
+    # Task T145 (FR-031): the SWTBot suite in its variant without a case,
+    # the only one CI can run (no reference case here): without -Dcase.dir
+    # the harness runs only AllPartsToolkitTest (profile swtbot-no-case of
+    # the module) in a headless UI JVM, with the keyboard of SWT events: the
+    # empty workbench shows every part and the dialogs that need no case, and
+    # the toolkit probe finds no AWT or JavaFX thread, no JavaFX class loaded
+    # and no AWT or Swing component made. The whole reactor again (-pl/-am
+    # break the p2 resolution of Tycho), with the WebKitGTK of the Browser
+    # and the LibreOffice installed above.
+    - name: SWTBot without a case (headless UI JVM, toolkit probe)
+      run: xvfb-run -a mvn -B -f iped-rcp/pom.xml verify -DskipUiTests=false -Dlo.dir=/usr/lib/libreoffice

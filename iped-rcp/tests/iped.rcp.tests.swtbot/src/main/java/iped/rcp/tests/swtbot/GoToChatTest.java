@@ -224,9 +224,14 @@ public class GoToChatTest {
             }
             work = null;
         }
+        AssertionError error = null;
         if (!failures.isEmpty()) {
-            AssertionError error = new AssertionError("the reference case was not opened again");
+            error = new AssertionError("the reference case was not opened again");
             failures.forEach(error::addSuppressed);
+        }
+        // task T145: the toolkit probe, after the clean-up (its failure added to the one of the clean-up)
+        ToolkitProbe.assertToolkitFree(error);
+        if (error != null) {
             throw error;
         }
     }
