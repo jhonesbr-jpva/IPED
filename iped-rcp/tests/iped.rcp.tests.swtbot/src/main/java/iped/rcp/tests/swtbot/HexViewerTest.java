@@ -3,6 +3,7 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -22,6 +23,7 @@ import java.util.Properties;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -40,8 +42,12 @@ import org.eclipse.swt.SWTException;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Menu;
@@ -675,6 +681,176 @@ public class HexViewerTest {
     }
 
     // ------------------------------------------------------------------
+    // T268: the "Options" button of the position bar
+
+    /**
+     * Task T268 (inventory VW-02): the "Options" button of the position bar
+     * stays whole against the right edge of the bar, as in the legacy
+     * {@code BorderLayout} ({@code HexViewerPlus.java:318-351}), at the width
+     * of the hex part in the default layout of a 1400×900 window (the center
+     * stack, {@value #DEFAULT_LAYOUT_WIDTH} points) and narrower: the search
+     * result shrinks first, then the bar wraps the result and the button to a
+     * second row; the controls keep their order, and the menu of the viewer
+     * opens from the button (through the opener hook: a visible popup menu
+     * would wait for a real click). New viewers of exact widths in shells of
+     * their own (no case needed), then the hex part of the workbench when the
+     * harness has a case.
+     */
+    @Test
+    public void theOptionsButtonStaysWholeAtTheRightEdgeOfThePositionBar() throws Exception {
+        List<Menu> opened = new ArrayList<>();
+        Consumer<Menu> previous = ui(() -> HexViewer.setMenuOpener(opened::add));
+        try {
+            int wrappedFrom = -1;
+            for (int width : new int[] { DEFAULT_LAYOUT_WIDTH, 620, 560, 500, 440, 380, 320, 260, 200, 160 }) {
+                HexViewer viewer = probeViewer(width, 400);
+                BarState bar = ui(() -> barState(viewer));
+                assertEquals("the viewer of the leg is " + width + " points wide", width, bar.rootWidth());
+                assertBarKeepsTheButton(bar, "a viewer " + width + " points wide");
+                if (width == DEFAULT_LAYOUT_WIDTH) {
+                    assertFalse("the default layout keeps the bar on one row: " + bar, bar.wrapped());
+                    assertTrue("the position field is whole: " + bar,
+                            bar.position().x + bar.position().width <= bar.combo().x);
+                    assertTrue("the charset is whole before the result: " + bar,
+                            bar.combo().x + bar.combo().width <= bar.result().x);
+                } else if (bar.wrapped() && wrappedFrom < 0) {
+                    wrappedFrom = width;
+                }
+                assertMenuOpensFromTheButton(viewer, opened, width == DEFAULT_LAYOUT_WIDTH);
+            }
+            assertTrue("a narrow viewer wraps the result and the button to a second row", wrappedFrom > 0);
+
+            ICaseSessionManager sessions = service(ICaseSessionManager.class);
+            if (sessions.getSession() == null) {
+                LOGGER.info("T268: no case in the harness, the hex part of the workbench is not checked");
+                return;
+            }
+            Shown shown = showAnItem();
+            BarState part = ui(() -> barState(shown.viewer()));
+            assertBarKeepsTheButton(part, "the hex part of the workbench");
+            assertMenuOpensFromTheButton(shown.viewer(), opened, false);
+            LOGGER.info("T268: options button whole in the hex part of the workbench ({} points wide, {}); the bar"
+                    + " wraps below {} points", part.rootWidth(), part.wrapped() ? "two rows" : "one row",
+                    wrappedFrom);
+        } finally {
+            ui(() -> HexViewer.setMenuOpener(previous));
+        }
+    }
+
+    /** Width of the center stack in the default layout of a 1400×900 window (smoke D of rel-5). */
+    private static final int DEFAULT_LAYOUT_WIDTH = 682;
+
+    /** The position bar of a viewer: bounds in the bar for the controls, in the viewer for the bar. */
+    private record BarState(int rootWidth, int rootHeight, Rectangle bar, Rectangle client, Rectangle position,
+            Rectangle combo, Rectangle result, Rectangle button, Point buttonPreferred, List<String> order) {
+
+        /** Whether the button went to a second row, below the charset. */
+        boolean wrapped() {
+            return button.y >= combo.y + combo.height;
+        }
+    }
+
+    /** UI thread: the position bar of {@code viewer}, found by the ids of its controls. */
+    private static BarState barState(HexViewer viewer) {
+        Composite root = viewer.canvas().getParent();
+        Control button = findById(root, HexViewer.OPTIONS_ID);
+        assertNotNull("the options button of the position bar", button);
+        Composite bar = button.getParent();
+        List<String> order = new ArrayList<>();
+        for (Control child : bar.getChildren()) {
+            Object id = child.getData(HexViewer.SWTBOT_KEY);
+            order.add(id == null ? "-" : id.toString()); //$NON-NLS-1$
+        }
+        Rectangle rootArea = root.getClientArea();
+        return new BarState(rootArea.width, rootArea.height, bar.getBounds(), bar.getClientArea(),
+                findById(bar, HexViewer.POSITION_ID).getBounds(), findById(bar, HexViewer.CHARSET_ID).getBounds(),
+                findById(bar, HexViewer.RESULT_ID).getBounds(), button.getBounds(),
+                button.computeSize(SWT.DEFAULT, SWT.DEFAULT), order);
+    }
+
+    private static Control findById(Composite parent, String id) {
+        for (Control child : parent.getChildren()) {
+            if (id.equals(child.getData(HexViewer.SWTBOT_KEY))) {
+                return child;
+            }
+            if (child instanceof Composite composite) {
+                Control found = findById(composite, id);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The button is whole, inside the client area of the bar, against its
+     * right edge; the bar lies inside the viewer; the result never overlaps the
+     * button; the controls keep their order.
+     */
+    private static void assertBarKeepsTheButton(BarState bar, String where) {
+        Rectangle client = bar.client();
+        Rectangle button = bar.button();
+        assertEquals(where + ": the controls keep their order",
+                List.of("-", HexViewer.POSITION_ID, "-", "-", HexViewer.CHARSET_ID, HexViewer.RESULT_ID, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        HexViewer.OPTIONS_ID),
+                bar.order());
+        assertEquals(where + ": the button keeps its width " + bar, bar.buttonPreferred().x, button.width);
+        assertTrue(where + ": the button inside the bar " + bar, button.x >= client.x && button.y >= client.y
+                && button.x + button.width <= client.x + client.width
+                && button.y + button.height <= client.y + client.height);
+        int gap = client.x + client.width - (button.x + button.width);
+        assertTrue(where + ": the button against the right edge of the bar " + bar, gap >= 0 && gap <= 2);
+        assertTrue(where + ": the bar inside the viewer " + bar, bar.bar().x >= 0
+                && bar.bar().x + bar.bar().width <= bar.rootWidth() && bar.bar().y + bar.bar().height <= bar.rootHeight());
+        assertTrue(where + ": the result never overlaps the button " + bar,
+                bar.result().x + bar.result().width <= button.x);
+    }
+
+    /**
+     * The "Options" button opens the menu of the viewer, with the legacy
+     * enabling rules applied (nothing selected: no copy; the settings always);
+     * with {@code choose}, its "Settings" item opens the settings dialog.
+     */
+    private void assertMenuOpensFromTheButton(HexViewer viewer, List<Menu> opened, boolean choose) {
+        opened.clear();
+        Menu menu = ui(() -> {
+            viewer.canvas().clearSelection();
+            Control button = findById(viewer.canvas().getParent(), HexViewer.OPTIONS_ID);
+            button.notifyListeners(SWT.Selection, new Event());
+            return viewer.canvas().getMenu();
+        });
+        assertEquals("the button opens one menu", 1, opened.size());
+        assertSame("the button opens the menu of the viewer", menu, opened.get(0));
+        String settings = viewerText("HexViewerPlus.settings"); //$NON-NLS-1$
+        String copyHex = viewerText("HexViewerPlus.copyHex"); //$NON-NLS-1$
+        MenuItem settingsItem = ui(() -> {
+            for (MenuItem item : menu.getItems()) {
+                if (item.getText().startsWith(settings)) {
+                    return item;
+                }
+            }
+            return null;
+        });
+        assertNotNull("the menu has the settings item", settingsItem);
+        assertTrue("the settings item is enabled", ui(settingsItem::isEnabled));
+        Boolean copyEnabled = ui(() -> {
+            for (MenuItem item : menu.getItems()) {
+                if (item.getText().startsWith(copyHex)) {
+                    return item.isEnabled();
+                }
+            }
+            return null;
+        });
+        assertEquals("nothing selected: no copy (the legacy enabling rules ran)", Boolean.FALSE, copyEnabled);
+        if (choose) {
+            Display.getDefault().asyncExec(() -> settingsItem.notifyListeners(SWT.Selection, new Event()));
+            SWTBot dialog = dialog("HexViewerPlus.settings"); //$NON-NLS-1$
+            dialog.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
+        }
+    }
+
+    // ------------------------------------------------------------------
     // a read error
 
     /**
@@ -937,6 +1113,30 @@ public class HexViewerTest {
             viewer.createControl(shell, PROBE_HOST);
             shell.setSize(700, 400);
             shell.open();
+            return viewer;
+        });
+    }
+
+    /**
+     * A new hex viewer of exactly {@code width} by {@code height} points, in a
+     * composite of that size in a shell of its own (task T268): the shell has
+     * no layout, so its size limits never change the width of the viewer.
+     */
+    private HexViewer probeViewer(int width, int height) {
+        return ui(() -> {
+            Shell shell = new Shell(Display.getDefault());
+            shell.setText("T268 hex position bar " + width); //$NON-NLS-1$
+            probeShells.add(shell);
+            Composite holder = new Composite(shell, SWT.NONE);
+            holder.setLayout(new FillLayout());
+            HexViewer viewer = new HexViewer();
+            probeViewers.add(viewer);
+            viewer.createControl(holder, PROBE_HOST);
+            Rectangle trim = shell.computeTrim(0, 0, width + 20, height + 20);
+            shell.setSize(trim.width, trim.height);
+            holder.setBounds(0, 0, width, height);
+            shell.open();
+            holder.layout(true, true);
             return viewer;
         });
     }

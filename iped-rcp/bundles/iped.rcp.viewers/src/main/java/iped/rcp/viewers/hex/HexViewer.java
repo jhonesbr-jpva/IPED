@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.jface.action.LegacyActionTools;
@@ -84,6 +85,16 @@ public final class HexViewer implements ContentViewer {
 
     /** Catalog of the legacy viewer labels. */
     static final String VIEWER_BUNDLE = "iped-viewer-messages"; //$NON-NLS-1$
+
+    /** Width of the position and selection fields (legacy {@code Dimension(200, ...)}). */
+    private static final int FIELD_WIDTH = 200;
+
+    /**
+     * What makes the menu of the viewer visible from the "Options" button: the
+     * native popup or, in the SWTBot harness, a recorder (a visible popup menu
+     * runs a modal loop that only a real click ends). Task T268.
+     */
+    private static volatile Consumer<Menu> menuOpener = HexViewer::showMenu;
 
     /**
      * Default settings of the process, {@code null} until the first viewer
@@ -193,6 +204,21 @@ public final class HexViewer implements ContentViewer {
         defaults = null;
     }
 
+    /**
+     * Test hook of the SWTBot harness (task T268): replaces what makes the
+     * menu visible from the "Options" button ({@code null}: the native popup)
+     * and returns the previous opener.
+     */
+    public static Consumer<Menu> setMenuOpener(Consumer<Menu> next) {
+        Consumer<Menu> previous = menuOpener;
+        menuOpener = next == null ? HexViewer::showMenu : next;
+        return previous;
+    }
+
+    private static void showMenu(Menu menu) {
+        menu.setVisible(true);
+    }
+
     // ------------------------------------------------------------------
     // ContentViewer
 
@@ -237,30 +263,32 @@ public final class HexViewer implements ContentViewer {
         return root;
     }
 
+    /**
+     * The position bar (legacy {@code HexViewerPlus.java:318-351}): the
+     * position and the charset from the left edge, the search result and
+     * "Options" against the right edge. Task T268: the button always ends at
+     * the right edge of the bar, whole; the result shrinks first, then the bar
+     * wraps the result and the button to a second row ({@link PositionBarLayout});
+     * the controls keep their order.
+     */
     private void createPositionBar() {
         positionBar = new Composite(root, SWT.NONE);
-        GridLayout layout = new GridLayout(8, false);
-        layout.marginHeight = 2;
-        layout.marginWidth = 2;
-        positionBar.setLayout(layout);
+        // GridLayout spacing and the former margins of the bar
+        positionBar.setLayout(new PositionBarLayout(2, 5));
         positionBar.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
 
         label(positionBar, text("HexViewerPlus.position")); //$NON-NLS-1$
-        position = readOnlyField(positionBar, POSITION_ID);
+        position = readOnlyField(positionBar, POSITION_ID, new PositionBarLayout.Width(FIELD_WIDTH));
         new Label(positionBar, SWT.NONE).setText("    "); //$NON-NLS-1$
         label(positionBar, text("HexViewerPlus.charset")); //$NON-NLS-1$
         charsetCombo = new Combo(positionBar, SWT.DROP_DOWN);
         charsetCombo.setData(SWTBOT_KEY, CHARSET_ID);
-        GridData comboData = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
-        comboData.widthHint = 150;
-        charsetCombo.setLayoutData(comboData);
+        charsetCombo.setLayoutData(new PositionBarLayout.Width(150));
         HexSearchDialog.installCharsetFilter(charsetCombo, charsets, canvas.getCharset().name(), this::charsetChosen);
-        new Label(positionBar, SWT.NONE).setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         result = new Label(positionBar, SWT.NONE);
         result.setData(SWTBOT_KEY, RESULT_ID);
-        GridData resultData = new GridData(SWT.END, SWT.CENTER, false, false);
-        resultData.widthHint = 200;
-        result.setLayoutData(resultData);
+        // its preferred width; it takes the room left between the charset and the button
+        result.setLayoutData(new PositionBarLayout.Width(FIELD_WIDTH));
         result.setAlignment(SWT.RIGHT);
         Button options = new Button(positionBar, SWT.PUSH);
         options.setText(text("HexViewerPlus.options")); //$NON-NLS-1$
@@ -269,7 +297,7 @@ public final class HexViewer implements ContentViewer {
             updateMenu();
             Point at = options.toDisplay(0, options.getSize().y);
             menu.setLocation(at);
-            menu.setVisible(true);
+            menuOpener.accept(menu);
         });
     }
 
@@ -281,9 +309,9 @@ public final class HexViewer implements ContentViewer {
         selectionBar.setLayout(layout);
         selectionBar.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
         label(selectionBar, text("HexViewerPlus.selection")); //$NON-NLS-1$
-        selectionStart = readOnlyField(selectionBar, SELECTION_START_ID);
+        selectionStart = readOnlyField(selectionBar, SELECTION_START_ID, fieldGridData());
         label(selectionBar, text("HexViewerPlus.to")); //$NON-NLS-1$
-        selectionEnd = readOnlyField(selectionBar, SELECTION_END_ID);
+        selectionEnd = readOnlyField(selectionBar, SELECTION_END_ID, fieldGridData());
     }
 
     private static Label label(Composite parent, String text) {
@@ -292,11 +320,15 @@ public final class HexViewer implements ContentViewer {
         return label;
     }
 
-    private static Text readOnlyField(Composite parent, String id) {
-        Text field = new Text(parent, SWT.BORDER | SWT.READ_ONLY | SWT.RIGHT);
+    private static GridData fieldGridData() {
         GridData data = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
-        data.widthHint = 200;
-        field.setLayoutData(data);
+        data.widthHint = FIELD_WIDTH;
+        return data;
+    }
+
+    private static Text readOnlyField(Composite parent, String id, Object layoutData) {
+        Text field = new Text(parent, SWT.BORDER | SWT.READ_ONLY | SWT.RIGHT);
+        field.setLayoutData(layoutData);
         field.setData(SWTBOT_KEY, id);
         return field;
     }
