@@ -27,10 +27,20 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * plot ({@code PlotPopupMenu}), a defined interval
  * ({@code TimelineFilterSelectionPopupMenu}), a bar ({@code DataItemPopupMenu}),
  * the date axis ({@code TimePeriodSelectionPopupMenu}: the scales and every
- * {@link ZoneId}, by region) and the legend ({@code LegendItemPopupMenu}). The
- * chart opens them on any click without a drag, the left one too, as the
- * legacy (DS-07(i), {@code IpedChartPanel.java:229-287}). The menu of the
- * range axis, which splits the chart by bookmark, is task T100's.
+ * {@link ZoneId}, by region), the legend ({@code LegendItemPopupMenu}) and,
+ * since task T100, the items axis ({@code SeriesAxisPopupMenu}: the split by
+ * bookmark). The chart opens them on any click without a drag, the left one
+ * too, as the legacy (DS-07(i), {@code IpedChartPanel.java:229-287}).
+ *
+ * <p>
+ * Split by bookmark (task T100), the actions over bars take the items of the
+ * subplots ({@link TimelineCanvas#shownBookmarks}): a bar, those of its own
+ * subplot, as the legacy reads the items of a bar from the dataset of its
+ * subplot ({@code DataItemPopupMenu.java:76-84}); the bars drawn in a range,
+ * those of every subplot, as the legacy walks the bars of every subplot
+ * ({@code HighlightWorker.java:52-67}); the events of the legend, those of
+ * every subplot (the legacy reads them from the dataset of one subplot only,
+ * {@code LegendItemPopupMenu.java:120-133}: DV-145).
  *
  * <p>
  * Each kind has one menu, whose items are made again each time it opens. UI
@@ -57,6 +67,7 @@ public final class TimelineMenus {
     private Menu barMenu;
     private Menu axisMenu;
     private Menu legendMenu;
+    private Menu seriesMenu;
 
     public TimelineMenus(TimelineCanvas canvas, TimelineActions actions, TimelineState state) {
         this.canvas = canvas;
@@ -141,13 +152,13 @@ public final class TimelineMenus {
                 () -> actions.filter(Interval.before(date)));
         item(plotMenu, SWT.PUSH, "TimeLineGraph.selectBefore",
                 Messages.getString("TimeLineGraph.selectBefore") + " " + day,
-                () -> actions.highlightNew(Interval.before(date)));
+                () -> actions.highlightNew(Interval.before(date), canvas.shownBookmarks()));
         item(plotMenu, SWT.PUSH, "TimeLineGraph.filterAfter",
                 Messages.getString("TimeLineGraph.filterAfter") + " " + day,
                 () -> actions.filter(Interval.after(date)));
         item(plotMenu, SWT.PUSH, "TimeLineGraph.selectAfter",
                 Messages.getString("TimeLineGraph.selectAfter") + " " + day,
-                () -> actions.highlightNew(Interval.after(date)));
+                () -> actions.highlightNew(Interval.after(date), canvas.shownBookmarks()));
         return plotMenu;
     }
 
@@ -156,7 +167,8 @@ public final class TimelineMenus {
         intervalMenu = renew(intervalMenu, canvas);
         item(intervalMenu, "TimeLineGraph.filterAllDefinedIntervals", actions::filterIntervals);
         item(intervalMenu, "TimeLineGraph.selectItensOnThisInterval",
-                () -> actions.highlight(actions.drawnBars(interval.start(), interval.end()), false));
+                () -> actions.highlight(actions.drawnBars(interval.start(), interval.end()), false,
+                        canvas.shownBookmarks()));
         item(intervalMenu, "TimeLineGraph.deleteInterval", () -> actions.deleteInterval(interval));
         // the legacy item only closes the menu, so the user goes on dragging intervals
         item(intervalMenu, "TimeLineGraph.continueIntervalSelection", () -> {
@@ -164,17 +176,25 @@ public final class TimelineMenus {
         return intervalMenu;
     }
 
-    /** The menu of the bar of {@code event} in the period that starts at {@code periodStart} (legacy {@code DataItemPopupMenu}). */
-    Menu barMenu(long periodStart, String event) {
+    /**
+     * The menu of {@code bar} (legacy {@code DataItemPopupMenu}): the items of
+     * the bar are those of its subplot (task T100), the items of its period or
+     * day those of every subplot.
+     */
+    Menu barMenu(TimelineCanvas.Bar bar) {
         barMenu = renew(barMenu, canvas);
+        long periodStart = bar.periodStart();
+        String event = bar.event();
+        List<String> own = bar.bookmark() == null ? null : List.of(bar.bookmark());
+        List<String> all = canvas.shownBookmarks();
         item(barMenu, "TimeLineGraph.highlightEventItensOnPeriod",
-                () -> actions.highlight(TimelineActions.bar(periodStart, event), true));
+                () -> actions.highlight(TimelineActions.bar(periodStart, event), true, own));
         item(barMenu, "TimeLineGraph.highlightItensOnPeriod",
-                () -> actions.highlight(actions.dayOfBars(periodStart), true));
+                () -> actions.highlight(actions.dayOfBars(periodStart), true, all));
         item(barMenu, "TimeLineGraph.checkEventItensOnPeriod",
-                () -> actions.check(TimelineActions.bar(periodStart, event), TimelineActions.CheckMode.CHECK));
+                () -> actions.check(TimelineActions.bar(periodStart, event), TimelineActions.CheckMode.CHECK, own));
         item(barMenu, "TimeLineGraph.checkItensOnPeriod",
-                () -> actions.check(actions.periodBars(periodStart), TimelineActions.CheckMode.TOGGLE));
+                () -> actions.check(actions.periodBars(periodStart), TimelineActions.CheckMode.TOGGLE, all));
         return barMenu;
     }
 
@@ -251,20 +271,40 @@ public final class TimelineMenus {
         item(legendMenu, "TimeLineGraph.unselectAllEventTypes", legend::deselectAll).setEnabled(!selected.isEmpty());
         item(legendMenu, "TimeLineGraph.checkEventItems", () -> {
             if (!selected.isEmpty()) {
-                actions.check(TimelineActions.ofEvents(selected), TimelineActions.CheckMode.CHECK);
+                actions.check(TimelineActions.ofEvents(selected), TimelineActions.CheckMode.CHECK,
+                        canvas.shownBookmarks());
             }
         });
         item(legendMenu, "TimeLineGraph.uncheckEventItems", () -> {
             if (!selected.isEmpty()) {
-                actions.check(TimelineActions.ofEvents(selected), TimelineActions.CheckMode.UNCHECK);
+                actions.check(TimelineActions.ofEvents(selected), TimelineActions.CheckMode.UNCHECK,
+                        canvas.shownBookmarks());
             }
         });
         return legendMenu;
     }
 
+    /**
+     * The menu of the items axis (task T100; legacy {@code SeriesAxisPopupMenu},
+     * {@code SeriesAxisPopupMenu.java:26-71}): "Do not split chart" and "Split
+     * chart by bookmark", radio items, the second chosen while the chart splits
+     * by bookmark (the default); each choice counts the chart again. The split
+     * by category, commented out of the legacy menu, is not offered.
+     */
+    Menu seriesAxisMenu() {
+        seriesMenu = renew(seriesMenu, canvas);
+        boolean split = state.isSplitByBookmark();
+        item(seriesMenu, SWT.RADIO, "TimeLineGraph.donotBreak", Messages.getString("TimeLineGraph.donotBreak"),
+                () -> canvas.chooseSplit(false)).setSelection(!split);
+        item(seriesMenu, SWT.RADIO, "TimeLineGraph.breakByBookmark",
+                Messages.getString("TimeLineGraph.breakByBookmark"), () -> canvas.chooseSplit(true))
+                .setSelection(split);
+        return seriesMenu;
+    }
+
     /** Disposes the menus. */
     void dispose() {
-        for (Menu menu : new Menu[] { chartMenu, plotMenu, intervalMenu, barMenu, axisMenu, legendMenu }) {
+        for (Menu menu : new Menu[] { chartMenu, plotMenu, intervalMenu, barMenu, axisMenu, legendMenu, seriesMenu }) {
             if (menu != null && !menu.isDisposed()) {
                 menu.dispose();
             }

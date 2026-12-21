@@ -2,10 +2,12 @@ package iped.rcp.views.trees;
 
 import java.text.Collator;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.eclipse.e4.core.di.annotations.Optional;
 import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.e4.ui.di.UISynchronize;
 import org.eclipse.jface.viewers.ColumnLabelProvider;
@@ -28,6 +30,7 @@ import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.trees.BookmarkTreeSelectionState;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchJobs;
 import iped.rcp.views.bookmarks.BookmarkIcons;
@@ -50,6 +53,15 @@ import jakarta.inject.Inject;
  * the root with its tree icon, "[No Bookmarks]" with a gray bookmark icon and
  * each bookmark with the icon of its color, the item count after the name when
  * the bookmark has items, and the bookmark comment as the tooltip.
+ *
+ * <p>
+ * Each change of the selection publishes the names of the bookmarks selected,
+ * without the root and "[No Bookmarks]" and in the order of the tree, to the
+ * {@link BookmarkTreeSelectionState} of the core (task T100), which the time
+ * chart splits by — the legacy {@code getSelectedBookmarkNames}
+ * ({@code BookmarksTreeListener.java:39-41}) —, with whether the filter changed
+ * and the results are listed again; none when the case closes or the part
+ * goes.
  */
 public class BookmarkTreePart {
 
@@ -73,6 +85,11 @@ public class BookmarkTreePart {
 
     @Inject
     private IEventBroker eventBroker;
+
+    /** Where the names of the selected bookmarks go (task T100), or {@code null} without the service. */
+    @Inject
+    @Optional
+    private BookmarkTreeSelectionState treeSelection;
 
     /** The topics of the tree (task T195); closed when the part goes. */
     private UiEventSubscriptions subscriptions;
@@ -131,19 +148,24 @@ public class BookmarkTreePart {
         }
     }
 
-    /** The part goes: no event reaches it any more (task T195). */
+    /** The part goes: no event reaches it any more (task T195), and no bookmark is selected (task T100). */
     @PreDestroy
     void unsubscribe() {
         if (subscriptions != null) {
             subscriptions.close();
         }
+        publishSelection(List.of(), false);
+    }
+
+    /** Publishes the names of the selected bookmarks (task T100), if the service is there. */
+    private void publishSelection(Collection<String> names, boolean listing) {
+        if (treeSelection != null) {
+            treeSelection.setSelectedNames(names, listing);
+        }
     }
 
     private void onSelectionChanged() {
         CaseSession session = sessionManager.getSession();
-        if (session == null) {
-            return;
-        }
         Set<String> names = new LinkedHashSet<>();
         boolean rootSelected = false;
         boolean noBookmarksSelected = false;
@@ -157,7 +179,14 @@ public class BookmarkTreePart {
             }
         }
 
-        boolean active = !rootSelected && (!names.isEmpty() || noBookmarksSelected);
+        boolean active = session != null && !rootSelected && (!names.isEmpty() || noBookmarksSelected);
+        // T100: the names in the order of the tree, published before the listing the filter asks
+        List<String> ordered = new ArrayList<>(names);
+        ordered.sort(Collator.getInstance());
+        publishSelection(ordered, session != null && (active || filterApplied));
+        if (session == null) {
+            return;
+        }
         if (!active) {
             if (filterApplied) {
                 filterApplied = false;
@@ -192,6 +221,8 @@ public class BookmarkTreePart {
             if (viewer != null && !viewer.getTree().isDisposed()) {
                 filterApplied = false;
                 viewer.setInput(null);
+                // T100: the tree of the closed case selects nothing
+                publishSelection(List.of(), false);
             }
         });
     }

@@ -9,13 +9,16 @@ import java.time.zone.ZoneRules;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,6 +39,7 @@ import org.slf4j.LoggerFactory;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.search.MultiSearchResult;
 import iped.properties.BasicProps;
+import iped.search.IMultiSearchResult;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
@@ -72,6 +76,14 @@ import iped.rcp.core.session.SourceSnapshot;
  * case with the filters of the other filterers ({@code applyUIQueryFilters(exceptThis)},
  * {@code IpedTimelineDataset.java:333-345}). Unlike the legacy, the search of
  * the bar is part of it (inventory divergence DV-131 (a)).
+ *
+ * <p>
+ * Split by bookmark (task T100; inventory TL-03), the chart has one subplot
+ * per bookmark selected in the bookmark tree, each counted over the items of
+ * the base in that bookmark ({@link #count(Base, Request, List, BooleanSupplier)}):
+ * the base intersected with {@code MultiBitmapBookmarks.getBookmarksUnions({name})},
+ * as the legacy dataset of a bookmark filters its search with those unions
+ * ({@code IpedTimelineDataset.java:180-190,337-345}, {@code CaseSearcherFilter.addBitmapFilter}).
  *
  * <p>
  * Minute and Second count a window of the case, two visible widths on each
@@ -279,22 +291,28 @@ public final class TimelineAggregator {
     /**
      * The counts of a request: the periods that have items, in time order,
      * and the events that have items, in the order of their names, with the
-     * number of distinct items of each pair.
+     * number of distinct items of each pair; of the whole base, or of the
+     * items of the base in one bookmark ({@link #bookmark()}, task T100).
      */
     public static final class Counts {
 
         private final SourceSnapshot basis;
         private final Request request;
+        private final String bookmark;
         private final List<String> events;
+        /** The position of each event among the events of the case (the merge of the legends). */
+        private final int[] ranks;
         private final long[] periods;
         private final int[][] counts;
         private final int items;
 
-        Counts(SourceSnapshot basis, Request request, List<String> events, long[] periods, int[][] counts,
-                int items) {
+        Counts(SourceSnapshot basis, Request request, String bookmark, List<String> events, int[] ranks,
+                long[] periods, int[][] counts, int items) {
             this.basis = basis;
             this.request = request;
+            this.bookmark = bookmark;
             this.events = List.copyOf(events);
+            this.ranks = ranks;
             this.periods = periods;
             this.counts = counts;
             this.items = items;
@@ -307,6 +325,15 @@ public final class TimelineAggregator {
 
         public Request request() {
             return request;
+        }
+
+        /**
+         * The bookmark whose items of the base these counts are (a subplot of
+         * the chart split by bookmark, task T100), or {@code null} for the
+         * whole base (the single series "Items").
+         */
+        public String bookmark() {
+            return bookmark;
         }
 
         /** The events with items, in the order of their names (the series). */
@@ -341,7 +368,7 @@ public final class TimelineAggregator {
             return period < 0 || column < 0 ? 0 : counts[period][column];
         }
 
-        /** The distinct items of the base. */
+        /** The distinct items of the base (of the base in the bookmark, for a subplot). */
         public int items() {
             return items;
         }
@@ -371,6 +398,23 @@ public final class TimelineAggregator {
     }
 
     /**
+     * The events of the legend of the subplots {@code subplots}, made by one
+     * count (task T100): each event with items in any of them, once, in the
+     * order of the events of the case, as the legend of the legacy combined
+     * plot lists each series once ({@code IpedLegendItemCollection.getLegendItems});
+     * for one subplot, its {@link Counts#events()}.
+     */
+    public static List<String> legendEvents(List<Counts> subplots) {
+        TreeMap<Integer, String> byRank = new TreeMap<>();
+        for (Counts counts : subplots) {
+            for (int e = 0; e < counts.events.size(); e++) {
+                byRank.putIfAbsent(counts.ranks[e], counts.events.get(e));
+            }
+        }
+        return List.copyOf(byRank.values());
+    }
+
+    /**
      * Counts {@code base} as {@code request} asks.
      *
      * @param canceled checked as the count goes; once it says true, the count
@@ -385,9 +429,91 @@ public final class TimelineAggregator {
         BooleanSupplier cancel = canceled == null ? () -> false : canceled;
         SourceSnapshot basis = base.basis();
         long start = System.currentTimeMillis();
-        Counts counts;
+        Counts counts = inSession(basis, () -> {
+            IPEDMultiSource source = basis.source();
+            LeafReader reader = source.getLeafReader();
+            SourceValues kept = valuesOf(source, reader);
+            BitSet docs = docsOf(source, base.result(), reader.maxDoc(), cancel);
+            return counted(basis, request, kept, reader, docs, null, cancel);
+        });
+        LOGGER.info("Time chart counted in {}ms: {} items, {} periods of {}, {} events",
+                System.currentTimeMillis() - start, counts.items(), counts.periodCount(), request.unit(),
+                counts.events().size());
+        return counts;
+    }
+
+    /**
+     * Counts {@code base} split by bookmark, as {@code request} asks (task
+     * T100; inventory TL-03): one {@link Counts} per name of {@code bookmarks},
+     * in their order, each of the items of the base in that bookmark — the
+     * base intersected with {@code MultiBitmapBookmarks.getBookmarksUnions({name})},
+     * through the engine's {@code filterBookmarks}, which reads those unions,
+     * as the legacy dataset of each selected bookmark filters its search with
+     * them ({@code IpedTimelineDataset.java:180-190,337-345};
+     * {@code CaseSearcherFilter.addBitmapFilter}, {@code FilterManager.applyFilter}).
+     * An item in two of the bookmarks counts in both subplots; a bookmark the
+     * source does not have, or without items in the base, gives empty counts.
+     *
+     * @param bookmarks the names of the subplots, in the order they are drawn
+     * @param canceled  checked as the count goes; once it says true, the count
+     *                  stops with a {@link CancellationException}
+     * @throws SessionClosedException when the session of the base closed or
+     *                                was replaced during the count
+     * @throws CancellationException  when {@code canceled} stopped it
+     */
+    public List<Counts> count(Base base, Request request, List<String> bookmarks, BooleanSupplier canceled) {
+        Objects.requireNonNull(base, "base");
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(bookmarks, "bookmarks");
+        BooleanSupplier cancel = canceled == null ? () -> false : canceled;
+        SourceSnapshot basis = base.basis();
+        long start = System.currentTimeMillis();
+        List<Counts> subplots = inSession(basis, () -> {
+            IPEDMultiSource source = basis.source();
+            LeafReader reader = source.getLeafReader();
+            SourceValues kept = valuesOf(source, reader);
+            List<Counts> made = new ArrayList<>(bookmarks.size());
+            for (String bookmark : bookmarks) {
+                checkCanceled(cancel);
+                BitSet docs = docsOf(source, inBookmarks(source, base.result(), Set.of(bookmark)), reader.maxDoc(),
+                        cancel);
+                made.add(counted(basis, request, kept, reader, docs, bookmark, cancel));
+            }
+            return List.copyOf(made);
+        });
+        if (LOGGER.isInfoEnabled()) {
+            List<Integer> items = new ArrayList<>();
+            for (Counts counts : subplots) {
+                items.add(counts.items());
+            }
+            LOGGER.info("Time chart counted by bookmark in {}ms: {} subplots of {} items, {}",
+                    System.currentTimeMillis() - start, subplots.size(), items, request.unit());
+        }
+        return subplots;
+    }
+
+    /**
+     * The items of {@code result} in one of {@code names}: {@code result}
+     * intersected with {@code MultiBitmapBookmarks.getBookmarksUnions(names)}
+     * of the source, in the order of {@code result} (the engine's
+     * {@code filterBookmarks}; legacy {@code FilterManager.applyFilter} over
+     * those unions).
+     */
+    private static IMultiSearchResult inBookmarks(IPEDMultiSource source, IMultiSearchResult result,
+            Set<String> names) {
+        return source.getMultiBookmarks().filterBookmarks(result, names);
+    }
+
+    /**
+     * Runs {@code work}, the reading of the source of {@code basis}: a failure
+     * while the session closed or was replaced is a
+     * {@link SessionClosedException} (a cancellation), and so is a session
+     * gone by the end.
+     */
+    private <T> T inSession(SourceSnapshot basis, java.util.function.Supplier<T> work) {
+        T result;
         try {
-            counts = counted(basis, base.result(), request, cancel);
+            result = work.get();
         } catch (CancellationException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -399,28 +525,15 @@ public final class TimelineAggregator {
         if (sessions.getSession() != basis.session()) {
             throw new SessionClosedException("The case session closed during the count of the time chart");
         }
-        LOGGER.info("Time chart counted in {}ms: {} items, {} periods of {}, {} events",
-                System.currentTimeMillis() - start, counts.items(), counts.periodCount(), request.unit(),
-                counts.events().size());
-        return counts;
+        return result;
     }
 
-    private Counts counted(SourceSnapshot basis, MultiSearchResult base, Request request, BooleanSupplier cancel) {
-        IPEDMultiSource source = basis.source();
-        LeafReader reader = source.getLeafReader();
-        SourceValues kept = valuesOf(source, reader);
-
-        BitSet docs = new BitSet(reader.maxDoc());
-        for (int i = 0; i < base.getLength(); i++) {
-            if ((i & (CHECK_EVERY - 1)) == 0) {
-                checkCanceled(cancel);
-            }
-            int doc = source.getLuceneId(base.getItem(i));
-            if (doc >= 0) {
-                docs.set(doc);
-            }
-        }
-
+    /**
+     * The counts of the items {@code docs} (lucene ids of the source of
+     * {@code basis}), of the whole base or of a bookmark of it.
+     */
+    private static Counts counted(SourceSnapshot basis, Request request, SourceValues kept, LeafReader reader,
+            BitSet docs, String bookmark, BooleanSupplier cancel) {
         PeriodOf periodOf = new PeriodOf(request);
         Window window = request.window();
         long firstPeriod = window == null ? Long.MIN_VALUE : periodOf.math.floor(window.first());
@@ -506,7 +619,7 @@ public final class TimelineAggregator {
             }
         }
         checkCanceled(cancel);
-        return counts(basis, request, events, byPeriod, docs.cardinality());
+        return counts(basis, request, bookmark, events, byPeriod, docs.cardinality());
     }
 
     private static boolean contains(long[] values, int length, long value) {
@@ -550,6 +663,22 @@ public final class TimelineAggregator {
      * @throws CancellationException  when {@code canceled} stopped it
      */
     public BitSet items(Base base, Request request, Bars bars, BooleanSupplier canceled) {
+        return items(base, request, bars, null, canceled);
+    }
+
+    /**
+     * {@link #items(Base, Request, Bars, BooleanSupplier)} over the items of
+     * {@code base} in one of {@code bookmarks} (task T100): the bars of the
+     * subplots of the chart split by bookmark, whose items are those of their
+     * bookmark in the base, as each legacy subplot reads the items of its bars
+     * from its own dataset ({@code DataItemPopupMenu.java:76-84},
+     * {@code HighlightWorker.java:52-67}).
+     *
+     * @param bookmarks the bookmarks whose items count, or {@code null} for
+     *                  every item of the base
+     */
+    public BitSet items(Base base, Request request, Bars bars, Collection<String> bookmarks,
+            BooleanSupplier canceled) {
         Objects.requireNonNull(base, "base");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(bars, "bars");
@@ -557,7 +686,7 @@ public final class TimelineAggregator {
         SourceSnapshot basis = base.basis();
         BitSet taken;
         try {
-            taken = itemsOf(basis, base.result(), request, bars, cancel);
+            taken = itemsOf(basis, base.result(), request, bars, bookmarks, cancel);
         } catch (CancellationException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -574,11 +703,12 @@ public final class TimelineAggregator {
     }
 
     private BitSet itemsOf(SourceSnapshot basis, MultiSearchResult base, Request request, Bars bars,
-            BooleanSupplier cancel) {
+            Collection<String> bookmarks, BooleanSupplier cancel) {
         IPEDMultiSource source = basis.source();
         LeafReader reader = source.getLeafReader();
         SourceValues kept = valuesOf(source, reader);
-        BitSet docs = docsOf(source, base, reader.maxDoc(), cancel);
+        IMultiSearchResult within = bookmarks == null ? base : inBookmarks(source, base, new HashSet<>(bookmarks));
+        BitSet docs = docsOf(source, within, reader.maxDoc(), cancel);
         PeriodOf periodOf = new PeriodOf(request);
         BitSet taken = new BitSet(reader.maxDoc());
         for (EventField event : kept.events) {
@@ -634,7 +764,7 @@ public final class TimelineAggregator {
     }
 
     /** The lucene ids of the items of {@code base}, once each (rows of the timeline view count once). */
-    private static BitSet docsOf(IPEDMultiSource source, MultiSearchResult base, int maxDoc, BooleanSupplier cancel) {
+    private static BitSet docsOf(IPEDMultiSource source, IMultiSearchResult base, int maxDoc, BooleanSupplier cancel) {
         BitSet docs = new BitSet(maxDoc);
         for (int i = 0; i < base.getLength(); i++) {
             if ((i & (CHECK_EVERY - 1)) == 0) {
@@ -690,7 +820,7 @@ public final class TimelineAggregator {
     }
 
     /** The counts in time order, with the events that have items only. */
-    private static Counts counts(SourceSnapshot basis, Request request, List<EventField> events,
+    private static Counts counts(SourceSnapshot basis, Request request, String bookmark, List<EventField> events,
             Map<Long, int[]> byPeriod, int items) {
         long[] periods = byPeriod.keySet().stream().mapToLong(Long::longValue).sorted().toArray();
         int[] totals = new int[events.size()];
@@ -714,7 +844,8 @@ public final class TimelineAggregator {
                 counts[p][c] = row[columns[c]];
             }
         }
-        return new Counts(basis, request, names, periods, counts, items);
+        return new Counts(basis, request, bookmark, names, Arrays.copyOf(columns, names.size()), periods, counts,
+                items);
     }
 
     private static void checkCanceled(BooleanSupplier cancel) {

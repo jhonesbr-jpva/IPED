@@ -74,6 +74,12 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * otherwise.
  *
  * <p>
+ * Split by bookmark (task T100), the actions take the items of the bookmarks
+ * of the subplots they act on ({@link TimelineAggregator#items(Base, Request, Bars, Collection, java.util.function.BooleanSupplier)}):
+ * the legacy subplots read the items of their bars from their own datasets,
+ * each filtered by its bookmark.
+ *
+ * <p>
  * No text of an exception reaches the screen (task T261; inventories TL-04 and
  * TL-06): the legacy chart only prints its failures — the count
  * ({@code IpedChartsPanel.createDataSets}), the query of the chart that does
@@ -268,10 +274,14 @@ public final class TimelineActions {
      * "Highlight before/after a date": the interval is added, as the legacy
      * {@code addFilter}, and the items of the bars drawn in it are added to
      * the highlighted ones; the slot changes at the next listing of the chart.
+     *
+     * @param bookmarks the bookmarks of the subplots drawn, whose items the
+     *                  bars take (task T100), or {@code null} for the single
+     *                  series
      */
-    public void highlightNew(Interval interval) {
+    public void highlightNew(Interval interval, Collection<String> bookmarks) {
         state().addInterval(interval);
-        highlight(drawnBars(interval.start(), interval.end()), false);
+        highlight(drawnBars(interval.start(), interval.end()), false, bookmarks);
     }
 
     /** "Filter defined ranges" and the Shift+drag of a chart that filters: apply and list. */
@@ -387,9 +397,14 @@ public final class TimelineActions {
      * Highlights in the table the items of {@code bars} it lists, after the
      * ones highlighted when {@code clearPrevious} is false (legacy
      * {@code BitSetHighlightWorker}).
+     *
+     * @param bookmarks the bookmarks whose items the bars take — those of the
+     *                  subplots of a chart split by bookmark (task T100) — or
+     *                  {@code null} for every listed item
      */
-    public void highlight(Bars bars, boolean clearPrevious) {
-        List<IItemId> items = listedItems(bars, Messages.getString("TimeLineGraph.highlightingItemsProgressLabel"));
+    public void highlight(Bars bars, boolean clearPrevious, Collection<String> bookmarks) {
+        List<IItemId> items = listedItems(bars, bookmarks,
+                Messages.getString("TimeLineGraph.highlightingItemsProgressLabel"));
         if (items == null) {
             return;
         }
@@ -415,9 +430,16 @@ public final class TimelineActions {
         LOGGER.info("Time chart highlighted {} items ({} selected)", found.size(), selected.size());
     }
 
-    /** Checks, unchecks or toggles the items of {@code bars} the table lists, and saves the bookmarks. */
-    public void check(Bars bars, CheckMode mode) {
-        List<IItemId> items = listedItems(bars, Messages.getString("TimeLineGraph.checkingItemsProgressLabel"));
+    /**
+     * Checks, unchecks or toggles the items of {@code bars} the table lists,
+     * and saves the bookmarks.
+     *
+     * @param bookmarks the bookmarks whose items the bars take (task T100), or
+     *                  {@code null} for every listed item
+     */
+    public void check(Bars bars, CheckMode mode, Collection<String> bookmarks) {
+        List<IItemId> items = listedItems(bars, bookmarks,
+                Messages.getString("TimeLineGraph.checkingItemsProgressLabel"));
         if (items == null || items.isEmpty()) {
             return;
         }
@@ -453,7 +475,7 @@ public final class TimelineActions {
      * dialog, as the legacy workers only print theirs (task T261); insufficient
      * memory shows the warning of the catalogs (DV-16), the one of the count.
      */
-    private List<IItemId> listedItems(Bars bars, String task) {
+    private List<IItemId> listedItems(Bars bars, Collection<String> bookmarks, String task) {
         AtomicReference<List<IItemId>> found = new AtomicReference<>();
         Request request = Request.of(state());
         try {
@@ -461,7 +483,7 @@ public final class TimelineActions {
                 monitor.beginTask(task, IProgressMonitor.UNKNOWN);
                 try {
                     failurePoint(FailurePoint.BAR_ITEMS);
-                    found.set(listedItems(bars, request, monitor));
+                    found.set(listedItems(bars, request, bookmarks, monitor));
                 } catch (CancellationException | SessionClosedException e) {
                     throw new InterruptedException(e.getMessage());
                 } finally {
@@ -484,8 +506,11 @@ public final class TimelineActions {
         return found.get();
     }
 
-    /** The listed items of {@code bars}. Any thread. */
-    List<IItemId> listedItems(Bars bars, Request request, IProgressMonitor monitor) {
+    /**
+     * The listed items of {@code bars}, of {@code bookmarks} only when not
+     * {@code null} (task T100). Any thread.
+     */
+    List<IItemId> listedItems(Bars bars, Request request, Collection<String> bookmarks, IProgressMonitor monitor) {
         CaseSession session = sessions.getSession();
         ResultSet listing = search.getCurrent();
         if (session == null || listing == null) {
@@ -494,7 +519,7 @@ public final class TimelineActions {
         MultiSearchResult rows = listing.result();
         IPEDMultiSource source = rows.getIPEDSource() instanceof IPEDMultiSource multi ? multi : session.getSource();
         Base base = new Base(new SourceSnapshot(session, source), rows);
-        BitSet docs = chart.aggregator().items(base, request, bars, monitor::isCanceled);
+        BitSet docs = chart.aggregator().items(base, request, bars, bookmarks, monitor::isCanceled);
         BitSet emitted = new BitSet(docs.size());
         List<IItemId> items = new ArrayList<>();
         for (int i = 0; i < rows.getLength(); i++) {

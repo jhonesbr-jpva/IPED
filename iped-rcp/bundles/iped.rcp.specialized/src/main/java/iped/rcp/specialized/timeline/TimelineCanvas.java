@@ -56,6 +56,18 @@ import iped.rcp.views.common.SwtImageData;
  * {@code IpedChartPanel}.
  *
  * <p>
+ * Split by bookmark (task T100; inventory TL-03), the chart draws one subplot
+ * per bookmark selected in the bookmark tree, top to bottom in the order of
+ * the tree, each with its own range axis labeled with the bookmark and the
+ * same height as the others, the gap of the legacy combined plot between them,
+ * over the date axis they share (legacy {@code IpedChartsPanel.createChart},
+ * {@code IpedChartsPanel.java:839-866}); otherwise the single series, labeled
+ * "Items". A click on the range axis of a subplot, or anywhere left of the
+ * subplots, opens the menu of the split ({@link TimelineMenus#seriesAxisMenu});
+ * the wheel and a drag zoom the counts of the subplot under the mouse, or
+ * where the drag started; the actions of a bar take the items of its subplot.
+ *
+ * <p>
  * Drawing: the chart is drawn into an image kept until its data, range, size
  * or colors change, and each paint draws that image and then the overlay — the
  * date cursor, the band of an interval or of a zoom being dragged, the tip of
@@ -118,6 +130,8 @@ public final class TimelineCanvas extends Canvas {
     private static final double Y_MARGIN = 0.10;
     private static final double Y_MIN_RANGE = 1.3;
     private static final double BAR_CUT = 0.01;
+    /** The space between two subplots: the default gap of the legacy {@code CombinedDomainXYPlot}, 5 points. */
+    private static final int SUBPLOT_GAP = 5;
 
     private static final RGB BLUE = new RGB(0, 0, 255);
     private static final RGB GRAY = new RGB(128, 128, 128);
@@ -144,10 +158,33 @@ public final class TimelineCanvas extends Canvas {
     private final Button menuButton;
     private Image menuImage;
 
-    private Counts counts;
-    private long[] lasts = new long[0];
-    private int[] totals = new int[0];
-    private double yTop = Y_MIN_RANGE;
+    /**
+     * A subplot of the chart (task T100): the counts of the items of the base
+     * in one bookmark, of a chart split by bookmark, or of the whole base (the
+     * single series "Items"), with its own range axis — its own top, zoomed on
+     * its own — and the same height as the others, under the date axis they
+     * share (legacy {@code IpedCombinedDomainXYPlot}, one {@code IpedXYPlot}
+     * with an {@code IpedNumberAxis} each, {@code IpedChartsPanel.java:839-866}).
+     */
+    private static final class Subplot {
+
+        final Counts counts;
+        /** The last millisecond of each period of {@link #counts}. */
+        final long[] lasts;
+        /** The top of the range axis: the highest stack plus ten percent, rescaled at each count only. */
+        double yTop;
+        /** The data area of the last paint. */
+        Rectangle area = new Rectangle(0, 0, 0, 0);
+
+        Subplot(Counts counts, long[] lasts, double yTop) {
+            this.counts = counts;
+            this.lasts = lasts;
+            this.yTop = yTop;
+        }
+    }
+
+    /** The subplots shown, top to bottom; empty without counts (task T100). */
+    private List<Subplot> subplots = List.of();
     private boolean loading;
     private String message;
     private long installs;
@@ -180,6 +217,8 @@ public final class TimelineCanvas extends Canvas {
     private int mouseY = -1;
     private boolean shiftDown;
     private int hoverAxis;
+    /** The subplot whose range axis the mouse is over ({@link #hoverAxis} 2), or -1. */
+    private int hoverSubplot = -1;
     private String hoverText;
     private long lastWheel = Long.MIN_VALUE;
     private int wheelMultiplier;
@@ -299,28 +338,38 @@ public final class TimelineCanvas extends Canvas {
     // ------------------------------------------------------------------
     // data
 
-    /**
-     * Shows {@code next}: the bars, the range of the counts from zero to the
-     * highest stack plus ten percent (legacy {@code IpedNumberAxis}, rescaled
-     * only when the data loads), the first visible range when none is set.
-     */
+    /** Shows {@code next}, the counts of the single series or of one subplot ({@link #showCounts(List)}). */
     public void showCounts(Counts next) {
-        counts = next;
-        PeriodMath math = next.request().periodMath();
-        int n = next.periodCount();
-        lasts = new long[n];
-        totals = new int[n];
-        int highest = 0;
-        for (int p = 0; p < n; p++) {
-            lasts[p] = math.lastMillisecond(next.periodStart(p));
-            int total = 0;
-            for (int e = 0; e < next.events().size(); e++) {
-                total += next.count(p, e);
-            }
-            totals[p] = total;
-            highest = Math.max(highest, total);
+        showCounts(List.of(next));
+    }
+
+    /**
+     * Shows {@code next}, one subplot per counts, top to bottom (task T100):
+     * the bars, the range of each subplot from zero to its highest stack plus
+     * ten percent (legacy {@code IpedNumberAxis}, rescaled only when the data
+     * loads), the first visible range, over every subplot, when none is set.
+     */
+    public void showCounts(List<Counts> next) {
+        if (next.isEmpty()) {
+            throw new IllegalArgumentException("No counts to show");
         }
-        yTop = Math.max(Y_MIN_RANGE, highest * (1 + Y_MARGIN));
+        List<Subplot> made = new ArrayList<>(next.size());
+        for (Counts shown : next) {
+            PeriodMath math = shown.request().periodMath();
+            int n = shown.periodCount();
+            long[] lasts = new long[n];
+            int highest = 0;
+            for (int p = 0; p < n; p++) {
+                lasts[p] = math.lastMillisecond(shown.periodStart(p));
+                int total = 0;
+                for (int e = 0; e < shown.events().size(); e++) {
+                    total += shown.count(p, e);
+                }
+                highest = Math.max(highest, total);
+            }
+            made.add(new Subplot(shown, lasts, Math.max(Y_MIN_RANGE, highest * (1 + Y_MARGIN))));
+        }
+        subplots = List.copyOf(made);
         if (state.getVisibleRange() == null) {
             long[] extent = extent();
             if (extent != null) {
@@ -335,16 +384,22 @@ public final class TimelineCanvas extends Canvas {
     }
 
     /**
-     * The whole extent of the counts with the legacy margins of one percent
-     * on each side, inside the axis ({@link #axisBounds}), or {@code null}
-     * without counts.
+     * The whole extent of the counts of every subplot with the legacy margins
+     * of one percent on each side, inside the axis ({@link #axisBounds}), or
+     * {@code null} without counts.
      */
     long[] extent() {
-        if (counts == null || counts.isEmpty()) {
+        long first = Long.MAX_VALUE;
+        long last = Long.MIN_VALUE;
+        for (Subplot subplot : subplots) {
+            if (!subplot.counts.isEmpty()) {
+                first = Math.min(first, subplot.counts.periodStart(0));
+                last = Math.max(last, subplot.lasts[subplot.lasts.length - 1]);
+            }
+        }
+        if (first > last) {
             return null;
         }
-        long first = counts.periodStart(0);
-        long last = lasts[lasts.length - 1];
         long margin = Math.max(1, (last - first) / 100);
         long[] bounds = axisBounds();
         return new long[] { Math.max(bounds[0], first - margin), Math.min(bounds[1], last + margin) };
@@ -365,9 +420,8 @@ public final class TimelineCanvas extends Canvas {
 
     /** Empties the chart, without bars and without text (the case closed; a count failed, task T261). */
     public void clearCounts() {
-        counts = null;
-        lasts = new long[0];
-        totals = new int[0];
+        subplots = List.of();
+        hoverSubplot = -1;
         loading = false;
         message = null;
         hoverText = null;
@@ -471,6 +525,33 @@ public final class TimelineCanvas extends Canvas {
         recount.run();
     }
 
+    /**
+     * "Split chart by bookmark" or "Do not split chart", chosen in the menu of
+     * the items axis (task T100; legacy {@code SeriesAxisPopupMenu}): the chart
+     * counts again, as the legacy refreshes it at each choice.
+     */
+    void chooseSplit(boolean byBookmark) {
+        state.setSplitByBookmark(byBookmark);
+        recount.run();
+    }
+
+    /**
+     * The bookmarks of the subplots shown (task T100), whose items the actions
+     * over the bars take, as the legacy reads the items of each bar from the
+     * dataset of its subplot; {@code null} when the chart shows the single
+     * series of the whole base.
+     */
+    List<String> shownBookmarks() {
+        if (subplots.isEmpty() || subplots.get(0).counts.bookmark() == null) {
+            return null;
+        }
+        List<String> names = new ArrayList<>(subplots.size());
+        for (Subplot subplot : subplots) {
+            names.add(subplot.counts.bookmark());
+        }
+        return names;
+    }
+
     boolean isShowTableHighlights() {
         return chart.isShowTableHighlights();
     }
@@ -531,6 +612,7 @@ public final class TimelineCanvas extends Canvas {
     }
 
     private boolean insideCountedWindow(long from, long to) {
+        Counts counts = counts();
         if (counts == null || counts.request().unit() != state.getUnit()) {
             return false;
         }
@@ -612,10 +694,13 @@ public final class TimelineCanvas extends Canvas {
         return (long) Math.floor(visible[0] + (x - plot.x) * span / plot.width);
     }
 
-    private double yOf(double count) {
-        return plot.y + plot.height - count / yTop * plot.height;
+    /** The y of {@code count} on the range axis of {@code subplot} (the area of the last paint). */
+    private static double yOf(Subplot subplot, double count) {
+        Rectangle area = subplot.area;
+        return area.y + area.height - count / subplot.yTop * area.height;
     }
 
+    /** Whether {@code (x, y)} is in the data area of the subplots, the gaps between them included. */
     private boolean insidePlot(int x, int y) {
         return plot.width > 0 && x >= plot.x && x <= plot.x + plot.width && y >= plot.y && y <= plot.y + plot.height;
     }
@@ -624,43 +709,72 @@ public final class TimelineCanvas extends Canvas {
         return plot.width > 0 && x >= plot.x && x <= plot.x + plot.width && y > plot.y + plot.height;
     }
 
-    private boolean insideRangeAxis(int x, int y) {
-        return plot.width > 0 && x < plot.x && y >= plot.y && y <= plot.y + plot.height;
+    /**
+     * The subplot whose data area holds {@code y} (the areas of the last
+     * paint), or {@code null}: none in a gap between two subplots, as the
+     * legacy combined plot has an entity only over the data area of each
+     * subplot (task T100).
+     */
+    private Subplot subplotAt(int y) {
+        for (Subplot subplot : subplots) {
+            Rectangle area = subplot.area;
+            if (area.height > 0 && y >= area.y && y <= area.y + area.height) {
+                return subplot;
+            }
+        }
+        return null;
+    }
+
+    /** The index of the subplot whose range axis is at {@code (x, y)} (left of its data area), or -1. */
+    private int rangeAxisAt(int x, int y) {
+        if (plot.width <= 0 || x >= plot.x) {
+            return -1;
+        }
+        Subplot subplot = subplotAt(y);
+        return subplot == null ? -1 : subplots.indexOf(subplot);
     }
 
     private int clampX(int x) {
         return Math.max(plot.x, Math.min(plot.x + plot.width, x));
     }
 
-    /** A bar under the mouse: the period and the event. */
-    public record Bar(long periodStart, String event, int count, Rectangle bounds) {
+    /**
+     * A bar under the mouse: the period, the event, the count and, for a
+     * subplot of a chart split by bookmark, the bookmark of the subplot (task
+     * T100; {@code null} for the single series).
+     */
+    public record Bar(long periodStart, String event, int count, Rectangle bounds, String bookmark) {
     }
 
-    /** The bars drawn now, in the order they are drawn. */
+    /** The bars drawn now, subplot by subplot, in the order they are drawn. */
     List<Bar> drawnBars() {
         List<Bar> bars = new ArrayList<>();
         long[] visible = state.getVisibleRange();
-        if (counts == null || visible == null || plot.width <= 0) {
+        if (subplots.isEmpty() || visible == null || plot.width <= 0) {
             return bars;
         }
         Set<String> hidden = state.getHiddenEvents();
-        int first = firstVisiblePeriod(visible[0]);
-        for (int p = first; p < lasts.length && counts.periodStart(p) <= visible[1]; p++) {
-            addBars(bars, p, visible, hidden);
+        for (Subplot subplot : subplots) {
+            Counts counts = subplot.counts;
+            int first = firstVisiblePeriod(subplot, visible[0]);
+            for (int p = first; p < subplot.lasts.length && counts.periodStart(p) <= visible[1]; p++) {
+                addBars(bars, subplot, p, visible, hidden);
+            }
         }
         return bars;
     }
 
     /**
-     * The bars of period {@code p}, stacked in the order of the series from
-     * the base, the hidden ones left out (legacy
+     * The bars of period {@code p} of {@code subplot}, stacked in the order of
+     * the series from the base, the hidden ones left out (legacy
      * {@code IpedStackedXYBarRenderer.drawItem}): the period less a cut of one
      * percent, one point wide at least.
      */
-    private void addBars(List<Bar> bars, int p, long[] visible, Set<String> hidden) {
+    private void addBars(List<Bar> bars, Subplot subplot, int p, long[] visible, Set<String> hidden) {
+        Counts counts = subplot.counts;
         List<String> events = counts.events();
         double x0 = xOfExact(counts.periodStart(p), visible);
-        double x1 = xOfExact(lasts[p], visible);
+        double x1 = xOfExact(subplot.lasts[p], visible);
         double width = Math.max(1, Math.abs(x1 - x0));
         double cut = width * BAR_CUT;
         width -= cut;
@@ -671,37 +785,39 @@ public final class TimelineCanvas extends Canvas {
             if (value <= 0 || hidden.contains(events.get(e))) {
                 continue;
             }
-            double y0 = yOf(base);
-            double y1 = yOf(base + value);
+            double y0 = yOf(subplot, base);
+            double y1 = yOf(subplot, base + value);
             base += value;
             int left = (int) Math.round(x);
             int right = Math.max(left + 1, (int) Math.round(x + width));
             int top = (int) Math.round(y1);
             int bottom = Math.max(top + 1, (int) Math.round(y0));
             bars.add(new Bar(counts.periodStart(p), events.get(e), value,
-                    new Rectangle(left, top, right - left, bottom - top)));
+                    new Rectangle(left, top, right - left, bottom - top), counts.bookmark()));
         }
     }
 
-    /** The first period whose end is at or after {@code from}. */
-    private int firstVisiblePeriod(long from) {
-        int index = Arrays.binarySearch(lasts, from);
+    /** The first period of {@code subplot} whose end is at or after {@code from}. */
+    private static int firstVisiblePeriod(Subplot subplot, long from) {
+        int index = Arrays.binarySearch(subplot.lasts, from);
         return index >= 0 ? index : -index - 1;
     }
 
     /** The bar under {@code (x, y)}, the last drawn first, or {@code null}. */
     public Bar barAt(int x, int y) {
         long[] visible = state.getVisibleRange();
-        if (!insidePlot(x, y) || counts == null || visible == null) {
+        Subplot subplot = insidePlot(x, y) ? subplotAt(y) : null;
+        if (subplot == null || visible == null) {
             return null;
         }
+        Counts counts = subplot.counts;
         // the periods that can cover x: one point wide at least, so two points around it
-        int from = firstVisiblePeriod(valueAt(x - 2));
+        int from = firstVisiblePeriod(subplot, valueAt(x - 2));
         long to = valueAt(x + 2);
         Set<String> hidden = state.getHiddenEvents();
         List<Bar> bars = new ArrayList<>();
-        for (int p = from; p < lasts.length && counts.periodStart(p) <= to; p++) {
-            addBars(bars, p, visible, hidden);
+        for (int p = from; p < subplot.lasts.length && counts.periodStart(p) <= to; p++) {
+            addBars(bars, subplot, p, visible, hidden);
         }
         for (int i = bars.size() - 1; i >= 0; i--) {
             Rectangle r = bars.get(i).bounds();
@@ -757,7 +873,7 @@ public final class TimelineCanvas extends Canvas {
         downButton = e.button;
         moved = false;
         gesture = Gesture.NONE;
-        if (e.button != 1 || !insidePlot(e.x, e.y) || state.getVisibleRange() == null || counts == null) {
+        if (e.button != 1 || !insidePlot(e.x, e.y) || state.getVisibleRange() == null || subplots.isEmpty()) {
             return;
         }
         if ((e.stateMask & SWT.SHIFT) != 0) {
@@ -830,8 +946,9 @@ public final class TimelineCanvas extends Canvas {
     }
 
     private void hover(int x, int y) {
-        int axis = insideDateAxis(x, y) ? 1 : insideRangeAxis(x, y) ? 2 : 0;
-        setHoverAxis(axis);
+        int rangeAxis = rangeAxisAt(x, y);
+        int axis = insideDateAxis(x, y) ? 1 : rangeAxis >= 0 ? 2 : 0;
+        setHoverAxis(axis, axis == 2 ? rangeAxis : -1);
         Bar bar = gesture == Gesture.NONE ? barAt(x, y) : null;
         hoverText = bar == null ? null : bar.event() + ":" + bar.count();
         if (gesture == Gesture.INTERVAL || (shiftDown && insidePlot(x, y))) {
@@ -843,9 +960,11 @@ public final class TimelineCanvas extends Canvas {
         }
     }
 
-    private void setHoverAxis(int axis) {
-        if (hoverAxis != axis) {
+    /** The axis under the mouse (0 none, 1 the dates, 2 the range axis of subplot {@code subplot}). */
+    private void setHoverAxis(int axis, int subplot) {
+        if (hoverAxis != axis || hoverSubplot != subplot) {
             hoverAxis = axis;
+            hoverSubplot = subplot;
             invalidate();
         }
     }
@@ -912,19 +1031,24 @@ public final class TimelineCanvas extends Canvas {
 
     /**
      * The end of a drag zoom: the dates from the start to the end of the drag
-     * and the counts from the base up to the mouse (legacy, the zoom anchored
-     * at the base); a drag to the left or shorter than the trigger does
-     * nothing.
+     * and the counts of the subplot where the drag started from its base up to
+     * the mouse, inside that subplot (legacy, the zoom anchored at the base; a
+     * combined plot zooms the range axis of the subplot of the start of the
+     * zoom); a drag to the left or shorter than the trigger does nothing.
      */
     private void finishZoom(int x) {
         if (x - downX < ZOOM_TRIGGER) {
             return;
         }
-        int bottom = plot.y + plot.height;
-        int top = Math.max(plot.y, Math.min(bottom, zoomY));
-        if (bottom - top >= 2) {
-            yTop = yTop * (bottom - top) / Math.max(1, plot.height);
-            invalidate();
+        Subplot subplot = subplotAt(downY);
+        if (subplot != null) {
+            Rectangle area = subplot.area;
+            int bottom = area.y + area.height;
+            int top = Math.max(area.y, Math.min(bottom, zoomY));
+            if (bottom - top >= 2) {
+                subplot.yTop = subplot.yTop * (bottom - top) / Math.max(1, area.height);
+                invalidate();
+            }
         }
         zoomDates(valueAt(clampX(downX)), valueAt(clampX(x)));
     }
@@ -934,7 +1058,8 @@ public final class TimelineCanvas extends Canvas {
         render();
         long when = e.time & 0xFFFFFFFFL;
         boolean handle = lastWheel == Long.MIN_VALUE || lastWheel < when - WHEEL_DEDUP_MILLIS;
-        if (handle && insidePlot(e.x, e.y) && state.getVisibleRange() != null && counts != null && e.count != 0) {
+        if (handle && insidePlot(e.x, e.y) && state.getVisibleRange() != null && !subplots.isEmpty()
+                && e.count != 0) {
             double factor = WHEEL_FACTOR;
             if (e.count > 0) {
                 factor = 1 / factor;
@@ -952,8 +1077,10 @@ public final class TimelineCanvas extends Canvas {
                 double anchor = valueAt(e.x);
                 zoomDates(anchor - (anchor - visible[0]) * factor, anchor + (visible[1] - anchor) * factor);
             }
-            if (ctrl || !shift) {
-                yTop = Math.max(1e-6, yTop * factor);
+            // the counts of the subplot under the mouse (legacy combined plot); none in a gap
+            Subplot subplot = subplotAt(e.y);
+            if ((ctrl || !shift) && subplot != null) {
+                subplot.yTop = Math.max(1e-6, subplot.yTop * factor);
                 invalidate();
             }
         }
@@ -972,26 +1099,36 @@ public final class TimelineCanvas extends Canvas {
         TimelineMenus.open(menus.chartMenu(), at.x, at.y);
     }
 
-    /** Opens the menu of what is under {@code (x, y)}: the date axis, a bar, an interval or the plot. */
+    /**
+     * Opens the menu of what is under {@code (x, y)}: the items axis, or the
+     * chart to the left of it, which splits the chart by bookmark (task T100;
+     * legacy {@code IpedChartPanel.java:274-286}: the {@code AxisEntity} of a
+     * range axis, or the chart left of the data area), the date axis, a bar,
+     * an interval or the plot of a subplot; nothing in a gap between two
+     * subplots.
+     */
     void openMenuAt(int x, int y) {
-        if (menus == null || counts == null || state.getVisibleRange() == null) {
+        if (menus == null || subplots.isEmpty()) {
             return;
         }
         Menu menu = null;
-        if (insideDateAxis(x, y)) {
+        if (plot.width > 0 && x < plot.x) {
+            menu = menus.seriesAxisMenu();
+        } else if (state.getVisibleRange() == null) {
+            return;
+        } else if (insideDateAxis(x, y)) {
             menu = menus.axisMenu();
-        } else if (insidePlot(x, y)) {
+        } else if (insidePlot(x, y) && subplotAt(y) != null) {
             Bar bar = barAt(x, y);
             Interval interval = bar == null ? intervalAt(x) : null;
             if (bar != null) {
-                menu = menus.barMenu(bar.periodStart(), bar.event());
+                menu = menus.barMenu(bar);
             } else if (interval != null) {
                 menu = menus.intervalMenu(interval);
             } else {
                 menu = menus.plotMenu(valueAt(x));
             }
         }
-        // the range axis splits the chart by bookmark: task T100
         if (menu != null) {
             Point at = toDisplay(x, y);
             TimelineMenus.open(menu, at.x, at.y);
@@ -1096,41 +1233,68 @@ public final class TimelineCanvas extends Canvas {
                 TimelineFormats.zoneName(zone, Messages.getLocale()), TimelineFormats.offset(zone, now));
         long[] visible = state.getVisibleRange();
 
-        // the range axis: integer ticks from zero
-        double yUnit = yTickUnit();
-        DecimalFormat format = new DecimalFormat(yUnit >= 1000 ? "#,##0" : "0",
-                DecimalFormatSymbols.getInstance(Messages.getLocale()));
-        int yLabelWidth = 0;
-        for (double v = 0; v <= yTop; v += yUnit) {
-            yLabelWidth = Math.max(yLabelWidth, gc.textExtent(format.format(v)).x);
-        }
-        int left = PAD + lineHeight + GAP * 2 + yLabelWidth + GAP + TICK;
+        // the layout (task T100): the date axis at the bottom, shared; above it the subplots, of the
+        // same height, the gap of the legacy combined plot between them; without counts, one empty plot
+        List<Subplot> drawn = subplots.isEmpty()
+                ? List.of(new Subplot(null, new long[0], Y_MIN_RANGE))
+                : subplots;
+        int n = drawn.size();
         int bottomSpace = TICK + GAP + 2 * lineHeight + GAP * 2 + lineHeight + PAD;
         Point button = menuButton.getSize();
         int top = Math.max(PAD, GAP + button.y + GAP);
-        plot = new Rectangle(left, top, Math.max(0, area.width - left - PAD * 3),
-                Math.max(0, area.height - top - bottomSpace));
+        int height = Math.max(0, area.height - top - bottomSpace);
+        int gap = n > 1 && height - SUBPLOT_GAP * (n - 1) >= n ? SUBPLOT_GAP : 0;
+        double each = Math.max(0, (height - gap * (n - 1)) / (double) n);
+        int[] tops = new int[n];
+        int[] heights = new int[n];
+        for (int k = 0; k < n; k++) {
+            tops[k] = top + (int) Math.round(k * (each + gap));
+            heights[k] = Math.max(0, top + (int) Math.round(k * (each + gap) + each) - tops[k]);
+        }
+
+        // the range axes: integer ticks from zero, the labels of every subplot in one width
+        double[] yUnits = new double[n];
+        DecimalFormat[] formats = new DecimalFormat[n];
+        int yLabelWidth = 0;
+        for (int k = 0; k < n; k++) {
+            double yTop = drawn.get(k).yTop;
+            yUnits[k] = yTickUnit(yTop, heights[k]);
+            formats[k] = new DecimalFormat(yUnits[k] >= 1000 ? "#,##0" : "0",
+                    DecimalFormatSymbols.getInstance(Messages.getLocale()));
+            for (double v = 0; v <= yTop; v += yUnits[k]) {
+                yLabelWidth = Math.max(yLabelWidth, gc.textExtent(formats[k].format(v)).x);
+            }
+        }
+        int left = PAD + lineHeight + GAP * 2 + yLabelWidth + GAP + TICK;
+        plot = new Rectangle(left, top, Math.max(0, area.width - left - PAD * 3), height);
+        for (int k = 0; k < n; k++) {
+            drawn.get(k).area = new Rectangle(plot.x, tops[k], plot.width, heights[k]);
+        }
         if (plot.width <= 0 || plot.height <= 0) {
             return;
         }
-        yUnit = yTickUnit();
 
-        // hover of the axes (legacy MouseResponsiveChartEntity)
+        // hover of the axes (legacy MouseResponsiveChartEntity): the dates, or the range axis of a subplot
         if (hoverAxis != 0) {
             RGB b = background.getRGB();
             int delta = b.red >= 240 ? -20 : 20;
             gc.setBackground(color(new RGB(clamp(b.red + delta), clamp(b.green + delta), clamp(b.blue + delta))));
             if (hoverAxis == 1) {
                 gc.fillRectangle(plot.x, plot.y + plot.height, plot.width, area.height - plot.y - plot.height);
-            } else {
-                gc.fillRectangle(0, plot.y, plot.x, plot.height);
+            } else if (hoverSubplot >= 0 && hoverSubplot < subplots.size()) {
+                Rectangle hovered = subplots.get(hoverSubplot).area;
+                gc.fillRectangle(0, hovered.y, plot.x, hovered.height);
             }
         }
 
-        gc.setBackground(plotBackground);
-        gc.fillRectangle(plot);
+        for (Subplot subplot : drawn) {
+            gc.setBackground(plotBackground);
+            gc.fillRectangle(subplot.area);
+        }
         if (visible == null) {
-            drawOutline(gc);
+            for (Subplot subplot : drawn) {
+                drawOutline(gc, subplot.area);
+            }
             return;
         }
 
@@ -1138,54 +1302,10 @@ public final class TimelineCanvas extends Canvas {
                 TimeAxisTicks.choose(visible[0], visible[1], plot.width, line -> gc.textExtent(line).x, zone,
                         Messages.getLocale()),
                 visible[0], visible[1], zone, Messages.getLocale());
-
-        gc.setClipping(plot);
-        // the intervals, behind the bars
-        gc.setAlpha(INTERVAL_ALPHA);
-        gc.setBackground(color(BLUE));
-        for (Interval interval : state.getIntervals()) {
-            double start = interval.start() == null ? plot.x : Math.max(plot.x, xOfExact(interval.start(), visible));
-            double end = Math.min(plot.x + plot.width, xOfExact(interval.end(), visible));
-            if (end > start) {
-                gc.fillRectangle((int) Math.round(start), plot.y, (int) Math.round(end - start), plot.height);
-            }
+        Set<String> hidden = state.getHiddenEvents();
+        for (int k = 0; k < n; k++) {
+            renderSubplot(gc, drawn.get(k), yUnits[k], visible, ticks, hidden, dark, text, zone);
         }
-        gc.setAlpha(255);
-        // the gridlines (JFreeChart: light gray, dashed)
-        gc.setForeground(color(dark ? DARK_GRID : LIGHT_GRID));
-        gc.setLineStyle(SWT.LINE_DOT);
-        gc.setLineWidth(1);
-        for (TimeAxisTicks.Tick tick : ticks) {
-            int x = (int) Math.round(xOfExact(tick.epochMillis(), visible));
-            gc.drawLine(x, plot.y, x, plot.y + plot.height);
-        }
-        for (double v = yUnit; v <= yTop; v += yUnit) {
-            int y = (int) Math.round(yOf(v));
-            gc.drawLine(plot.x, y, plot.x + plot.width, y);
-        }
-        gc.setLineStyle(SWT.LINE_SOLID);
-        // the bars
-        for (Bar bar : drawnBars()) {
-            gc.setBackground(seriesColor(bar.event()));
-            Rectangle r = bar.bounds();
-            gc.fillRectangle(r.x, r.y, r.width, r.height);
-        }
-        gc.setClipping((Rectangle) null);
-        // the dates of the intervals, rotated (legacy IpedXYPlot.drawDefinedFiltersDates)
-        gc.setForeground(text);
-        for (Interval interval : state.getIntervals()) {
-            int start = interval.start() == null ? plot.x
-                    : (int) Math.max(plot.x, Math.round(xOfExact(interval.start(), visible)));
-            int end = (int) Math.min(plot.x + plot.width, Math.round(xOfExact(interval.end(), visible)));
-            if (end < plot.x || start > plot.x + plot.width) {
-                continue;
-            }
-            if (interval.start() != null) {
-                drawDown(gc, TimelineFormats.iso(interval.start(), zone), start + GAP, plot.y + lineHeight + GAP);
-            }
-            drawDown(gc, TimelineFormats.iso(interval.end(), zone), end + GAP, plot.y + lineHeight + GAP);
-        }
-        drawOutline(gc);
 
         // the date axis: ticks and labels in two levels, then the label of the axis
         gc.setForeground(color(GRAY));
@@ -1208,40 +1328,129 @@ public final class TimelineCanvas extends Canvas {
         gc.drawString(axisLabel, plot.x + (plot.width - labelSize.x) / 2,
                 axisY + TICK + GAP + 2 * lineHeight + GAP * 2, true);
 
-        // the range axis
-        gc.setForeground(color(GRAY));
-        for (double v = 0; v <= yTop; v += yUnit) {
-            int y = (int) Math.round(yOf(v));
-            gc.drawLine(plot.x - TICK, y, plot.x, y);
+        // the range axis of each subplot, with the name of its split: "Items" or the bookmark (TL-01)
+        for (int k = 0; k < n; k++) {
+            Subplot subplot = drawn.get(k);
+            Rectangle r = subplot.area;
+            gc.setForeground(color(GRAY));
+            for (double v = 0; v <= subplot.yTop; v += yUnits[k]) {
+                int y = (int) Math.round(yOf(subplot, v));
+                gc.drawLine(plot.x - TICK, y, plot.x, y);
+            }
+            gc.setForeground(text);
+            for (double v = 0; v <= subplot.yTop; v += yUnits[k]) {
+                String label = formats[k].format(v);
+                Point size = gc.textExtent(label);
+                gc.drawString(label, plot.x - TICK - GAP - size.x, (int) Math.round(yOf(subplot, v)) - size.y / 2,
+                        true);
+            }
+            String name = splitName(subplot);
+            // the name inside the band of its subplot: a long one does not run into the next
+            gc.setClipping(0, r.y, plot.x, r.height);
+            drawUp(gc, name, PAD, r.y + r.height / 2 + gc.textExtent(name).x / 2);
+            gc.setClipping((Rectangle) null);
         }
-        gc.setForeground(text);
-        for (double v = 0; v <= yTop; v += yUnit) {
-            String label = format.format(v);
-            Point size = gc.textExtent(label);
-            gc.drawString(label, plot.x - TICK - GAP - size.x, (int) Math.round(yOf(v)) - size.y / 2, true);
-        }
-        String items = Messages.getString("TimeLineGraph.itemsSeries");
-        drawUp(gc, items, PAD, plot.y + plot.height / 2 + gc.textExtent(items).x / 2);
     }
 
-    private void drawOutline(GC gc) {
+    /**
+     * The data of one subplot: the intervals behind the bars, the gridlines,
+     * the bars, the rotated dates of the intervals (each legacy subplot draws
+     * its own, {@code IpedXYPlot.drawDefinedFiltersDates}) and the outline.
+     */
+    private void renderSubplot(GC gc, Subplot subplot, double yUnit, long[] visible, List<TimeAxisTicks.Tick> ticks,
+            Set<String> hidden, boolean dark, Color text, ZoneId zone) {
+        Rectangle r = subplot.area;
+        if (r.height <= 0) {
+            return;
+        }
+        gc.setClipping(r);
+        // the intervals, behind the bars
+        gc.setAlpha(INTERVAL_ALPHA);
+        gc.setBackground(color(BLUE));
+        for (Interval interval : state.getIntervals()) {
+            double start = interval.start() == null ? r.x : Math.max(r.x, xOfExact(interval.start(), visible));
+            double end = Math.min(r.x + r.width, xOfExact(interval.end(), visible));
+            if (end > start) {
+                gc.fillRectangle((int) Math.round(start), r.y, (int) Math.round(end - start), r.height);
+            }
+        }
+        gc.setAlpha(255);
+        // the gridlines (JFreeChart: light gray, dashed)
+        gc.setForeground(color(dark ? DARK_GRID : LIGHT_GRID));
+        gc.setLineStyle(SWT.LINE_DOT);
+        gc.setLineWidth(1);
+        for (TimeAxisTicks.Tick tick : ticks) {
+            int x = (int) Math.round(xOfExact(tick.epochMillis(), visible));
+            gc.drawLine(x, r.y, x, r.y + r.height);
+        }
+        for (double v = yUnit; v <= subplot.yTop; v += yUnit) {
+            int y = (int) Math.round(yOf(subplot, v));
+            gc.drawLine(r.x, y, r.x + r.width, y);
+        }
+        gc.setLineStyle(SWT.LINE_SOLID);
+        // the bars
+        if (subplot.counts != null) {
+            List<Bar> bars = new ArrayList<>();
+            int first = firstVisiblePeriod(subplot, visible[0]);
+            for (int p = first; p < subplot.lasts.length && subplot.counts.periodStart(p) <= visible[1]; p++) {
+                addBars(bars, subplot, p, visible, hidden);
+            }
+            for (Bar bar : bars) {
+                gc.setBackground(seriesColor(bar.event()));
+                Rectangle b = bar.bounds();
+                gc.fillRectangle(b.x, b.y, b.width, b.height);
+            }
+        }
+        gc.setClipping((Rectangle) null);
+        // the dates of the intervals, rotated (legacy IpedXYPlot.drawDefinedFiltersDates)
+        gc.setForeground(text);
+        for (Interval interval : state.getIntervals()) {
+            int start = interval.start() == null ? r.x
+                    : (int) Math.max(r.x, Math.round(xOfExact(interval.start(), visible)));
+            int end = (int) Math.min(r.x + r.width, Math.round(xOfExact(interval.end(), visible)));
+            if (end < r.x || start > r.x + r.width) {
+                continue;
+            }
+            if (interval.start() != null) {
+                drawDown(gc, TimelineFormats.iso(interval.start(), zone), start + GAP, r.y + lineHeight + GAP);
+            }
+            drawDown(gc, TimelineFormats.iso(interval.end(), zone), end + GAP, r.y + lineHeight + GAP);
+        }
+        drawOutline(gc, r);
+    }
+
+    /**
+     * The name of the split of {@code subplot}, the label of its range axis
+     * (inventory TL-01): the bookmark, or "Items" for the single series (the
+     * catalog key of the legacy fixed text, DV-16).
+     */
+    private static String splitName(Subplot subplot) {
+        String bookmark = subplot.counts == null ? null : subplot.counts.bookmark();
+        return bookmark != null ? bookmark : Messages.getString("TimeLineGraph.itemsSeries");
+    }
+
+    private void drawOutline(GC gc, Rectangle r) {
         gc.setForeground(color(GRAY));
         gc.setLineWidth(1);
-        gc.drawRectangle(plot.x, plot.y, plot.width, plot.height);
+        gc.drawRectangle(r.x, r.y, r.width, r.height);
     }
 
     private static int clamp(int channel) {
         return Math.max(0, Math.min(255, channel));
     }
 
-    /** The integer tick unit of the counts: 1, 2 or 5 times a power of ten, at least a line apart. */
-    private double yTickUnit() {
-        int height = Math.max(1, plot.height);
+    /**
+     * The integer tick unit of a range axis of top {@code yTop} and
+     * {@code height} points: 1, 2 or 5 times a power of ten, at least a line
+     * apart.
+     */
+    private double yTickUnit(double yTop, int height) {
+        int points = Math.max(1, height);
         double minimum = Math.max(1, lineHeight) + 2;
         for (double magnitude = 1; magnitude < 1e15; magnitude *= 10) {
             for (double m : new double[] { 1, 2, 5 }) {
                 double unit = m * magnitude;
-                if (height * unit / yTop >= minimum) {
+                if (points * unit / yTop >= minimum) {
                     return unit;
                 }
             }
@@ -1280,7 +1489,8 @@ public final class TimelineCanvas extends Canvas {
     private void drawOverlay(GC gc) {
         long[] visible = state.getVisibleRange();
         Color text = themeForeground(this);
-        if (visible != null && plot.width > 0 && counts != null) {
+        if (visible != null && plot.width > 0 && !subplots.isEmpty()) {
+            Subplot zoomed = gesture == Gesture.ZOOM ? subplotAt(downY) : null;
             if (gesture == Gesture.INTERVAL && intervalEnd != null) {
                 // the band being dragged: gray, the start inside it, a line and the end after it
                 int end = Math.min(plot.x + plot.width, (int) Math.round(xOfExact(intervalEnd, visible)));
@@ -1302,14 +1512,17 @@ public final class TimelineCanvas extends Canvas {
                             plot.y + lineHeight + GAP);
                 }
             } else if (gesture == Gesture.ZOOM && moved && zoomX > downX) {
+                // the band of the zoom, from the base of the subplot where it started (all of them in a gap)
+                Rectangle band = zoomed != null ? zoomed.area : plot;
                 int right = Math.min(plot.x + plot.width, zoomX);
-                int top = Math.max(plot.y, Math.min(plot.y + plot.height, zoomY));
+                int bottom = band.y + band.height;
+                int top = Math.max(band.y, Math.min(bottom, zoomY));
                 gc.setAlpha(ZOOM_ALPHA);
                 gc.setBackground(color(BLUE));
-                gc.fillRectangle(downX, top, right - downX, plot.y + plot.height - top);
+                gc.fillRectangle(downX, top, right - downX, bottom - top);
                 gc.setAlpha(255);
                 gc.setForeground(color(BLUE));
-                gc.drawRectangle(downX, top, right - downX, plot.y + plot.height - top);
+                gc.drawRectangle(downX, top, right - downX, bottom - top);
             } else if (mouseX > plot.x && mouseX < plot.x + plot.width && mouseY >= 0) {
                 // the date cursor: the start of the period under the mouse (legacy drawDateCursor)
                 gc.setForeground(text);
@@ -1365,9 +1578,46 @@ public final class TimelineCanvas extends Canvas {
     // ------------------------------------------------------------------
     // probes of the SWTBot harness (SWTBot does not see drawings)
 
-    /** The counts shown, or {@code null}. */
+    /** The counts shown, or {@code null}: those of the first subplot, the only one of the single series. */
     public Counts counts() {
-        return counts;
+        return subplots.isEmpty() ? null : subplots.get(0).counts;
+    }
+
+    /** The counts of each subplot shown, top to bottom (task T100); empty without counts. */
+    public List<Counts> subplotCounts() {
+        List<Counts> shown = new ArrayList<>(subplots.size());
+        for (Subplot subplot : subplots) {
+            shown.add(subplot.counts);
+        }
+        return shown;
+    }
+
+    /** The data area of each subplot of the last paint, top to bottom (task T100). */
+    public List<Rectangle> subplotAreas() {
+        List<Rectangle> areas = new ArrayList<>(subplots.size());
+        for (Subplot subplot : subplots) {
+            Rectangle area = subplot.area;
+            areas.add(new Rectangle(area.x, area.y, area.width, area.height));
+        }
+        return areas;
+    }
+
+    /** The top of the range axis of each subplot, top to bottom (task T100). */
+    public double[] subplotYTops() {
+        double[] tops = new double[subplots.size()];
+        for (int k = 0; k < tops.length; k++) {
+            tops[k] = subplots.get(k).yTop;
+        }
+        return tops;
+    }
+
+    /** The label of the range axis of each subplot: the bookmark, or "Items" (task T100; TL-01). */
+    public List<String> rangeAxisLabels() {
+        List<String> labels = new ArrayList<>(subplots.size());
+        for (Subplot subplot : subplots) {
+            labels.add(splitName(subplot));
+        }
+        return labels;
     }
 
     /** How many counts the chart showed since it was made (a new one each install). */
@@ -1384,14 +1634,14 @@ public final class TimelineCanvas extends Canvas {
         return message;
     }
 
-    /** The plot of the last paint. */
+    /** The data area of the last paint: every subplot, and the gaps between them. */
     public Rectangle plotArea() {
         return new Rectangle(plot.x, plot.y, plot.width, plot.height);
     }
 
-    /** The top of the range axis. */
+    /** The top of the range axis of the first subplot, the only one of the single series. */
     public double yTop() {
-        return yTop;
+        return subplots.isEmpty() ? Y_MIN_RANGE : subplots.get(0).yTop;
     }
 
     /** The label of the date axis of the last paint. */
@@ -1412,7 +1662,7 @@ public final class TimelineCanvas extends Canvas {
         return new RGB[] { renderedBackground, renderedPlotBackground, renderedText };
     }
 
-    /** The bars drawn now (period, event, count and bounds). */
+    /** The bars drawn now, subplot by subplot (period, event, count, bounds and bookmark). */
     public List<Bar> bars() {
         return drawnBars();
     }

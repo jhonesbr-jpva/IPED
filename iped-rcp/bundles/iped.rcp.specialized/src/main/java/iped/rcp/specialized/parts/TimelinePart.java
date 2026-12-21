@@ -40,6 +40,7 @@ import iped.rcp.core.timeline.TimelineAggregator.Base;
 import iped.rcp.core.timeline.TimelineAggregator.Counts;
 import iped.rcp.core.timeline.TimelineAggregator.Request;
 import iped.rcp.core.timeline.TimelineState;
+import iped.rcp.core.trees.BookmarkTreeSelectionState;
 import iped.rcp.specialized.timeline.LegendStrip;
 import iped.rcp.specialized.timeline.TimelineActions;
 import iped.rcp.specialized.timeline.TimelineActions.FailurePoint;
@@ -66,6 +67,18 @@ import jakarta.inject.Named;
  * that fails leaves the chart without bars and without text, with the error
  * in the log, as the legacy only prints it (task T261); insufficient memory
  * keeps the warning of the catalogs (DV-16).
+ *
+ * <p>
+ * Split by bookmark (task T100; inventory TL-03; the default, as the legacy
+ * {@code IpedChartPanel.splitByBookmark}), the chart has one subplot per
+ * bookmark selected in the bookmark tree ({@link BookmarkTreeSelectionState}),
+ * each counted over the items of the base in that bookmark, as the legacy
+ * {@code IpedChartsPanel.createDataSets} ({@code IpedChartsPanel.java:394-418});
+ * with no bookmark selected, or not split, the single series "Items". The
+ * names are read at each count, as the legacy reads them; a change of the
+ * selection that lists the results again is counted with that listing, and
+ * one that does not (the root selected with bookmarks, which filters nothing)
+ * counts at once.
  *
  * <p>
  * Same class and part id as the bridged chart it replaces
@@ -121,8 +134,14 @@ public class TimelinePart {
     @Inject
     private IEventBroker eventBroker;
 
+    /** The bookmarks selected in the bookmark tree (task T100), or {@code null} without the service. */
+    @Inject
+    @Optional
+    private BookmarkTreeSelectionState treeSelection;
+
     private UiEventSubscriptions subscriptions;
     private Runnable stateUnsubscriber;
+    private Runnable treeUnsubscriber;
     private TimelineSession chart;
     private TimelineCanvas canvas;
     private LegendStrip legend;
@@ -169,6 +188,16 @@ public class TimelinePart {
                 display.asyncExec(this::refreshIfDirty);
             }
         });
+        if (treeSelection != null) {
+            // T100: the subplots follow the bookmarks selected in the tree; a change that
+            // lists again is counted with that listing (RESULTS_CHANGED), as the legacy chart
+            // follows the listing the tree asks
+            treeUnsubscriber = treeSelection.addListener((names, listing) -> {
+                if (!listing) {
+                    display.asyncExec(this::treeSelectionChanged);
+                }
+            });
+        }
 
         // T195: the topics through the broker first, then the session of the moment
         subscriptions = new UiEventSubscriptions(eventBroker)
@@ -196,9 +225,34 @@ public class TimelinePart {
         if (stateUnsubscriber != null) {
             stateUnsubscriber.run();
         }
+        if (treeUnsubscriber != null) {
+            treeUnsubscriber.run();
+        }
         if (countJob != null) {
             countJob.cancel();
         }
+    }
+
+    /**
+     * The bookmarks selected in the tree changed without a new listing (task
+     * T100): a chart split by bookmark counts its subplots again. UI thread.
+     */
+    private void treeSelectionChanged() {
+        if (canvas != null && !canvas.isDisposed() && chart.state().isSplitByBookmark()) {
+            refreshChart();
+        }
+    }
+
+    /**
+     * The bookmarks the chart splits by (task T100): the names selected in the
+     * bookmark tree while the chart is split by bookmark, else none (the single
+     * series "Items").
+     */
+    private List<String> splitBookmarks() {
+        if (treeSelection == null || !chart.state().isSplitByBookmark()) {
+            return List.of();
+        }
+        return treeSelection.getSelectedNames();
     }
 
     /**
@@ -313,6 +367,8 @@ public class TimelinePart {
             counted = Request.of(state);
         }
         Request asked = counted;
+        // T100: the names read now, as the legacy reads the selected bookmarks at each refresh
+        List<String> split = splitBookmarks();
         canvas.setLoading(true);
         Display display = canvas.getDisplay();
         Job job = new Job(COUNT_JOB_NAME) {
@@ -321,7 +377,9 @@ public class TimelinePart {
                 try {
                     TimelineActions.failurePoint(FailurePoint.COUNT);
                     Base base = TimelineAggregator.base(sessionManager, searchService, filterState);
-                    Counts counts = chart.aggregator().count(base, asked, monitor::isCanceled);
+                    List<Counts> counts = split.isEmpty()
+                            ? List.of(chart.aggregator().count(base, asked, monitor::isCanceled))
+                            : chart.aggregator().count(base, asked, split, monitor::isCanceled);
                     display.asyncExec(() -> install(request, counts));
                     return Status.OK_STATUS;
                 } catch (CancellationException | SessionClosedException e) {
@@ -349,18 +407,19 @@ public class TimelinePart {
         job.schedule();
     }
 
-    private void install(long request, Counts counts) {
+    /** Shows the counts of a count, one per subplot (task T100), unless a newer count was asked. */
+    private void install(long request, List<Counts> counts) {
         if (canvas.isDisposed() || request != requests) {
             return;
         }
-        if (!counts.basis().isCurrent(sessionManager)) {
+        if (!counts.get(0).basis().isCurrent(sessionManager)) {
             // a near-live reload replaced the source meanwhile: its listing counts again
             dirty = true;
             refreshIfDirty();
             return;
         }
         canvas.showCounts(counts);
-        legend.setItems(counts.events());
+        legend.setItems(TimelineAggregator.legendEvents(counts));
     }
 
     /**
