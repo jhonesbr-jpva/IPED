@@ -7,15 +7,17 @@ package iped.rcp.core.search;
  * {@code QueryBuilder}).
  *
  * <p>
- * The listings of the active result set never fail with it: a search, a
- * refresh or the refresh of a near-live reload whose query does not parse
- * lists nothing, as the legacy {@code AppListener.updateFileListing}, which
- * empties the result before it builds the searcher of the query and only
- * prints the failure of that searcher ({@code AppListener.java:61,88-102}).
+ * A listing of the active result set whose query does not parse — a search,
+ * a refresh, the refresh of a near-live reload — lists nothing, as the legacy
+ * {@code AppListener.updateFileListing}, which empties the result before it
+ * builds the searcher of the query and only prints the failure of that
+ * searcher ({@code AppListener.java:61,88-102}): the refreshes return the
+ * empty result set, and only
  * {@link SearchService#runSearch(String, SearchService.SearchCancel)} throws
- * it after the empty result set is listed, so the search bar can say why
- * (divergence DV-135); the count and the search of the extension API, and
- * {@link SearchService#searchExcluding}, throw it in place of a result.
+ * this failure, once the empty result set is listed, so the search bar can
+ * say why (divergence DV-135). The count and the search of the extension API,
+ * and {@link SearchService#searchExcluding}, which install nothing, throw it
+ * in place of a result.
  *
  * <p>
  * An {@link IllegalArgumentException}, as the syntax errors of the search
