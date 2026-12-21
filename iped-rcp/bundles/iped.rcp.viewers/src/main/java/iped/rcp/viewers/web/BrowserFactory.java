@@ -67,7 +67,13 @@ import iped.rcp.core.web.BrowserDataFolder;
  * reports the policy violations of its pages to the log
  * ({@link BrowserShims}) and, with an e4 context, forwards the window
  * shortcuts of the workbench from its pages ({@link BrowserKeyForwarder}). The
- * default context menu of the engine and its DevTools stay (DS-05 (b)).
+ * default context menu of the engine and its DevTools stay (DS-05 (b)). On
+ * Edge, the status bar of the WebView2 is off (task T272; inventory VW-05):
+ * by default it shows the URL of the link under the mouse in a corner of the
+ * page (for the attachment links of the e-mail, the URL of the local delivery,
+ * with its token), which the JavaFX {@code WebView} of the legacy viewers never
+ * showed; SWT 3.126 does not expose that setting, which {@link EdgeSettings}
+ * reaches. WebKitGTK has no such bar.
  *
  * <p>
  * Test hook: {@code -D}{@value #FORCE_FAILURE_PROP}{@code =true} makes every
@@ -106,6 +112,7 @@ public final class BrowserFactory {
 
     private static final AtomicBoolean ENGINE_REPORTED = new AtomicBoolean();
     private static final AtomicBoolean DEGRADED_REPORTED = new AtomicBoolean();
+    private static final AtomicBoolean STATUS_BAR_REPORTED = new AtomicBoolean();
 
     private BrowserFactory() {
     }
@@ -201,6 +208,9 @@ public final class BrowserFactory {
                     + "; the WebView2 runtime or WebKitGTK is missing]"); //$NON-NLS-1$
         }
         reportEngine(browser, type);
+        if (EdgeSettings.EDGE.equals(type)) {
+            hideStatusBar(browser);
+        }
         // no window of its own: window.open, target=_blank and "Open link in new
         // window" of the default menu are refused (required, and no browser)
         browser.addOpenWindowListener((OpenWindowListener) event -> {
@@ -214,6 +224,25 @@ public final class BrowserFactory {
                 .debug("A web page closed its window: the browser is disposed")); //$NON-NLS-1$
         BrowserShims.installViolationReport(browser);
         return browser;
+    }
+
+    /**
+     * Turns off the status bar of the WebView2 of {@code browser}, an Edge one
+     * (task T272): no URL of the link under the mouse in a corner of the page.
+     * Should SWT not let it ({@link EdgeSettings}), the browser keeps the bar
+     * and a WARN says so, once per process (DEBUG afterwards).
+     */
+    private static void hideStatusBar(Browser browser) {
+        try {
+            EdgeSettings.set(browser, EdgeSettings.Flag.STATUS_BAR, false);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            if (STATUS_BAR_REPORTED.compareAndSet(false, true)) {
+                LOGGER.warn("The status bar of the web engine stays on: the web viewers show the URL of the link under" //$NON-NLS-1$
+                        + " the mouse in a corner ({})", e.toString()); //$NON-NLS-1$
+            } else {
+                LOGGER.debug("The status bar of the web engine stays on: {}", e.toString()); //$NON-NLS-1$
+            }
+        }
     }
 
     /** Logs the engine of the first browser of the process: type, version and user agent. */

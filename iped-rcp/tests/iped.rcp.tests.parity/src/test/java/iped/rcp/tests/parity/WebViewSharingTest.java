@@ -42,7 +42,10 @@ import iped.rcp.viewers.web.WebSurface;
  * <ul>
  * <li>two UIs at once with the same folder and the same arguments both make
  * their browsers and show their pages (the WebView2 environment is shared by
- * processes with the same options); a third UI with other arguments on the
+ * processes with the same options), the second as the viewers make their web
+ * control ({@code BrowserFactory}), with the status bar of the WebView2 off
+ * and the other settings of the engine as it gives them (script, default
+ * context menu and DevTools on; task T272); a third UI with other arguments on the
  * same folder is refused (research R15.1: the {@code SWTError} 0x8007139F,
  * which is why the arguments are fixed, never per case), and, made as the
  * viewers make their web control ({@code BrowserFactory}, the probe in
@@ -74,11 +77,17 @@ class WebViewSharingTest {
         Path data = folder("webview-sharing");
         Holder first = Holder.start(data, BrowserDataFolder.EDGE_ARGS, 1, 600, false);
         try {
+            // the second UI makes its browser as the viewers make their web control
             List<String> second = ChildJvm.run(WebViewProbe.class, CHILD_TIMEOUT, "--data", data.toString(), "--args",
-                    BrowserDataFolder.EDGE_ARGS, "--swtlib", swtLibrary().toString());
+                    BrowserDataFolder.EDGE_ARGS, "--swtlib", swtLibrary().toString(), "--factory");
             String result = probeLine(second);
             assertTrue(result.startsWith("PROBE OK edge"), "a second UI on the same folder: " + second);
             assertTrue(Files.isDirectory(data.resolve(BrowserDataFolder.EDGE_PROFILE_FOLDER)));
+            // T272: the status bar of the WebView2 off after the factory made the
+            // browser; the other settings as the engine gives them (DS-05 (b))
+            assertTrue(second.contains(
+                    "PROBE SETTINGS statusBar=false script=true defaultContextMenus=true devTools=true"),
+                    "the settings of the engine after BrowserFactory: " + second);
 
             // T262: a third UI with other arguments on the same folder, made as the
             // viewers make their web control: refused by the WebView2, so the

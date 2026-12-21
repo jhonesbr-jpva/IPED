@@ -28,6 +28,7 @@ import org.eclipse.swt.widgets.Shell;
 import com.sun.net.httpserver.HttpServer;
 
 import iped.rcp.viewers.web.BrowserFactory;
+import iped.rcp.viewers.web.EdgeSettings;
 import iped.rcp.viewers.web.WebSurface;
 
 /**
@@ -54,7 +55,11 @@ import iped.rcp.viewers.web.WebSurface;
  * failure through the factory), and the pages are shown through their
  * {@code WebSurface}; a surface that degrades ends the probe with
  * {@code PROBE DEGRADED <key of its notice>} (instead of
- * {@code PROBE FAIL}).</li>
+ * {@code PROBE FAIL}); after {@code PROBE OK}, the line
+ * {@code PROBE SETTINGS statusBar=<v> script=<v> defaultContextMenus=<v> devTools=<v>}
+ * gives the settings of the WebView2 of the first browser
+ * ({@code EdgeSettings}, task T272; {@code ?} for a setting that cannot be
+ * read).</li>
  * </ul>
  * Arguments: {@code --data <folder>} ({@code org.eclipse.swt.browser.EdgeDataDir}),
  * {@code --args <arguments>} ({@code org.eclipse.swt.browser.EdgeArgs};
@@ -169,6 +174,16 @@ public final class WebViewProbe {
     /** The SWT part, loaded only after the system properties are set. */
     private static final class Run {
 
+        /** The name of {@code flag} in the line {@code PROBE SETTINGS}. */
+        static String settingName(EdgeSettings.Flag flag) {
+            return switch (flag) {
+                case STATUS_BAR -> "statusBar"; //$NON-NLS-1$
+                case SCRIPT -> "script"; //$NON-NLS-1$
+                case DEFAULT_CONTEXT_MENUS -> "defaultContextMenus"; //$NON-NLS-1$
+                case DEV_TOOLS -> "devTools"; //$NON-NLS-1$
+            };
+        }
+
         static void run(int count, boolean hold, int seconds, String base, String text, boolean veto, int report,
                 boolean factory) throws IOException {
             Display display = new Display();
@@ -257,6 +272,15 @@ public final class WebViewProbe {
                 }
                 System.out.println("PROBE OK " + engine + ' ' + (System.nanoTime() - started) / 1_000_000 + ' ' //$NON-NLS-1$
                         + System.getProperty("org.eclipse.swt.browser.EdgeVersion", "-")); //$NON-NLS-1$ //$NON-NLS-2$
+                if (factory) {
+                    // the settings of the engine after the factory made the browser (task T272)
+                    StringBuilder settings = new StringBuilder("PROBE SETTINGS"); //$NON-NLS-1$
+                    for (EdgeSettings.Flag flag : EdgeSettings.Flag.values()) {
+                        settings.append(' ').append(settingName(flag)).append('=')
+                                .append(EdgeSettings.get(first, flag).map(String::valueOf).orElse("?")); //$NON-NLS-1$
+                    }
+                    System.out.println(settings);
+                }
                 System.out.flush();
                 if (report >= 0) {
                     long until = System.nanoTime() + report * 1_000_000_000L;
