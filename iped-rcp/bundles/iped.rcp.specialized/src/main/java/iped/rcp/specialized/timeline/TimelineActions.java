@@ -206,14 +206,13 @@ public final class TimelineActions {
      * filter, and with no dialog (task T261), the filter of the chart leaves
      * its slot ({@link TimelineState#withdraw}: the intervals and the events
      * left out stay, as the legacy keeps them), the ERROR goes to the log, and
-     * the listing goes on without it. A listing that fails after the filter is
-     * in its slot is not the chart's: the query of the listings, the newest
-     * search of the bar (task T222), may not parse. The filter of the chart
-     * then stays in its slot, as the filters of the other filterers do, and no
-     * dialog opens, as the legacy listings show none
-     * ({@code AppListener.updateFileListing}); one WARN with the message of the
-     * parser (wave 5 integration, 2026-12-18; the empty listing of such a
-     * query is task T257).
+     * the listing goes on without it. The query of the listings, the newest
+     * search of the bar (task T222), is not the chart's: when it does not
+     * parse, the listing lists nothing (task T257: the search service installs
+     * its empty result set, with one WARN carrying the message of the parser),
+     * the filter of the chart stays in its slot, as the filters of the other
+     * filterers do, and no dialog opens, as the legacy listings show none
+     * ({@code AppListener.updateFileListing}; wave 5 integration, 2026-12-18).
      */
     public void listAgain() {
         if (filters == null) {
@@ -245,14 +244,11 @@ public final class TimelineActions {
                 return Status.error(String.valueOf(e.getMessage()), e);
             }
             try {
+                // a query of the listings that does not parse lists nothing, with the WARN of the service (T257)
                 search.refresh();
                 return Status.OK_STATUS;
             } catch (SessionClosedException e) {
                 LOGGER.debug("Listing after the filter of the time chart not done: {}", e.getMessage());
-                return Status.CANCEL_STATUS;
-            } catch (IllegalArgumentException e) {
-                LOGGER.warn("Listing after the filter of the time chart not done: the query of the listings does not"
-                        + " parse: {}", e.getMessage());
                 return Status.CANCEL_STATUS;
             } catch (RuntimeException e) {
                 LOGGER.error("Error listing the results after the filter of the time chart", e);

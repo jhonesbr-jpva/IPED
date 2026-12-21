@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.search.QuerySyntaxException;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.SessionClosedException;
 
@@ -16,6 +17,13 @@ import iped.rcp.core.session.SessionClosedException;
  * {@code updateFileListing()}, Principle V — never on the UI thread). Of two
  * listings running at once, the newer one stays in the table: a refresh that
  * ends after a newer listing was installed ends as superseded (task T194).
+ *
+ * <p>
+ * A query of the listings that does not parse lists nothing (task T257,
+ * inventory BU-08): the search service installs its empty result set and logs
+ * one WARN with the message of the parser, and these Jobs end without a
+ * dialog nor an error, as the legacy listings show none
+ * ({@code AppListener.java:88-102}).
  */
 public final class SearchJobs {
 
@@ -52,7 +60,8 @@ public final class SearchJobs {
      * filters panel takes the search out of the listing so (task T235, the
      * empty query; legacy {@code App.SearchFilterer.clearFilter} and the
      * listing of the panel, {@code CheckBoxTreeCellRenderer.java:84-90}). The
-     * query is the query of the listings from then on (task T222).
+     * query is the query of the listings from then on (task T222). A query
+     * that does not parse lists nothing, without a dialog (task T257).
      */
     public static void search(SearchService searchService, String queryText) {
         Job job = Job.create(Messages.getString("SearchBar.Searching"), (IProgressMonitor monitor) -> {
@@ -67,6 +76,11 @@ public final class SearchJobs {
                 // no case session open, or it was closed meanwhile: nothing to search
                 LOGGER.debug("Search cancelled: {}", e.getMessage());
                 return Status.CANCEL_STATUS;
+            } catch (QuerySyntaxException e) {
+                // T257: the empty result set is listed and the service logged the WARN;
+                // no dialog, as the legacy listings show none
+                LOGGER.debug("Search of a query that does not parse listed nothing: {}", e.getMessage());
+                return Status.OK_STATUS;
             } catch (RuntimeException e) {
                 LOGGER.error("Search failed", e);
                 return Status.error(e.getMessage(), e);

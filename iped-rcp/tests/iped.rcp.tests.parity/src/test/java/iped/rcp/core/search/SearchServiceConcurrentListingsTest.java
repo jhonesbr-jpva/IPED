@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -180,7 +181,7 @@ class SearchServiceConcurrentListingsTest {
         private final AtomicInteger numbers = new AtomicInteger();
         private final AtomicInteger nextId = new AtomicInteger();
 
-        /** The queries whose search fails with {@link IllegalArgumentException} (task T222). */
+        /** The queries whose search fails as a syntax error ({@link QuerySyntaxException}, tasks T222 and T257). */
         final Set<String> failing = ConcurrentHashMap.newKeySet();
 
         /**
@@ -213,7 +214,7 @@ class SearchServiceConcurrentListingsTest {
             runs.add(new Run(number, "search", queryText, excludedSlot, null, rows));
             pass(number);
             if (failing.contains(queryText)) {
-                throw new IllegalArgumentException("syntax error in " + queryText);
+                throw new QuerySyntaxException(queryText, "syntax error in " + queryText, null);
             }
             return rows;
         }
@@ -623,21 +624,25 @@ class SearchServiceConcurrentListingsTest {
     /**
      * T222: a search that fails (a syntax error) leaves its query as the query
      * of the listings, as the legacy {@code searchText}: the next refresh runs
-     * it and fails the same way, without installing anything, and a new search
-     * gives the refreshes its query.
+     * it, and a new search gives the refreshes its query. Since task T257 the
+     * failed search and the refresh after it list the empty result set of that
+     * query, as the legacy listing, and the refresh does not fail
+     * ({@link SearchServiceUnparsableQueryTest}).
      */
     @Test
     void afterAFailedSearchTheNextRefreshRunsItsQuery() throws Exception {
         ResultSet before = search.getCurrent();
         engine.failing.add("FAILED(");
-        assertThrows(IllegalArgumentException.class, () -> search.runSearch("FAILED("));
-        assertSame(before, search.getCurrent(), "the failed search must list nothing");
+        assertThrows(QuerySyntaxException.class, () -> search.runSearch("FAILED("));
+        ResultSet failed = search.getCurrent();
+        assertNotSame(before, failed, "the failed search must list its empty result set (T257)");
+        assertEquals(0, failed.size());
 
-        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, search::refresh,
-                "the refresh must run the query of the failed search");
-        assertEquals("syntax error in FAILED(", failure.getMessage());
-        assertEquals("FAILED(", engine.lastRun().text());
-        assertSame(before, search.getCurrent());
+        ResultSet refreshed = search.refresh();
+        assertEquals("FAILED(", engine.lastRun().text(), "the refresh must run the query of the failed search");
+        assertSame(refreshed, search.getCurrent());
+        assertEquals("FAILED(", refreshed.queryText());
+        assertEquals(0, refreshed.size(), "the refresh lists nothing either (T257)");
 
         ResultSet searched = search.runSearch("FIXED");
         assertSame(searched, search.getCurrent());

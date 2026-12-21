@@ -162,6 +162,23 @@ import iped.rcp.core.session.SourceSnapshot;
  * The time chart counts over the listing without its own filter (task T140):
  * {@link #searchExcluding} runs the query of the listings through every UI
  * filter but one slot, without installing nor publishing the result.
+ *
+ * <p>
+ * A listing whose query does not parse lists nothing (task T257, inventory
+ * BU-08), as the legacy {@code AppListener.updateFileListing}, which empties
+ * the result before it builds the searcher of the query ({@code :61}) and
+ * only prints the failure of that searcher ({@code :88-102}): a search, a
+ * refresh (a filter, a recount, a similarity search, the timeline view) and
+ * the refresh of a near-live reload install the empty result set of the query,
+ * in the engine order, so the sort keys of the session wait for the next
+ * listing, as the legacy keeps them ({@code resultSortKeys}), and publish
+ * {@code results/CHANGED} as any listing; the log gets one WARN with the
+ * message of the parser, without the stack. The refreshes return the empty
+ * result set, as no legacy listing shows a dialog, and
+ * {@link #runSearch(String, SearchCancel)} throws a
+ * {@link QuerySyntaxException} once it is listed, which the search bar shows
+ * (DV-135). The query stays the query of the listings (task T222), so every
+ * listing after it lists nothing too, until a search that parses.
  */
 @Component(service = { ISearchService.class, SearchService.class })
 public class SearchService implements ISearchService {
@@ -354,7 +371,9 @@ public class SearchService implements ISearchService {
     /**
      * Engine operations behind the result sets: the query and the sort. A seam
      * for the headless tests that drive a search or a sort across a near-live
-     * reload without an index (task T163).
+     * reload without an index (task T163). A search of a query that does not
+     * parse throws a {@link QuerySyntaxException} (task T257), which the
+     * listings turn into the empty result set of the query.
      */
     interface ResultEngine {
 
@@ -627,10 +646,16 @@ public class SearchService implements ISearchService {
      * first keeps it: this search installs nothing (T194). The query is the
      * query of the listings from the start of the search on, also when the
      * search is canceled, fails or is superseded: every refresh requested
-     * after it runs it (T222).
+     * after it runs it (T222). A query that does not parse lists nothing
+     * (T257): its empty result set is installed, unless a newer listing
+     * request installed first, and then the {@link QuerySyntaxException} is
+     * thrown.
      *
      * @return the installed result set, or {@code null} when a newer listing
      *         request installed its result set first (superseded, T194)
+     * @throws QuerySyntaxException   when the query does not parse, after its
+     *                                empty result set was installed (or
+     *                                superseded); the message is the parser's
      * @throws SessionClosedException when no session is open, or when the
      *                                session was closed or replaced before
      *                                the search finished (nothing installed)
@@ -655,6 +680,8 @@ public class SearchService implements ISearchService {
      * @param cancel the stop of the search, or {@code null}
      * @throws CancellationException when {@code cancel} stopped the search
      *                               (nothing installed)
+     * @throws QuerySyntaxException  when the query does not parse, after its
+     *                               empty result set was installed (task T257)
      * @see #runSearch(String)
      */
     public ResultSet runSearch(String queryText, SearchCancel cancel) {
@@ -674,8 +701,9 @@ public class SearchService implements ISearchService {
         }
         RUNNING_SEARCH.set(cancel);
         try {
+            // the search bar says why a query that does not parse lists nothing (T257, DV-135)
             return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text), cancel,
-                    request);
+                    request, true);
         } finally {
             RUNNING_SEARCH.remove();
         }
@@ -708,7 +736,7 @@ public class SearchService implements ISearchService {
         // the empty query, which is not the query of the listings: a search
         // requested meanwhile keeps its query for the refreshes (T222)
         ResultSet listed = computeAndInstall(session, Mode.IF_UNLISTED, "initial listing",
-                basis -> searchOn(basis, ""), null, requests.incrementAndGet());
+                basis -> searchOn(basis, ""), null, requests.incrementAndGet(), false);
         if (listed == null) {
             LOGGER.debug("Initial listing dropped: the session already lists a result set");
         }
@@ -735,8 +763,21 @@ public class SearchService implements ISearchService {
      *
      * A canceled {@code cancel} (task T151) installs nothing.
      *
-     * @param cancel  the stop of a search of the search bar, or {@code null}
-     * @param request the ticket of the request, taken when it started
+     * <p>
+     * A listing whose query does not parse — the computation of a search or
+     * of a refresh throws a {@link QuerySyntaxException} on the source the
+     * session reads — installs the empty result set of the query
+     * ({@link #unparsableListing}) in the engine order, as any listing, with
+     * one WARN once its outcome is decided (task T257).
+     *
+     * @param cancel          the stop of a search of the search bar, or
+     *                        {@code null}
+     * @param request         the ticket of the request, taken when it started
+     * @param throwUnparsable whether a query that does not parse ends with its
+     *                        {@link QuerySyntaxException}, after its empty
+     *                        result set was installed or superseded (a search,
+     *                        whose bar shows it), instead of returning the
+     *                        empty result set (the refreshes)
      * @return the installed result set, or {@code null} when the computation
      *         had nothing to compute (a sort without result set), the session
      *         already lists another result set ({@link Mode#IF_UNLISTED}), a
@@ -744,22 +785,37 @@ public class SearchService implements ISearchService {
      *         or, of a sort, a newer request set the sort keys (task T222)
      * @throws CancellationException when {@code cancel} was canceled before
      *                               the install
+     * @throws QuerySyntaxException  when the query does not parse and
+     *                               {@code throwUnparsable} is set
      */
     private ResultSet computeAndInstall(CaseSession session, Mode mode, String operation,
-            Function<SourceSnapshot, ResultSet> computation, SearchCancel cancel, long request) {
+            Function<SourceSnapshot, ResultSet> computation, SearchCancel cancel, long request,
+            boolean throwUnparsable) {
         for (int run = 1;; run++) {
             SourceSnapshot basis = new SourceSnapshot(session, session.getSource());
             ResultSet next = null;
+            QuerySyntaxException unparsable = null;
             Outcome outcome;
             try {
-                ResultSet computed = computation.apply(basis);
+                ResultSet computed;
+                try {
+                    computed = computation.apply(basis);
+                } catch (QuerySyntaxException e) {
+                    // T257: as the legacy listing, which empties the result before the
+                    // searcher of the query fails, a query that does not parse lists nothing
+                    unparsable = e;
+                    computed = unparsableListing(basis, e);
+                }
                 if (computed == null) {
                     return null;
                 }
                 int arrangements = 0;
                 do {
                     SortKeys keys = sortKeys;
-                    next = computed.fromSort() ? computed : arranged(basis, computed, keys);
+                    // the empty result set of a query that does not parse stays in the engine
+                    // order: the sort keys wait for the next listing, as the legacy keeps its
+                    // resultSortKeys (T257)
+                    next = computed.fromSort() || unparsable != null ? computed : arranged(basis, computed, keys);
                     if (cancel != null) {
                         cancel.check();
                     }
@@ -771,6 +827,9 @@ public class SearchService implements ISearchService {
             switch (outcome) {
                 case INSTALLED:
                     publishResultsChanged(next);
+                    if (unparsable != null) {
+                        unparsableListed(unparsable, throwUnparsable);
+                    }
                     return next;
                 case SESSION_CLOSED:
                     throw new SessionClosedException("The case session was closed during the " + operation);
@@ -789,6 +848,9 @@ public class SearchService implements ISearchService {
                         // the table keeps it, as the legacy UI kept the listing requested last
                         LOGGER.info("The {} of '{}' ended after a newer listing was installed: superseded, not listed",
                                 operation, next.queryText());
+                    }
+                    if (unparsable != null) {
+                        unparsableListed(unparsable, throwUnparsable);
                     }
                     return null;
                 case SOURCE_REPLACED:
@@ -817,6 +879,38 @@ public class SearchService implements ISearchService {
     }
 
     /**
+     * The result set of a listing whose query does not parse (task T257,
+     * inventory BU-08): no row — the legacy {@code new MultiSearchResult()}
+     * that {@code AppListener.updateFileListing} lists before it builds the
+     * searcher of the query ({@code AppListener.java:61}) —, on the source of
+     * {@code basis}, without the searcher of a query (no hit to mark), in the
+     * engine order, a listing of its own. Its query is the query that does
+     * not parse: the refresh of a near-live reload runs it again.
+     */
+    private ResultSet unparsableListing(SourceSnapshot basis, QuerySyntaxException unparsable) {
+        MultiSearchResult none = new MultiSearchResult();
+        none.setIPEDSource(basis.source());
+        return new ResultSet(unparsable.queryText(), none, generation.incrementAndGet(), null, true, false, none);
+    }
+
+    /**
+     * A listing whose query does not parse ended, its empty result set listed
+     * or superseded (task T257): the log gets one WARN with the message of the
+     * parser, without the stack (the legacy only prints the failure,
+     * {@code AppListener.java:99-101}); then a search of the search bar
+     * ({@code rethrow}) ends with the failure, which the bar shows in its
+     * dialog (DV-135).
+     *
+     * @throws QuerySyntaxException {@code unparsable}, when {@code rethrow}
+     */
+    private static void unparsableListed(QuerySyntaxException unparsable, boolean rethrow) {
+        LOGGER.warn("The query of the listings does not parse, so they list no item: {}", unparsable.getMessage());
+        if (rethrow) {
+            throw unparsable;
+        }
+    }
+
+    /**
      * Runs {@code queryText} on the source of {@code basis} (timeline view
      * applied, if on) without installing the outcome. The rows keep the
      * engine order: {@link #arranged} sorts them.
@@ -825,6 +919,9 @@ public class SearchService implements ISearchService {
      *                                 was closed or replaced meanwhile
      * @throws SourceReplacedException when the run failed after a near-live
      *                                 reload replaced its source
+     * @throws QuerySyntaxException    when the query does not parse on the
+     *                                 source the session reads (task T257:
+     *                                 the listing lists nothing)
      */
     private ResultSet searchOn(SourceSnapshot basis, String queryText) {
         return searchOn(basis, queryText, null);
@@ -921,7 +1018,8 @@ public class SearchService implements ISearchService {
      * keys, with a single {@code results/CHANGED}, and runs the query of the
      * newest search (T222). A sort requested before the toggle that ends
      * after it installs nothing: the order of the view, or the keys it gives
-     * back, stays (T222).
+     * back, stays (T222). A query of the listings that does not parse lists
+     * nothing, as {@link #refresh()} (T257).
      *
      * @return the result set listed, or {@code null} when a newer listing
      *         request installed its result set first (superseded, T194)
@@ -1061,7 +1159,10 @@ public class SearchService implements ISearchService {
      * search, also while that search still runs, and the query of a search
      * that was canceled or failed (task T222; legacy
      * {@code new UICaseSearcherFilter(searchText)}, {@code AppListener.java:91}).
-     * Match-all when no search ran yet.
+     * Match-all when no search ran yet. A query of the listings that does not
+     * parse lists nothing, without a failure (task T257): its empty result set
+     * is installed and returned, with a WARN in the log, as the legacy listing
+     * lists nothing and shows no dialog ({@code AppListener.java:61,88-102}).
      *
      * @return the installed result set, or {@code null} when a newer listing
      *         request installed its result set first (superseded, T194)
@@ -1073,7 +1174,7 @@ public class SearchService implements ISearchService {
         CaseSession session = requireSession();
         ListingRequest listing = refreshRequest(session);
         return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, listing.queryText()),
-                null, listing.ticket());
+                null, listing.ticket(), false);
     }
 
     /**
@@ -1103,7 +1204,9 @@ public class SearchService implements ISearchService {
      * with its own filter suspended, which the table then shows. The panel
      * clears its slot first; the slot is left out even when it is set again
      * while the query runs, so the count never reads the rows its own filter
-     * narrows. Match-all when no search ran yet.
+     * narrows. Match-all when no search ran yet. A query of the listings that
+     * does not parse lists nothing, as {@link #refresh()} (task T257): the
+     * panel counts no value.
      *
      * @return the installed result set, or {@code null} when a newer listing
      *         request — a "Filter" of the panel requested while this listing
@@ -1117,7 +1220,7 @@ public class SearchService implements ISearchService {
         CaseSession session = requireSession();
         ListingRequest listing = refreshRequest(session);
         return computeAndInstall(session, Mode.REPLACE, "search",
-                basis -> searchOn(basis, listing.queryText(), slot), null, listing.ticket());
+                basis -> searchOn(basis, listing.queryText(), slot), null, listing.ticket(), false);
     }
 
     /**
@@ -1133,11 +1236,16 @@ public class SearchService implements ISearchService {
      * runs again on the new source, at most {@link #MAX_RUNS} times, so the
      * result is of the source the session reads when it ends
      * ({@link MultiSearchResult#getIPEDSource()}). Blocking: never on the UI
-     * thread.
+     * thread. Unlike the listings, a query that does not parse is a failure
+     * here, with nothing installed: the time chart makes it a base without
+     * items, as the listing of that query lists none (task T257,
+     * {@code TimelineAggregator.base}).
      *
      * @throws SessionClosedException when no session is open, or when the
      *                                session was closed or replaced during the
      *                                search
+     * @throws QuerySyntaxException   when the query of the listings does not
+     *                                parse (task T257)
      * @throws IllegalStateException  when near-live reloads replaced the
      *                                source during each of {@link #MAX_RUNS}
      *                                runs
@@ -1209,7 +1317,9 @@ public class SearchService implements ISearchService {
      * (the filter it refreshes is gone), the sort keys stay as they are.
      * Otherwise the score is the order of this request, also over a sort by
      * score chosen before it: a sort requested before it that ends later
-     * installs nothing (task T222).
+     * installs nothing (task T222). A query of the listings that does not
+     * parse lists nothing, as {@link #refresh()} (task T257); the score stays
+     * the sort key of the next listing.
      *
      * @param session the session the search ran in
      * @param slot    the slot of the filter of the search
@@ -1242,7 +1352,8 @@ public class SearchService implements ISearchService {
             }
             text = lastQueryText == null ? "" : lastQueryText;
         }
-        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text), null, request);
+        return computeAndInstall(session, Mode.REPLACE, "search", basis -> searchOn(basis, text), null, request,
+                false);
     }
 
     /**
@@ -1297,7 +1408,7 @@ public class SearchService implements ISearchService {
             return null;
         }
         return computeAndInstall(start.session(), Mode.REPLACE, "sort", basis -> sortOn(basis, field, ascending),
-                null, requests.incrementAndGet());
+                null, requests.incrementAndGet(), false);
     }
 
     /**
@@ -1319,9 +1430,10 @@ public class SearchService implements ISearchService {
      * Sorts the active result set on the source of {@code basis}. When the
      * active result set was computed on an older source (a near-live reload
      * swapped it and its refresh has not landed yet), its query runs again on
-     * this source first, so the sorted rows are those of this source. The
-     * result set is marked as coming from a sort ({@link ResultSet#fromSort()},
-     * task T164) and keeps the engine order of the rows it sorts.
+     * this source first, so the sorted rows are those of this source; a query
+     * that does not parse has no row there either (task T257). The result set
+     * is marked as coming from a sort ({@link ResultSet#fromSort()}, task
+     * T164) and keeps the engine order of the rows it sorts.
      *
      * @return the sorted result set, or {@code null} when the session lists
      *         nothing to sort
@@ -1346,7 +1458,13 @@ public class SearchService implements ISearchService {
                 rows = listed.result();
                 engineOrder = listed.engineOrder();
             } else {
-                rows = queryOn(basis, listed.queryText() == null ? "" : listed.queryText());
+                try {
+                    rows = queryOn(basis, listed.queryText() == null ? "" : listed.queryText());
+                } catch (QuerySyntaxException e) {
+                    // the listed query does not parse: no row on this source either (T257)
+                    rows = new MultiSearchResult();
+                    rows.setIPEDSource(basis.source());
+                }
                 engineOrder = rows;
             }
             MultiSearchResult sorted = engine.sort(basis.source(), rows, field, ascending);
@@ -1370,7 +1488,10 @@ public class SearchService implements ISearchService {
      * running when the source was swapped runs again on the new source when it
      * ends. The new rows are sorted by the sort keys of the session when the
      * refresh started (T164): a sort installed after that supersedes the
-     * refresh anyway. Nothing listed yet: nothing to refresh.
+     * refresh anyway. Nothing listed yet: nothing to refresh. A query that
+     * does not parse lists nothing on the new source either, with a WARN
+     * (T257), so the active result set is always of the source the session
+     * reads.
      */
     private void refreshAfterReload() {
         Active base;
@@ -1387,9 +1508,18 @@ public class SearchService implements ISearchService {
         }
         SourceSnapshot basis = new SourceSnapshot(base.session(), base.session().getSource());
         ResultSet next;
+        QuerySyntaxException unparsable = null;
         try {
+            ResultSet queried;
+            try {
+                queried = arranged(basis, searchOn(basis, base.resultSet().queryText()), keys);
+            } catch (QuerySyntaxException e) {
+                // T257: the empty result set, in the engine order, as the listings of that query
+                unparsable = e;
+                queried = unparsableListing(basis, e);
+            }
             // the rows of the same listing, which the results views keep highlighted (task T168)
-            next = arranged(basis, searchOn(basis, base.resultSet().queryText()), keys).refreshing(base.resultSet());
+            next = queried.refreshing(base.resultSet());
         } catch (SourceReplacedException e) {
             LOGGER.debug("Near-live result refresh overtaken by another reload");
             return;
@@ -1397,6 +1527,9 @@ public class SearchService implements ISearchService {
         switch (install(basis, next, base.request(), Mode.REFRESH, keys)) {
             case INSTALLED:
                 publishResultsChanged(next);
+                if (unparsable != null) {
+                    unparsableListed(unparsable, false);
+                }
                 break;
             case SESSION_CLOSED:
                 throw new SessionClosedException("The case session was closed during the near-live refresh");
@@ -1741,6 +1874,9 @@ public class SearchService implements ISearchService {
      * nothing), with the rows of the timeline view expanded by
      * {@code timelineView} at its place in the result-set pipeline (task
      * T224; null expands nothing).
+     *
+     * @throws QuerySyntaxException when {@code queryText} does not parse (the
+     *                              message of the parser; task T257)
      */
     private MultiSearchResult doSearch(IPEDMultiSource source, String queryText, String excludedSlot,
             UnaryOperator<MultiSearchResult> timelineView) {
@@ -1781,12 +1917,12 @@ public class SearchService implements ISearchService {
             return result;
         } catch (ParseException | QueryNodeException e) {
             // QueryBuilder throws checked exceptions for syntax errors
-            throw new IllegalArgumentException(e.getMessage(), e);
+            throw new QuerySyntaxException(text, e.getMessage(), e);
         } catch (RuntimeException e) {
             // IPEDSearcher wraps query syntax errors in RuntimeException
             Throwable cause = e.getCause();
             if (cause instanceof ParseException || cause instanceof QueryNodeException) {
-                throw new IllegalArgumentException(cause.getMessage(), cause);
+                throw new QuerySyntaxException(text, cause.getMessage(), cause);
             }
             throw e;
         } catch (IOException e) {

@@ -28,6 +28,7 @@ import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.export.TriageMode;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.QueryChoices;
+import iped.rcp.core.search.QuerySyntaxException;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
@@ -84,6 +85,17 @@ import jakarta.inject.Inject;
  * with a bar and a cancel button ({@link ProgressPopup}). The cancel stops the
  * search ({@link SearchService.SearchCancel}) and the listing stays as it was,
  * as in the legacy; the run button is enabled again at once.
+ *
+ * <p>
+ * A query that does not parse lists nothing (task T257, inventory BU-08): the
+ * service lists its empty result set, as the legacy listing
+ * ({@code AppListener.java:61,88-102}), and the bar shows the error dialog of
+ * the legacy searcher with the message of the parser
+ * ({@code UISearcher.Error.Title}, {@code UISearcher.Error.Msg}; divergence
+ * DV-135: the legacy shows none for the search). The query stays the query of
+ * the listings (task T222), so the listings after it — a filter, a recount,
+ * the timeline view — list nothing either, without a dialog, until a search
+ * that parses.
  *
  * <p>
  * At the end of the bar, as at the end of the legacy {@code topPanel}
@@ -415,7 +427,11 @@ public class SearchBarPart {
                 LOGGER.debug("Search '{}' cancelled: {}", queryText, e.getMessage());
                 uiSync.asyncExec(end);
                 return Status.CANCEL_STATUS;
-            } catch (IllegalArgumentException e) {
+            } catch (QuerySyntaxException e) {
+                // T257: the query does not parse, so the service listed its empty result
+                // set, as the legacy lists nothing; the dialog says why (DV-135, to be
+                // approved at T058: refused, it goes). The query stays out of the history,
+                // as a search that fails (DV-74)
                 uiSync.asyncExec(() -> {
                     end.run();
                     if (!runButton.isDisposed()) {

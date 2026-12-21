@@ -332,15 +332,20 @@ class SearchServiceNearLiveTest {
         assertSame(s2, engine.runOf(q.result()).source());
     }
 
-    /** A failure on the source the session still reads is real: no new run, nothing installed. */
+    /**
+     * A failure on the source the session still reads is real: no new run,
+     * nothing installed. (A query that does not parse is no such failure: its
+     * listing lists the empty result set, task T257,
+     * {@link SearchServiceUnparsableQueryTest}.)
+     */
     @Test
     void aFailureOnTheCurrentSourceIsNotRunAgain() {
         engine.onSearch = (source, text) -> {
-            throw new IllegalArgumentException("syntax error");
+            throw new IllegalStateException("engine failure");
         };
 
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> search.runSearch("Q("));
-        assertEquals("syntax error", e.getMessage());
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> search.runSearch("Q"));
+        assertEquals("engine failure", e.getMessage());
         assertNull(search.getCurrent());
         assertEquals(1, engine.runs.size(), runs()::toString);
     }

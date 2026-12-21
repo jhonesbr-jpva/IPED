@@ -41,6 +41,7 @@ import iped.engine.search.MultiSearchResult;
 import iped.properties.BasicProps;
 import iped.search.IMultiSearchResult;
 import iped.rcp.core.filters.FilterStateService;
+import iped.rcp.core.search.QuerySyntaxException;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -75,7 +76,9 @@ import iped.rcp.core.session.SourceSnapshot;
  * ({@link SearchService#searchExcluding}), as the legacy dataset searches the
  * case with the filters of the other filterers ({@code applyUIQueryFilters(exceptThis)},
  * {@code IpedTimelineDataset.java:333-345}). Unlike the legacy, the search of
- * the bar is part of it (inventory divergence DV-131 (a)).
+ * the bar is part of it (inventory divergence DV-131 (a)), so a query of the
+ * bar that does not parse leaves the base without items, as the listings of
+ * that query (task T257).
  *
  * <p>
  * Split by bookmark (task T100; inventory TL-03), the chart has one subplot
@@ -265,6 +268,13 @@ public final class TimelineAggregator {
      * slot ({@link SearchService#searchExcluding}). Runs a search in the
      * second case: never on the UI thread.
      *
+     * <p>
+     * A query of the listings that does not parse gives a base without items
+     * (task T257, inventory BU-08): the listings of that query list nothing
+     * (the empty result set of {@link SearchService}), so the chart counts
+     * nothing either, also while it filters, with a WARN in the log and no
+     * error.
+     *
      * @throws SessionClosedException when no session is open, or it closed
      *                                during the search
      */
@@ -279,7 +289,15 @@ public final class TimelineAggregator {
             result = current == null ? null : current.result();
         }
         if (result == null) {
-            result = search.searchExcluding(TimelineState.SLOT);
+            try {
+                result = search.searchExcluding(TimelineState.SLOT);
+            } catch (QuerySyntaxException e) {
+                // T257: as the listings of the query, which list nothing
+                LOGGER.warn("The time chart counts no item: the query of the listings does not parse: {}",
+                        e.getMessage());
+                result = new MultiSearchResult();
+                result.setIPEDSource(session.getSource());
+            }
         }
         IPEDMultiSource source = result.getIPEDSource() instanceof IPEDMultiSource multi ? multi : session.getSource();
         return new Base(new SourceSnapshot(session, source), result);
