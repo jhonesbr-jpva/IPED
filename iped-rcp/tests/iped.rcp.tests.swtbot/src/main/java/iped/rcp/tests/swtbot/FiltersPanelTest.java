@@ -49,7 +49,6 @@ import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Control;
-import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
@@ -175,6 +174,14 @@ import iped.utils.UTF8Properties;
  * similar faces waits for a case with faces (decision "Faces (T173/T174)").
  * The menu opens through the menu-detect event of the tree and the box takes
  * a mouse-down event at its image, as a click there gives.
+ *
+ * <p>
+ * Task T260 (inventory FI-15): the clears of the filter of the combo that the
+ * panel does not make — "Clear" of every filter, the box and "Clear filters"
+ * of the combo filterer in the list — leave the list of the saved filters
+ * without a choice and the expression empty (the legacy combo back on
+ * {@code [No filter]}), with one listing each ({@link FiltererClears}); the
+ * trees whose filters "Clear" and the list take out lose their selection.
  */
 public class FiltersPanelTest {
 
@@ -741,19 +748,22 @@ public class FiltersPanelTest {
             assertFalse("'Clear' takes every filter out: " + filterState.getActiveFilters(),
                     filterState.hasFilters());
             assertEquals("'Clear' lists the whole case again", total, cleared.size());
+            // T260: the trees whose filters 'Clear' took out keep no selection
+            assertEquals("the category tree after 'Clear'", 0, treeSelectionCount(CategoryTreePart.TREE_WIDGET_ID));
+            assertEquals("the bookmark tree after 'Clear'", 0, treeSelectionCount(BookmarkTreePart.TREE_WIDGET_ID));
             bot.cTabItem(FILTERS_TAB).activate();
             waitForClearAll("after its click", null);
             LOGGER.info("T227 FI-12: '{}' with the category {}, '{}' with the bookmark filter too, out after the"
                     + " click ({} items listed)", Messages.getString("App.ClearFilter"), category,
                     Messages.getString("App.ClearFilters"), cleared.size());
         } finally {
-            // the trees that filtered keep their nodes selected after "Clear":
-            // their roots, which list once more, as they started
+            // the trees that filtered lose their selection with their filters (task
+            // T260): their roots, as they started, which list only for a filter left
             if (bookmarkNodes != null) {
-                selectTheRootAgain(BOOKMARK_PART_ID, bookmarkNodes);
+                selectTheRootAgain(BOOKMARK_PART_ID, bookmarkNodes, FilterStateService.BOOKMARKS);
             }
             if (categories != null) {
-                selectTheRootAgain(CATEGORY_PART_ID, categories);
+                selectTheRootAgain(CATEGORY_PART_ID, categories, FilterStateService.CATEGORIES);
             }
             showPart(leftBefore);
         }
@@ -848,6 +858,8 @@ public class FiltersPanelTest {
             list = appliedFilters();
             waitForNode(list, CATEGORY_FILTERER, node -> !node.box() && node.filters().isEmpty(),
                     "the category filterer without filters");
+            // T260: the category tree keeps no selection
+            assertEquals("the category tree after its box", 0, treeSelectionCount(CategoryTreePart.TREE_WIDGET_ID));
 
             // "Clear filters" of the menu of the bookmark filterer takes out only it
             SWTBotShell menu = openTheMenu(list, BOOKMARK_FILTERER, -1);
@@ -861,6 +873,8 @@ public class FiltersPanelTest {
             list = appliedFilters();
             waitForNode(list, BOOKMARK_FILTERER, node -> !node.box(), "the bookmark filterer without filters");
             waitForNode(list, DUPLICATES_FILTERER, Shown::box, "the duplicates filterer still on");
+            // T260: the bookmark tree keeps no selection
+            assertEquals("the bookmark tree after its menu", 0, treeSelectionCount(BookmarkTreePart.TREE_WIDGET_ID));
             assertTrue("the duplicates box of the panel stays on",
                     bot.checkBoxWithId(FiltersPanelPart.DUPLICATES_WIDGET_ID).isChecked());
 
@@ -872,16 +886,105 @@ public class FiltersPanelTest {
             waitUntil("the duplicates box of the panel must follow its slot",
                     () -> !bot.checkBoxWithId(FiltersPanelPart.DUPLICATES_WIDGET_ID).isChecked(), SEARCH_TIMEOUT_MS);
         } finally {
-            // the trees that filtered keep their nodes selected after the list took
-            // their filters out: their roots, which list once more, as they started
+            // the trees that filtered lose their selection with their filters (task
+            // T260): their roots, as they started, which list only for a filter left
             if (bookmarkNodes != null) {
-                selectTheRootAgain(BOOKMARK_PART_ID, bookmarkNodes);
+                selectTheRootAgain(BOOKMARK_PART_ID, bookmarkNodes, FilterStateService.BOOKMARKS);
             }
             if (categories != null) {
-                selectTheRootAgain(CATEGORY_PART_ID, categories);
+                selectTheRootAgain(CATEGORY_PART_ID, categories, FilterStateService.CATEGORIES);
             }
             showPart(leftBefore);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // the clears of the filter of the combo (task T260)
+
+    /** The combo filterer of the list: the saved filter and the special entry (the id of {@code AppliedFilters}). */
+    private static final String COMBO_FILTERER = "iped.app.ui.ComboFilterer";
+
+    /**
+     * FI-15 (task T260; legacy {@code FilterManager.clearFilter}, which puts
+     * the combo back on its first entry, {@code [No filter]}, without listing
+     * again): a saved filter applied with "Update" keeps its row chosen and its
+     * expression; each clear of the filter of the combo that the panel does
+     * not make — "Clear" of every filter, the box of the combo filterer in the
+     * list of the applied filters and "Clear filters" of its menu
+     * ({@link FiltererClears}) — leaves no row chosen and the expression
+     * empty, with one listing, the one of the clear, which lists the whole
+     * case; the special entry {@code [Checked]} likewise, by its box. A saved
+     * filter and the special entry that replace each other through "Update"
+     * keep the row chosen: those clears are the panel's own.
+     */
+    @Test
+    public void eachClearOfTheComboFilterTakesTheChoiceOfTheSavedFiltersOut() throws Exception {
+        IPEDMultiSource source = sessions.getSession().getSource();
+        int row = firstParseableSavedFilterRow(source);
+        assumeTrue("the case needs a saved filter whose expression parses", row >= 0);
+        String expression = new ArrayList<>(listedSavedFilters(source).values())
+                .get(row - ComboFilters.Entry.values().length);
+        int total = searchService.getCurrent().size();
+
+        for (FiltererClears.Way way : FiltererClears.Way.values()) {
+            String round = "the saved filter, " + way;
+            apply(row);
+            assertTrue(round + ": the saved filter applies",
+                    filterState.getActiveFilters().containsKey(FilterStateService.SAVED_FILTER));
+            assertSavedChoice(round + ", applied", row, expression);
+            ResultSet cleared = FiltererClears.clear(way, COMBO_FILTERER, searchService);
+            assertEquals(round + ": the clear lists the whole case", total, cleared.size());
+            assertNoComboFilter(round);
+            assertSavedChoice(round + ", cleared", -1, "");
+        }
+
+        // [Checked] with an item checked (put back after the test), by its box
+        ItemId checked = toItemId(new IPEDSearcher(source, "").multiSearch().getItem(0));
+        checkedBefore.put(checked, bookmarks.isChecked(checked));
+        bookmarks.setChecked(checked, true);
+        applyEntry(0);
+        assertSavedChoice("[Checked], applied", 0, "");
+        ResultSet cleared = FiltererClears.clear(FiltererClears.Way.BOX, COMBO_FILTERER, searchService);
+        assertEquals("[Checked]: the clear lists the whole case", total, cleared.size());
+        assertNoComboFilter("[Checked]");
+        assertSavedChoice("[Checked], cleared", -1, "");
+
+        // replacing each other through "Update": the panel's own clears keep the row chosen
+        apply(row);
+        applyEntry(0);
+        assertSavedChoice("[Checked] in place of the saved filter", 0, "");
+        assertFalse("[Checked] takes the saved filter out",
+                filterState.getActiveFilters().containsKey(FilterStateService.SAVED_FILTER));
+        apply(row);
+        assertSavedChoice("the saved filter in place of [Checked]", row, expression);
+        assertNull("the saved filter takes [Checked] out", ComboFilters.active(filterState));
+        LOGGER.info("T260 FI-15: '{}' and [Checked] left the list of the saved filters without a choice with each"
+                + " clear, one listing each", expression);
+    }
+
+    /** The row chosen in the list of the saved filters ({@code -1}: none) and the expression shown. */
+    private void assertSavedChoice(String what, int row, String expression) {
+        bot.cTabItem(FILTERS_TAB).activate();
+        SWTBotList list = bot.listWithId(FiltersPanelPart.SAVED_LIST_WIDGET_ID);
+        assertEquals(what + ": the row chosen in the saved filters", row,
+                (int) UIThreadRunnable.syncExec((Result<Integer>) () -> list.widget.getSelectionIndex()));
+        assertEquals(what + ": the expression", expression,
+                bot.textWithId(FiltersPanelPart.EXPRESSION_WIDGET_ID).getText());
+    }
+
+    /** No filter of the combo: neither the saved filter nor a special entry. */
+    private void assertNoComboFilter(String what) {
+        Map<String, String> active = filterState.getActiveFilters();
+        assertFalse(what + ": the saved filter goes: " + active, active.containsKey(FilterStateService.SAVED_FILTER));
+        assertFalse(what + ": the special entry goes: " + active, active.containsKey(FilterStateService.COMBO));
+    }
+
+    /** The number of nodes selected in the tree {@code treeId} of the main window (shown or not). */
+    private static int treeSelectionCount(String treeId) {
+        Control tree = MainWindow.control(treeId);
+        assertTrue("the main window has the tree " + treeId, tree instanceof org.eclipse.swt.widgets.Tree);
+        return UIThreadRunnable.syncExec(
+                (Result<Integer>) () -> ((org.eclipse.swt.widgets.Tree) tree).getSelectionCount());
     }
 
     /**
@@ -1144,54 +1247,22 @@ public class FiltersPanelTest {
     }
 
     /**
-     * UI thread: the item of the filterer {@code id}, or of its filter
-     * {@code filter} (-1: the filterer), scrolled into view.
+     * A click on the box of the filterer {@code id}: a mouse-down event of the
+     * first button at its image ({@link FiltererClears#clickTheBox}, shared
+     * since task T260).
      */
-    private static TreeItem itemOf(SWTBotTree list, String id, int filter) {
-        for (TreeItem item : list.widget.getItems()) {
-            if (item.getData(AppliedFiltersTree.FILTERER_KEY) instanceof Filterer filterer
-                    && id.equals(filterer.id())) {
-                TreeItem target = filter < 0 ? item : item.getItem(filter);
-                list.widget.showItem(target);
-                return target;
-            }
-        }
-        throw new AssertionError("the list has no filterer " + id);
-    }
-
-    /** A click on the box of the filterer {@code id}: a mouse-down event of the first button at its image. */
     private static void clickTheBox(SWTBotTree list, String id) {
-        UIThreadRunnable.syncExec(() -> {
-            TreeItem item = itemOf(list, id, -1);
-            Rectangle image = item.getImageBounds(0);
-            Event event = new Event();
-            event.button = 1;
-            event.x = image.x + image.width / 2;
-            event.y = image.y + image.height / 2;
-            list.widget.notifyListeners(SWT.MouseDown, event);
-        });
+        FiltererClears.clickTheBox(list.widget, id);
     }
 
     /**
      * Opens the menu of the filterer {@code id}, or of its filter
      * {@code filter} (-1: the filterer), as a click of the right button over
-     * it does, and returns its shell.
+     * it does, and returns its shell ({@link FiltererClears#openTheMenu},
+     * shared since task T260).
      */
-    private SWTBotShell openTheMenu(SWTBotTree list, String id, int filter) {
-        UIThreadRunnable.syncExec(() -> {
-            TreeItem item = itemOf(list, id, filter);
-            Rectangle bounds = item.getBounds();
-            Point at = list.widget.toDisplay(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-            Event event = new Event();
-            event.x = at.x;
-            event.y = at.y;
-            event.detail = SWT.MENU_MOUSE;
-            list.widget.notifyListeners(SWT.MenuDetect, event);
-        });
-        WaitForObjectCondition<Shell> opened = Conditions
-                .waitForShell(WidgetMatcherFactory.withId(FiltererMenu.SHELL_ID));
-        bot.waitUntil(opened, SEARCH_TIMEOUT_MS);
-        return new SWTBotShell(opened.get(0));
+    private static SWTBotShell openTheMenu(SWTBotTree list, String id, int filter) {
+        return FiltererClears.openTheMenu(list.widget, id, filter);
     }
 
     /** Whether the menu {@code menu} has the widget {@code id}. */
@@ -1424,18 +1495,22 @@ public class FiltersPanelTest {
     }
 
     /**
-     * Selects the root of a tree whose node filtered, which takes its filter
-     * out whether "Clear" took it out before or not (the trees keep their
-     * selection), and waits for the listing the tree asks.
+     * Selects the root of a tree whose node filtered, as the tree started, and
+     * waits for the listing the tree asks while its filter ({@code slot}) is
+     * still applied. Since task T260 a clear of the filter takes the selection
+     * of the tree out with it, and the root then lists nothing.
      */
-    private void selectTheRootAgain(String partId, SWTBotTreeItem root) {
+    private void selectTheRootAgain(String partId, SWTBotTreeItem root, String slot) {
+        boolean filtered = filterState.getActiveFilters().containsKey(slot);
         long before = searchService.getCurrent().generation();
         showPart(partId);
         root.select();
-        waitUntil("the root of " + partId + " must list again", () -> {
-            ResultSet current = searchService.getCurrent();
-            return current != null && current.generation() > before;
-        }, SEARCH_TIMEOUT_MS);
+        if (filtered) {
+            waitUntil("the root of " + partId + " must list again", () -> {
+                ResultSet current = searchService.getCurrent();
+                return current != null && current.generation() > before;
+            }, SEARCH_TIMEOUT_MS);
+        }
     }
 
     /**

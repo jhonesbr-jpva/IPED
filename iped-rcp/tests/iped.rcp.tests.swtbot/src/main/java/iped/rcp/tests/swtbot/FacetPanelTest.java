@@ -108,7 +108,11 @@ import iped.viewers.api.IResultSetFilter;
  * list of values and its choice, with or without a facet filter, and keeps
  * the group, the property and the filter fields; the next count lists the
  * values anew, and another sort lists again the values counted before the
- * clear, as the legacy panel (task T193).</li>
+ * clear, as the legacy panel (task T193);</li>
+ * <li>the box and "Clear filters" of the panel in the list of the applied
+ * filters, which clear only the facet filter, empty the list of values and
+ * its choice as that "Clear" does, each clear with one listing, the one of
+ * the clear (task T260).</li>
  * </ul>
  * The parity of the groups, the scales and the orders with the legacy panel
  * is {@code FacetPanelParityTest} of the parity harness.
@@ -137,6 +141,9 @@ public class FacetPanelTest {
     /** The filters panel and its "Clear", which clears every filter (task T193). */
     static final String FILTERS_PART_ID = "iped.rcp.views.part.filterspanel";
     static final String CLEAR_ALL_ID = FiltersPanelPart.CLEAR_ALL_WIDGET_ID;
+
+    /** The panel in the list of the applied filters (the id of {@code AppliedFilters}; task T260). */
+    private static final String METADATA_FILTERER = "iped.app.ui.MetadataPanel";
 
     /**
      * The slot of a filter of no part that keeps every item: the filter that
@@ -558,6 +565,59 @@ public class FacetPanelTest {
         LOGGER.info("T193: the clear of every filter emptied the {} values of {}, with nothing chosen and with 2 "
                 + "chosen and filtered ({} of {} items); '{}' kept {} of them in the next count", categories.size(),
                 category, filtered, listing.size(), valueText, someCategories.size());
+    }
+
+    /**
+     * T260 (inventory FI-15, MD-11; legacy {@code MetadataPanel.clearFilter}):
+     * with two categories chosen and filtered, each clear of the facet filter
+     * that the panel does not make — "Clear" of the filters panel, the box of
+     * the panel in the list of the applied filters and "Clear filters" of its
+     * menu ({@link FiltererClears}) — empties the list of values and its
+     * choice with one listing, the one of the clear, which lists the case
+     * whole again; the group, the property and the sort stay, and "Update"
+     * lists the values anew, none chosen, for the next clear. Before the task
+     * the box and the menu, which clear only the facet filter, left the values
+     * and their choice listed.
+     */
+    @Test
+    public void eachClearOfTheFacetFilterEmptiesTheValues() throws Exception {
+        SearchService search = service(SearchService.class);
+        FilterStateService filters = service(FilterStateService.class);
+        // the whole case, whatever an earlier test left
+        sync(() -> {
+            filters.clearAll();
+            search.clearTimelineView();
+            return null;
+        });
+        SearchBarDriver.runSearch(bot, "", TIMEOUT_MS);
+        ResultSet listing = search.getCurrent();
+        assertNotNull("no listing of the case", listing);
+        String category = FieldGroups.labelOf(BasicProps.CATEGORY);
+        chooseProperty(FieldGroups.ALL_GROUP, category);
+        FacetValues categories = expected(listing, category, FacetScale.LINEAR);
+        waitValues(category, () -> categories);
+        assumeTrue("the case has fewer than 3 categories", categories.size() >= 3);
+        String group = bot.comboBoxWithId(GROUP_ID).getText();
+
+        for (FiltererClears.Way way : FiltererClears.Way.values()) {
+            String round = category + ", " + way;
+            filterBy(filters, 0, 2);
+            assertTrue(round + ": the facet filter narrows the listing", search.getCurrent().size() < listing.size());
+            assertEquals(round + ": the values chosen", Set.of(0, 2), selectedRows());
+
+            ResultSet cleared = FiltererClears.clear(way, METADATA_FILTERER, search);
+            assertEquals(round + ": the clear lists the case whole again", listing.size(), cleared.size());
+            assertNull(round + ": the facet filter goes", filters.getResultSetFilter(FilterStateService.METADATA));
+            showPart(FACETS_PART_ID);
+            assertEmptied(round, group, category, "", "");
+
+            // the values counted anew, none chosen, for the next clear
+            QuietButton.click(bot.buttonWithId(UPDATE_ID));
+            waitValues(round + ": counted again", () -> categories);
+            assertEquals(round + ": rows chosen after the count", Set.of(), selectedRows());
+        }
+        LOGGER.info("T260 FI-15: each clear of the facet filter of {} emptied the {} values, one listing each",
+                category, categories.size());
     }
 
     @Test

@@ -3,6 +3,7 @@ package iped.rcp.tests.swtbot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
@@ -14,7 +15,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -55,12 +58,14 @@ import org.slf4j.LoggerFactory;
 import iped.data.IItemId;
 import iped.engine.config.AIFiltersConfig;
 import iped.engine.config.ConfigurationManager;
+import iped.engine.data.Category;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.SimpleFilterNode;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.search.MultiSearchResult;
 import iped.engine.search.QueryBuilder;
 import iped.engine.search.SimpleNodeFilterSearch;
+import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
 import iped.rcp.core.bookmarks.BookmarkService;
@@ -70,9 +75,11 @@ import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.rcp.core.trees.BookmarkTreeSelectionState;
 import iped.rcp.core.trees.EvidenceTreeModel;
 import iped.rcp.views.trees.AiFiltersTreePart;
 import iped.rcp.views.trees.BookmarkTreePart;
+import iped.rcp.views.trees.CategoryTreePart;
 import iped.rcp.views.trees.EvidenceTreePart;
 import iped.utils.LocalizedFormat;
 
@@ -94,6 +101,14 @@ import iped.utils.LocalizedFormat;
  * list the union of their items, and a bookmark with "[No Bookmarks]" the
  * union of its items with the items without a bookmark (DV-05).</li>
  * </ul>
+ * Task T260 (inventory FI-15): in each of the four trees a node that filters
+ * loses its selection when its filter is cleared by "Clear" of the filters
+ * panel, by the box of the tree in the list of the applied filters and by
+ * "Clear filters" of its menu, each with one listing, the one of the clear
+ * ({@link FiltererClears}), and a click on the node afterwards filters again
+ * with one listing; the bookmark tree also tells the chart, before the
+ * listing of the clear, that no bookmark is selected (task T100).
+ * <p>
  * The workbench is shared by every UI test class: the trees are left with
  * their roots selected (no filter), the bookmarks the test created are deleted
  * and the bookmark files put back byte for byte ({@link CaseBookmarkFiles}),
@@ -110,6 +125,7 @@ public class TreesTest {
     private static final long WAIT_MS = 60_000;
 
     private static final String EVIDENCE_PART_ID = "iped.rcp.views.part.evidencetree";
+    private static final String CATEGORY_PART_ID = "iped.rcp.views.part.categorytree";
     private static final String BOOKMARK_PART_ID = "iped.rcp.views.part.bookmarktree";
     private static final String AI_PART_ID = "iped.rcp.views.part.aifilters";
     /** The "recursive listing" toggle of the evidence tree ({@code EvidenceTreePart}). */
@@ -127,6 +143,15 @@ public class TreesTest {
     /** The bookmarks of the union test. */
     private static final String FIRST_BOOKMARK = "T151 union A";
     private static final String SECOND_BOOKMARK = "T151 union B";
+
+    /** The bookmark of the clear test of the bookmark tree (task T260). */
+    private static final String CLEAR_BOOKMARK = "T260 cleared";
+
+    /** The filterers of the trees in the list of the applied filters (the ids of {@code AppliedFilters}; task T260). */
+    private static final String EVIDENCE_FILTERER = "iped.app.ui.TreeListener";
+    private static final String CATEGORY_FILTERER = "iped.app.ui.CategoryTreeListener";
+    private static final String BOOKMARK_FILTERER = "iped.app.ui.BookmarksTreeListener";
+    private static final String AI_FILTERER = "iped.app.ui.ai.AIFiltersTreeListener";
 
     private final SWTBot bot = MainWindow.bot();
 
@@ -161,7 +186,7 @@ public class TreesTest {
         }
         files = CaseBookmarkFiles.snapshot(sessions.getCasePaths());
         UIThreadRunnable.syncExec((VoidResult) () -> {
-            for (String partId : List.of(EVIDENCE_PART_ID, BOOKMARK_PART_ID, AI_PART_ID)) {
+            for (String partId : List.of(EVIDENCE_PART_ID, CATEGORY_PART_ID, BOOKMARK_PART_ID, AI_PART_ID)) {
                 MPart part = partService().findPart(partId);
                 if (part != null && part.getParent() != null
                         && part.getParent().getSelectedElement() instanceof MPart shown
@@ -180,6 +205,9 @@ public class TreesTest {
                 setRecursive(recursiveBefore);
                 selectRoot(tree(EVIDENCE_PART_ID, EvidenceTreePart.TREE_WIDGET_ID));
             });
+        }
+        if (treesTouched.contains(CATEGORY_PART_ID)) {
+            attempt(failures, () -> selectRoot(tree(CATEGORY_PART_ID, CategoryTreePart.TREE_WIDGET_ID)));
         }
         if (treesTouched.contains(BOOKMARK_PART_ID)) {
             attempt(failures, () -> selectRoot(tree(BOOKMARK_PART_ID, BookmarkTreePart.TREE_WIDGET_ID)));
@@ -383,23 +411,13 @@ public class TreesTest {
         Map<String, Integer> carvers = legacyDynamicChildren(source);
         assumeTrue("the case needs items of two carvers", carvers.size() >= 2);
 
-        SimpleFilterNode node = new SimpleFilterNode();
-        node.setName(AI_NODE_NAME);
-        node.setPrefix(AI_NODE_PREFIX);
-        node.setProperty(AI_NODE_PROPERTY);
-        node.setValue("*");
-        node.setDynamic(true);
-        node.setParent(config.getRootAIFilter());
-        config.getRootAIFilter().getChildren().add(node);
-        addedAiNode = node;
-        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
+        addTheCarversNode(config);
         source = sessions.getSession().getSource();
         int total = searchService.getCurrent().size();
 
         SWTBotTree tree = tree(AI_PART_ID, AiFiltersTreePart.TREE_WIDGET_ID);
         treesTouched.add(AI_PART_ID);
-        TreeItem shownNode = waitForNode(tree, data -> data instanceof SimpleFilterNode filter
-                && AI_NODE_NAME.equals(filter.getName()) && !filter.isDynamicChild());
+        TreeItem shownNode = waitForCarversNode(tree);
         int count = legacyCount(source, nodeOf(shownNode));
         assertEquals("the node shows the count of its items", AI_NODE_NAME + " (" + LocalizedFormat.format(count) + ")",
                 text(shownNode));
@@ -424,6 +442,30 @@ public class TreesTest {
         assertFalse("the root applies no filter", filters.getActiveFilters().containsKey(FilterStateService.AI_FILTERS));
         LOGGER.info("T151 AR-04: the node over {} items showed the {} carvers and listed them as the legacy tree listener",
                 count, carvers.size());
+    }
+
+    /**
+     * Adds the dynamic node over the carvers of the case to the configured AI
+     * filters ({@link #AI_NODE_NAME}) and opens the case again, so the tree
+     * loads it; the node is taken out after the test ({@link #addedAiNode}).
+     */
+    private void addTheCarversNode(AIFiltersConfig config) {
+        SimpleFilterNode node = new SimpleFilterNode();
+        node.setName(AI_NODE_NAME);
+        node.setPrefix(AI_NODE_PREFIX);
+        node.setProperty(AI_NODE_PROPERTY);
+        node.setValue("*");
+        node.setDynamic(true);
+        node.setParent(config.getRootAIFilter());
+        config.getRootAIFilter().getChildren().add(node);
+        addedAiNode = node;
+        SearchBarDriver.reopenCase(MainWindow.bot(), OPEN_TIMEOUT_MS);
+    }
+
+    /** Waits until the AI filters tree shows the node over the carvers, and returns it. */
+    private TreeItem waitForCarversNode(SWTBotTree tree) {
+        return waitForNode(tree, data -> data instanceof SimpleFilterNode filter
+                && AI_NODE_NAME.equals(filter.getName()) && !filter.isDynamicChild());
     }
 
     /**
@@ -532,6 +574,222 @@ public class TreesTest {
         assertFalse("the root applies no filter", filters.getActiveFilters().containsKey(FilterStateService.BOOKMARKS));
         LOGGER.info("T151 BM-04: two bookmarks listed the union of their items, and a bookmark with [No Bookmarks]"
                 + " the union with the {} items without a bookmark", expected.size() - 3);
+    }
+
+    // ------------------------------------------------------------------
+    // FI-15 (task T260)
+
+    /**
+     * T260 (inventory FI-15, AR-01; legacy {@code TreeListener.clearFilter}):
+     * a folder of the evidence tree, with "recursive listing" on, lists its
+     * subtree; "Clear" of the filters panel, the box of the evidence filterer
+     * in the list of the applied filters and "Clear filters" of its menu each
+     * take the folder out of the selection with one listing, the whole case,
+     * and a click on the folder afterwards lists its subtree again.
+     */
+    @Test
+    public void eachClearOfTheEvidenceTreeFilterTakesItsSelectionOut() throws Exception {
+        int total = listTheWholeCase();
+        SWTBotTree tree = tree(EVIDENCE_PART_ID, EvidenceTreePart.TREE_WIDGET_ID);
+        recursiveBefore = recursive();
+        treesTouched.add(EVIDENCE_PART_ID);
+        setRecursive(true);
+        waitUntil("the listings of the toggle must end", () -> !searchJobRunning(), SEARCH_TIMEOUT_MS);
+        List<TreeItem> folders = twoSiblingFolders(tree);
+        assumeTrue("the evidence tree needs two folders side by side", folders != null);
+        TreeItem folder = folders.get(0);
+        IPEDMultiSource source = sessions.getSession().getSource();
+        Set<IItemId> subtree = legacyListing(source, legacyRecursiveQuery(docsOf(List.of(folder))));
+        assertEachClearTakesTheSelectionOut("the folder " + text(folder), total, tree, folder,
+                FilterStateService.EVIDENCE_TREE, EVIDENCE_FILTERER, subtree, cleared -> {
+                });
+    }
+
+    /**
+     * T260 (inventory FI-15, AR-02; legacy {@code CategoryTreeListener.clearFilter}):
+     * a category without subcategories lists its items; each of the three
+     * clears takes it out of the selection with one listing, the whole case,
+     * and a click on it afterwards lists its items again.
+     */
+    @Test
+    public void eachClearOfTheCategoryTreeFilterTakesItsSelectionOut() throws Exception {
+        int total = listTheWholeCase();
+        SWTBotTree tree = tree(CATEGORY_PART_ID, CategoryTreePart.TREE_WIDGET_ID);
+        treesTouched.add(CATEGORY_PART_ID);
+        TreeItem node = smallestLeafCategory(tree, total);
+        assumeTrue("the case needs a category without subcategories, with items and fewer than the case",
+                node != null);
+        Category category = UIThreadRunnable.syncExec((Result<Category>) () -> (Category) node.getData());
+        IPEDMultiSource source = sessions.getSession().getSource();
+        // the query of the legacy CategoryTreeListener for one category
+        Set<IItemId> items = legacyListing(source,
+                new TermQuery(new Term(BasicProps.CATEGORY, IndexItem.normalize(category.getName(), true))));
+        assertEachClearTakesTheSelectionOut("the category " + category.getName(), total, tree, node,
+                FilterStateService.CATEGORIES, CATEGORY_FILTERER, items, cleared -> {
+                });
+    }
+
+    /**
+     * T260 (inventory FI-15, AR-03; legacy {@code BookmarksTreeListener.clearFilter}):
+     * a bookmark of the tree lists its items; each of the three clears takes
+     * it out of the selection with one listing, the whole case, and a click on
+     * it afterwards lists its items again. The names of the bookmarks the
+     * chart splits by (task T100, {@link BookmarkTreeSelectionState}) go empty
+     * with the selection, told that the results are listed again, before the
+     * listing of the clear is listed: the chart counts once, at that listing.
+     */
+    @Test
+    public void eachClearOfTheBookmarkTreeFilterTakesItsSelectionOut() throws Exception {
+        int total = listTheWholeCase();
+        ResultSet all = searchService.getCurrent();
+        assumeTrue("the case needs at least 3 items", all.size() >= 3);
+        assumeTrue("the case must not have the bookmark " + CLEAR_BOOKMARK,
+                !bookmarks.getBookmarkNames().contains(CLEAR_BOOKMARK));
+        List<ItemId> items = List.of(itemOf(all, 0), itemOf(all, 1), itemOf(all, 2));
+        createdBookmarks.add(CLEAR_BOOKMARK);
+        bookmarks.createBookmark(CLEAR_BOOKMARK);
+        bookmarks.addToBookmark(CLEAR_BOOKMARK, items);
+        Set<IItemId> expected = new HashSet<>();
+        for (int row = 0; row < 3; row++) {
+            expected.add(all.result().getItem(row));
+        }
+
+        SWTBotTree tree = tree(BOOKMARK_PART_ID, BookmarkTreePart.TREE_WIDGET_ID);
+        treesTouched.add(BOOKMARK_PART_ID);
+        TreeItem node = waitForNode(tree, CLEAR_BOOKMARK::equals);
+        BookmarkTreeSelectionState chartNames = service(BookmarkTreeSelectionState.class);
+        List<Published> published = new CopyOnWriteArrayList<>();
+        Runnable stop = chartNames.addListener((names, listing) -> published.add(new Published(names, listing,
+                generation())));
+        try {
+            assertEachClearTakesTheSelectionOut("the bookmark " + CLEAR_BOOKMARK, total, tree, node,
+                    FilterStateService.BOOKMARKS, BOOKMARK_FILTERER, expected, cleared -> {
+                        assertEquals("no bookmark named for the chart after the clear", List.of(),
+                                chartNames.getSelectedNames());
+                        assertFalse("the names were published", published.isEmpty());
+                        Published last = published.get(published.size() - 1);
+                        assertEquals("the last names published", List.of(), last.names());
+                        assertTrue("the chart is told that the results are listed again", last.listing());
+                        assertTrue("the names go before the listing of the clear is listed: " + last
+                                + " before generation " + cleared.generation(),
+                                last.generation() < cleared.generation());
+                    });
+        } finally {
+            stop.run();
+        }
+    }
+
+    /** Names of the bookmark tree published for the chart, with the generation listed then (task T260). */
+    private record Published(List<String> names, boolean listing, long generation) {
+    }
+
+    /**
+     * T260 (inventory FI-15, AR-04; legacy {@code AIFiltersTreeListener.clearFilter}):
+     * with the dynamic node over the carvers of the case in the configured AI
+     * filters (as the AR-04 test), the carver of the fewest items lists them;
+     * each of the three clears takes it out of the selection with one listing,
+     * the whole case, and a click on it afterwards lists its items again.
+     */
+    @Test
+    public void eachClearOfTheAiFiltersTreeFilterTakesItsSelectionOut() throws Exception {
+        AIFiltersConfig config = aiFiltersConfig();
+        assumeTrue("the AI filters must be configured", config != null && config.getRootAIFilter() != null);
+        assumeTrue("the case needs carved items", !legacyDynamicChildren(sessions.getSession().getSource()).isEmpty());
+        addTheCarversNode(config);
+        int total = listTheWholeCase();
+        IPEDMultiSource source = sessions.getSession().getSource();
+        SWTBotTree tree = tree(AI_PART_ID, AiFiltersTreePart.TREE_WIDGET_ID);
+        treesTouched.add(AI_PART_ID);
+        List<TreeItem> carvers = expand(tree, waitForCarversNode(tree));
+        assertFalse("the node shows its carvers", carvers.isEmpty());
+        // most items first: the last carver has the fewest
+        TreeItem carver = carvers.get(carvers.size() - 1);
+        Set<IItemId> items = legacyListing(source, legacyAiQuery(source, List.of(carver)));
+        assertEachClearTakesTheSelectionOut("the carver " + text(carver), total, tree, carver,
+                FilterStateService.AI_FILTERS, AI_FILTERER, items, cleared -> {
+                });
+    }
+
+    /**
+     * Selects {@code node} of {@code tree}, which lists {@code filtered} with
+     * one listing (from the second round, a click on the node a clear took the
+     * selection from, which smoke D of the release {@code rel-5} found did not
+     * filter again while the node stayed selected), then clears the filter of
+     * the tree in one of the three ways ({@link FiltererClears.Way}), one way
+     * per round: each lists the whole case ({@code total} items) with one
+     * listing, the one of the clear, takes the filter out of {@code slot} and
+     * leaves the tree without a selection; {@code check} then checks what more
+     * the clear changes.
+     */
+    private void assertEachClearTakesTheSelectionOut(String what, int total, SWTBotTree tree, TreeItem node,
+            String slot, String filterer, Set<IItemId> filtered, Consumer<ResultSet> check) {
+        assertTrue(what + " must list fewer items than the case: " + filtered.size(),
+                !filtered.isEmpty() && filtered.size() < total);
+        for (FiltererClears.Way way : FiltererClears.Way.values()) {
+            String round = what + ", " + way;
+            ResultSet listed = FiltererClears.listOnce(round + ": the node", () -> select(tree, List.of(node)),
+                    searchService);
+            assertEquals(round + ": the node lists its items", filtered, itemsOf(listed.result()));
+            assertTrue(round + ": the node filters", filters.getActiveFilters().containsKey(slot));
+            assertEquals(round + ": the node is selected", 1, selectionCount(tree));
+
+            ResultSet cleared = FiltererClears.clear(way, filterer, searchService);
+            assertEquals(round + ": the clear lists the whole case", total, cleared.size());
+            assertFalse(round + ": the filter of the tree goes", filters.getActiveFilters().containsKey(slot));
+            assertEquals(round + ": the tree keeps no selection", 0, selectionCount(tree));
+            check.accept(cleared);
+        }
+        LOGGER.info("T260 FI-15: {} ({} items) lost its selection with each clear, one listing each", what,
+                filtered.size());
+    }
+
+    /**
+     * Every filter out, the timeline view of the table off and the whole case
+     * listed, whatever an earlier test left; returns its number of items.
+     */
+    private int listTheWholeCase() {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            filters.clearAll();
+            searchService.clearTimelineView();
+        });
+        SearchBarDriver.runSearch(MainWindow.bot(), "", SEARCH_TIMEOUT_MS);
+        waitUntil("the listings must end", () -> !searchJobRunning(), SEARCH_TIMEOUT_MS);
+        return searchService.getCurrent().size();
+    }
+
+    /**
+     * The category without subcategories, at most two levels down, with the
+     * fewest items, at least one and fewer than {@code total}, or
+     * {@code null}.
+     */
+    private TreeItem smallestLeafCategory(SWTBotTree tree, int total) {
+        waitUntil("the category tree must list the categories", () -> UIThreadRunnable.syncExec(
+                (BoolResult) () -> tree.widget.getItemCount() > 0 && tree.widget.getItem(0).getItemCount() > 0),
+                WAIT_MS);
+        TreeItem root = UIThreadRunnable.syncExec((Result<TreeItem>) () -> tree.widget.getItem(0));
+        TreeItem best = null;
+        int fewest = Integer.MAX_VALUE;
+        for (TreeItem child : expand(tree, root)) {
+            List<TreeItem> candidates = isLeaf(child) ? List.of(child) : expand(tree, child);
+            for (TreeItem candidate : candidates) {
+                int count = UIThreadRunnable.syncExec((Result<Integer>) () -> ((Category) candidate.getData())
+                        .getNumItems());
+                if (isLeaf(candidate) && count > 0 && count < total && count < fewest) {
+                    best = candidate;
+                    fewest = count;
+                }
+            }
+        }
+        return best;
+    }
+
+    private static boolean isLeaf(TreeItem item) {
+        return UIThreadRunnable.syncExec(
+                (BoolResult) () -> item.getData() instanceof Category category && category.getChildren().isEmpty());
+    }
+
+    private static int selectionCount(SWTBotTree tree) {
+        return UIThreadRunnable.syncExec((Result<Integer>) () -> tree.widget.getSelectionCount());
     }
 
     // ------------------------------------------------------------------
