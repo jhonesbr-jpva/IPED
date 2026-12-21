@@ -9,13 +9,16 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.slf4j.LoggerFactory;
 
 /**
  * The lines one class of the product logs at WARN and above while a test runs
  * (task T225: the log of the UI without the {@code Error rendering field}
- * WARN of the results table).
+ * WARN of the results table), or every class of a package
+ * ({@link #startPackage}, task T257: the log of the RCP without ERROR).
  *
  * <p>
  * The RCP logs through SLF4J into the log4j 2 core that {@code iped.rcp.libs}
@@ -33,6 +36,9 @@ final class UiLogCapture implements AutoCloseable {
 
     private static final String PATTERN = "%level %logger - %msg%n%ex{3}"; //$NON-NLS-1$
 
+    /** The first line of a record of {@link #PATTERN}: the level, the logger and the message. */
+    private static final Pattern RECORD = Pattern.compile("(TRACE|DEBUG|INFO|WARN|ERROR|FATAL) (\\S+) - (.*)"); //$NON-NLS-1$
+
     private final StringWriter text = new StringWriter();
     private final List<Runnable> undo = new ArrayList<>();
     private final Log4j log4j;
@@ -40,14 +46,19 @@ final class UiLogCapture implements AutoCloseable {
     private final Object least;
     private final int contexts;
 
-    private UiLogCapture(Class<?> loggerClass, String levelName) throws ReflectiveOperationException {
-        String loggerName = loggerClass.getName();
-        log4j = new Log4j(LoggerFactory.getLogger(loggerClass).getClass().getClassLoader());
+    /**
+     * @param loggerName the logger whose lines are captured: a class, or a
+     *                   package whose loggers are all captured
+     * @param anchor     a class whose class loaders reach log4j (the one of
+     *                   its SLF4J logger) and its logger context
+     */
+    private UiLogCapture(String loggerName, Class<?> anchor, String levelName) throws ReflectiveOperationException {
+        log4j = new Log4j(LoggerFactory.getLogger(anchor).getClass().getClassLoader());
         least = log4j.levelNamed(levelName);
         appender = log4j.newAppender("iped-rcp-test-capture-" + System.identityHashCode(this), text); //$NON-NLS-1$
         int attached = 0;
         try {
-            for (Object context : log4j.contexts(loggerClass)) {
+            for (Object context : log4j.contexts(anchor)) {
                 attach(context, loggerName);
                 attached++;
             }
@@ -79,16 +90,32 @@ final class UiLogCapture implements AutoCloseable {
      * logger is set to that level while the capture runs.
      */
     static UiLogCapture start(Class<?> loggerClass, String levelName) {
+        return start(loggerClass.getName(), loggerClass, levelName);
+    }
+
+    /**
+     * Starts capturing the lines every logger of the package
+     * {@code packageName} ({@code iped.rcp}: the log of the RCP) logs at WARN
+     * and above, in every logger context of log4j (task T257: no ERROR of the
+     * UI while the listings of a query that does not parse list nothing).
+     * Read the lines by level: a {@code -Dui.log4j} that gives the package a
+     * more verbose level keeps it.
+     */
+    static UiLogCapture startPackage(String packageName) {
+        return start(packageName, UiLogCapture.class, "WARN"); //$NON-NLS-1$
+    }
+
+    private static UiLogCapture start(String loggerName, Class<?> anchor, String levelName) {
         UiLogCapture capture;
         try {
-            capture = new UiLogCapture(loggerClass, levelName);
+            capture = new UiLogCapture(loggerName, anchor, levelName);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            throw new AssertionError("could not capture the log of " + loggerClass.getName()
+            throw new AssertionError("could not capture the log of " + loggerName
                     + " through the log4j 2 core of iped.rcp.libs: " + e, e);
         }
         if (capture.contexts == 0) {
             capture.close();
-            throw new AssertionError("log4j has no logger context for " + loggerClass.getName());
+            throw new AssertionError("log4j has no logger context for " + loggerName);
         }
         return capture;
     }
@@ -140,6 +167,35 @@ final class UiLogCapture implements AutoCloseable {
     /** The lines captured so far. */
     String text() {
         return text.toString();
+    }
+
+    /**
+     * The records captured so far at {@code level} ({@code ERROR},
+     * {@code WARN}...), each its text: the line {@code LEVEL logger - message}
+     * and the lines after it up to the next record — the rest of a message of
+     * several lines, and the frames of a throwable, which the pattern of the
+     * capture prints as lines starting with a tab and {@code at } (task T257).
+     */
+    List<String> recordsAt(String level) {
+        List<String> found = new ArrayList<>();
+        StringBuilder current = null;
+        String currentLevel = null;
+        for (String line : text().split("\\R")) { //$NON-NLS-1$
+            Matcher record = RECORD.matcher(line);
+            if (record.matches()) {
+                if (current != null && level.equals(currentLevel)) {
+                    found.add(current.toString());
+                }
+                current = new StringBuilder(line);
+                currentLevel = record.group(1);
+            } else if (current != null) {
+                current.append('\n').append(line);
+            }
+        }
+        if (current != null && level.equals(currentLevel)) {
+            found.add(current.toString());
+        }
+        return found;
     }
 
     /** The logger contexts the capture listens to. */

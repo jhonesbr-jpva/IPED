@@ -96,6 +96,7 @@ import iped.rcp.core.filters.DefinedFilter;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.CellText;
+import iped.rcp.core.search.QuerySyntaxException;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.CaseSession;
@@ -169,8 +170,11 @@ import iped.rcp.views.trees.BookmarkTreePart;
  * table widens the visible range to the time stamps of its items (TL-08);</li>
  * <li>{@code o_}: the range of an older selection, read after the range of a
  * newer one, is dropped (TL-08; wave 5 integration);</li>
- * <li>{@code p_}: after a search that does not parse, a filter of the chart
- * stays in its slot and opens no dialog (wave 5 integration);</li>
+ * <li>{@code p_}: a search that does not parse lists nothing and the chart
+ * counts no item; a filter of the chart then stays in its slot, the listing
+ * after it lists nothing, and the chart, filtering, counts no item, without a
+ * dialog nor an ERROR in the log of the RCP (wave 5 integration; task T257,
+ * BU-08);</li>
  * <li>{@code q_}: the gestures of the intervals the inventory marked manual
  * (TL-02; task T142): a Shift+drag started inside an interval extends it, one
  * from right to left defines nothing, the menu of the interval highlights its
@@ -227,6 +231,9 @@ public class TimelinePartTest {
     private static final String SUBPLOT_B = "T100 subplot B";
     /** A click on the range axis: this many points left of the data area (the axis ticks are 4 points long). */
     private static final int TICK_POINTS = 6;
+
+    /** A query that does not parse, an open parenthesis (leg {@code p_}, task T257). */
+    private static final String UNPARSABLE = "type:pdf AND (";
 
     private final SWTBot bot = MainWindow.bot();
     private final List<Menu> opened = new CopyOnWriteArrayList<>();
@@ -1018,25 +1025,40 @@ public class TimelinePartTest {
 
     /**
      * A search of the bar that does not parse stays the query of the listings
-     * (task T222), so the listing after a filter of the chart fails: the
-     * filter of the chart stays in its slot, as the filters of the other
-     * filterers do, and no dialog of the chart opens, as the legacy listings
-     * show none (wave 5 integration, 2026-12-18; finding of the cross-lane
-     * audit; the empty listing of such a query is task T257).
+     * (task T222), and lists nothing (task T257, inventory BU-08): the table
+     * lists the empty result set and the chart counts it, without a bar. Then
+     * a filter of the chart: it stays in its slot, as the filters of the other
+     * filterers do (wave 5 integration, 2026-12-18; finding of the cross-lane
+     * audit), the listing after it lists nothing, and the chart, which counts
+     * the query of the listings without its own filter while it filters
+     * ({@code TimelineAggregator.base}), counts no item either. No dialog
+     * opens, as the legacy listings show none, and the log of the RCP gets no
+     * ERROR: the search service and the chart log the message of the parser
+     * in WARN lines.
      */
     @Test
-    public void p_aSearchThatDoesNotParseLeavesTheFilterOfTheChartInItsSlotWithoutADialog() throws Exception {
+    public void p_aSearchThatDoesNotParseListsNothingAndTheFilterOfTheChartStaysInItsSlotWithoutADialog()
+            throws Exception {
         long period = busiestDay();
         String errorTitle = Messages.getString("TimeLineGraph.errorTitle");
-        try {
+        try (UiLogCapture rcpLog = UiLogCapture.startPackage("iped.rcp")) {
+            long installs = ui(canvas::installs);
             // the search of the bar, without the bar (its own dialog is DV-135): the service takes the query as
-            // the query of the listings before it fails
+            // the query of the listings, lists its empty result set, then fails
             try {
-                search.runSearch("type:pdf AND (");
+                search.runSearch(UNPARSABLE);
                 throw new AssertionError("the search was expected not to parse");
-            } catch (IllegalArgumentException expected) {
-                // the query does not parse
+            } catch (QuerySyntaxException expected) {
+                assertEquals("the query that does not parse", UNPARSABLE, expected.queryText());
             }
+            ResultSet empty = search.getCurrent();
+            assertEquals("the search lists nothing", 0, empty.size());
+            assertEquals("the query of the listings", UNPARSABLE, empty.queryText());
+            waitInstall(installs);
+            settle();
+            assertNoItemCounted("after the search");
+
+            installs = ui(canvas::installs);
             ui(() -> {
                 state().addInterval(Interval.of(period, period + DAY - 1));
                 part.actions().filterIntervals();
@@ -1045,10 +1067,30 @@ public class TimelinePartTest {
             waitFor("the filter of the chart is put in its slot",
                     () -> ui(() -> filters.getActiveFilters().containsKey(TimelineState.SLOT)));
             waitFor("the Job of the filter of the chart ends", () -> !hasJob("timeline-filter"));
-            ui(() -> null);
+            ResultSet filtered = waitListing(empty);
+            assertEquals("the listing after the filter of the chart lists nothing", 0, filtered.size());
+            assertEquals(UNPARSABLE, filtered.queryText());
+            waitInstall(installs);
+            settle();
+            assertNoItemCounted("while the chart filters");
             assertEquals("no dialog of the chart", null, ui(() -> findShell(errorTitle)));
             assertTrue("the filter of the chart stays in its slot",
                     ui(() -> filters.getActiveFilters().containsKey(TimelineState.SLOT)));
+
+            List<String> errors = rcpLog.recordsAt("ERROR");
+            assertTrue("no ERROR in the log of the RCP: " + errors, errors.isEmpty());
+            List<String> warnings = rcpLog.recordsAt("WARN");
+            assertTrue("the search service logs the query that does not parse: " + warnings,
+                    warnings.stream().anyMatch(record -> record.contains(SearchService.class.getName())
+                            && record.contains("does not parse")));
+            assertTrue("the chart that filters logs that it counts no item: " + warnings,
+                    warnings.stream().anyMatch(record -> record.contains(TimelineAggregator.class.getName())
+                            && record.contains("counts no item")));
+            for (String record : warnings) {
+                if (record.contains("does not parse")) {
+                    assertFalse("the WARN has no stack: " + record, record.contains("\n\tat "));
+                }
+            }
         } finally {
             ui(() -> {
                 Shell dialog = findShell(errorTitle);
@@ -2321,6 +2363,19 @@ public class TimelinePartTest {
 
     private void waitInstall(long installs) {
         waitFor("the chart did not count again", () -> ui(() -> canvas.installs() > installs && !canvas.isLoading()));
+    }
+
+    /** The chart shows the counts of no item: no bar and no text (task T257). */
+    private void assertNoItemCounted(String what) {
+        ui(() -> {
+            Counts counts = canvas.counts();
+            assertNotNull(what + ": the chart shows its counts", counts);
+            assertEquals(what + ": the items counted", 0, counts.items());
+            canvas.render();
+            assertTrue(what + ": no bar", canvas.bars().isEmpty());
+            assertNull(what + ": no text in place of the chart", canvas.message());
+            return null;
+        });
     }
 
     /**

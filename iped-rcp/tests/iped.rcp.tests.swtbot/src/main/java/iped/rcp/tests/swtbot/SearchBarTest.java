@@ -24,9 +24,16 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
+import org.apache.lucene.index.Term;
+import org.apache.lucene.search.Query;
+import org.apache.lucene.search.TermQuery;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
+import org.eclipse.e4.ui.workbench.modeling.EPartService;
+import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.jface.dialogs.IDialogConstants;
+import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
@@ -36,7 +43,12 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableItem;
+import org.eclipse.swt.widgets.ToolBar;
+import org.eclipse.swt.widgets.ToolItem;
+import org.eclipse.swt.widgets.Tree;
+import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.BoolResult;
@@ -47,6 +59,7 @@ import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotButton;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotShell;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
+import org.eclipse.swtbot.swt.finder.widgets.SWTBotToolbarToggleButton;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
@@ -61,21 +74,28 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import iped.data.IItemId;
+import iped.engine.data.Category;
 import iped.engine.data.IPEDMultiSource;
 import iped.engine.data.IPEDSource;
+import iped.engine.search.IPEDSearcher;
+import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.bookmarks.CheckedCount;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
+import iped.rcp.core.metadata.FieldGroups;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.rcp.views.ResultsTablePart;
 import iped.rcp.views.SearchBarPart;
 import iped.rcp.views.SearchHistory;
 import iped.rcp.views.common.ProgressPopup;
+import iped.rcp.views.gallery.GalleryPart;
+import iped.rcp.views.trees.CategoryTreePart;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IResultSetFilter;
 
@@ -154,6 +174,16 @@ import iped.viewers.api.IResultSetFilter;
  * and shows in the field the query without the blanks at its ends, and the
  * query of a canceled search stays the query the next refresh lists, the one
  * the bar shows, as the legacy {@code searchText}.
+ *
+ * <p>
+ * A query that does not parse (task T257, inventory BU-08; legacy
+ * {@code AppListener.java:61,88-102}): the search of the bar lists nothing,
+ * with the error dialog of the bar (DV-135), and so do the listings after it
+ * — a category chosen in the tree, the recount of the facet panel, the
+ * timeline view of the table —, without a dialog nor an ERROR in the log of
+ * the RCP ({@link UiLogCapture}), until a search that parses lists with the
+ * filter. The test puts back the filters, the timeline view, the listing of
+ * the whole case and the parts it showed.
  */
 public class SearchBarTest {
 
@@ -198,6 +228,21 @@ public class SearchBarTest {
     private static final List<String> KEYWORDS = List.of(FOLDERS, "t200 palavra-chave ação", "t200 última");
     /** The history of the T200 tests, the most recent query first. */
     private static final List<String> T200_HISTORY = List.of("t200 newer", "t200 older");
+
+    /** The query of the T257 test: it does not parse (an open parenthesis). */
+    private static final String UNPARSABLE = "type:pdf AND (";
+    /** The parts of the left stack (the trees), one of which the T257 test shows and then puts back. */
+    private static final List<String> LEFT_PARTS = List.of("iped.rcp.views.part.evidencetree",
+            "iped.rcp.views.part.categorytree", "iped.rcp.views.part.bookmarktree", "iped.rcp.views.part.aifilters");
+    /** The part of the category tree (task T257). */
+    private static final String CATEGORY_PART_ID = LEFT_PARTS.get(1);
+    /** The parts of the right stack (the facet panel and the filters panel), put back after the T257 test. */
+    private static final List<String> RIGHT_PARTS = List.of(FacetPanelTest.FACETS_PART_ID,
+            FacetPanelTest.FILTERS_PART_ID);
+    private static final String RESULTS_TAB = Messages.getString("App.Table");
+    private static final String GALLERY_TAB = Messages.getString("App.Gallery");
+    /** The logger of the RCP, whose lines the T257 test reads (no ERROR). */
+    private static final String RCP_LOGGERS = "iped.rcp";
 
     private final SWTBot bot = MainWindow.bot();
 
@@ -386,6 +431,139 @@ public class SearchBarTest {
                 history.contains(TYPED_PDF_QUERY));
         LOGGER.info("T222 BU-02: '{}' was searched as '{}', listed with {} rows, and the history starts with '{}'",
                 TYPED_PDF_QUERY, PDF_QUERY, table.rowCount(), history.get(0));
+    }
+
+    // ------------------------------------------------------------------
+    // T257: a query that does not parse
+
+    /**
+     * BU-08 (task T257; legacy {@code AppListener.updateFileListing}, which
+     * empties the result before the searcher of the query fails and only
+     * prints the failure, {@code AppListener.java:61,88-102}): Enter on a
+     * query that does not parse lists nothing — the table, the gallery and
+     * the count of the status line empty — and the bar shows the error dialog
+     * of the legacy searcher with the message of the parser (DV-135, to be
+     * approved at T058); the query stays out of the history (DV-74). It is
+     * the query of the listings (task T222), so a category chosen in the
+     * tree, the recount of the facet panel — with values filtered before the
+     * search, so the recount lists again without the facet filter — and the
+     * timeline view of the table, on and off, list nothing either, each
+     * without a dialog. Meanwhile the log of the RCP gets no ERROR, and the
+     * search service logs the message of the parser in WARN lines without
+     * the stack, one per listing. The next search, which parses, lists the
+     * items of the category.
+     */
+    @Test
+    public void aQueryThatDoesNotParseListsNothingAndSoDoTheListingsAfterItUntilASearchThatParses()
+            throws Exception {
+        SWTBot main = MainWindow.bot();
+        String leftBefore = visiblePartOf(LEFT_PARTS);
+        String rightBefore = visiblePartOf(RIGHT_PARTS);
+        try {
+            ui(() -> {
+                filters.clearAll();
+                searchService.clearTimelineView();
+            });
+            main.cTabItem(RESULTS_TAB).activate();
+            SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+            int total = searchService.getCurrent().size();
+            assumeTrue("the case needs items", total > 2);
+            TreeItem categoryNode = smallestLeafCategory(total);
+            assumeTrue("the case needs a category without subcategories, with items and fewer than the case",
+                    categoryNode != null);
+            Category category = ui(() -> (Category) categoryNode.getData());
+            // two categories filtered in the facet panel before the search: the recount lists without them
+            filterTwoFacetValues();
+            List<String> history = ui(SearchHistory::load);
+
+            String parserMessage;
+            int warnings;
+            try (UiLogCapture rcpLog = UiLogCapture.startPackage(RCP_LOGGERS)) {
+                // (1) the search of the bar: nothing listed, and the dialog of the bar
+                ResultSet before = searchService.getCurrent();
+                assertTrue("Enter must search for the query typed", startsASearch(() -> {
+                    Combo field = queryCombo();
+                    field.setText(UNPARSABLE);
+                    field.notifyListeners(SWT.DefaultSelection, new Event());
+                }));
+                parserMessage = closeTheSyntaxErrorDialog();
+                ResultSet listed = waitForTheEmptyListing("the search that does not parse", before);
+                assertEquals("the query that does not parse stays out of the history (DV-74)", history,
+                        ui(SearchHistory::load));
+                assertNotNull("the facet filter stays in its slot",
+                        filters.getResultSetFilter(FilterStateService.METADATA));
+                assertTheGalleryIsEmpty(main);
+
+                // (2) a category chosen in the tree
+                selectInTree(categoryNode);
+                listed = waitForTheEmptyListing("the category chosen in the tree", listed);
+                assertNotNull("the filter of the category is in its slot",
+                        filters.getQueryFilter(FilterStateService.CATEGORIES));
+
+                // (3) the recount of the facet panel, which lists again without its filter
+                showPart(FacetPanelTest.FACETS_PART_ID);
+                SWTBotButton update = main.buttonWithId(FacetPanelTest.UPDATE_ID);
+                QuietButton.click(update);
+                listed = waitForTheEmptyListing("the recount of the facet panel", listed);
+                waitUntil(() -> "the recount must end without values: " + facetValueCount() + " values",
+                        () -> update.isEnabled() && facetValueCount() == 0, SEARCH_TIMEOUT_MS);
+                assertNull("the recount takes the facet filter out",
+                        filters.getResultSetFilter(FilterStateService.METADATA));
+
+                // (4) the timeline view of the table, on and off
+                main.cTabItem(RESULTS_TAB).activate();
+                timelineToggle().click();
+                listed = waitForTheEmptyListing("the timeline view on", listed);
+                assertTrue("the timeline view is on", searchService.isTimelineView());
+                timelineToggle().click();
+                listed = waitForTheEmptyListing("the timeline view off", listed);
+                assertFalse("the timeline view is off", searchService.isTimelineView());
+
+                List<String> errors = rcpLog.recordsAt("ERROR");
+                assertTrue("no ERROR in the log of the RCP: " + errors, errors.isEmpty());
+                List<String> unparsable = rcpLog.recordsAt("WARN").stream()
+                        .filter(record -> record.contains(SearchService.class.getName())
+                                && record.contains("does not parse"))
+                        .toList();
+                warnings = unparsable.size();
+                assertTrue("a WARN for each of the five listings of the query: " + unparsable, warnings >= 5);
+                for (String record : unparsable) {
+                    assertTrue("the WARN carries the message of the parser '" + parserMessage + "': " + record,
+                            record.contains(parserMessage));
+                    assertFalse("the WARN has no stack: " + record, record.contains("\n\tat "));
+                }
+            }
+
+            // (5) the next search, which parses, lists the items of the category
+            Query ofTheCategory = new TermQuery(new Term(IndexItem.CATEGORY, IndexItem.normalize(category.getName(),
+                    true)));
+            IPEDSearcher legacy = new IPEDSearcher(sessions.getSession().getSource(), ofTheCategory);
+            legacy.setNoScoring(true);
+            int items = legacy.multiSearch().getLength();
+            SWTBotTable listing = SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+            assertEquals("the search that parses lists the items of the category " + category.getName(), items,
+                    listing.rowCount());
+            waitUntil(() -> "the status line counts the items of the category: '" + statusCount() + "'",
+                    () -> TriageFlowTest.countText(items).equals(statusCount()), WAIT_MS);
+            LOGGER.info("T257 BU-08: '{}' listed nothing with the dialog of the bar, and so did the category {},"
+                    + " the recount and the timeline view, without a dialog nor an ERROR ({} WARN lines with the"
+                    + " message of the parser '{}'); the search that parsed listed the {} items of the category",
+                    UNPARSABLE, category.getName(), warnings, parserMessage, items);
+        } finally {
+            closeTheSyntaxErrorDialogIfOpen();
+            ui(() -> {
+                filters.clearAll();
+                searchService.clearTimelineView();
+            });
+            main.cTabItem(RESULTS_TAB).activate();
+            SearchBarDriver.runSearch(main, "", SEARCH_TIMEOUT_MS);
+            if (leftBefore != null) {
+                showPart(leftBefore);
+            }
+            if (rightBefore != null) {
+                showPart(rightBefore);
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1261,6 +1439,292 @@ public class SearchBarTest {
                 Files.write(file, before);
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // a query that does not parse (task T257)
+
+    /**
+     * Waits until the session lists the empty result set of
+     * {@link #UNPARSABLE}, newer than {@code before}: no row in the table, the
+     * count of the status line at zero, no listing running; and checks that no
+     * dialog opened.
+     */
+    private ResultSet waitForTheEmptyListing(String what, ResultSet before) {
+        Table table = (Table) MainWindow.control(TriageFlowTest.RESULTS_TABLE_ID);
+        assertNotNull("the results table has its widget id", table);
+        String zero = TriageFlowTest.countText(0);
+        waitUntil(() -> {
+            ResultSet current = searchService.getCurrent();
+            return what + ": the session lists " + (current == null ? "nothing"
+                    : "'" + current.queryText() + "' with " + current.size() + " items (generation "
+                            + current.generation() + ", before " + before.generation() + ")")
+                    + ", the table " + ui(table::getItemCount) + " rows, the status line '" + statusCount() + "'";
+        }, () -> {
+            ResultSet current = searchService.getCurrent();
+            return current != null && current.generation() > before.generation()
+                    && UNPARSABLE.equals(current.queryText()) && current.size() == 0
+                    && ui(table::getItemCount) == 0 && zero.equals(statusCount()) && !searchJobRunning()
+                    && !timelineViewJobRunning();
+        }, SEARCH_TIMEOUT_MS);
+        assertEquals(what + ": no dialog may open", List.of(), modalDialogs());
+        return searchService.getCurrent();
+    }
+
+    /** Whether the job of the timeline view of the table runs ({@code SearchJobs.setTimelineView}). */
+    private static boolean timelineViewJobRunning() {
+        String name = Messages.getString("App.ToggleTimelineView");
+        return Stream.of(Job.getJobManager().find(null)).anyMatch(job -> name.equals(job.getName()));
+    }
+
+    /** The text of the count of the status line. */
+    private static String statusCount() {
+        Control status = MainWindow.control(TriageFlowTest.STATUS_COUNT_ID);
+        return status instanceof Label label ? ui(label::getText) : null;
+    }
+
+    /** The titles of the visible modal shells other than the main window: the dialogs open. */
+    private static List<String> modalDialogs() {
+        return ui(() -> {
+            List<String> titles = new ArrayList<>();
+            Shell main = mainShell();
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (shell != main && !shell.isDisposed() && shell.isVisible()
+                        && (shell.getStyle() & (SWT.APPLICATION_MODAL | SWT.PRIMARY_MODAL | SWT.SYSTEM_MODAL)) != 0) {
+                    titles.add(shell.getText());
+                }
+            }
+            return titles;
+        });
+    }
+
+    /** The visible shell of the syntax error dialog of the bar ({@code UISearcher.Error.Title}), or {@code null}. */
+    private static Shell syntaxErrorDialog() {
+        String title = Messages.getString("UISearcher.Error.Title");
+        return ui(() -> {
+            for (Shell shell : Display.getDefault().getShells()) {
+                if (!shell.isDisposed() && shell.isVisible() && title.equals(shell.getText())) {
+                    return shell;
+                }
+            }
+            return null;
+        });
+    }
+
+    /**
+     * Waits for the syntax error dialog of the bar, checks its message — the
+     * legacy {@code UISearcher.Error.Msg} and the message of the parser —,
+     * presses OK, waits for it to close and returns the message of the parser.
+     */
+    private String closeTheSyntaxErrorDialog() {
+        waitUntil("the syntax error dialog of the bar must open (DV-135)", () -> syntaxErrorDialog() != null,
+                SEARCH_TIMEOUT_MS);
+        Shell dialog = syntaxErrorDialog();
+        String prefix = Messages.getString("UISearcher.Error.Msg") + " ";
+        String message = ui(() -> labelStartingWith(dialog, prefix));
+        assertNotNull("the dialog shows the legacy message with the one of the parser", message);
+        String parserMessage = message.substring(prefix.length()).trim();
+        assertFalse("the message of the parser", parserMessage.isEmpty());
+        SWTBotShell shell = new SWTBotShell(dialog);
+        shell.bot().button(IDialogConstants.OK_LABEL).click();
+        bot.waitUntil(Conditions.shellCloses(shell), WAIT_MS);
+        // the first line: the WARN of the service carries the whole message
+        return parserMessage.lines().findFirst().orElse(parserMessage);
+    }
+
+    /** Closes a syntax error dialog a failed test left open. */
+    private static void closeTheSyntaxErrorDialogIfOpen() {
+        Shell dialog = syntaxErrorDialog();
+        if (dialog != null) {
+            new SWTBotShell(dialog).close();
+        }
+    }
+
+    /** UI thread: the text of the first label under {@code parent} that starts with {@code prefix}, or {@code null}. */
+    private static String labelStartingWith(Composite parent, String prefix) {
+        for (Control child : parent.getChildren()) {
+            if (child instanceof Label label && label.getText().startsWith(prefix)) {
+                return label.getText();
+            }
+            if (child instanceof Composite composite) {
+                String nested = labelStartingWith(composite, prefix);
+                if (nested != null) {
+                    return nested;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The gallery lists no cell: its tab shows it, and then the tab of the table again. */
+    private void assertTheGalleryIsEmpty(SWTBot main) {
+        main.cTabItem(GALLERY_TAB).activate();
+        try {
+            waitUntil(() -> "the gallery must list no cell: " + galleryCells(), () -> galleryCells() == 0, WAIT_MS);
+        } finally {
+            main.cTabItem(RESULTS_TAB).activate();
+        }
+    }
+
+    /** The cells of the gallery: those of its group (none without the group), or -1 without the gallery. */
+    private static int galleryCells() {
+        Control control = MainWindow.control(GalleryPart.GALLERY_WIDGET_ID);
+        if (!(control instanceof Gallery gallery)) {
+            return -1;
+        }
+        return ui(() -> gallery.isDisposed() ? -1 : gallery.getItemCount() == 0 ? 0 : gallery.getItem(0).getItemCount());
+    }
+
+    /** The toggle of the timeline view in the toolbar of the results table, to click while its tab shows. */
+    private static SWTBotToolbarToggleButton timelineToggle() {
+        ToolItem item = ui(() -> findToolItem(mainShell(), ResultsTablePart.TIMELINE_TOGGLE_WIDGET_ID));
+        assertNotNull("the toggle of the timeline view of the results table", item);
+        return new SWTBotToolbarToggleButton(item);
+    }
+
+    /** UI thread: the tool item under {@code parent} with the SWTBot id {@code id}, or {@code null}. */
+    private static ToolItem findToolItem(Composite parent, String id) {
+        if (parent instanceof ToolBar toolBar) {
+            for (ToolItem item : toolBar.getItems()) {
+                if (id.equals(item.getData(SWTBOT_KEY))) {
+                    return item;
+                }
+            }
+        }
+        for (Control child : parent.getChildren()) {
+            if (child instanceof Composite composite) {
+                ToolItem found = findToolItem(composite, id);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * In the facet panel, the categories counted over the listing and the two
+     * first of them filtered: the facet filter in its slot and the listing
+     * narrowed by it.
+     */
+    private void filterTwoFacetValues() {
+        SWTBot main = MainWindow.bot();
+        showPart(FacetPanelTest.FACETS_PART_ID);
+        main.comboBoxWithId(FacetPanelTest.GROUP_ID).setSelection(Messages.getString(FieldGroups.ALL_GROUP));
+        main.comboBoxWithId(FacetPanelTest.FIELD_ID).setSelection(FieldGroups.labelOf(BasicProps.CATEGORY));
+        SWTBotButton update = main.buttonWithId(FacetPanelTest.UPDATE_ID);
+        waitUntil(() -> "the facet panel must count the categories: " + facetValueCount() + " values",
+                () -> update.isEnabled() && facetValueCount() >= 2, SEARCH_TIMEOUT_MS);
+        long before = searchService.getCurrent().generation();
+        main.tableWithId(FacetPanelTest.VALUES_ID).select(0, 1);
+        main.buttonWithId(FacetPanelTest.FILTER_ID).click();
+        waitUntil("the facet filter must list the case again", () -> {
+            ResultSet current = searchService.getCurrent();
+            return current != null && current.generation() > before && !searchJobRunning();
+        }, SEARCH_TIMEOUT_MS);
+        assertNotNull("the facet filter is in its slot", filters.getResultSetFilter(FilterStateService.METADATA));
+    }
+
+    /** The values the facet panel lists. */
+    private static int facetValueCount() {
+        Control values = MainWindow.control(FacetPanelTest.VALUES_ID);
+        return values instanceof Table table ? ui(table::getItemCount) : -1;
+    }
+
+    /**
+     * The category without subcategories, at most two levels down the tree,
+     * with the fewest items, at least one and fewer than {@code total}, or
+     * {@code null} (the category tree shown).
+     */
+    private TreeItem smallestLeafCategory(int total) {
+        showPart(CATEGORY_PART_ID);
+        Tree tree = categoryTree();
+        waitUntil("the category tree must list the categories",
+                () -> ui(() -> tree.getItemCount() > 0 && tree.getItem(0).getItemCount() > 0), WAIT_MS);
+        TreeItem root = ui(() -> tree.getItem(0));
+        TreeItem best = null;
+        int fewest = Integer.MAX_VALUE;
+        for (TreeItem child : expand(tree, root)) {
+            List<TreeItem> candidates = isLeafCategory(child) ? List.of(child) : expand(tree, child);
+            for (TreeItem candidate : candidates) {
+                int count = ui(() -> candidate.getData() instanceof Category category ? category.getNumItems() : 0);
+                if (isLeafCategory(candidate) && count > 0 && count < total && count < fewest) {
+                    best = candidate;
+                    fewest = count;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** The tree of the category tree part. */
+    private static Tree categoryTree() {
+        Control tree = MainWindow.control(CategoryTreePart.TREE_WIDGET_ID);
+        assertTrue("the category tree has its widget id: " + tree, tree instanceof Tree);
+        return (Tree) tree;
+    }
+
+    /** Expands {@code item} as a click on its arrow does, and returns its children once filled. */
+    private List<TreeItem> expand(Tree tree, TreeItem item) {
+        ui(() -> {
+            if (!item.getExpanded()) {
+                Event event = new Event();
+                event.item = item;
+                tree.notifyListeners(SWT.Expand, event);
+                item.setExpanded(true);
+            }
+        });
+        waitUntil("the node must show its children", () -> ui(() -> {
+            TreeItem[] children = item.getItems();
+            // a node not yet expanded holds one empty item
+            return children.length == 0 || children[0].getData() != null;
+        }), WAIT_MS);
+        return ui(() -> List.of(item.getItems()));
+    }
+
+    private static boolean isLeafCategory(TreeItem item) {
+        return ui(() -> item.getData() instanceof Category category && category.getChildren().isEmpty());
+    }
+
+    /** Selects {@code node} of the category tree as a click does: the node selected, then one selection event. */
+    private static void selectInTree(TreeItem node) {
+        ui(() -> {
+            Tree tree = node.getParent();
+            tree.setSelection(node);
+            Event event = new Event();
+            event.item = node;
+            tree.notifyListeners(SWT.Selection, event);
+        });
+    }
+
+    /** The part among {@code partIds} that shows now, or {@code null}. */
+    private static String visiblePartOf(List<String> partIds) {
+        return ui(() -> {
+            EPartService parts = partService();
+            for (String id : partIds) {
+                MPart part = parts.findPart(id);
+                if (part != null && parts.isPartVisible(part)) {
+                    return id;
+                }
+            }
+            return null;
+        });
+    }
+
+    /** Brings the part {@code partId} to the top of its stack. */
+    private static void showPart(String partId) {
+        ui(() -> {
+            partService().showPart(partId, PartState.VISIBLE);
+        });
+    }
+
+    /** UI thread: the part service of the main window. */
+    private static EPartService partService() {
+        Shell shell = mainShell();
+        if (shell == null) {
+            throw new IllegalStateException("the main window must be open");
+        }
+        return ((MWindow) shell.getData("modelElement")).getContext().get(EPartService.class);
     }
 
     // ------------------------------------------------------------------
