@@ -290,6 +290,15 @@ public class ResultsTablePart {
     private int leftCount;
 
     /**
+     * The highlight of a selection of the specialized views whose slices are
+     * still giving its rows to the widget (task T263), or {@code null}: until
+     * it ends, the keys, the menus and a new result set act on the rows it
+     * highlights ({@link #highlightedRows}), not on the ones the widget has so
+     * far (in the inverse mode, every row at first). UI thread.
+     */
+    private SpecializedHighlight runningHighlight;
+
+    /**
      * Count of the shared selections this part was given
      * ({@link #onExternalSelection}): the rows of a selection of the
      * specialized views are highlighted only while no newer shared selection
@@ -1410,10 +1419,24 @@ public class ResultsTablePart {
      * they are not read back, since on Windows the read costs a window
      * message per highlighted row (0.2 to 0.6 s over the 502,283 rows of the
      * reference listing; more when the highlighted rows are not contiguous).
+     * While the slices of a highlight of the specialized views are still
+     * giving its rows to the widget ({@link #runningHighlight}, task T263),
+     * they are the rows that highlight was asked for.
      */
     private int[] highlightedRows() {
         ResultSet shown = rendered;
         int count = table.getSelectionCount();
+        SpecializedHighlight running = runningHighlight;
+        if (running != null && shown != null && running.shown == shown && count == running.expected) {
+            // the slices of a highlight of the specialized views are still
+            // giving its rows to the widget, and nothing else changed the
+            // highlighted rows since the last one (T263): a key, a menu or a
+            // new result set acts on the rows it highlights, ascending, not
+            // on the ones given so far (in the inverse mode, every row at
+            // first), as the legacy UI, whose modal progress dialog let
+            // nothing act before the end of the highlight
+            return running.rows.clone();
+        }
         if (shown != null && count > 0 && count == shown.size() && count == table.getItemCount()) {
             return SelectionCarry.allRows(count);
         }
@@ -1496,6 +1519,10 @@ public class ResultsTablePart {
             }
             return;
         }
+        // the user changed the highlighted rows: a highlight of the specialized
+        // views still in progress is given up at its next slice (T263), and
+        // what the widget highlights now is the user's
+        runningHighlight = null;
         int[] rows = highlightedRows();
         // no highlighted row: no lead row either, as before task T151 (the
         // viewers empty and the gallery does not scroll to the row just deselected)
@@ -1807,6 +1834,8 @@ public class ResultsTablePart {
             // the legacy UI (T106)
             setPartSelection(selection);
             linkSelection(rows, rows.length > 0 ? rows[0] : -1, selection);
+            // until it ends, what the user acts on is the highlight asked for
+            runningHighlight = this;
             run();
             if (rows.length > 0 && !table.isDisposed() && rendered == shown) {
                 table.showItem(table.getItem(rows[0]));
@@ -1819,7 +1848,11 @@ public class ResultsTablePart {
             try {
                 slice();
             } catch (RuntimeException | Error e) {
-                // the Job waiting for the highlight does not wait for a failed one
+                // the Job waiting for the highlight does not wait for a failed
+                // one, and the widget tells the highlighted rows again
+                if (runningHighlight == this) {
+                    runningHighlight = null;
+                }
                 done.complete(null);
                 throw e;
             }
@@ -1827,9 +1860,10 @@ public class ResultsTablePart {
 
         private void slice() {
             if (stop.get() || table.isDisposed() || rendered != shown || sharedSelections.get() != sequence
-                    || table.getSelectionCount() != expected) {
+                    || runningHighlight != this || table.getSelectionCount() != expected) {
                 // another result set, a newer shared selection or another
-                // change of the highlighted rows: the highlight is given up
+                // change of the highlighted rows (the user's, too): the
+                // highlight is given up
                 finish("given up");
                 return;
             }
@@ -1888,8 +1922,11 @@ public class ResultsTablePart {
             }
         }
 
-        /** Ends the highlight: whoever waits for it goes on. */
+        /** Ends the highlight: whoever waits for it goes on, and the widget tells the highlighted rows again. */
         private void finish(String how) {
+            if (runningHighlight == this) {
+                runningHighlight = null;
+            }
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("Highlight of a selection of the specialized views {}: {} of {} rows{} in {} slices, {} ms"
                         + " on the UI thread (the longest slice {} ms), {} ms in all", how, next, work.length,

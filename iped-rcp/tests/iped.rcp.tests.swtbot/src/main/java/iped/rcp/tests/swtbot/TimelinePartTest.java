@@ -107,6 +107,7 @@ import iped.rcp.specialized.timeline.TimelineCanvas;
 import iped.rcp.specialized.timeline.TimelineCanvas.Bar;
 import iped.rcp.specialized.timeline.TimelineActions;
 import iped.rcp.specialized.timeline.TimelineMenus;
+import iped.rcp.views.ResultMenu;
 import iped.rcp.views.ResultsTablePart;
 
 /**
@@ -1154,7 +1155,7 @@ public class TimelinePartTest {
             throws Exception {
         assertFalse("the table lists items, not the rows of its timeline view", search.isTimelineView());
         try {
-            DayHighlight day = highlightTheBusiestDay();
+            DayHighlight day = highlightTheBusiestDay(false);
             assertEquals("one row per item", day.items().size(), day.rows().length);
             assertArrayEquals("every row of the items of the day is highlighted", day.rows(), day.highlighted());
             assertTrue("the UI thread was held for " + day.holdMs() + " ms (at most " + MAX_HOLD_MS + " ms)",
@@ -1182,7 +1183,7 @@ public class TimelinePartTest {
             assertTrue("the table lists the rows of its timeline view",
                     view.size() > 0 && view.result().getItem(0) instanceof TimeItemId);
             try {
-                DayHighlight day = highlightTheBusiestDay();
+                DayHighlight day = highlightTheBusiestDay(false);
                 assertTrue("the items of the day have more rows than items in the timeline view ("
                         + day.rows().length + " rows, " + day.items().size() + " items)",
                         day.rows().length > day.items().size());
@@ -1202,12 +1203,54 @@ public class TimelinePartTest {
     }
 
     /**
+     * Task T263 (review of wave 6 lane C): while the table still gives the
+     * rows of a highlight of the chart to the widget in slices, what the keys,
+     * the menus and the bookmark manager act on is the highlight asked for,
+     * not the rows given so far: in the timeline view the busiest day takes
+     * most rows, so the table first highlights every row and then takes the
+     * others out, slice by slice (until the review, an action in those seconds
+     * acted on every row). The legacy UI let nothing act before the end of
+     * the highlight (the modal progress dialog of {@code BitSetHighlightWorker}).
+     */
+    @Test
+    public void t_whileTheTableHighlightsInSlicesTheActionsActOnTheItemsOfTheHighlight() throws Exception {
+        ResultSet listed = search.getCurrent();
+        search.setTimelineView(true);
+        try {
+            ResultSet view = waitListing(listed);
+            assertTrue("the table lists the rows of its timeline view",
+                    view.size() > 0 && view.result().getItem(0) instanceof TimeItemId);
+            try {
+                DayHighlight day = highlightTheBusiestDay(true);
+                assertNotNull("the items the actions act on were read while the table highlighted", day.midway());
+                assertEquals("the keys, the menus and the bookmark manager act on the items of the highlight"
+                        + (day.midwayInProgress() ? ", also between two slices" : ""), day.items(), day.midway());
+                assertArrayEquals("every row of each item of the day is highlighted", day.rows(), day.highlighted());
+                LOGGER.info("T263 review: the items acted on, read {} the slices of the highlight: {} of {} items",
+                        day.midwayInProgress() ? "between" : "after", day.midway().size(), day.items().size());
+            } finally {
+                unhighlight();
+            }
+        } finally {
+            if (search.isTimelineView()) {
+                ResultSet view = search.getCurrent();
+                search.setTimelineView(false);
+                waitListing(view);
+            }
+        }
+    }
+
+    /**
      * What "highlight items in range" of a bar of the busiest day gave (task
      * T263): the items of the oracle of {@code j_}, the rows of the listing
      * that show them, the rows the table highlighted, both ascending, the
-     * longest hold of the UI thread and the milliseconds it all took.
+     * longest hold of the UI thread and the milliseconds it all took; and,
+     * when asked, the items an action would act on, read once the table
+     * started the highlight ({@code null} otherwise), and whether its slices
+     * were still giving the rows to the widget then.
      */
-    private record DayHighlight(Set<ItemId> items, int[] rows, int[] highlighted, long holdMs, long millis) {
+    private record DayHighlight(Set<ItemId> items, int[] rows, int[] highlighted, long holdMs, long millis,
+            Set<ItemId> midway, boolean midwayInProgress) {
     }
 
     /**
@@ -1215,9 +1258,14 @@ public class TimelinePartTest {
      * items of the bars drawn in that day ({@code TimeLineGraph.highlightItensOnPeriod},
      * DS-07(c)/(d)), with nothing highlighted before, and times the UI thread
      * with the probe of T168 from the click on the item of the menu until the
-     * Job of the table ended with the rows highlighted.
+     * Job of the table ended with the rows highlighted. With {@code actMidway},
+     * once the table started the highlight, the items the keys, the menus and
+     * the bookmark manager act on ({@code ResultMenu.managerHighlighted}, the
+     * highlighted rows of the table) are read once, in the same task of the UI
+     * thread as the highlighted row count that tells whether the slices were
+     * still giving the rows to the widget (review of wave 6 lane C).
      */
-    private DayHighlight highlightTheBusiestDay() throws Exception {
+    private DayHighlight highlightTheBusiestDay(boolean actMidway) throws Exception {
         long period = busiestDay();
         showRange(period - 3 * DAY, period + 4 * DAY);
         Bar bar = ui(() -> {
@@ -1251,6 +1299,8 @@ public class TimelinePartTest {
         Menu menu = lastMenu();
         long start = System.nanoTime();
         UiThreadHold hold = new UiThreadHold(Display.getDefault());
+        Set<ItemId> midway = null;
+        boolean midwayInProgress = false;
         try {
             click(menu, "TimeLineGraph.highlightItensOnPeriod");
             waitFor("the shared selection is the highlight of the chart", () -> {
@@ -1259,6 +1309,15 @@ public class TimelinePartTest {
                         && TimelineActions.ORIGIN.equals(context.originPartId())
                         && context.selectedItems().size() == expected.size();
             });
+            if (actMidway) {
+                waitFor("the table starts the highlight", () -> ui(table::getSelectionCount) > 0);
+                Object[] read = ui(() -> new Object[] { table.getSelectionCount() != rows.length,
+                        new HashSet<>(ResultMenu.managerHighlighted(List::of)) });
+                midwayInProgress = (Boolean) read[0];
+                @SuppressWarnings("unchecked")
+                Set<ItemId> acted = (Set<ItemId>) read[1];
+                midway = acted;
+            }
             waitFor("the table highlights every row of the items of the day ("
                     + rows.length + " rows)", () -> Job.getJobManager().find(ResultsTablePart.SPECIALIZED_SELECTION_FAMILY).length == 0
                             && ui(table::getSelectionCount) == rows.length);
@@ -1283,7 +1342,7 @@ public class TimelinePartTest {
             assertEquals("row " + row + " shows its data after the highlight", CellText.rowNumber(row),
                     ui(() -> table.getItem(row).getText(0)));
         }
-        return new DayHighlight(expected, rows, highlighted, hold.longestMs(), millis);
+        return new DayHighlight(expected, rows, highlighted, hold.longestMs(), millis, midway, midwayInProgress);
     }
 
     /**

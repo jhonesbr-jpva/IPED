@@ -938,11 +938,20 @@ public class ChatViewerTest {
     private record Page(String name, Path file, String type, Set<String> terms) {
     }
 
-    /** The first {@code n} files of the listing with a hash, at most 5 MB, of distinct hashes. */
+    /**
+     * The first {@code n} files of the listing with a hash, at most 5 MB, of
+     * distinct hashes. The listing of the open case first: an earlier class
+     * may leave the case just opened again with its listing still running
+     * ({@code CaseSwitchTest}), and the result set of a session is never the
+     * current one of the next (review of wave 6 lane C: since task T145 this
+     * class can start before that listing ends, and its legs skipped).
+     */
     private static List<Listed> listedItems(int n) {
         List<Listed> found = new ArrayList<>();
         Set<String> hashes = new HashSet<>();
-        ResultSet result = service(SearchService.class).getCurrent();
+        SearchService search = service(SearchService.class);
+        waitFor("the open case is listed", () -> search.getCurrent() != null, LOAD_TIMEOUT_MS);
+        ResultSet result = search.getCurrent();
         ItemAccessService access = service(ItemAccessService.class);
         for (int i = 0; result != null && i < result.size() && i < 300 && found.size() < n; i++) {
             IItemId engineId = result.result().getItem(i);
