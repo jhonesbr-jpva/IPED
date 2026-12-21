@@ -1102,7 +1102,7 @@ public final class TimelineCanvas extends Canvas {
     /**
      * Opens the menu of what is under {@code (x, y)}: the items axis, or the
      * chart to the left of it, which splits the chart by bookmark (task T100;
-     * legacy {@code IpedChartPanel.java:274-286}: the {@code AxisEntity} of a
+     * legacy {@code IpedChartPanel.java:274-285}: the {@code AxisEntity} of a
      * range axis, or the chart left of the data area), the date axis, a bar,
      * an interval or the plot of a subplot; nothing in a gap between two
      * subplots.

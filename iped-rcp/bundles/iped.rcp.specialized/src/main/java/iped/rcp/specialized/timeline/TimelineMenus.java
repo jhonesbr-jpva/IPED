@@ -36,9 +36,9 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * Split by bookmark (task T100), the actions over bars take the items of the
  * subplots ({@link TimelineCanvas#shownBookmarks}): a bar, those of its own
  * subplot, as the legacy reads the items of a bar from the dataset of its
- * subplot ({@code DataItemPopupMenu.java:76-84}); the bars drawn in a range,
+ * subplot ({@code DataItemPopupMenu.java:76-83}); the bars drawn in a range,
  * those of every subplot, as the legacy walks the bars of every subplot
- * ({@code HighlightWorker.java:52-67}); the events of the legend, those of
+ * ({@code HighlightWorker.java:52-73}); the events of the legend, those of
  * every subplot (the legacy reads them from the dataset of one subplot only,
  * {@code LegendItemPopupMenu.java:120-133}: DV-145).
  *
@@ -286,7 +286,7 @@ public final class TimelineMenus {
 
     /**
      * The menu of the items axis (task T100; legacy {@code SeriesAxisPopupMenu},
-     * {@code SeriesAxisPopupMenu.java:26-71}): "Do not split chart" and "Split
+     * {@code SeriesAxisPopupMenu.java:25-70}): "Do not split chart" and "Split
      * chart by bookmark", radio items, the second chosen while the chart splits
      * by bookmark (the default); each choice counts the chart again. The split
      * by category, commented out of the legacy menu, is not offered.

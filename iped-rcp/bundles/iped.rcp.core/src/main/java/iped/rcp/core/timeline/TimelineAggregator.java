@@ -671,8 +671,8 @@ public final class TimelineAggregator {
      * {@code base} in one of {@code bookmarks} (task T100): the bars of the
      * subplots of the chart split by bookmark, whose items are those of their
      * bookmark in the base, as each legacy subplot reads the items of its bars
-     * from its own dataset ({@code DataItemPopupMenu.java:76-84},
-     * {@code HighlightWorker.java:52-67}).
+     * from its own dataset ({@code DataItemPopupMenu.java:76-83},
+     * {@code HighlightWorker.java:52-73}).
      *
      * @param bookmarks the bookmarks whose items count, or {@code null} for
      *                  every item of the base

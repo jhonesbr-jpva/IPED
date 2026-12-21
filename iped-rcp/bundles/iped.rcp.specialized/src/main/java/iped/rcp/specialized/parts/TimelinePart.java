@@ -193,7 +193,7 @@ public class TimelinePart {
             // lists again is counted with that listing (RESULTS_CHANGED), as the legacy chart
             // follows the listing the tree asks
             treeUnsubscriber = treeSelection.addListener((names, listing) -> {
-                if (!listing) {
+                if (!listing && !display.isDisposed()) {
                     display.asyncExec(this::treeSelectionChanged);
                 }
             });
