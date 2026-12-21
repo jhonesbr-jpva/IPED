@@ -29,6 +29,7 @@ import org.apache.lucene.index.Term;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.TermQuery;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
@@ -81,6 +82,8 @@ import iped.engine.data.IPEDSource;
 import iped.engine.search.IPEDSearcher;
 import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
+import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
 import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.bookmarks.CheckedCount;
@@ -97,6 +100,8 @@ import iped.rcp.views.SearchHistory;
 import iped.rcp.views.common.ProgressPopup;
 import iped.rcp.views.gallery.GalleryPart;
 import iped.rcp.views.trees.CategoryTreePart;
+import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
+import iped.rcp.viewers.spi.ViewerInput;
 import iped.search.IMultiSearchResult;
 import iped.viewers.api.IResultSetFilter;
 
@@ -476,6 +481,11 @@ public class SearchBarTest {
             // two categories filtered in the facet panel before the search: the recount lists without them
             filterTwoFacetValues();
             List<String> history = ui(SearchHistory::load);
+            // a row highlighted, whose item the viewers show, before the log is read
+            select(main.tableWithId(TriageFlowTest.RESULTS_TABLE_ID), new int[] { 0 }, 0);
+            waitUntil(() -> "the viewers must show the highlighted item: shared " + sharedItem() + ", shown "
+                    + viewerItem(), () -> sharedItem() != null && sharedItem().equals(viewerItem())
+                            && !viewersPending(), WAIT_MS);
 
             String parserMessage;
             int warnings;
@@ -489,6 +499,8 @@ public class SearchBarTest {
                 }));
                 parserMessage = closeTheSyntaxErrorDialog();
                 ResultSet listed = waitForTheEmptyListing("the search that does not parse", before);
+                waitUntil(() -> "nothing may stay highlighted: shared " + sharedItem() + ", shown " + viewerItem(),
+                        () -> sharedItem() == null && viewerItem() == null && !viewersPending(), WAIT_MS);
                 assertEquals("the query that does not parse stays out of the history (DV-74)", history,
                         ui(SearchHistory::load));
                 assertNotNull("the facet filter stays in its slot",
@@ -547,7 +559,7 @@ public class SearchBarTest {
             waitUntil(() -> "the status line counts the items of the category: '" + statusCount() + "'",
                     () -> TriageFlowTest.countText(items).equals(statusCount()), WAIT_MS);
             LOGGER.info("T257 BU-08: '{}' listed nothing with the dialog of the bar, and so did the category {},"
-                    + " the recount and the timeline view, without a dialog nor an ERROR ({} WARN lines with the"
+                    + " the recount and the timeline view, without a dialog nor an error line ({} warnings with the"
                     + " message of the parser '{}'); the search that parsed listed the {} items of the category",
                     UNPARSABLE, category.getName(), warnings, parserMessage, items);
         } finally {
@@ -1470,6 +1482,33 @@ public class SearchBarTest {
         }, SEARCH_TIMEOUT_MS);
         assertEquals(what + ": no dialog may open", List.of(), modalDialogs());
         return searchService.getCurrent();
+    }
+
+    /** The active item of the selection the views share (the one the viewers load), or {@code null}. */
+    private static ItemId sharedItem() {
+        return ui(() -> {
+            Object shared = mainWindowModel().getContext().get(MApplication.class).getContext()
+                    .get(UiEventTopics.SELECTION_KEY);
+            return shared instanceof SelectionContext selection ? selection.activeItem() : null;
+        });
+    }
+
+    /** The item the viewers show, or {@code null} when they show none. */
+    private static ItemId viewerItem() {
+        return ui(() -> {
+            ViewerInput input = ViewerLoadCoordinator.forWindow(mainWindowModel()).currentInput();
+            return input == null || input.isEmpty() ? null : input.itemId();
+        });
+    }
+
+    /** Whether the viewers resolve a selection. */
+    private static boolean viewersPending() {
+        return ui(() -> ViewerLoadCoordinator.forWindow(mainWindowModel()).isPending());
+    }
+
+    /** UI thread: the model of the main window. */
+    private static MWindow mainWindowModel() {
+        return (MWindow) mainShell().getData("modelElement");
     }
 
     /** Whether the job of the timeline view of the table runs ({@code SearchJobs.setTimelineView}). */
