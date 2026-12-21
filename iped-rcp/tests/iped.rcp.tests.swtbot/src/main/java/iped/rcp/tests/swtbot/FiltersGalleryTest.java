@@ -29,6 +29,7 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.ImageLoader;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
@@ -1331,6 +1332,7 @@ public class FiltersGalleryTest {
                     () -> Arrays.equals(new int[] { 1 }, selectedRows(gallery)));
             PaintedCells light = paintedCells(gallery);
             assumeTrue("Control.print is not supported here", light != null);
+            saveEvidence(light.image(), "gallery-light.png"); //$NON-NLS-1$
             assertFalse("the light theme keeps the light background of the gallery: " + light,
                     isDark(light.colors().background()));
             assertNull("no cell panel in the light theme: " + light, light.colors().cell());
@@ -1344,6 +1346,7 @@ public class FiltersGalleryTest {
 
             switchTheme(engine, ThemeManager.DARK_THEME_ID);
             PaintedCells dark = paintedCells(gallery);
+            saveEvidence(dark.image(), "gallery-dark.png"); //$NON-NLS-1$
             assertEquals("the dark theme gives the gallery the legacy colors of its cells: " + dark,
                     new GalleryPart.CellColors(DARK_BACKGROUND, DARK_CELL, DARK_CELL_BORDER, DARK_SELECTED,
                             DARK_SELECTED_BORDER, DARK_TEXT, DARK_TEXT),
@@ -1377,7 +1380,30 @@ public class FiltersGalleryTest {
      * ({@code null} when no cell on the screen drew one).
      */
     private record PaintedCells(GalleryPart.CellColors colors, RGB cell, RGB cellBorder, RGB selected,
-            RGB selectedBorder, RGB margin, RGB notice) {
+            RGB selectedBorder, RGB margin, RGB notice, ImageData image) {
+    }
+
+    /**
+     * Saves a printed image as a PNG under {@code target/t267-screenshots}
+     * (the folder of the harness Recent Cases file,
+     * {@code -Diped.rcp.recentcases.file}), for the inspection of task T058;
+     * nothing without it.
+     */
+    private static void saveEvidence(ImageData image, String name) {
+        String recentCases = System.getProperty("iped.rcp.recentcases.file"); //$NON-NLS-1$
+        if (image == null || recentCases == null || recentCases.isBlank()) {
+            return;
+        }
+        java.nio.file.Path file = java.nio.file.Path.of(recentCases).toAbsolutePath().getParent()
+                .resolve("t267-screenshots").resolve(name); //$NON-NLS-1$
+        try {
+            java.nio.file.Files.createDirectories(file.getParent());
+            ImageLoader loader = new ImageLoader();
+            loader.data = new ImageData[] { image };
+            loader.save(file.toString(), SWT.IMAGE_PNG);
+        } catch (java.io.IOException | RuntimeException e) {
+            LOGGER.warn("Could not save the evidence image {}: {}", file, e.toString());
+        }
     }
 
     /** The gallery printed now, scrolled to its first cell; {@code null} when the platform cannot print it. */
@@ -1413,7 +1439,7 @@ public class FiltersGalleryTest {
             }
             return new PaintedCells(GalleryPart.cellColors(gallery), pixel(printed, a.x + a.width - 3 + offset, ya),
                     pixel(printed, a.x + a.width - 1 + offset, ya), pixel(printed, b.x + b.width - 3 + offset, yb),
-                    pixel(printed, b.x + b.width - 1 + offset, yb), margin, noticeColor);
+                    pixel(printed, b.x + b.width - 1 + offset, yb), margin, noticeColor, printed);
         });
     }
 

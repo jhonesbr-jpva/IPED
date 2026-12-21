@@ -49,6 +49,7 @@ import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.ImageLoader;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.RGB;
 import org.eclipse.swt.graphics.Rectangle;
@@ -909,7 +910,7 @@ public class HexViewerTest {
                     foreground);
             Map<ColorKey, RGB> mix = legacyDarkMix(background, foreground);
             assertEquals("the palette of the code area is the legacy mix of the theme", mix, ui(canvas::palette));
-            assertPainted(canvas, mix, "the dark theme");
+            assertPainted(canvas, mix, "the dark theme", "hex-dark.png"); //$NON-NLS-1$
 
             SWTBot dark = openSettings(viewer);
             assertSwatches(dark, mix, "the dark theme");
@@ -928,7 +929,7 @@ public class HexViewerTest {
             assertFalse("the native theme gives the code area its light default back: " + light, isDark(light));
             Map<ColorKey, RGB> legacy = legacyColors();
             assertEquals("the light theme paints with the legacy defaults", legacy, ui(canvas::palette));
-            assertPainted(canvas, legacy, "the light theme");
+            assertPainted(canvas, legacy, "the light theme", "hex-light.png"); //$NON-NLS-1$
             SWTBot lightDialog = openSettings(viewer);
             assertSwatches(lightDialog, legacy, "the light theme");
             lightDialog.buttonWithId(HexViewer.ID_PREFIX + "settings.close").click(); //$NON-NLS-1$
@@ -1031,9 +1032,11 @@ public class HexViewerTest {
     /**
      * The printed code area has the line backgrounds and the header of
      * {@code colors}: the right end of the first two lines, after the text
-     * preview (the line break leaves room there), and of the header.
+     * preview (the line break leaves room there), and of the header. The
+     * printed image is kept as {@code evidence} under
+     * {@code target/t267-screenshots}, for the inspection of task T058.
      */
-    private static void assertPainted(HexCanvas canvas, Map<ColorKey, RGB> colors, String what) {
+    private static void assertPainted(HexCanvas canvas, Map<ColorKey, RGB> colors, String what, String evidence) {
         PaintedLines painted = ui(() -> {
             ImageData printed = print(canvas);
             if (printed == null) {
@@ -1044,9 +1047,10 @@ public class HexViewerTest {
             int header = canvas.headerHeight();
             int line = canvas.lineHeight();
             return new PaintedLines(pixel(printed, x, header / 2 + offset), pixel(printed, x, header + line / 2 + offset),
-                    pixel(printed, x, header + line + line / 2 + offset), (canvas.topLine() & 1) == 1);
+                    pixel(printed, x, header + line + line / 2 + offset), (canvas.topLine() & 1) == 1, printed);
         });
         assumeTrue("Control.print is not supported here", painted != null);
+        saveEvidence(painted.image(), evidence);
         // the stripes of the legacy layout: the odd lines in the alternate background
         assertEquals(what + ": the header", colors.get(ColorKey.HEADER_BACKGROUND), painted.header());
         assertEquals(what + ": the first line",
@@ -1056,7 +1060,28 @@ public class HexViewerTest {
     }
 
     /** Pixels of the printed code area: the header and the first two lines shown, and whether the first is odd. */
-    private record PaintedLines(RGB header, RGB first, RGB second, boolean firstOdd) {
+    private record PaintedLines(RGB header, RGB first, RGB second, boolean firstOdd, ImageData image) {
+    }
+
+    /**
+     * Saves a printed image as a PNG under {@code target/t267-screenshots} (the
+     * folder of the harness settings file, {@code -Diped.rcp.hexviewer.file});
+     * nothing without it.
+     */
+    private static void saveEvidence(ImageData image, String name) {
+        String property = System.getProperty(HexSettingsStore.FILE_PROP);
+        if (image == null || property == null || property.isBlank()) {
+            return;
+        }
+        Path file = Path.of(property).toAbsolutePath().getParent().resolve("t267-screenshots").resolve(name); //$NON-NLS-1$
+        try {
+            Files.createDirectories(file.getParent());
+            ImageLoader loader = new ImageLoader();
+            loader.data = new ImageData[] { image };
+            loader.save(file.toString(), SWT.IMAGE_PNG);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not save the evidence image {}: {}", file, e.toString());
+        }
     }
 
     /** The color boxes of the settings dialog show {@code colors}. */
