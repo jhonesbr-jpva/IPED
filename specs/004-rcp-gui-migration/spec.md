@@ -510,6 +510,13 @@ base.
   sempre lido no documento dele, também depois de uma atualização quase-ao-vivo de um caso anterior na lista (T284);
   (B16) o comentário e a marca de relatório de um bookmark que só existe em um dos casos não aparecem em outros
   bookmarks (T285); (B17) dez linhas quebradas dos catálogos de_DE e de categorias (T286).
+- Q: Os smokes do release `rel-6` e a comparação dos catálogos acharam mais dois defeitos em módulos do upstream. A
+  pergunta: "Posso incluir na onda 7 estas duas mudanças em módulos do projeto original: (1) corrigir em `iped-api` e
+  `iped-utils` a leitura de pastas com espaço ou colchetes no nome, e fazer a mesma correção em outro módulo se o teste
+  mostrar o mesmo erro; e (2) traduzir os seis textos acima?" → A (decisão do usuário, literal: `Sim, pode incluir.`):
+  aprovadas as duas, exceções ao FR-028 como as do bloco B, sem mudar o formato do caso nem o índice: (B18) a UI nova
+  abre casos também quando a pasta dela tem espaço, colchete ou outro caractere que não vale numa URI (T318); (B19) seis
+  textos dos catálogos pt-BR que estavam em inglês (T319).
 - Emendados por esta sessão: a US5, os casos de borda, o FR-004, o FR-011, o FR-012, o FR-017, o FR-018, o FR-019, o
   FR-020, o FR-028, o FR-031, o SC-001, o SC-003, o SC-005, o SC-008, a entidade "Layout de workspace", as Assumptions
   (plataformas e caso de referência) e o Out of Scope. As ações do orquestrador que seguem da resposta (a ordem das
@@ -928,13 +935,16 @@ bancada sem alteração no produto base.
   (T180), o `filterBookmarksOrNoBookmarks` do `BitmapBookmarks` (T181), o fuso das datas
   do `ExportCSVTask` (T217), o cache das expressões regulares do `RegexTask` (T238), o
   score e a memória do `TimelineResults` (T249), a lista de segmentos que o
-  `IPEDSource.fixImagePathsToLocalEnvironment` grava (T275) as uniões do
+  `IPEDSource.fixImagePathsToLocalEnvironment` grava (T275), as uniões do
   `MultiBitmapBookmarks` e do `BitmapBookmarks` (T276), o primeiro documento de cada
   caso no `IPEDMultiSource` (T284) e o comentário e a marca de relatório de um bookmark
   num multicaso (T285); no `iped-app`, a janela de erro da partida do processamento, no
   `Main` e no `Bootstrap` (T166 e T178), o PDFBox como padrão do `pdfToImgLib` no
-  `conf/OCRConfig.txt` (T205) e valores errados dos catálogos do upstream (T182, T218,
-  T251, T273 e T286).
+  `conf/OCRConfig.txt` (T205) e valores dos catálogos do upstream (T182, T218, T251, T273,
+  T286 e T319, este nos seis textos do pt-BR que estavam em inglês); e, no `iped-api` e no
+  `iped-utils`, o endereço de um jar numa pasta com espaço, colchete ou outro caractere que
+  não vale numa URI, no `URLUtil` e no `EmojiUtil`, com a mesma correção em outro módulo em
+  que um teste mostre o mesmo erro (T318).
   **Nota (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o
   T213 mudou são compartilhados com as UIs de análise — o
   `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
@@ -1148,8 +1158,8 @@ bancada sem alteração no produto base.
   2026-12-13 (FR-028; T242), a do envio de estatísticas de uso do Neo4j no
   `iped-graph-server`, aprovada em 2026-12-14 (FR-028; T247), e as dos módulos do
   upstream aprovadas em 2026-12-22 (FR-028; T165–T167, T178–T182, T205, T217, T218,
-  T238, T249, T251, T273, T275, T276 e T284–T286), que não mudam o formato do caso nem o
-  índice.
+  T238, T249, T251, T273, T275, T276, T284–T286, T318 e T319), que não mudam o formato do
+  caso nem o índice.
 - Interface Web ou remota (a Web API existente não é afetada).
 - Tradução para novos idiomas.
 - Importação de layouts de workspace salvos pela UI atual (o usuário recomeça do
