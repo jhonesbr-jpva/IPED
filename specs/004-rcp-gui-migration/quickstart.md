@@ -113,19 +113,16 @@ mvn -P rcp -pl :iped.rcp.tests.parity verify -Dcase.dir=<cópia descartável do 
 
 Suíte completa (paridade + SWTBot), como no gate da revisão de 2026-11-29
 (`f6a70836f`, ~9–10 min; na onda 6, em 2026-12-22, ~70 min). Use uma **cópia descartável** do caso de referência:
-o produto grava no caso aberto (a timeline bridgeada grava `iped/data/timecache` até
-o T140 — depois dele, nada: sem cache persistido, DS-07(g) —, a aba de grafo
-bridgeada grava o store do Neo4j em `iped/neo4j` até o T206 e, desde o T125, a UI
-grava o mapeamento de contêiner movido em `iped/data/newDataSourceLocations.txt`
-quando o usuário relocaliza uma fonte, como o legado — DS-11 (b) —, e, desde o T209, os
-caminhos novos da imagem do Sleuthkit no `sleuth.db` quando o usuário a relocaliza,
-também como o legado — CI-09 (a); linha CI-02 do
-inventário, decisão I1), a primeira abertura de um caso processado antes do merge
-do upstream (`250918a74`) atualiza no lugar o schema do `sleuth.db` (9.3 → 9.6) e, a
-cada abertura em que um caminho de imagem gravado no `sleuth.db` não existe, a
-relocalização automática do engine grava nele os caminhos que achou pelo caminho
-relativo ao caso (`IPEDSource.java:212-213,636-718`, nas duas UIs; CI-02, decisão I1;
-nota de 2026-12-12).
+o produto grava no caso aberto, como a UI Swing: a primeira abertura de um caso
+processado antes do merge do upstream (`250918a74`) atualiza no lugar o schema do
+`sleuth.db` (9.3 → 9.6); a cada abertura em que um caminho de imagem gravado no
+`sleuth.db` não existe, a relocalização automática do engine grava nele os caminhos
+que achou pelo caminho relativo ao caso (`IPEDSource.java:212-213,636-718`, nas duas
+UIs); e, quando o usuário relocaliza uma fonte movida, a UI grava o mapeamento do
+contêiner em `iped/data/newDataSourceLocations.txt` (T125, DS-11 (b)) ou os caminhos
+novos da imagem do Sleuthkit no `sleuth.db` (T209, CI-09 (a)) (linha CI-02 do
+inventário, decisão I1). A timeline SWT não grava no caso (sem cache persistido,
+DS-07(g)), e o grafo, que gravava em `iped/neo4j`, saiu da RCP (T206).
 
 ```bash
 mvn -B -f iped-rcp/pom.xml clean verify -DskipUiTests=false \

@@ -63,7 +63,7 @@ movido em `iped/data/newDataSourceLocations.txt` (T125) e os caminhos novos da i
 do Sleuthkit movida no `sleuth.db` de um caso gravável (T209)
 
 **Testing**: JUnit 5 + Tycho-surefire (bundles); SWTBot (fluxos de UI; roda local
-no Windows; no CI `.github/workflows/rcp.yml` fica pulado por falta de caso (a variante sem caso entra no CI no T145) — pernas
+no Windows; no CI `.github/workflows/rcp.yml` roda só a variante sem caso, desde o T145 (2026-12-20), e o resto fica pulado — pernas
 Linux/GTK no T154, numa fase Linux depois do lado Windows do porte e antes do gate T058, num host Linux real —
 decisão do usuário de 2026-12-13); harness de paridade headless sobre a API do engine (método do
 baseline: decisão I2); varredura de bytecode de toolkit em todo build do reactor

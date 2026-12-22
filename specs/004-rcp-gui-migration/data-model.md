@@ -104,8 +104,8 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 > ordenação que termina depois de a sessão fechar ou ser trocada não instala
 > nada (`SessionClosedException`). A barra de busca, o `SearchJobs` e os jobs
 > de ordenação e de modo timeline da tabela tratam essa exceção como
-> cancelamento; as `SimilarityActions` ainda a logam como ERROR (T156); o
-> `TimelinePart` bridgeado sai com a timeline SWT (T141). Recarregamentos
+> cancelamento, como as `SimilarityActions` (desde o T156, 2026-12-07) e a timeline
+> SWT (`TimelineActions.listAgain`, desde o T141, 2026-12-15). Recarregamentos
 > near-live mantêm a sessão e o resultado (ids estáveis) e reexecutam a última
 > consulta.
 
