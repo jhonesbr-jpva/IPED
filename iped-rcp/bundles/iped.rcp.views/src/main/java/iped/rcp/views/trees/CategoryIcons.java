@@ -24,9 +24,10 @@ import iped.rcp.views.common.SwtImageData;
  * <p>
  * Since task T207 the PNGs are the byte-for-byte copies of that folder in
  * {@code iped.rcp.core} ({@code ui/cat/} of {@link LegacyIcons}), no longer the
- * iped-app jar embedded in the {@code iped.rcp.libs} wrapper. SWT decodes PNG
- * natively, so this path is independent of the JDK ImageIO png-reader
- * add-exports the bridged AWT viewers need.
+ * iped-app jar that the {@code iped.rcp.libs} wrapper embedded until task T144.
+ * SWT decodes PNG natively, so this path does not need the add-exports of the
+ * product for the ImageIO PNG reader, which the headless decoding of
+ * {@code iped.rcp.core.awt} needs.
  *
  * <p>
  * The category objects in the engine tree keep their canonical (non-localized)

@@ -420,7 +420,7 @@ public final class TimelineActions {
         }
         SelectionContext context = new SelectionContext(active, new ArrayList<>(selected), ORIGIN);
         selection.setSelection(context);
-        // the table follows the shared selection of the application (as the bridge publishes it)
+        // the table follows the shared selection of the application
         applicationContext.set(UiEventTopics.SELECTION_KEY, context);
         LOGGER.info("Time chart highlighted {} items ({} selected)", found.size(), selected.size());
     }

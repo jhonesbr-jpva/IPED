@@ -33,8 +33,8 @@ import iped.localization.LocaleResolver;
  * mechanism) wins; otherwise the Equinox {@code -nl} argument
  * ({@code osgi.nl}) is honored; otherwise the JVM default. The resolved
  * locale is pushed back into {@link LocaleResolver} so the legacy
- * {@code Messages} classes of the engine and bridged viewers render in the
- * same language.
+ * {@code Messages} classes the UI JVM uses (those of the engine, the parsers
+ * and the BFAC client) render in the same language.
  *
  * <p>
  * The legacy resolver locates the folder relative to its own jar, which does

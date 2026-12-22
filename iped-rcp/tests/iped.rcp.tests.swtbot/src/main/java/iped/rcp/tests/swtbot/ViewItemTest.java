@@ -435,7 +435,7 @@ public class ViewItemTest {
      * {@code target/screenshots-t094} of the test module. Nothing is copied
      * from the screen, where other windows may cover the workbench (a copy
      * taken that way came out blank); what the platform cannot print, such as
-     * the legacy viewers embedded through the AWT bridge, stays blank.
+     * a page of the WebView2, stays blank.
      */
     private void screenshot(String name) {
         Path folder = Path.of(System.getProperty("user.dir"), "target", "screenshots-t094");

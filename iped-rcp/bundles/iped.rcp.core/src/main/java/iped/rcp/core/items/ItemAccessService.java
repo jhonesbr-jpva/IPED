@@ -112,8 +112,10 @@ public class ItemAccessService implements IItemAccessService {
     }
 
     /**
-     * Engine item for internal consumers (viewers bridge — NOT part of the
-     * extension API surface).
+     * Engine item of {@code item}, or {@code null} when no case is open: for
+     * the methods of this service and the test harnesses, NOT part of the
+     * extension API surface. The viewers take the item and its view from
+     * {@link #resolveForViewers}.
      */
     public IItem resolve(ItemId item) {
         CaseSession session = sessionManager != null ? sessionManager.getSession() : null;

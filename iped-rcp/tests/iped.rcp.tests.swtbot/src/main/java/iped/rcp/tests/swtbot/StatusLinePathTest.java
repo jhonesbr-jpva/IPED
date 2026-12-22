@@ -76,12 +76,13 @@ import iped.rcp.core.session.SessionState;
  *
  * <p>
  * The items are selected in the listing of the whole case, never in a
- * narrower result: this class runs right after {@code SpecializedViewsTest},
- * whose bridged legacy map may still be loading its page, and a narrower
- * result leaves the selection events the map deferred with rows past its end.
- * The map then prints their failure on the JavaFX thread, and when that is the
- * first output of the run, surefire's output capture breaks for every later
- * test class (2026-12-05, {@code iped-rcp/CLAUDE.md} §12.1).
+ * narrower result. The reason went with the bridged legacy map (task T137):
+ * this class runs right after {@code SpecializedViewsTest}, whose map could
+ * still be loading its page, and a narrower result left the selection events
+ * the map had deferred with rows past its end; the map then printed their
+ * failure on the JavaFX thread, and when that was the first output of the run,
+ * surefire's output capture broke for every later test class (2026-12-05,
+ * {@code iped-rcp/CLAUDE.md} §12.1).
  */
 public class StatusLinePathTest {
 
