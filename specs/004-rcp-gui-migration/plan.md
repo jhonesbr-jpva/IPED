@@ -263,10 +263,10 @@ iped-rcp/                                  # NOVO — reactor Tycho (perfil -P r
 │   ├── iped.rcp.casecreation/             # feature 005: File ▸ New/Open/Recent Cases,
 │   │                                      #   wizard, editor de perfis
 │   ├── iped.rcp.viewers/                  # viewers de conteúdo SWT/JFace + infra do Browser
-│   │                                      #   (hoje: hosts SWT_AWT, removidos no T143)
+│   │                                      #   (os hosts SWT_AWT saíram no T143)
 │   ├── iped.rcp.specialized/              # mapa (Browser) e timeline (Canvas SWT próprio, R16);
 │   │                                      #   grafo fora deste release (DS-08): plugin opcional
-│   │                                      #   futuro com Draw2D (PRJ-1 (b)); hoje: parts bridgeadas
+│   │                                      #   futuro com Draw2D (PRJ-1 (b))
 │   └── iped.rcp.progress/                 # janela de progresso SWT standalone (R10; jar plano)
 ├── features/
 │   └── iped.rcp.feature/
@@ -299,7 +299,7 @@ ThirdParty.txt, licenses/                  # Platform/Nebula + bundles não-EPL 
 **Structure Decision**: módulo novo `iped-rcp/` isolado por perfil Maven,
 consumindo o restante do projeto como binário. Até a Phase 8, os arquivos
 existentes modificados são os listados acima e o legado da timeline tocado pela
-costura `IpedChartsPanel.GUIHost` (T036, Phase 5), que o T143 desfaz com as demais
+costura `IpedChartsPanel.GUIHost` (T036, Phase 5), que o T143 desfez em 2026-12-22 com as demais
 costuras e correções do fork que só existem para o bridge (DS-07(h), decisão do
 usuário de 2026-12-08: ficam no `timelinegraph` só a espera guardada e a população
 síncrona dos nomes de evento, T076/T077, e as mudanças da migração Java 21); a Phase 9

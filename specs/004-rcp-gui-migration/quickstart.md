@@ -8,7 +8,7 @@ ponta-a-ponta. Detalhes de design: [plan.md](plan.md), [research.md](research.md
 
 - JDK: **Liberica Full 21** (com JavaFX — exigido pelo build raiz, também depois
   do cut-over (`iped-viewers-impl` e `iped-geo` compilam contra ele, FR-028), e pela
-  UI Swing legada até o cut-over; a UI RCP deixa de usar JavaFX com o FR-031, T143) — em
+  UI Swing legada até o cut-over; a UI RCP não usa JavaFX, FR-031, T143) — em
   Windows deste projeto: `H:\java\LibericaJDK-21-Full` (`JAVA_HOME` apontando
   para ele).
 - Maven 3.9+.
@@ -112,7 +112,7 @@ mvn -P rcp -pl :iped.rcp.tests.parity verify -Dcase.dir=<cópia descartável do 
 ```
 
 Suíte completa (paridade + SWTBot), como no gate da revisão de 2026-11-29
-(`f6a70836f`, ~9–10 min). Use uma **cópia descartável** do caso de referência:
+(`f6a70836f`, ~9–10 min; na onda 6, em 2026-12-22, ~70 min). Use uma **cópia descartável** do caso de referência:
 o produto grava no caso aberto (a timeline bridgeada grava `iped/data/timecache` até
 o T140 — depois dele, nada: sem cache persistido, DS-07(g) —, a aba de grafo
 bridgeada grava o store do Neo4j em `iped/neo4j` até o T206 e, desde o T125, a UI
@@ -130,9 +130,14 @@ nota de 2026-12-12).
 ```bash
 mvn -B -f iped-rcp/pom.xml clean verify -DskipUiTests=false \
     -Dcase.dir=<cópia do caso de referência> \
+    -Dcase.dir2=<segunda cópia> \
     -Diped.install.dir=<repo>/target/release/iped-4.4.0-SNAPSHOT \
+    -Diped.rcp.tests.network=true \
     -Dui.log4j=file:///C:/<pasta>/log4j2.xml   # opcional; só no harness SWTBot
 ```
+
+Sem `-Dcase.dir2`, as pernas de dois casos são puladas; sem `-Diped.rcp.tests.network=true`,
+as três pernas que alcançam a internet também (`iped-rcp/CLAUDE.md` §12.1).
 
 `-Dui.log4j` recebe a URL da configuração log4j2 do harness SWTBot; sem ela,
 esse harness não grava INFO/WARN do código RCP (o harness de paridade ignora a

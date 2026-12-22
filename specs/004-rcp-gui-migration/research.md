@@ -1192,7 +1192,7 @@ tempo da UI Swing na primeira sessão dela, sem `timecache` (limite aprovado pel
 na mesma data; DV-103); (h) as costuras e
 correções do fork em `iped-app/timelinegraph` que só existem para o bridge (`GUIHost`, as
 leituras mortas do `IpedTimelineDataset`, o clamp de cor do hover) e as guardas de
-`filterManager` nulo do `CaseSearcherFilter` saem com ele no T143; ficam a espera guardada
+`filterManager` nulo do `CaseSearcherFilter` saem com ele no T143 (feito em 2026-12-22, `a52eb691e`); ficam a espera guardada
 e a população síncrona dos nomes de evento (T076/T077), que corrigem corridas do legado
 alcançáveis no Swing, e as mudanças da migração Java 21; (i) menus também no clique
 esquerdo, como no Swing (`IpedChartPanel.java:223-281`); (j) legenda como no Swing: lista
@@ -1247,7 +1247,7 @@ tarefa que mover ou apagar uma referência negada atualiza a allowlist no mesmo 
 `permitted` entram com o primeiro uso). **Isenções de teste**: a varredura lê só classes
 de produção; os valores AWT headless do harness (`BookmarkStateDump.java:3`,
 `EquivalenceEvidence.java:3`) e o `-Djava.awt.headless=true` que o
-`NearLiveProcessingTest.java:120` passa ao processamento (suprime o splash no teste)
+`NearLiveProcessingTest.java:131` passa ao processamento (suprime o splash no teste)
 ficam fora das regras do FR-031 e do T123.
 
 **Ajuste das regras (2026-12-01, revisão do T121 na onda 1a)**: a regra da UI do `iped-geo`
