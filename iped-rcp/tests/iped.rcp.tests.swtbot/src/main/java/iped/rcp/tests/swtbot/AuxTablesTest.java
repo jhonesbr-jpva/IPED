@@ -1,6 +1,7 @@
 package iped.rcp.tests.swtbot;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
@@ -10,6 +11,9 @@ import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
 import java.lang.ref.Reference;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -17,6 +21,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import org.apache.lucene.document.Document;
@@ -30,7 +38,11 @@ import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.util.BytesRef;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
+import org.eclipse.e4.core.contexts.IEclipseContext;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.MElementContainer;
 import org.eclipse.e4.ui.model.application.ui.MUIElement;
@@ -92,8 +104,10 @@ import iped.rcp.core.bookmarks.CheckedCount;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.search.ResultSet;
 import iped.rcp.core.search.SearchService;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
 import iped.rcp.core.session.SessionState;
+import iped.rcp.views.AuxTablesPart;
 import iped.rcp.views.RelatedItemsQueries;
 import iped.rcp.views.SearchBarPart;
 import iped.utils.LocalizedFormat;
@@ -138,6 +152,11 @@ import iped.utils.LocalizedFormat;
  * selection is one it does not take — the chat of "Go to chat", an item of its
  * own tabs or none — lists the item the results table highlighted last, and
  * nothing of a case closed since.
+ * <p>
+ * Task T258: a refresh still under way when the case closes ends as a
+ * cancellation, without a warning in the log; a refresh that fails with the
+ * case open still leaves one. Both read the log of the part
+ * ({@link UiLogCapture}).
  */
 public class AuxTablesTest {
 
@@ -608,6 +627,110 @@ public class AuxTablesTest {
     }
 
     /**
+     * Task T258 (inventory TA-01..TA-04; the rule of the closed session, section
+     * 15 of {@code iped-rcp/CLAUDE.md}): the case closed under a refresh of the
+     * related items ends it as a cancellation. Two items are highlighted right
+     * before the close, and the refresh of each waits, at its first read of the
+     * session, until the case is closed ({@link SessionAtTheClose}): the first
+     * one already has the session and reads its closed index (the
+     * {@code AlreadyClosedException} of Lucene), the second one finds no session.
+     * The close empties the tabs, and both refreshes end after it with the
+     * status of a cancellation, a line at the debug level each, no warning in the
+     * log of the part, and the tabs as the close left them. The bookmark files
+     * the close saves are put back, and the case is opened again.
+     */
+    @Test
+    public void aRefreshUnderWayWhenTheCaseClosesEndsAsACancellation() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        waitUntil("the refresh of the parent must end", () -> !refreshRunning(), WAIT_MS);
+        List<Path> casePaths = sessions.getCasePaths();
+        SessionAtTheClose session = new SessionAtTheClose(sessions);
+        try (UiLogCapture log = UiLogCapture.start(AuxTablesPart.class, "DEBUG");
+                RefreshResults ended = new RefreshResults()) {
+            readSessionThrough(session.manager());
+            try {
+                highlight(table, relation.childRow());
+                waitUntil("the refresh of the subitem must read the session", () -> session.waiting() == 1,
+                        WAIT_MS);
+                highlight(table, relation.parentRow());
+                waitUntil("the refresh of the parent must read the session", () -> session.waiting() == 2,
+                        WAIT_MS);
+                assertTrue("the tabs still list the parent before the close: " + tabsWithRows(),
+                        auxRow(subitems, relation.child()) >= 0);
+
+                sessions.close();
+                waitUntil("the close must empty the tabs", () -> tabsWithRows().isEmpty(), WAIT_MS);
+                assertEquals("both refreshes are still under way", List.of(), ended.severities());
+                session.closed();
+                waitUntil("both refreshes must end", () -> ended.severities().size() == 2, WAIT_MS);
+            } finally {
+                session.closed();
+                readSessionThrough(null);
+            }
+
+            String logged = log.text();
+            assertEquals("no line of the related items at the warning level:\n" + logged, List.of(),
+                    log.recordsAt("WARN"));
+            assertEquals("no line of the related items at the error level:\n" + logged, List.of(),
+                    log.recordsAt("ERROR"));
+            assertEquals("both refreshes end as a cancellation", List.of(IStatus.CANCEL, IStatus.CANCEL),
+                    ended.severities());
+            List<String> canceled = log.recordsAt("DEBUG").stream()
+                    .filter(line -> line.contains("Aux tables refresh canceled")).toList();
+            assertEquals("a line at the debug level for each refresh:\n" + logged, 2, canceled.size());
+            assertTrue("one refresh reads the closed index:\n" + logged,
+                    canceled.stream().anyMatch(line -> line.contains("AlreadyClosedException")));
+            assertTrue("the other one finds no session:\n" + logged,
+                    canceled.stream().anyMatch(line -> line.contains("SessionClosedException")));
+            assertEquals("the refreshes leave the tabs as the close left them", List.of(), tabsWithRows());
+            // the line names no log level: the digests of the UI log count the levels
+            LOGGER.info("T258: the case closed under the refreshes of {} and {}: both ended as a cancellation, one"
+                    + " on the closed index and one without a session, and the tabs stayed as the close left them",
+                    relation.child(), relation.parent());
+        } finally {
+            if (!sessions.isOpen()) {
+                // the tests after this one need the case, with its bookmark files as they were
+                files.restore();
+                SearchBarDriver.openCase(mainBot(), casePaths, OPEN_TIMEOUT_MS);
+            }
+        }
+    }
+
+    /**
+     * Task T258: the rule of the closed session hides no other failure. With the
+     * case open, the refresh of an item the case does not have still leaves a
+     * warning in the log, with its cause, and the tabs as they were. Only the
+     * part gets that item, so the viewers keep theirs.
+     */
+    @Test
+    public void aRefreshThatFailsWithTheCaseOpenStillLeavesAWarning() throws Exception {
+        assertNotNull("the related items part must show its tables", auxTable(SUBITEMS_TAB));
+        AuxTablesPart part = (AuxTablesPart) auxPartObject();
+        waitUntil("the refresh of an earlier selection must end", () -> !refreshRunning(), WAIT_MS);
+        List<String> before = tabsWithRows();
+        ItemId unknown = new ItemId(sessions.getSession().getSource().getAtomicSources().get(0).getSourceId(),
+                Integer.MAX_VALUE);
+        try (UiLogCapture log = UiLogCapture.start(AuxTablesPart.class, "DEBUG");
+                RefreshResults ended = new RefreshResults()) {
+            UIThreadRunnable.syncExec((VoidResult) () -> part.onSelectionChanged(
+                    new SelectionContext(unknown, List.of(unknown), HtmlViewerTest.RESULTS_PART_ID)));
+            waitUntil("the refresh must end", () -> ended.severities().size() == 1, WAIT_MS);
+            String logged = log.text();
+            List<String> warnings = log.recordsAt("WARN");
+            assertEquals("one line at the warning level:\n" + logged, 1, warnings.size());
+            assertTrue("it names the failure and its cause:\n" + logged,
+                    warnings.get(0).contains("Aux tables refresh failed")
+                            && warnings.get(0).contains(ArrayIndexOutOfBoundsException.class.getName()));
+            assertFalse("it is no cancellation:\n" + logged, logged.contains("canceled"));
+        }
+        assertEquals("the tabs stay as they were", before, tabsWithRows());
+    }
+
+    /**
      * TA-03 (task T151): with an item that has duplicates highlighted, the
      * duplicates tab lists them sorted by path, as the legacy table, and the
      * other tabs list the rows of their legacy tables.
@@ -1011,6 +1134,112 @@ public class AuxTablesTest {
             }
             return listed;
         });
+    }
+
+    /**
+     * The related items part reads the session through {@code manager}, set in
+     * the context of the part (e4 injects it again), or, for {@code null},
+     * through the session service again.
+     */
+    private static void readSessionThrough(ICaseSessionManager manager) {
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            IEclipseContext context = partService().findPart(AUX_PART_ID).getContext();
+            if (manager == null) {
+                context.remove(ICaseSessionManager.class);
+            } else {
+                context.set(ICaseSessionManager.class, manager);
+            }
+        });
+    }
+
+    /**
+     * The session manager of the related items part while the case closes under
+     * two of its refreshes (task T258). The first read of the session of each
+     * refresh, off the UI thread, waits for {@link #closed}. The first refresh
+     * then gets the session there was before the close, as one that had read it
+     * already; the second one gets what the session service gives after the
+     * close, as one that starts only then. Every other read and every other
+     * method go to the session service.
+     */
+    private static final class SessionAtTheClose {
+
+        private final ICaseSessionManager service;
+        private final CountDownLatch closed = new CountDownLatch(1);
+        private final AtomicInteger waiting = new AtomicInteger();
+
+        SessionAtTheClose(ICaseSessionManager service) {
+            this.service = service;
+        }
+
+        /** The refreshes that read the session so far and wait. */
+        int waiting() {
+            return waiting.get();
+        }
+
+        /** The case is closed: the refreshes go on. */
+        void closed() {
+            closed.countDown();
+        }
+
+        ICaseSessionManager manager() {
+            return (ICaseSessionManager) Proxy.newProxyInstance(ICaseSessionManager.class.getClassLoader(),
+                    new Class<?>[] { ICaseSessionManager.class }, (proxy, method, args) -> {
+                        if ("getSession".equals(method.getName()) && method.getParameterCount() == 0) {
+                            return session();
+                        }
+                        if (method.getDeclaringClass() == Object.class) {
+                            return switch (method.getName()) {
+                                case "equals" -> proxy == args[0];
+                                case "hashCode" -> System.identityHashCode(proxy);
+                                default -> "the session manager of T258";
+                            };
+                        }
+                        try {
+                            return method.invoke(service, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
+        }
+
+        private CaseSession session() throws InterruptedException {
+            CaseSession now = service.getSession();
+            if (Display.getCurrent() != null || closed.getCount() == 0) {
+                return now;
+            }
+            int refresh = waiting.incrementAndGet();
+            if (!closed.await(OPEN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("the test did not close the case");
+            }
+            return refresh == 1 ? now : service.getSession();
+        }
+    }
+
+    /** The status each refresh of the related items ends with, from its creation to its close. */
+    private static final class RefreshResults extends JobChangeAdapter implements AutoCloseable {
+
+        private final List<Integer> severities = new CopyOnWriteArrayList<>();
+
+        RefreshResults() {
+            Job.getJobManager().addJobChangeListener(this);
+        }
+
+        @Override
+        public void done(IJobChangeEvent event) {
+            if (REFRESH_JOB.equals(event.getJob().getName())) {
+                severities.add(event.getResult().getSeverity());
+            }
+        }
+
+        /** The severities of the refreshes ended so far, in the order they ended. */
+        List<Integer> severities() {
+            return List.copyOf(severities);
+        }
+
+        @Override
+        public void close() {
+            Job.getJobManager().removeJobChangeListener(this);
+        }
     }
 
     /** Whether a refresh of the related items waits to run or runs. */

@@ -11,6 +11,7 @@ import java.util.function.Function;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.search.Query;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.e4.core.di.annotations.Optional;
@@ -45,7 +46,9 @@ import iped.rcp.core.events.UiEventSubscriptions;
 import iped.rcp.core.i18n.Messages;
 import iped.rcp.core.items.ItemIcons;
 import iped.rcp.core.items.ViewerScroll;
+import iped.rcp.core.session.CaseSession;
 import iped.rcp.core.session.ICaseSessionManager;
+import iped.rcp.core.session.SessionClosedException;
 import iped.rcp.views.bookmarks.BookmarkIcons;
 import iped.rcp.views.common.ExternalOpenUi;
 import iped.rcp.views.common.IconSizes;
@@ -98,6 +101,11 @@ import jakarta.inject.Named;
  * whose references are listed ({@link RelatedItemsQueries#referencedByScrollName},
  * legacy {@code ReferencedByTableModel.java:61-75}): the request goes to the
  * application context right before the selection ({@link ViewerScroll}).
+ *
+ * <p>
+ * Task T258: a refresh still under way when the case closes ends as a
+ * cancellation ({@link #failed}) and leaves the tabs alone: the close empties
+ * them, with the shared selection ({@code UiEventsAddon}).
  */
 public class AuxTablesPart {
 
@@ -175,17 +183,19 @@ public class AuxTablesPart {
             }
         });
 
-        tabs.add(new AuxTab("SubitemTableModel.Subitens", this::subitemsQuery, BasicProps.NAME, TitleForm.COUNT_FIRST,
-                false));
-        tabs.add(new AuxTab("ParentTableModel.ParentCount", this::parentQuery, BasicProps.NAME, TitleForm.NO_COUNT,
-                false));
-        tabs.add(new AuxTab("DuplicatesTableModel.Duplicates", this::duplicatesQuery, BasicProps.PATH,
+        // the query ports of the legacy table models are in RelatedItemsQueries (T046), so the
+        // check-with-related shortcuts share the exact same queries
+        tabs.add(new AuxTab("SubitemTableModel.Subitens", RelatedItemsQueries::subitems, BasicProps.NAME,
+                TitleForm.COUNT_FIRST, false));
+        tabs.add(new AuxTab("ParentTableModel.ParentCount", RelatedItemsQueries::parent, BasicProps.NAME,
+                TitleForm.NO_COUNT, false));
+        tabs.add(new AuxTab("DuplicatesTableModel.Duplicates", RelatedItemsQueries::duplicates, BasicProps.PATH,
                 TitleForm.RAW_COUNT_FIRST, false));
-        tabs.add(new AuxTab("ReferencesTab.Title", this::referencingQuery, BasicProps.NAME, TitleForm.COUNT_LAST,
-                false));
+        tabs.add(new AuxTab("ReferencesTab.Title", RelatedItemsQueries::referencing, BasicProps.NAME,
+                TitleForm.COUNT_LAST, false));
         // the preview of an item chosen here scrolls to the entry of the item (task T134)
-        tabs.add(new AuxTab("ReferencedByTab.Title", this::referencedByQuery, BasicProps.NAME, TitleForm.COUNT_LAST,
-                true));
+        tabs.add(new AuxTab("ReferencedByTab.Title", RelatedItemsQueries::referencedBy, BasicProps.NAME,
+                TitleForm.COUNT_LAST, true));
 
         for (AuxTab tab : tabs) {
             tab.create(folder);
@@ -286,28 +296,53 @@ public class AuxTablesPart {
             }
             return;
         }
+        // the session the item is of: the case may close, or another one open, under the Job (T258)
+        CaseSession session = sessionManager.getSession();
         Job job = Job.create("aux-tables-refresh", (IProgressMonitor monitor) -> {
             try {
-                refresh(stamp, active);
+                refresh(session, stamp, active);
                 return Status.OK_STATUS;
             } catch (Exception e) {
-                LOGGER.warn("Aux tables refresh failed", e);
-                return Status.OK_STATUS; // aux views degrade silently
+                return failed(session, e);
             }
         });
         job.setSystem(true);
         job.schedule();
     }
 
-    private void refresh(long stamp, ItemId active) throws Exception {
-        IPEDMultiSource source = source();
+    /**
+     * The status of a refresh over {@code session} that failed with {@code e}
+     * (task T258); the tabs stay as they are. It is a cancellation when the case
+     * was closed or replaced meanwhile: a {@link SessionClosedException}, or any
+     * failure once {@code session} is no longer the open one, most likely the
+     * read of its closed index. That read fails in more than one form: the
+     * {@code AlreadyClosedException} of Lucene comes alone or as the cause of
+     * what a search over several threads throws. Any other failure is logged as
+     * a warning.
+     */
+    private IStatus failed(CaseSession session, Exception e) {
+        if (e instanceof SessionClosedException || sessionManager.getSession() != session) {
+            LOGGER.debug("Aux tables refresh canceled: the case session was closed or replaced", e);
+            return Status.CANCEL_STATUS;
+        }
+        LOGGER.warn("Aux tables refresh failed", e);
+        return Status.OK_STATUS; // aux views degrade silently
+    }
+
+    private void refresh(CaseSession session, long stamp, ItemId active) throws Exception {
+        if (session == null || sessionManager.getSession() != session) {
+            throw new SessionClosedException("The case session was closed before the related items were listed");
+        }
+        // one source for the whole refresh: a near-live reload replaces the source of the session, and
+        // the replaced one stays open until the next reload
+        IPEDMultiSource source = session.getSource();
         int luceneId = source.getLuceneId(new iped.engine.data.ItemId(active.sourceId(), active.id()));
         Document doc = source.getReader().document(luceneId);
         for (AuxTab tab : tabs) {
             if (stamp != refreshStamp.get()) {
                 return; // a newer selection superseded this refresh
             }
-            Query query = tab.queryFactory.create(doc);
+            Query query = tab.queryFactory.create(source, doc);
             if (query == null) {
                 tab.show(stamp, "", List.of(), 0, doc);
                 continue;
@@ -351,36 +386,6 @@ public class AuxTablesPart {
      * T134).
      */
     private record Row(ItemId id, String seq, String name, String path, ItemIcons.Icon icon, String mediaType) {
-    }
-
-    // ------------------------------------------------------------------
-    // Query ports of the legacy aux table models — extracted to
-    // RelatedItemsQueries (T046) so the check-with-related shortcuts share
-    // the exact same queries
-    // ------------------------------------------------------------------
-
-    private Query subitemsQuery(Document doc) {
-        return RelatedItemsQueries.subitems(source(), doc);
-    }
-
-    private Query parentQuery(Document doc) {
-        return RelatedItemsQueries.parent(source(), doc);
-    }
-
-    private Query duplicatesQuery(Document doc) {
-        return RelatedItemsQueries.duplicates(source(), doc);
-    }
-
-    private Query referencingQuery(Document doc) {
-        return RelatedItemsQueries.referencing(source(), doc);
-    }
-
-    private Query referencedByQuery(Document doc) {
-        return RelatedItemsQueries.referencedBy(source(), doc);
-    }
-
-    private IPEDMultiSource source() {
-        return sessionManager.getSession().getSource();
     }
 
     /**
@@ -717,8 +722,9 @@ public class AuxTablesPart {
         }
     }
 
+    /** The query of a tab for the item of {@code doc}, a document of {@code source}; {@code null}: no rows. */
     @FunctionalInterface
     private interface QueryFactory {
-        Query create(Document doc) throws Exception;
+        Query create(IPEDMultiSource source, Document doc) throws Exception;
     }
 }
