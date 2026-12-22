@@ -236,9 +236,8 @@ public class TileSourceDialogTest {
                     visited.add(dialog.focus());
                     assertEquals("over " + current + ", the focus having passed by " + visited, opened, dialog.state());
                 }
-                assertTrue("Tab goes through both parts of the dialog: " + visited,
-                        visited.containsAll(List.of(TileSourceDialog.GOOGLE_ID, TileSourceDialog.GOOGLE_TYPE_ID,
-                                TileSourceDialog.SOURCES_ID)) && visited.stream().anyMatch(id -> RADIOS.indexOf(id) > 0));
+                assertTrue("over " + current + ", Tab reaches each radio and each list: " + visited, visited.containsAll(RADIOS)
+                        && visited.containsAll(List.of(TileSourceDialog.GOOGLE_TYPE_ID, TileSourceDialog.SOURCES_ID)));
             }
             for (String id : RADIOS) {
                 assertTrue(id + " takes the focus", ui(() -> dialog.control(id).forceFocus()));
@@ -305,8 +304,12 @@ public class TileSourceDialogTest {
         assertEquals(list, dialog.state());
         assertEquals(TileSourceDialog.LEAFLET_ID, dialog.focus());
         dialog.arrow(TileSourceDialog.LIST_ID, SWT.TRAVERSE_ARROW_NEXT);
-        assertEquals(onOther("", KEY).withSource("Bing").withType("Roadmap"), dialog.state());
+        State another = onOther("", KEY).withSource("Bing").withType("Roadmap");
+        assertEquals(another, dialog.state());
         assertEquals(TileSourceDialog.OTHER_ID, dialog.focus());
+        dialog.arrow(TileSourceDialog.GOOGLE_ID, SWT.TRAVERSE_ARROW_NEXT);
+        assertEquals("the other radio is chosen already: its part stays as it is", another, dialog.state());
+        assertEquals(TileSourceDialog.LEAFLET_ID, dialog.focus());
         dialog.arrow(TileSourceDialog.OTHER_ID, SWT.TRAVERSE_ARROW_NEXT);
         assertEquals(list, dialog.state());
         assertEquals(TileSourceDialog.LIST_ID, dialog.focus());
@@ -679,12 +682,11 @@ public class TileSourceDialogTest {
             settle();
         }
 
-        /** An arrow key on the chosen radio {@code id}. */
+        /** An arrow key on the radio {@code id}, which gets the focus first. */
         void arrow(String id, int key) {
-            ui(() -> {
-                find(id).setFocus();
-                return find(id).traverse(key);
-            });
+            assertTrue(id + " takes the focus", ui(() -> find(id).forceFocus()));
+            settle();
+            ui(() -> find(id).traverse(key));
             settle();
         }
 

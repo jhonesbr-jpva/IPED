@@ -46,8 +46,8 @@ import iped.rcp.core.i18n.Messages;
  * <li>The radios are the two button groups of the legacy dialog (Google or
  * Leaflet; the list or "Another URL"), which are not the two panes, so the panes
  * have no radio group of SWT: a click or an arrow key chooses, a click on the
- * chosen radio keeps it, and the focus chooses nothing (task T270,
- * {@link #wire(Button, Runnable, Button, Runnable)}).</li>
+ * chosen radio keeps it, Tab passes by all of them, and the focus chooses
+ * nothing (task T270, {@link #wireRadio}).</li>
  * <li>Enter in the field of the pattern keeps it for "Another URL", which gives
  * it back when chosen again, also in the next dialogs (the legacy
  * {@code rbOutraCache}), and the dialog stays open: it does not press OK there
@@ -197,6 +197,8 @@ public final class TileSourceDialog extends Dialog {
         urlData.widthHint = 320;
         url.setLayoutData(urlData);
         url.setEnabled(false);
+        // Tab goes to each radio: as items of the pane, only one of them would take it
+        paneLeaflet.setTabList(new Control[] { leaflet, list, sources, other, url });
 
         wire();
         return area;
@@ -243,11 +245,10 @@ public final class TileSourceDialog extends Dialog {
             }
         });
         url.addListener(SWT.DefaultSelection, event -> otherCache = url.getText());
-        // "Use Leaflet" chooses the list at every click, also with "Another URL" chosen (JMapOptionsPane.java:176-181)
-        wire(google, this::clickGoogle, leaflet, this::chooseList);
-        wire(leaflet, this::chooseList, google, this::clickGoogle);
-        wire(list, this::clickList, other, this::clickOther);
-        wire(other, this::clickOther, list, this::clickList);
+        wireRadio(google, leaflet);
+        wireRadio(leaflet, google);
+        wireRadio(list, other);
+        wireRadio(other, list);
         googleType.addListener(SWT.Selection, event -> {
             google.setEnabled(true);
             chooseGoogle();
@@ -260,32 +261,38 @@ public final class TileSourceDialog extends Dialog {
 
     /**
      * The rules of a radio of a legacy button group, whose other radio is
-     * {@code partner}: a click runs {@code click}, an arrow key goes to the
-     * partner and clicks it, and nothing else changes the choice. The choice is
-     * the one of the dialog ({@link #choice}), which the radios only show,
-     * because the platform changes the radio too:
+     * {@code partner}: a click chooses it, an arrow key goes to the partner and
+     * chooses it, and nothing else changes the choice. A click on the chosen
+     * radio keeps the choice and what was typed, except that "Use Leaflet"
+     * chooses the list at every click ({@code JMapOptionsPane.java:176-181}).
+     *
+     * <p>
+     * The choice is the one of the dialog ({@link #choice}), which the radios
+     * only show, because the platform changes the radio too:
      * <ul>
-     * <li>Windows clicks an unselected radio that takes the focus — at the
-     * opening of the dialog, with Tab, when its window is active again — and
-     * SWT, in a parent without radio group, toggles a radio at each click. The
-     * choice is shown again as soon as the radio has the focus, before SWT
-     * delivers the selection event of that click, which then changes
-     * nothing. GTK only gives the focus.</li>
+     * <li>Windows clicks an unselected radio that takes the focus, at the
+     * opening of the dialog and with Tab, and SWT, in a parent without radio
+     * group, toggles a radio at each click. The choice is shown again as soon as
+     * the radio has the focus, before SWT delivers the selection event of that
+     * click, which then changes nothing. GTK only gives the focus.</li>
      * <li>The same toggle unselects the chosen radio at a second click.</li>
      * </ul>
      */
-    private void wire(Button radio, Runnable click, Button partner, Runnable partnerClick) {
+    private void wireRadio(Button radio, Button partner) {
         radio.addListener(SWT.FocusIn, event -> showChoice());
         radio.addListener(SWT.Selection, event -> {
-            boolean clicked = radio.getSelection() != isChosen(radio);
+            boolean wasChosen = isChosen(radio);
+            boolean clicked = radio.getSelection() != wasChosen;
             showChoice();
-            if (clicked) {
-                click.run();
+            if (clicked && (!wasChosen || radio == leaflet)) {
+                choose(radio);
             }
         });
         radio.addListener(SWT.Traverse, event -> {
             if (event.detail == SWT.TRAVERSE_ARROW_NEXT || event.detail == SWT.TRAVERSE_ARROW_PREVIOUS) {
-                partnerClick.run();
+                if (!isChosen(partner)) {
+                    choose(partner);
+                }
                 partner.setFocus();
                 // done: SWT moves the focus no further
                 event.detail = SWT.TRAVERSE_NONE;
@@ -318,29 +325,20 @@ public final class TileSourceDialog extends Dialog {
         }
     }
 
-    // a click on the chosen radio changes nothing (the pattern typed stays, for instance)
-
-    private void clickGoogle() {
-        if (choice != Choice.GOOGLE) {
+    /** Chooses what {@code radio} stands for; "Use Leaflet", the list. */
+    private void choose(Button radio) {
+        if (radio == google) {
             chooseGoogle();
-        }
-    }
-
-    private void clickList() {
-        if (choice != Choice.LIST) {
-            chooseList();
-        }
-    }
-
-    private void clickOther() {
-        if (choice != Choice.OTHER) {
+        } else if (radio == other) {
             chooseOther();
+        } else {
+            chooseList();
         }
     }
 
     /** Google chosen: no source of Leaflet, the key editable, OK by the key. */
     private void chooseGoogle() {
-        choose(Choice.GOOGLE);
+        setChoice(Choice.GOOGLE);
         url.setEnabled(false);
         url.setText(""); //$NON-NLS-1$
         googleKey.setEnabled(true);
@@ -349,7 +347,7 @@ public final class TileSourceDialog extends Dialog {
 
     /** A source of the list: its URL, not editable; OK enabled (legacy, also with an empty list). */
     private void chooseList() {
-        choose(Choice.LIST);
+        setChoice(Choice.LIST);
         googleKey.setEnabled(false);
         url.setEnabled(false);
         url.setText(selectedSourceUrl());
@@ -358,7 +356,7 @@ public final class TileSourceDialog extends Dialog {
 
     /** Another URL: the pattern editable, with what was confirmed there before. */
     private void chooseOther() {
-        choose(Choice.OTHER);
+        setChoice(Choice.OTHER);
         googleKey.setEnabled(false);
         url.setEnabled(true);
         url.setText(otherCache);
@@ -367,7 +365,7 @@ public final class TileSourceDialog extends Dialog {
         }
     }
 
-    private void choose(Choice next) {
+    private void setChoice(Choice next) {
         choice = next;
         showChoice();
     }
