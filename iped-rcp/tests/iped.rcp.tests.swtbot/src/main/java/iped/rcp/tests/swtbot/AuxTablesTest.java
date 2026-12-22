@@ -181,7 +181,7 @@ public class AuxTablesTest {
 
     /** Tabs of the related items ({@code AuxTablesPart}): the subitems, then the parent. */
     private static final int SUBITEMS_TAB = 0;
-    private static final int PARENT_TAB = 1;
+    static final int PARENT_TAB = 1;
     private static final int DUPLICATES_TAB = 2;
 
     /** Each tab of the related items: the catalog key of its title and the field its legacy table sorts by. */
@@ -835,16 +835,11 @@ public class AuxTablesTest {
      * @return the rows of the legacy table of each tab
      */
     private int[] assertTheTabsListTheLegacyRows(IPEDMultiSource source, ItemId item) throws IOException {
-        Document doc = source.getReader()
-                .document(source.getLuceneId(new iped.engine.data.ItemId(item.sourceId(), item.id())));
-        Query[] queries = { LegacyRelatedQueries.subitems(doc), LegacyRelatedQueries.parent(doc),
-                LegacyRelatedQueries.duplicates(doc), LegacyRelatedQueries.referencing(source, doc),
-                LegacyRelatedQueries.referencedBy(source, doc) };
+        List<List<ItemId>> rows = legacyRows(source, item);
         int[] counts = new int[TAB_TITLES.length];
         for (int tab = 0; tab < TAB_TITLES.length; tab++) {
-            List<IItemId> legacy = LegacyRelatedQueries.list(source, queries[tab], TAB_SORTS[tab]);
-            List<ItemId> expected = legacy.stream().limit(MAX_AUX_ROWS)
-                    .map(id -> new ItemId(id.getSourceId(), id.getId())).toList();
+            List<ItemId> legacy = rows.get(tab);
+            List<ItemId> expected = legacy.stream().limit(MAX_AUX_ROWS).toList();
             String title = legacyTitle(tab, legacy.size());
             Table aux = auxTable(tab);
             assertNotNull("the related items part must show the tab " + title, aux);
@@ -858,6 +853,26 @@ public class AuxTablesTest {
         LOGGER.info("T151 related items of {}: subitems, parent, duplicates, referencing and referenced-by list {}"
                 + " rows, as the legacy tables, in their order and under their titles", item, Arrays.toString(counts));
         return counts;
+    }
+
+    /**
+     * The rows the legacy tables list for {@code item}, one list for each tab
+     * of the related items, in the order of the tabs
+     * ({@link LegacyRelatedQueries}); also for the case with chats of
+     * {@code GoToChatTest}.
+     */
+    static List<List<ItemId>> legacyRows(IPEDMultiSource source, ItemId item) throws IOException {
+        Document doc = source.getReader()
+                .document(source.getLuceneId(new iped.engine.data.ItemId(item.sourceId(), item.id())));
+        Query[] queries = { LegacyRelatedQueries.subitems(doc), LegacyRelatedQueries.parent(doc),
+                LegacyRelatedQueries.duplicates(doc), LegacyRelatedQueries.referencing(source, doc),
+                LegacyRelatedQueries.referencedBy(source, doc) };
+        List<List<ItemId>> rows = new ArrayList<>(queries.length);
+        for (int tab = 0; tab < queries.length; tab++) {
+            rows.add(LegacyRelatedQueries.list(source, queries[tab], TAB_SORTS[tab]).stream()
+                    .map(id -> new ItemId(id.getSourceId(), id.getId())).toList());
+        }
+        return rows;
     }
 
     /**
@@ -1086,7 +1101,7 @@ public class AuxTablesTest {
     }
 
     /** The items a table of the related items lists, in order. */
-    private static List<ItemId> auxItems(Table table) {
+    static List<ItemId> auxItems(Table table) {
         return UIThreadRunnable.syncExec((Result<List<ItemId>>) () -> {
             List<ItemId> items = new ArrayList<>();
             if (!table.isDisposed()) {
@@ -1492,7 +1507,8 @@ public class AuxTablesTest {
         return Messages.getString(key, new Object[0]);
     }
 
-    private static <T extends Control> T descendant(Control control, Class<T> type) {
+    /** UI thread: {@code control} or the first control under it of {@code type}, or {@code null}. */
+    static <T extends Control> T descendant(Control control, Class<T> type) {
         if (type.isInstance(control)) {
             return type.cast(control);
         }

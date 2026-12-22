@@ -39,7 +39,11 @@ import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
 import org.eclipse.swt.browser.Browser;
+import org.eclipse.swt.custom.CTabFolder;
+import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.finders.UIThreadRunnable;
 import org.eclipse.swtbot.swt.finder.results.Result;
@@ -105,12 +109,16 @@ import iped.rcp.viewers.spi.ViewerInput;
  * UI tests of the same workbench need it.
  * <ul>
  * <li>the chat with the most messages is shown from its top, and the message
- * whose line is the farthest below the view is chosen;</li>
+ * with the lowest line is chosen; the chats of the fixtures are short, so on a
+ * screen where the Preview shows the whole chat the main window is made lower
+ * until that line is below the view (put back after the test);</li>
  * <li>"Go to chat" on that message, listed alone, publishes the chat with the
  * origin of "Go to chat" (DV-61), the coordinator gives the chat viewer of the
  * Preview ({@link LinkContentViewer}) the chat with the scroll target of the
  * id of the message ({@link ViewerScroll}), and the page scrolls to the line
- * of the message; the results keep their row.</li>
+ * of the message; the results keep their row;</li>
+ * <li>the related items part made after "Go to chat" lists the related items
+ * of the message (task T256).</li>
  * </ul>
  * Test code is outside FR-031 (research R17).
  */
@@ -156,7 +164,13 @@ public class GoToChatTest {
     /** Whether a failure keeps the folder of the case with chats, for its processing log (diagnostics). */
     private static boolean keepWork;
 
+    /** The place of the main window, and whether it was maximized. */
+    private record Placement(Rectangle bounds, boolean maximized) {
+    }
+
     private final SWTBot bot = MainWindow.bot();
+    /** The place of the main window before the test made it lower, or {@code null} when it did not. */
+    private Placement placedBefore;
     private MWindow window;
     private PreviewViewerPart preview;
     private ViewerLoadCoordinator coordinator;
@@ -256,10 +270,20 @@ public class GoToChatTest {
 
     @After
     public void putTheWorkbenchBack() {
-        if (window != null) {
-            select(null);
-            showPart(HtmlViewerTest.RELATED_PART_ID);
-            showPart(HtmlViewerTest.RESULTS_PART_ID);
+        try {
+            if (placedBefore != null) {
+                UIThreadRunnable.syncExec((VoidResult) () -> {
+                    Shell shell = MainWindow.find();
+                    shell.setBounds(placedBefore.bounds());
+                    shell.setMaximized(placedBefore.maximized());
+                });
+            }
+        } finally {
+            if (window != null) {
+                select(null);
+                showPart(HtmlViewerTest.RELATED_PART_ID);
+                showPart(HtmlViewerTest.RESULTS_PART_ID);
+            }
         }
     }
 
@@ -270,17 +294,10 @@ public class GoToChatTest {
     @Test
     public void goToChatShowsTheChatScrolledToTheMessage() throws Exception {
         IPEDMultiSource source = sessionManager().getSession().getSource();
-        Map<IItemId, List<IItemId>> byChat = messagesByChat(source);
-        if (byChat.isEmpty()) {
-            keepWork = true;
-        }
-        assertFalse("the processing must extract WhatsApp messages with their chats (see " + work + "): "
-                + describe(source), byChat.isEmpty());
-        IItemId chat = byChat.entrySet().stream().max(Comparator.comparingInt(e -> e.getValue().size())).get()
-                .getKey();
-        ItemId chatId = new ItemId(chat.getSourceId(), chat.getId());
+        Map.Entry<IItemId, List<IItemId>> chat = theLongestChat(source);
+        ItemId chatId = new ItemId(chat.getKey().getSourceId(), chat.getKey().getId());
 
-        // the chat from its top, in the Preview in front: the message whose line is the farthest below the view
+        // the chat from its top, in the Preview in front: the message with the lowest line
         showPart(HtmlViewerTest.PREVIEW_PART_ID);
         select(chatId);
         ViewerInput plain = waitChatShown(chatId, null, -1);
@@ -289,25 +306,30 @@ public class GoToChatTest {
         HtmlViewerTest.waitPage(browser, plain.stamp());
         waitSynced(browser);
         assertEquals("the chat is shown from its top", 0, scrollY(browser));
-        int viewHeight = HtmlViewerTest.number(HtmlViewerTest.eval(browser, "return window.innerHeight;")); //$NON-NLS-1$
         Map<String, Integer> tops = lineTops(browser);
         IItemId target = null;
         String position = null;
-        int farthest = viewHeight;
-        for (IItemId message : byChat.get(chat)) {
+        int lowest = -1;
+        for (IItemId message : chat.getValue()) {
             String id = ParentChat.positionIn(source.getItemByItemId(message));
             Integer top = id == null ? null : tops.get(id);
-            if (top != null && top > farthest) {
-                farthest = top;
+            if (top != null && top > lowest) {
+                lowest = top;
                 target = message;
                 position = id;
             }
         }
-        LOGGER.info("T153 TA-06: chat {} with {} messages and {} lines, view of {} px; target message {} at {} px",
-                chatId, byChat.get(chat).size(), tops.size(), viewHeight,
-                target == null ? null : target.getSourceId() + "/" + target.getId(), farthest); //$NON-NLS-1$
-        assumeTrue("the chat needs a message below the view of the preview", target != null);
+        assertNotNull("the page of the chat must have a line of its messages: " + tops, target);
         String targetLine = position;
+        int shownHeight = viewHeight(browser);
+        lowerTheViewTo(browser, lowest);
+        int viewHeight = viewHeight(browser);
+        int targetTop = lineTops(browser).get(targetLine);
+        LOGGER.info("T153 TA-06: chat {} with {} messages and {} lines, view of {} px ({} px before the window was"
+                + " made lower); target message {}/{} at {} px", chatId, chat.getValue().size(), tops.size(),
+                viewHeight, shownHeight, target.getSourceId(), target.getId(), targetTop);
+        assertTrue("the line of the message, at " + targetTop + " px, must be below the view of " + viewHeight
+                + " px", targetTop >= viewHeight);
 
         // "Go to chat" on the message, listed alone in the results table, in front of the Preview (the
         // same stack of the default layout: the hidden Preview resolves the selection, and shows it when
@@ -317,14 +339,7 @@ public class GoToChatTest {
         SWTBotTable table = SearchBarDriver.runSearch(bot, BasicProps.ID + ":" + target.getId(), UI_TIMEOUT_MS); //$NON-NLS-1$
         assertEquals("the search lists the message alone", 1, table.rowCount());
         table.select(0);
-        table.contextMenu(Messages.getString("MenuClass.GoToChat", new Object[0])).click(); //$NON-NLS-1$
-
-        waitFor("the shared selection is the chat, with the origin of \"Go to chat\"", () -> {
-            SelectionContext shared = ui(() -> (SelectionContext) application().getContext()
-                    .get(UiEventTopics.SELECTION_KEY));
-            return shared != null && GO_TO_CHAT_ORIGIN.equals(shared.originPartId())
-                    && chatId.equals(shared.activeItem());
-        });
+        goToChat(table, chatId);
         assertEquals("the results keep their row (DV-61)", 1, table.rowCount());
         showPart(HtmlViewerTest.PREVIEW_PART_ID);
         ViewerInput input = waitChatShown(chatId, ViewerScroll.byId(targetLine), plain.stamp());
@@ -340,8 +355,75 @@ public class GoToChatTest {
                 scrollY(shown), targetLine);
     }
 
+    /**
+     * Task T256 (inventory TA-01..TA-04 and TA-06): the related items part made
+     * after "Go to chat" lists the related items of the message, as the legacy
+     * tables, which keep them while the viewers show the chat
+     * ({@code MenuListener.java:476-491}, {@code FileProcessor} without
+     * {@code listRelated}). With the part out of the rendering (e4 disposes it),
+     * a message is highlighted and "Go to chat" chosen on it; the part comes
+     * back (e4 makes it) and its tabs list the rows of the legacy tables for
+     * the message, its chat alone in the parent tab. Without the fix they stay
+     * empty. The same with the origin of the action over the reference case:
+     * {@code AuxTablesTest}.
+     */
+    @Test
+    public void theRelatedItemsPartMadeAfterGoToChatListsThoseOfTheMessage() throws Exception {
+        IPEDMultiSource source = sessionManager().getSession().getSource();
+        Map.Entry<IItemId, List<IItemId>> chat = theLongestChat(source);
+        ItemId chatId = new ItemId(chat.getKey().getSourceId(), chat.getKey().getId());
+        IItemId target = chat.getValue().get(0);
+        ItemId message = new ItemId(target.getSourceId(), target.getId());
+        showPart(HtmlViewerTest.RESULTS_PART_ID);
+        SWTBotTable table = SearchBarDriver.runSearch(bot, BasicProps.ID + ":" + message.id(), UI_TIMEOUT_MS); //$NON-NLS-1$
+        assertEquals("the search lists the message alone", 1, table.rowCount());
+
+        // another part in front in the stack of the related items while they are gone
+        showPart(ViewerPipelineTest.HITS_PART_ID);
+        renderRelatedItems(false);
+        try {
+            table.select(0);
+            goToChat(table, chatId);
+        } finally {
+            renderRelatedItems(true);
+        }
+        List<List<ItemId>> legacy = AuxTablesTest.legacyRows(source, message);
+        for (int tab = 0; tab < legacy.size(); tab++) {
+            int each = tab;
+            List<ItemId> expected = legacy.get(tab);
+            waitFor("the tab " + tab + " of the related items lists " + expected, //$NON-NLS-1$ //$NON-NLS-2$
+                    () -> expected.equals(relatedItems(each)));
+        }
+        assertEquals("the parent tab lists the chat of the message", List.of(chatId),
+                relatedItems(AuxTablesTest.PARENT_TAB));
+        LOGGER.info("T256 TA-06: the related items part made after \"Go to chat\" on {} listed its related items: {}",
+                message, legacy);
+    }
+
+    /** "Go to chat" on the highlighted message, until the shared selection is {@code chat}, with its origin. */
+    private void goToChat(SWTBotTable table, ItemId chat) {
+        table.contextMenu(Messages.getString("MenuClass.GoToChat", new Object[0])).click(); //$NON-NLS-1$
+        waitFor("the shared selection is the chat, with the origin of \"Go to chat\"", () -> {
+            SelectionContext shared = ui(() -> (SelectionContext) application().getContext()
+                    .get(UiEventTopics.SELECTION_KEY));
+            return shared != null && GO_TO_CHAT_ORIGIN.equals(shared.originPartId())
+                    && chat.equals(shared.activeItem());
+        });
+    }
+
     // ------------------------------------------------------------------
     // the case
+
+    /** The chat with the most messages of the case, with them; without a chat the test fails. */
+    private static Map.Entry<IItemId, List<IItemId>> theLongestChat(IPEDMultiSource source) throws IOException {
+        Map<IItemId, List<IItemId>> byChat = messagesByChat(source);
+        if (byChat.isEmpty()) {
+            keepWork = true;
+        }
+        assertFalse("the processing must extract WhatsApp messages with their chats (see " + work + "): "
+                + describe(source), byChat.isEmpty());
+        return byChat.entrySet().stream().max(Comparator.comparingInt(e -> e.getValue().size())).get();
+    }
 
     /** The WhatsApp messages of the case that have a chat, by chat. */
     private static Map<IItemId, List<IItemId>> messagesByChat(IPEDMultiSource source) throws IOException {
@@ -577,6 +659,38 @@ public class GoToChatTest {
         return Boolean.TRUE.equals(inside);
     }
 
+    /**
+     * Makes the main window lower when the view of the chat reaches
+     * {@code top}, the top of a line of the chat shown from its start, so the
+     * line is below the view. The window keeps its width, so the lines keep
+     * their places, and its height shrinks in the proportion that takes the view
+     * to three quarters of {@code top}: what surrounds the Preview (the search
+     * bar, the tabs) keeps its height, so the view gets at least that low.
+     */
+    private void lowerTheViewTo(Browser browser, int top) {
+        int view = viewHeight(browser);
+        if (view <= top) {
+            return;
+        }
+        placedBefore = ui(() -> {
+            Shell shell = MainWindow.find();
+            return new Placement(shell.getBounds(), shell.getMaximized());
+        });
+        Rectangle bounds = placedBefore.bounds();
+        int height = (int) ((long) bounds.height * top * 3 / (4L * view));
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            Shell shell = MainWindow.find();
+            shell.setMaximized(false);
+            shell.setBounds(bounds.x, bounds.y, bounds.width, height);
+        });
+        waitFor("the window of " + height + " points leaves the line at " + top + " px below the view", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                () -> viewHeight(browser) <= top);
+    }
+
+    private static int viewHeight(Browser browser) {
+        return HtmlViewerTest.number(HtmlViewerTest.eval(browser, "return window.innerHeight;")); //$NON-NLS-1$
+    }
+
     private static int scrollY(Browser browser) {
         return HtmlViewerTest.number(HtmlViewerTest.eval(browser, "return Math.round(window.scrollY);")); //$NON-NLS-1$
     }
@@ -607,6 +721,20 @@ public class GoToChatTest {
 
     private MApplication application() {
         return window.getContext().get(MApplication.class);
+    }
+
+    /** Takes the related items part out of the rendering (e4 disposes it), or puts it back (e4 makes it). */
+    private void renderRelatedItems(boolean rendered) {
+        UIThreadRunnable.syncExec((VoidResult) () -> partService().findPart(HtmlViewerTest.RELATED_PART_ID)
+                .setToBeRendered(rendered));
+    }
+
+    /** The items the tab {@code tab} of the related items lists, in order. */
+    private List<ItemId> relatedItems(int tab) {
+        return AuxTablesTest.auxItems(ui(() -> {
+            Control part = (Control) partService().findPart(HtmlViewerTest.RELATED_PART_ID).getWidget();
+            return (Table) AuxTablesTest.descendant(part, CTabFolder.class).getItem(tab).getControl();
+        }));
     }
 
     private void showPart(String partId) {
