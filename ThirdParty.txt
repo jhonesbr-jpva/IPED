@@ -374,6 +374,11 @@ OkHttp 4.12.1, Okio 3.6.0 and Kotlin standard library 1.8.21
   okio-jvm-3.6.0.jar, kotlin-stdlib-1.8.21.jar, kotlin-stdlib-common-1.9.10.jar,
   kotlin-stdlib-jdk7-1.8.21.jar, kotlin-stdlib-jdk8-1.8.21.jar).
 
+JSpecify annotations 1.0.1 (org.jspecify:jspecify)
+- Site: https://jspecify.dev/ ; https://github.com/jspecify/jspecify
+- License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
+- Usage: nullness annotations of the Guava 33.8.0 API (lib/jspecify-1.0.1.jar).
+
 Apache Felix SCR 2.2.10 and Apache Felix Gogo (runtime 1.1.6, command 1.1.2, shell 1.1.4)
 - Site: https://felix.apache.org/
 - License: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
