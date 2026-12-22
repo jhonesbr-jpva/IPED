@@ -1586,6 +1586,12 @@ public class OfficeViewerTest {
                     }
                 });
                 assertEquals("a UNO call of a frame on the UI thread must be refused", null, uiCall);
+                // for a UI that is killed, whose exit and shutdown hook do not stop the office: the helper
+                // process of the engine temporary folder reads them there (EngineTempFolder.recordProcesses)
+                List<String> recorded = Files.readAllLines(folder.resolve("processes.txt"), StandardCharsets.UTF_8); //$NON-NLS-1$
+                assertEquals("processes of the office not recorded in its folder: " + recorded, List.of(),
+                        processes.stream().filter(p -> recorded.stream().noneMatch(line -> line.startsWith(p.pid() + " "))) //$NON-NLS-1$
+                                .map(ProcessHandle::pid).toList());
                 for (Path file : files) {
                     long load = System.nanoTime();
                     OfficeDocumentState state = frame.loadReadOnly(file.toUri());

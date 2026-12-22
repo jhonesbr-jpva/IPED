@@ -23,8 +23,8 @@
        JavaFX), and the Linux launcher no longer sets sun.awt.xembedserver.
        Also osgi.bundlefile.limit raised well above the
        ~600 bundle files. The iped.rcp.libs fat bundle alone has a
-       Bundle-ClassPath of 323 entries since T144 (475 before; engine + Lucene
-       + Tika + all deps embedded as nested jars); under the default MRU limit
+       Bundle-ClassPath of 323 nested jars since T144 (353 before; engine +
+       Lucene + Tika + all deps); under the default MRU limit
        Equinox evicted and reopened those
        nested jars during class loading, re-parsing each ZIP central directory
        and pinning one core for tens of seconds at startup. Keeping them all

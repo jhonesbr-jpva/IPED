@@ -16,9 +16,10 @@ import iped.rcp.viewers.spi.ViewerInput;
 /**
  * The Office slot of the Preview while the lookup of LibreOffice extracts the
  * office (task T095, step 4/4): on Windows the first lookup extracts the
- * {@code tools/libreoffice.zip} of the installation into
- * {@code ~/.iped/libreoffice6}, which takes a while, and the legacy UI showed
- * it in the progress dialog of the extraction, under the legacy label
+ * {@code tools/libreoffice.zip} of the installation into the folder of
+ * {@code LibreOfficeFinder} ({@link OfficeInstallation}), which takes a while,
+ * and the legacy UI showed it in the progress dialog of the extraction, under
+ * the legacy label
  * {@code LOExtractor.DecompressingLO} ({@code LOExtractor.java:47-55}). The
  * lookup of the RCP is a Job with no visible progress
  * ({@link OfficeLookupJob}), so an Office document selected meanwhile shows

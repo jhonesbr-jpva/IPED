@@ -2,13 +2,19 @@ package iped.rcp.core.session;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
 /**
@@ -20,6 +26,11 @@ import java.util.stream.Stream;
  * there. Files still in use (a server process of the ended JVM that has not
  * ended yet) are retried for {@link #RETRY_MILLIS} milliseconds. Last it
  * deletes {@code <classes>}, the folder its own class was copied to.
+ *
+ * <p>
+ * Before it deletes the folder, it stops the processes the ended one recorded
+ * in it ({@link #PROCESSES_FILE}) that still run: a process that was killed
+ * did not stop them itself ({@link #stopRecordedProcesses}).
  *
  * <p>
  * Usage: {@code TempFolderReaper <pid> <folder> [<classes>]}; exit status 0
@@ -36,6 +47,17 @@ public final class TempFolderReaper {
     static final long RETRY_MILLIS = 30_000;
 
     private static final long RETRY_PAUSE_MILLIS = 500;
+
+    /**
+     * The file, in a direct subfolder of the engine temporary folder, that
+     * names the processes that work in that subfolder: a line
+     * {@code <pid> <start>} for each, the start in epoch milliseconds
+     * ({@link EngineTempFolder#recordProcesses}).
+     */
+    static final String PROCESSES_FILE = "processes.txt"; //$NON-NLS-1$
+
+    /** How long the recorded processes are waited for once they were told to end. */
+    static final long STOP_MILLIS = 15_000;
 
     /** The subfolder the legacy {@code cleanTempFolder} keeps. */
     private static final String INDEX = "index"; //$NON-NLS-1$
@@ -61,11 +83,105 @@ public final class TempFolderReaper {
         if (process.isPresent()) {
             process.get().onExit().join();
         }
+        stopRecordedProcesses(folder, STOP_MILLIS);
         boolean deleted = deleteWithRetries(folder, RETRY_MILLIS);
         if (classes != null) {
             deleteTree(classes);
         }
         System.exit(deleted ? 0 : 1);
+    }
+
+    /**
+     * Stops, with their descendants, the processes recorded in the direct
+     * subfolders of {@code folder} ({@link #PROCESSES_FILE}) that still run,
+     * and waits for their end, {@code waitMillis} milliseconds at most for them
+     * all. The office of the Office viewer (task T095) is such a process: the
+     * exit of the UI and the shutdown hook of its JVM stop it, but it outlives
+     * a UI that was killed, and the files of its profile stay in use. The
+     * recorded process is the one with the recorded pid and the recorded start:
+     * never another one that got the pid later, and never one found by its
+     * name. After an exit of the UI none of them runs.
+     *
+     * @return how many processes were told to end
+     */
+    static int stopRecordedProcesses(Path folder, long waitMillis) {
+        List<ProcessHandle> running = new ArrayList<>();
+        for (Path file : processesFiles(folder)) {
+            List<String> lines;
+            try {
+                lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                continue;
+            }
+            for (String line : lines) {
+                ProcessHandle process = recordedProcess(line);
+                if (process != null) {
+                    running.addAll(process.descendants().toList());
+                    running.add(process);
+                }
+            }
+        }
+        for (ProcessHandle process : running) {
+            process.destroyForcibly();
+        }
+        long deadline = System.nanoTime() + waitMillis * 1_000_000L;
+        for (ProcessHandle process : running) {
+            try {
+                process.onExit().get(Math.max(deadline - System.nanoTime(), 0), TimeUnit.NANOSECONDS);
+            } catch (TimeoutException | ExecutionException e) {
+                // still there: its files are retried
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return running.size();
+    }
+
+    /** The {@link #PROCESSES_FILE} of the direct subfolders of {@code folder} that have one. */
+    private static List<Path> processesFiles(Path folder) {
+        List<Path> files = new ArrayList<>();
+        List<Path> children;
+        try (Stream<Path> list = Files.list(folder)) {
+            children = list.toList();
+        } catch (IOException | UncheckedIOException e) {
+            return files;
+        }
+        for (Path child : children) {
+            Path file = child.resolve(PROCESSES_FILE);
+            if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
+                    && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                files.add(file);
+            }
+        }
+        return files;
+    }
+
+    /**
+     * The process of a line {@code <pid> <start>} of a {@link #PROCESSES_FILE}
+     * that still runs, or {@code null}: it ended, its pid is now the one of a
+     * process with another start (or whose start the system does not tell), or
+     * the line is no such line (cut by the end of the process that wrote it).
+     */
+    private static ProcessHandle recordedProcess(String line) {
+        String[] parts = line.split(" "); //$NON-NLS-1$
+        if (parts.length != 2) {
+            return null;
+        }
+        long pid;
+        long start;
+        try {
+            pid = Long.parseLong(parts[0]);
+            start = Long.parseLong(parts[1]);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        Optional<ProcessHandle> process = ProcessHandle.of(pid);
+        if (process.isEmpty() || !process.get().isAlive()) {
+            return null;
+        }
+        Optional<Instant> started = process.get().info().startInstant();
+        return started.isPresent() && started.get().toEpochMilli() == start ? process.get() : null;
     }
 
     /**

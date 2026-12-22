@@ -200,10 +200,12 @@ public class MapPartTest {
         waitIdle();
     }
 
+    /** Every step runs, whatever happened to the ones before it: the bookmark files are always put back. */
     @After
-    public void putBack() throws Exception {
-        try {
-            System.clearProperty(KmlExportAction.FILE_PROP);
+    public void putBack() {
+        TearDown tearDown = new TearDown();
+        tearDown.step(() -> System.clearProperty(KmlExportAction.FILE_PROP));
+        tearDown.step(() -> {
             if (part != null && (synthetic || sourceBefore != ui(part::source))) {
                 // one new page with the source and the index of the case
                 ui(() -> {
@@ -212,17 +214,19 @@ public class MapPartTest {
                 });
                 synthetic = false;
             }
+        });
+        tearDown.step(() -> {
             if (files != null) {
                 files.restore();
             }
-        } finally {
-            tileServers.forEach(server -> server.stop(0));
-            try {
-                bot.cTabItem(RESULTS_TAB).activate();
-            } catch (RuntimeException e) {
-                // the workbench is in a bad state: the test failed elsewhere
-            }
+        });
+        tearDown.step(() -> tileServers.forEach(server -> server.stop(0)));
+        try {
+            bot.cTabItem(RESULTS_TAB).activate();
+        } catch (RuntimeException e) {
+            // the workbench is in a bad state: the test failed elsewhere
         }
+        tearDown.end();
     }
 
     // ------------------------------------------------------------------

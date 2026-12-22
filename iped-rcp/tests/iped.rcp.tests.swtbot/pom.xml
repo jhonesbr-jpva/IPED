@@ -200,7 +200,7 @@
                     <!-- osgi.bundlefile.limit: same value as the product vmArgs
                          (iped-ui.product). Under the Equinox default MRU limit
                          the nested jars of iped.rcp.libs (323 since task T144;
-                         ~475 before) are evicted and reopened during class
+                         353 before) are evicted and reopened during class
                          loading, so the first case open
                          in the harness JVM took 40-50 s instead of seconds (the
                          New Case near-live open then missed the processing

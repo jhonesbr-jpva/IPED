@@ -23,9 +23,10 @@ import iped.viewers.util.UNOLibFinder;
  * research R15.11), found as the legacy viewer finds it: by
  * {@code LibreOfficeFinder.getLOPath}, which reads the {@code libreOfficePath}
  * system property first and, on Windows, extracts the {@code tools/libreoffice.zip}
- * of the installation once into {@code ~/.iped/libreoffice6} (the folder of
- * the legacy UI and of the engine's {@code DocThumbTask}), and elsewhere asks
- * the system. The legacy UI calls {@code getLOPath(false)}, with the Swing
+ * of the installation once into {@code ~/.iped/libreoffice6} when that folder
+ * already exists, otherwise into {@code ~/AppData/Local/iped/libreoffice6} (the
+ * folder of the legacy UI and of the engine's {@code DocThumbTask}), and
+ * elsewhere asks the system. The legacy UI calls {@code getLOPath(false)}, with the Swing
  * progress dialog of the extraction; the RCP calls {@code getLOPath(true)},
  * without it, off the UI thread ({@link OfficeLookupJob}). The root of the
  * installation, where the finder looks for the zip, comes from the

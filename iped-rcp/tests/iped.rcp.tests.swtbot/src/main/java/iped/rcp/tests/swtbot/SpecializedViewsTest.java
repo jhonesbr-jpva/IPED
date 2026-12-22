@@ -241,11 +241,13 @@ public class SpecializedViewsTest {
     /**
      * Puts back the map (its source and the index of the case), the time chart
      * and its hooks, the bookmark files of the reload, and leaves the Results
-     * tab selected for the next test in this workbench.
+     * tab selected for the next test in this workbench. Every step runs,
+     * whatever happened to the ones before it.
      */
     @After
-    public void putBack() throws Exception {
-        try {
+    public void putBack() {
+        TearDown tearDown = new TearDown();
+        tearDown.step(() -> {
             if (map != null && synthetic) {
                 // one new page with the source and the index of the case
                 ui(() -> {
@@ -254,6 +256,8 @@ public class SpecializedViewsTest {
                 });
                 synthetic = false;
             }
+        });
+        tearDown.step(() -> {
             if (timeline != null) {
                 ui(() -> {
                     if (timeline.chart().isShowTableHighlights()) {
@@ -265,20 +269,24 @@ public class SpecializedViewsTest {
                     return null;
                 });
             }
+        });
+        tearDown.step(() -> {
             if (previousOpener != null) {
                 ui(() -> TimelineMenus.setOpener(previousOpener));
             }
-            TimelineCanvas.setConfirmer(previousConfirmer);
+        });
+        tearDown.step(() -> TimelineCanvas.setConfirmer(previousConfirmer));
+        tearDown.step(() -> {
             if (files != null) {
                 files.restore();
             }
-        } finally {
-            try {
-                bot.cTabItem(RESULTS_TAB).activate();
-            } catch (RuntimeException e) {
-                // workbench in a bad state: the test already failed elsewhere
-            }
+        });
+        try {
+            bot.cTabItem(RESULTS_TAB).activate();
+        } catch (RuntimeException e) {
+            // workbench in a bad state: the test already failed elsewhere
         }
+        tearDown.end();
     }
 
     // ------------------------------------------------------------------

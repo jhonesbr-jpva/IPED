@@ -56,7 +56,7 @@ OFX Client
 
 Simple Logging Facade for Java
 - Site: https://www.slf4j.org/
-- License: MIT
+- License: MIT; jcl-over-slf4j: Apache License, Version 2.0 (text in licenses/Apache 2.0.txt)
 
 Danny Yoo Aho-Corasick
 - Site: https://github.com/raymanrt/aho-corasick
@@ -157,7 +157,8 @@ LibreOffice 4.0.4 for windows
 - Site: https://pt-br.libreoffice.org
 - License: GNU LGPL 3
 - Usage: tools/libreoffice.zip (Windows release) is the office suite of the Office
-  viewers, extracted into ~/.iped/libreoffice6 when first needed. Its UNO Java runtime
+  viewers, extracted when first needed into ~/.iped/libreoffice6 when that folder
+  already exists, otherwise into ~/AppData/Local/iped/libreoffice6. Its UNO Java runtime
   (org.libreoffice:libreoffice 7.2.2, lib/libreoffice-7.2.2.jar) is in lib/ and in
   the RCP analysis UI (ui/plugins/iped.rcp.libs_*/lib/), whose Office viewer reads it
   as a file through a child-first class loader and embeds LibreOffice through UNO.
@@ -235,8 +236,11 @@ Neo4j Community Edition 5.26.0
   separate child JVM (GraphServer) speaking the Bolt protocol, which keeps the
   embedded engine and its dependencies off the main classpath. The processing
   JVM carries the API jar (neo4j-graphdb-api) and the Bolt client; the RCP
-  analysis UI (ui/plugins/iped.rcp.libs_*) carries only the API jar, which it
-  does not use: the link analysis view is not in this release (it returns as an
+  analysis UI (ui/plugins/iped.rcp.libs_*) carries the API jar and the six
+  Neo4j jars it depends on (neo4j-common, neo4j-gql-status, neo4j-resource,
+  neo4j-collections, neo4j-unsafe and annotations, all 5.26.0 and GNU GPL v3),
+  only because the configuration of a case creates the graph task of the
+  processing: the link analysis view is not in this release (it returns as an
   optional plugin).
   Imports use neo4j-admin (org.neo4j.cli.AdminTool) from the same lib/neo4j/.
 
@@ -287,8 +291,9 @@ Eclipse Platform — SWT, JFace, e4, EMF, Equinox/OSGi (4.32+/2024-06)
   004-rcp-gui-migration): native SWT widgets, JFace viewers, e4 application
   model/services and the Equinox OSGi runtime + native launchers, distributed
   in the ui/ folder of the release and of self-contained cases.
-  The ui/ product also re-embeds the jars of lib/ inside
-  ui/plugins/iped.rcp.libs_*.jar (see their entries in this file).
+  The ui/ product also embeds, in the folder ui/plugins/iped.rcp.libs_*/lib/,
+  the jars that iped-engine, iped-geo and iped-bfac need (see their entries in
+  this file).
 
 Eclipse Nebula — Gallery widget and NatTable (Gallery from Nebula 3.1.1;
 NatTable 2.4.0)

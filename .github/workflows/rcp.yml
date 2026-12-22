@@ -4,14 +4,23 @@ name: RCP CI
 # 004-rcp-gui-migration, task T004 / research R13). Kept separate from
 # maven.yml (with a paths filter) so the main build job stays untouched
 # while the RCP reactor evolves; the two converge at the cut-over release.
+# The license guard of the reactor (ThirdPartyCoverageTest, task T161) reads
+# ThirdParty.txt and licenses/, and the wrapper bundle embeds the dependencies
+# of the modules, so a change to those files or to a pom runs it too.
 on:
   push:
     paths:
       - 'iped-rcp/**'
+      - '**/pom.xml'
+      - 'ThirdParty.txt'
+      - 'licenses/**'
       - '.github/workflows/rcp.yml'
   pull_request:
     paths:
       - 'iped-rcp/**'
+      - '**/pom.xml'
+      - 'ThirdParty.txt'
+      - 'licenses/**'
       - '.github/workflows/rcp.yml'
 
 jobs:

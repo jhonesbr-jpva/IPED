@@ -25,6 +25,7 @@ import org.eclipse.core.runtime.FileLocator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import iped.rcp.core.session.EngineTempFolder;
 
 /**
  * The {@code soffice} process of the Office viewer and the UNO connection to it
@@ -53,7 +54,10 @@ import org.slf4j.LoggerFactory;
  * ({@link ProcessTree}), never by name ({@code ProcessUtil.killProcess} needs
  * {@code wmic}); a JVM shutdown hook does the same for the runtimes still
  * open, and the UI calls {@link #close()} when the workbench ends
- * ({@link OfficeHost#closeWith}).</li>
+ * ({@link OfficeHost#closeWith}). A UI that is killed runs neither: the
+ * processes are recorded in the folder of the runtime
+ * ({@link EngineTempFolder#recordProcesses}), and the helper process that
+ * deletes the engine temporary folder stops the ones that still run.</li>
  * </ul>
  *
  * <p>
@@ -110,6 +114,8 @@ public final class OfficeRuntime implements AutoCloseable {
     private final Path folder;
     private final Process process;
     private final Set<ProcessHandle> seen = ConcurrentHashMap.newKeySet();
+    /** The processes recorded in the folder so far. */
+    private final Set<ProcessHandle> recorded = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile OfficeBridge bridge;
 
@@ -159,6 +165,7 @@ public final class OfficeRuntime implements AutoCloseable {
         OfficeRuntime runtime = new OfficeRuntime(installation, folder, process);
         OPEN.add(runtime);
         installShutdownHook();
+        runtime.record();
         boolean connected = false;
         try {
             OfficeBridge created = newBridge(installation);
@@ -315,9 +322,19 @@ public final class OfficeRuntime implements AutoCloseable {
         }
     }
 
-    /** Records the descendants of the launched process that run now. */
+    /** Keeps the descendants of the launched process that run now, and records them. */
     private void remember() {
         process.descendants().forEach(seen::add);
+        record();
+    }
+
+    /**
+     * Records the processes of the office not recorded yet in the folder, for
+     * the helper process that deletes the engine temporary folder of a UI that
+     * was killed.
+     */
+    private void record() {
+        EngineTempFolder.recordProcesses(folder, processes().stream().filter(recorded::add).toList());
     }
 
     /** The installation of this runtime. */

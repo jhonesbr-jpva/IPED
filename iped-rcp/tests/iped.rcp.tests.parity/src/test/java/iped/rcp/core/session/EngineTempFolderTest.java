@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -57,6 +58,13 @@ import iped.viewers.util.DefaultPolicy;
  * folder, only when it is named as the engine names its folders; the boot of
  * the UI finds it by {@code iped.runTempDir} and {@code java.io.tmpdir}
  * ({@link EngineTempFolder#runFolderOfTheLauncher()}).
+ *
+ * <p>
+ * T095: the processes recorded in a subfolder of the folder (the office of the
+ * Office viewer) that outlive a UI that was killed are stopped by the helper,
+ * with their descendants, before it deletes the folder; a process that got the
+ * pid of a recorded one is not ({@link EngineTempFolder#recordProcesses},
+ * {@link TempFolderReaper#stopRecordedProcesses}).
  */
 class EngineTempFolderTest {
 
@@ -369,6 +377,91 @@ class EngineTempFolderTest {
     }
 
     /**
+     * T095: a kill of the UI process alone runs neither its exit nor its
+     * shutdown hooks, so the office it started goes on and keeps the files of
+     * its folder in use. The helper stops the process recorded there and its
+     * descendants (as the launcher of the office, which starts the program),
+     * and the folder goes. While the UI runs, nothing is stopped.
+     */
+    @Test
+    void theRecordedProcessesThatOutliveAKilledUiAreStoppedAndTheFolderGoes() throws Exception {
+        Path folder = Files.createDirectory(base.resolve("iped-temp9393"));
+        Path office = Files.createDirectory(folder.resolve("office-0a1b2c3d"));
+        Path held = office.resolve("held.bin");
+        Process ui = sleeper(300_000);
+        Process launcher = null;
+        List<ProcessHandle> started = new ArrayList<>();
+        try {
+            launcher = office(held);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (!(Files.exists(held) && Files.size(held) == 1) && System.nanoTime() - deadline < 0) {
+                Thread.sleep(100);
+            }
+            assertTrue(Files.exists(held), "the program of the office holds a file of the folder");
+            started.add(launcher.toHandle());
+            started.addAll(launcher.descendants().toList());
+            assertTrue(started.size() > 1, "the launcher started the program");
+            EngineTempFolder.recordProcesses(office, List.of(launcher.toHandle()));
+
+            Process helper = EngineTempFolder.startReaper(ui.pid(), folder);
+            Thread.sleep(1_000);
+            assertTrue(helper.isAlive(), "the helper waits for the UI");
+            assertTrue(launcher.isAlive(), "the office is not stopped while the UI runs");
+            assertTrue(Files.exists(held), "the folder stays while the UI runs");
+
+            ui.destroyForcibly();
+            assertTrue(helper.waitFor(90, TimeUnit.SECONDS), "the helper ends");
+            assertEquals(0, helper.exitValue(), "the helper deleted the folder: " + folder);
+            assertEquals(List.of(), started.stream().filter(ProcessHandle::isAlive).map(ProcessHandle::pid).toList(),
+                    "processes of the office alive after the helper ended");
+            assertFalse(Files.exists(folder), "the folder of the killed UI is gone");
+        } finally {
+            ui.destroyForcibly();
+            if (launcher != null) {
+                launcher.descendants().forEach(ProcessHandle::destroyForcibly);
+                launcher.destroyForcibly();
+            }
+            started.forEach(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    /**
+     * T095: a recorded process is the one with the recorded pid and the
+     * recorded start, in the record of a direct subfolder. A process that got
+     * the pid of one that ended, a line that is no record (one cut by the end
+     * of the UI) and a record anywhere else stop nothing; a process that ended
+     * is nothing to stop.
+     */
+    @Test
+    void onlyTheProcessWithTheRecordedStartIsStopped() throws Exception {
+        Path folder = Files.createDirectory(base.resolve("iped-temp9494"));
+        Path office = Files.createDirectory(folder.resolve("office-0a1b2c3d"));
+        assertEquals(0, TempFolderReaper.stopRecordedProcesses(folder, 0), "no record");
+        assertEquals(0, TempFolderReaper.stopRecordedProcesses(base.resolve("iped-temp9595"), 0), "no folder");
+        Process process = sleeper(300_000);
+        try {
+            long pid = process.pid();
+            long start = process.info().startInstant().orElseThrow().toEpochMilli();
+            Files.write(office.resolve(TempFolderReaper.PROCESSES_FILE), List.of(pid + " " + (start - 60_000),
+                    pid + " " + (start + 1), Long.toString(pid), pid + " ", "x " + start, pid + " " + start + " 1", ""),
+                    StandardCharsets.UTF_8);
+            List<String> record = List.of(pid + " " + start);
+            Files.write(folder.resolve(TempFolderReaper.PROCESSES_FILE), record, StandardCharsets.UTF_8);
+            Files.write(Files.createDirectory(office.resolve("u")).resolve(TempFolderReaper.PROCESSES_FILE), record,
+                    StandardCharsets.UTF_8);
+            assertEquals(0, TempFolderReaper.stopRecordedProcesses(folder, 0));
+            assertFalse(process.waitFor(1, TimeUnit.SECONDS), "a process with another start was stopped");
+
+            EngineTempFolder.recordProcesses(office, List.of(process.toHandle()));
+            assertTrue(TempFolderReaper.stopRecordedProcesses(folder, 30_000) > 0, "the recorded process still ran");
+            assertFalse(process.isAlive(), "the recorded process ended");
+            assertEquals(0, TempFolderReaper.stopRecordedProcesses(folder, 0), "a process that ended");
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    /**
      * A folder name with the class path separator of this system: on Linux the
      * name of the folder the engine makes there of the {@code indexTemp} of a
      * case processed on Windows ({@code C:\iped\temp}), on Windows a name with
@@ -405,6 +498,42 @@ class EngineTempFolderTest {
         // launcher (T243): once this JVM has opened a few cases, it is longer
         // than Linux takes for one argument or environment string
         return ChildClassPath.start(builder);
+    }
+
+    /**
+     * The office of {@link #theRecordedProcessesThatOutliveAKilledUiAreStoppedAndTheFolderGoes}:
+     * a JVM that starts another one, which keeps {@code held} open, and waits
+     * for it ({@link Office}). Only classes of the JDK are loaded, so the class
+     * path is the folder of the classes of this module.
+     */
+    private static Process office(Path held) throws Exception {
+        Path classes = Path.of(Office.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        return new ProcessBuilder(ProcessHandle.current().info().command().orElseThrow(), "-Xmx16m", "-cp",
+                classes.toString(), Office.class.getName(), held.toString())
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+    }
+
+    /**
+     * Main class of {@link #office}: the launcher, given the file, starts the
+     * program and waits for it; the program, given a second argument, keeps the
+     * file open.
+     */
+    static final class Office {
+
+        public static void main(String[] args) throws Exception {
+            if (args.length > 1) {
+                try (FileOutputStream held = new FileOutputStream(args[0])) {
+                    held.write(1);
+                    Thread.sleep(300_000);
+                }
+                return;
+            }
+            new ProcessBuilder(ProcessHandle.current().info().command().orElseThrow(), "-Xmx16m", "-cp",
+                    System.getProperty("java.class.path"), Office.class.getName(), args[0], "program")
+                            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                            .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor();
+        }
     }
 
     /** Main class of {@link #sleeper}. */

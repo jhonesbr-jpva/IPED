@@ -3,10 +3,14 @@ package iped.rcp.core.session;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -48,6 +52,14 @@ import iped.engine.sleuthkit.SleuthkitClient;
  * locked, Ctrl+C on the console launcher or a kill of the UI process alone.
  * A kill of the process tree, which also kills the helper, leaves the folder
  * behind, as the legacy UI did when its parent was killed.
+ *
+ * <p>
+ * A process this JVM starts to work in a subfolder of the folder (the office
+ * of the Office viewer, task T095) is recorded there
+ * ({@link #recordProcesses}): a kill of the UI process alone runs neither the
+ * exit nor the shutdown hook that stop it, and it would keep its files in use,
+ * so the helper stops the recorded processes that still run before it deletes
+ * the folder.
  *
  * <p>
  * The exit of the UI, and the end of a test JVM that opened a case, call
@@ -323,6 +335,38 @@ public final class EngineTempFolder {
                     left);
         }
         return left.isEmpty();
+    }
+
+    /**
+     * Records {@code processes}, which this JVM started to work in
+     * {@code folder}, a direct subfolder of its engine temporary folder, for the
+     * helper process that deletes the engine folder once this JVM ended: it
+     * stops the ones that still run then, with their descendants
+     * ({@link TempFolderReaper#stopRecordedProcesses}). Whoever starts them
+     * stops them itself when the UI exits; the record is for a UI that was
+     * killed. It is a file of {@code folder}, which goes with it
+     * ({@link TempFolderReaper#PROCESSES_FILE}), and each call adds to it. A
+     * process whose start the system does not tell is not recorded: its pid
+     * alone could be the one of another process later. A failure is only
+     * logged.
+     */
+    public static void recordProcesses(Path folder, Collection<ProcessHandle> processes) {
+        StringBuilder lines = new StringBuilder();
+        for (ProcessHandle process : processes) {
+            Optional<Instant> start = process.info().startInstant();
+            if (start.isPresent()) {
+                lines.append(process.pid()).append(' ').append(start.get().toEpochMilli()).append('\n');
+            }
+        }
+        if (lines.length() == 0) {
+            return;
+        }
+        try {
+            Files.writeString(folder.resolve(TempFolderReaper.PROCESSES_FILE), lines, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not record the processes of {}: {}", folder, e.toString());
+        }
     }
 
     /** The engine call of {@link #stopSleuthkitServers()}, on its thread: a failure is only logged. */

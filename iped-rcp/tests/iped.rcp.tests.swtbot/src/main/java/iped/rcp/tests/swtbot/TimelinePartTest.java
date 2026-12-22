@@ -298,18 +298,23 @@ public class TimelinePartTest {
         zone = ui(() -> state().getZone());
     }
 
+    /** Every step runs, whatever happened to the ones before it: the bookmark files are always put back. */
     @After
-    public void putBack() throws Exception {
-        try {
-            // task T261: no failure forced after a leg
-            TimelineActions.setFailureHook(null);
+    public void putBack() {
+        TearDown tearDown = new TearDown();
+        // task T261: no failure forced after a leg
+        tearDown.step(() -> TimelineActions.setFailureHook(null));
+        tearDown.step(() -> {
             if (previousOpener != null) {
                 ui(() -> TimelineMenus.setOpener(previousOpener));
             }
-            TimelineCanvas.setConfirmer(previousConfirmer);
-            closeDialogs();
-            // task T100: the bookmark tree and the bookmarks of the split legs
-            putTheBookmarkTreeBack();
+        });
+        tearDown.step(() -> TimelineCanvas.setConfirmer(previousConfirmer));
+        tearDown.step(this::closeDialogs);
+        // task T100: the bookmark tree and the bookmarks of the split legs
+        tearDown.step(this::putTheBookmarkTreeBack);
+        tearDown.step(this::deleteTheCreatedBookmarks);
+        tearDown.step(() -> {
             if (part != null) {
                 ui(() -> {
                     state().clearFilters();
@@ -319,16 +324,18 @@ public class TimelinePartTest {
                     return null;
                 });
             }
+        });
+        tearDown.step(() -> {
             if (files != null) {
                 files.restore();
             }
-        } finally {
-            try {
-                bot.cTabItem(RESULTS_TAB).activate();
-            } catch (RuntimeException e) {
-                // the workbench is in a bad state: the test failed elsewhere
-            }
+        });
+        try {
+            bot.cTabItem(RESULTS_TAB).activate();
+        } catch (RuntimeException e) {
+            // the workbench is in a bad state: the test failed elsewhere
         }
+        tearDown.end();
     }
 
     // ------------------------------------------------------------------
@@ -1313,12 +1320,14 @@ public class TimelinePartTest {
                     view.size() > 0 && view.result().getItem(0) instanceof TimeItemId);
             try {
                 DayHighlight day = highlightTheBusiestDay(true);
-                assertNotNull("the items the actions act on were read while the table highlighted", day.midway());
-                assertEquals("the keys, the menus and the bookmark manager act on the items of the highlight"
-                        + (day.midwayInProgress() ? ", also between two slices" : ""), day.items(), day.midway());
+                assertNotNull("the items the actions act on were read once the highlight started", day.midway());
+                // else the leg shows nothing: the busiest day of the case takes about 30 slices of 200 ms
+                assertTrue("the slices of the highlight had ended when the items were read", day.midwayInProgress());
+                assertEquals("the keys, the menus and the bookmark manager act on the items of the highlight, also"
+                        + " between two slices", day.items(), day.midway());
                 assertArrayEquals("every row of each item of the day is highlighted", day.rows(), day.highlighted());
-                LOGGER.info("T263 review: the items acted on, read {} the slices of the highlight: {} of {} items",
-                        day.midwayInProgress() ? "between" : "after", day.midway().size(), day.items().size());
+                LOGGER.info("T263 review: the items acted on, read between the slices of the highlight: {} of {} items",
+                        day.midway().size(), day.items().size());
             } finally {
                 unhighlight();
             }
@@ -2166,9 +2175,9 @@ public class TimelinePartTest {
     }
 
     /**
-     * Puts the bookmark tree and the bookmarks of the split legs back (task
-     * T100): the root selected (no bookmark filter, no subplot for the legs and
-     * classes after), the listing it asks ended, the bookmarks deleted.
+     * Puts the bookmark tree back after a split leg (task T100): the root
+     * selected (no bookmark filter, no subplot for the legs and classes after)
+     * and the listing it asks ended.
      */
     private void putTheBookmarkTreeBack() {
         if (bookmarkTreeTouched) {
@@ -2180,6 +2189,10 @@ public class TimelinePartTest {
             waitFor("the listing of the root of the bookmark tree ends", () -> !hasJob(
                     Messages.getString("SearchBar.Searching")));
         }
+    }
+
+    /** Deletes the bookmarks of the split legs (task T100). */
+    private void deleteTheCreatedBookmarks() {
         if (!createdBookmarks.isEmpty()) {
             BookmarkService bookmarks = service(BookmarkService.class);
             for (String name : createdBookmarks) {
