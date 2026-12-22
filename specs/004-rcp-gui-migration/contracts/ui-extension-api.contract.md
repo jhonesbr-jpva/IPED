@@ -31,6 +31,20 @@ garantia alguma.
 - Seleção corrente via `ESelectionService` do e4 — chave publicada:
   `iped.rcp.selection` (payload: `SelectionContext`, ver
   [data-model.md](../data-model.md)).
+  - **Ler**: a part injeta `@Named(UiEventTopics.SELECTION_KEY) @Optional
+    SelectionContext`; um método com `@Inject` é chamado de novo a cada
+    seleção, seja qual for a part ativa, e recebe `null` enquanto não há
+    nenhuma (antes da primeira e depois que o caso fecha). A part ignora a
+    seleção que ela mesma publicou (`originPartId`).
+  - **Publicar**: `setSelection(new SelectionContext(...))` no
+    `ESelectionService` injetado na part, na UI thread, e nada mais: o produto
+    leva o objeto à chave e, por ela, aos viewers e às outras parts — na hora,
+    se a part é a ativa; se não é, quando ela for ativada (a última que ela
+    publicou). Cada seleção é um objeto novo: o e4 ignora o que a part já
+    publicou, e uma seleção que já foi a compartilhada não volta com a ativação
+    da part. Para esvaziar os viewers, publique uma `SelectionContext` sem item;
+    `null` e objetos de outro tipo não mudam a seleção compartilhada. O
+    fechamento do caso a esvazia, e nenhuma seleção de um caso fechado volta.
 - Tópicos `IEventBroker` públicos (prefixo `iped/rcp/`), assinados pelo
   `IEventBroker`, nunca por `@UIEventTopic` (ver "Contribuição de parts"):
   - `iped/rcp/case/OPENED`, `iped/rcp/case/CLOSED` (payload: lista dos caminhos do caso, `String`)
@@ -38,6 +52,12 @@ garantia alguma.
   - `iped/rcp/results/CHANGED` (novo `MultiSearchResult` ativo; payload: token opaco de geração, `Long`)
   - `iped/rcp/bookmarks/CHANGED` (payload: nome do bookmark, ou null em operações em lote)
 - Tópicos fora do prefixo público são internos.
+
+> Correção de 2026-12-21 (T253): esta seção só nomeava a chave, e o que uma part
+> publicava só pelo `ESelectionService` não chegava a ela: o ouvinte do produto
+> era registrado antes de a janela ter contexto, e nunca era chamado. O produto
+> passou a cumprir o que a seção indica, e o texto diz como ler e publicar. A
+> extensão de exemplo só lê a seleção e segue o contrato sem mudança.
 
 ## Contribuição de parts (views de terceiros)
 
