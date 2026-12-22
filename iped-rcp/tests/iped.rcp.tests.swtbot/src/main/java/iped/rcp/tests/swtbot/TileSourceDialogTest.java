@@ -75,9 +75,9 @@ import iped.rcp.specialized.parts.MapPart;
  * {@code GEOConfig.txt} (Bing, OpenStreetMap and Esri), "Another URL", no
  * source, and Google with each type, all with and without a saved key —, with
  * OK as in the legacy and the focus on the choice;</li>
- * <li>{@code b_}: the focus chooses nothing: Tab and Shift+Tab through the whole
- * dialog, and the focus given to each radio, leave the choice as it was
- * (Windows sends a click to an unselected radio that takes the focus);</li>
+ * <li>{@code b_}: the focus chooses nothing: Tab and Shift+Tab, which reach every
+ * radio, and the focus given to each radio leave the choice as it was (Windows
+ * sends a click to an unselected radio that takes the focus);</li>
  * <li>{@code c_}: a click and the arrow keys choose as in the legacy button
  * groups, a click on the chosen radio keeps it, the two lists choose their
  * part, and OK follows the field of the choice;</li>
