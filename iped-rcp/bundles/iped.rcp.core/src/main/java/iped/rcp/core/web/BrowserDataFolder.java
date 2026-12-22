@@ -102,10 +102,12 @@ import com.google.gson.JsonParser;
  * after the ones of the application, and the last instance of a switch wins:
  * {@link #configure()} logs a WARN when that variable or the command line
  * changes the proxy; the policy of the registry is the choice of an
- * administrator and is not read. Changing {@link #EDGE_ARGS} makes a UI of an
- * older build that shares the folder with a newer one fail to make its
- * WebView2 environment (an {@code SWTError} 0x8007139F): its viewers degrade,
- * as without the runtime.
+ * administrator and is not read. Changing {@link #EDGE_ARGS} keeps the UIs of
+ * the builds before and after the change from sharing the folder: the second
+ * one to make a browser fails to make its WebView2 environment (an
+ * {@code SWTError} 0x8007139F), and its viewers degrade. Since task T262 they
+ * say that another window of IPED uses the folder ({@code BrowserFactory},
+ * {@code WebSurface}); a build without T262 says that the runtime is missing.
  *
  * <p>
  * On Linux the engine is WebKitGTK, whose default {@code WebKitWebContext}
@@ -230,7 +232,7 @@ public final class BrowserDataFolder {
      * since WebView2 shares a data folder only between processes with the
      * same environment options (with other ones the {@code Browser}
      * constructor throws an {@code SWTError} 0x8007139F and the viewer
-     * degrades).
+     * degrades, with a notice of its own since task T262).
      */
     public static final String EDGE_ARGS = "--disable-features=msSmartScreenProtection" //$NON-NLS-1$
             + " --disable-background-networking --disable-component-update --disable-domain-reliability" //$NON-NLS-1$
