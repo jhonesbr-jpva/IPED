@@ -930,10 +930,10 @@ public class GalleryPart {
         // the items of the selected rows of the result set the gallery lists (T168)
         SelectionContext context = SelectionCarry.contextOf(rendered, rows, lead, part.getElementId(), null);
         setPartSelection(context);
-        // Mirror into the application context, like ResultsTablePart: the
-        // UiEventsAddon active-part aggregator is focus-dependent, so the
-        // content viewers (which consume the SELECTION_KEY context value) miss
-        // gallery selections unless the shared key is set directly.
+        // the shared key too, like ResultsTablePart: the UiEventsAddon takes
+        // the selections of the active part of the window only (T253), and the
+        // content viewers must not miss a selection the gallery publishes
+        // while another part is the active one
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
         ResultSelectionLink.selected(selectionLink, renderedGeneration(), rows, lead, context);
     }

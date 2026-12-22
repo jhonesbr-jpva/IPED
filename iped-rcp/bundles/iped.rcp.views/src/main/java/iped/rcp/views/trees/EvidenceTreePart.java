@@ -446,10 +446,10 @@ public class EvidenceTreePart {
                 ItemId apiId = new ItemId(itemId.getSourceId(), itemId.getId());
                 SelectionContext context = new SelectionContext(apiId, List.of(apiId), part.getElementId());
                 selectionService.setSelection(context);
-                // Mirror into the application context (like ResultsTablePart): the
-                // UiEventsAddon active-part aggregator is focus-dependent, so the
-                // content viewers miss tree selections unless the shared
-                // SELECTION_KEY is set directly.
+                // the shared key too, like ResultsTablePart: the UiEventsAddon
+                // takes the selections of the active part of the window only
+                // (T253), and the content viewers must not miss a selection the
+                // tree publishes while another part is the active one
                 application.getContext().set(UiEventTopics.SELECTION_KEY, context);
             }
         } catch (RuntimeException e) {

@@ -1546,10 +1546,9 @@ public class ResultsTablePart {
     private SelectionContext publishSelection(int[] rows, int lead) {
         SelectionContext context = SelectionCarry.contextOf(rendered, rows, lead, part.getElementId(), null);
         setPartSelection(context);
-        // deterministic mirror into the application context: the
-        // UiEventsAddon path goes through the active-part selection
-        // aggregator, which depends on real window focus (absent under the
-        // SWTBot harness) - publishing parts set the shared key themselves
+        // the shared key too: the UiEventsAddon takes the selections of the
+        // active part of the window only (T253), and the table may publish
+        // while another part is the active one
         application.getContext().set(UiEventTopics.SELECTION_KEY, context);
         return context;
     }

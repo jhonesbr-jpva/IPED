@@ -371,10 +371,11 @@ public class AuxTablesPart {
 
     /**
      * Publishes the selected related item so the content viewers update, like
-     * {@code ResultsTablePart}/{@code GalleryPart}. Mirrors into the application
-     * context directly (the {@code UiEventsAddon} active-part aggregator is
-     * focus-dependent); the own-origin echo guard in {@link #onSelectionChanged}
-     * stops the aux tables from refreshing themselves into a loop.
+     * {@code ResultsTablePart}/{@code GalleryPart}. Sets the shared key too (the
+     * {@code UiEventsAddon} takes the selections of the active part of the
+     * window only, task T253); the own-origin echo guard in
+     * {@link #onSelectionChanged} stops the aux tables from refreshing
+     * themselves into a loop.
      *
      * <p>
      * With {@code scrollName}, the name of the entry the preview of the
@@ -382,8 +383,8 @@ public class AuxTablesPart {
      * request goes to the application context before the selection is
      * published anywhere, which the viewers take with it ({@link ViewerScroll}):
      * also before the e4 selection service, which hands the selection of the
-     * active part over synchronously to its listeners, the
-     * {@code UiEventsAddon} among them by its contract.
+     * active part over at once to its listeners, among them the
+     * {@code UiEventsAddon}, which sets the shared key (task T253).
      */
     private void publishSelection(Table table, Function<TableItem, String> scrollName) {
         TableItem[] selection = table.getSelection();
