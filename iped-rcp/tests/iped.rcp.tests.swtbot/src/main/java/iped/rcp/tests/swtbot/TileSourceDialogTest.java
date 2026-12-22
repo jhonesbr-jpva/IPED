@@ -832,6 +832,8 @@ public class TileSourceDialogTest {
         write(MapTileSettings.tileServerFile(), tileFile);
         renderTheMap(true);
         MapPart map = mapPart();
+        // never two pages in a row (task T128): the page the test left loads first
+        waitForThePage(map);
         ui(() -> {
             map.restoreForTest(source);
             return null;

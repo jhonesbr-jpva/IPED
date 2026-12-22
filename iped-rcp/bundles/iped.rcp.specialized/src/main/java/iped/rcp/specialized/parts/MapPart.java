@@ -86,8 +86,9 @@ import jakarta.inject.Named;
  * shows, and a change of results while it is hidden is plotted when it shows,
  * as the legacy map. The first show takes the source of the tiles
  * ({@link MapTileSettings#initialUrl}: the saved one, else the default of the
- * case, else the dialog opens by itself), mounts the page and builds the geo
- * index of the session ({@link GeoIndex}) in a Job; the band on top says
+ * case, else the dialog opens by itself, and no page is mounted behind it, task
+ * T270), mounts the page and builds the geo index of the session
+ * ({@link GeoIndex}) in a Job; the band on top says
  * "Loading GPS data..." meanwhile, and "No item with GPS data found!" when the
  * active result has none; a click on the band plots the map again.</li>
  * <li><b>Markers</b> (MP-05..MP-07; defects D-1, D-3 and D-5 corrected): once
@@ -206,6 +207,8 @@ public class MapPart {
     private final Map<ItemId, Boolean> sentChecked = new HashMap<>();
     private TileSource source;
     private boolean sourceResolved;
+    /** Whether the source of the first display is being resolved: its dialog may be open, in its own event loop. */
+    private boolean resolvingSource;
     private boolean mounted;
     private boolean dirty = true;
     private boolean restoreSelection;
@@ -326,11 +329,17 @@ public class MapPart {
     }
 
     private void showIfVisible() {
-        if (!isShowing() || bridge == null) {
+        if (!isShowing() || bridge == null || resolvingSource) {
             return;
         }
         CaseSession session = sessionManager.getSession();
         if (session == null) {
+            return;
+        }
+        if (!sourceResolved) {
+            resolveInitialSource();
+            // its dialog ran the events of the workbench: the part, its page and the case are read again
+            showIfVisible();
             return;
         }
         if (index != null && index.session() != session) {
@@ -338,9 +347,6 @@ public class MapPart {
             forgetSession(false);
         }
         if (!mounted) {
-            if (!sourceResolved) {
-                resolveInitialSource();
-            }
             mountPage();
         }
         ensureIndex();
@@ -352,15 +358,23 @@ public class MapPart {
     /**
      * The source of the first display (legacy {@code AppMapPanel.updateMap},
      * {@code :232-247}): the saved one, else the default of the case, else the
-     * dialog opens by itself; canceled, the map has no tiles.
+     * dialog opens by itself; canceled, the map has no tiles. The dialog runs
+     * the events of the workbench, and with them other calls of
+     * {@link #showIfVisible}, which show nothing meanwhile (task T270: they
+     * mounted a page without tiles behind the dialog).
      */
     private void resolveInitialSource() {
         sourceResolved = true;
-        String url = MapTileSettings.initialUrl(MapTileSettings.geoConfig());
-        if (url == null) {
-            url = askSource(null);
+        resolvingSource = true;
+        try {
+            String url = MapTileSettings.initialUrl(MapTileSettings.geoConfig());
+            if (url == null) {
+                url = askSource(null);
+            }
+            source = url == null || url.isBlank() ? null : new TileSource(url);
+        } finally {
+            resolvingSource = false;
         }
-        source = url == null || url.isBlank() ? null : new TileSource(url);
     }
 
     /** Mounts a new map page with the source of the moment ({@code setText}). */
