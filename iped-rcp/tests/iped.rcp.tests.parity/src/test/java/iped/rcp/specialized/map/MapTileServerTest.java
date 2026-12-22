@@ -40,6 +40,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import iped.rcp.core.geo.MapTileSettings.TileSource;
+import iped.rcp.tests.parity.NetworkLegs;
 
 /**
  * Task T137 (2/2): the tile delivery of the map, the network exception of the
@@ -60,7 +61,8 @@ import iped.rcp.core.geo.MapTileSettings.TileSource;
  * <li>The hardening of the HTTP server: the token, the {@code Host}, GET and
  * HEAD only.</li>
  * <li>The three sources of the legacy {@code GEOConfig.txt} give an image
- * through the delivery (needs network: skipped by assumption without it).</li>
+ * through the delivery (opt-in, {@link NetworkLegs}: the leg reaches the tile
+ * servers of the internet; also skipped by assumption without them).</li>
  * <li>Task T266: the fetcher of the application follows the default
  * {@link ProxySelector} of the JVM, the one {@code -Djava.net.useSystemProxies=true}
  * of the product points at the proxy of the system: with a proxy, the tile
@@ -448,10 +450,12 @@ class MapTileServerTest {
      * fetched only when its own host and port can be reached (Bing on port 80,
      * the others on 443), and the leg is skipped by assumption when none can
      * (wave 5 integration, 2026-12-18: before, one host stood for the three, and
-     * a network that filters one of them failed the leg).
+     * a network that filters one of them failed the leg). Opt-in since the wave 6
+     * integration (2026-12-22, {@link NetworkLegs}).
      */
     @Test
     void theLegacySourcesGiveTilesThroughTheDelivery() throws Exception {
+        NetworkLegs.assumeOptedIn("the tile servers of the internet");
         Map<String, String> sources = Map.of( //
                 "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", "https://a.tile.openstreetmap.org/5/10/12.png", //
                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",

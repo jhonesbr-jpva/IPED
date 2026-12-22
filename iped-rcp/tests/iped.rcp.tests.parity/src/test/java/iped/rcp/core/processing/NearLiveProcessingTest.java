@@ -1,5 +1,6 @@
 package iped.rcp.core.processing;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -64,7 +65,11 @@ import iped.rcp.core.session.CaseSessionService;
  * writes its log to the work folder ({@code -log}). The only other trace a
  * processing run leaves in the release — the Python bytecode caches
  * ({@code scripts/**}{@code /__pycache__}) of the embedded interpreter — is
- * removed afterwards, so nothing is left inside the release.
+ * removed afterwards, so nothing is left inside the release. It runs with a
+ * home folder in the work folder ({@code user.home}, which the Bootstrap
+ * passes on to the processing JVM), where it records the installation it ran
+ * from: the {@code ~/.iped/ipedRoot.txt} of the user is not written (checked
+ * at the end).
  *
  * <p>
  * The work folder is managed by the test, not by {@code @TempDir}: opening the
@@ -94,6 +99,10 @@ class NearLiveProcessingTest {
     private static final Duration PROCESSING_TIMEOUT = Duration.ofMinutes(15);
     private static final long PROBE_INTERVAL_MS = 100;
 
+    /** Where a processing records the installation it runs from, under its {@code user.home}. */
+    private static final Path IPED_ROOT_FILE = Path.of(".iped", "ipedRoot.txt");
+    private static final Path USER_IPED_ROOT = Path.of(System.getProperty("user.home")).resolve(IPED_ROOT_FILE);
+
     @Test
     void caseOpensNearLiveWhileProcessingAndShowsTheCommittedItems() throws Exception {
         String install = System.getProperty(ProcessingLaunchService.INSTALL_DIR_PROP, "").trim();
@@ -102,6 +111,7 @@ class NearLiveProcessingTest {
         Path root = Path.of(install);
         assumeTrue(Files.isRegularFile(root.resolve("iped.jar")), "iped.jar not found in " + root);
         assumeTrue(Files.isDirectory(root.resolve("profiles").resolve(PROFILE)), PROFILE + " profile not found");
+        byte[] userIpedRoot = Files.isRegularFile(USER_IPED_ROOT) ? Files.readAllBytes(USER_IPED_ROOT) : null;
 
         sweepLeftovers(Path.of(System.getProperty("java.io.tmpdir")), NearLiveProcessingTest::isRunning,
                 Instant.now());
@@ -110,6 +120,7 @@ class NearLiveProcessingTest {
         Path evidence = createEvidence(tmp.resolve("evidence"));
         Path output = tmp.resolve("case");
         Path log = tmp.resolve("processing.log");
+        Path home = Files.createDirectories(tmp.resolve("home"));
         NewCaseRequest request = new NewCaseRequest(List.of(DataSourceEntry.of(evidence)), output, PROFILE,
                 ProcessingMode.NEW, null, null, CommonOptions.defaults(),
                 new AdvancedOptions(null, List.of(), List.of(), log, false, null), Map.of());
@@ -118,6 +129,7 @@ class NearLiveProcessingTest {
         List<String> command = new ArrayList<>(ProcessingLaunchService.buildFullCommand(
                 ProcessingLaunchService.resolveJava(root), root.resolve("iped.jar"), request));
         command.add(1, "-Djava.awt.headless=true"); // no launcher splash, no window
+        command.add(1, "-Duser.home=" + home); // never the ~/.iped of the user
         command.add("--nogui"); // console progress (the interactive wizard never passes it)
         Process process = new ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
@@ -145,6 +157,11 @@ class NearLiveProcessingTest {
             assertEquals(ProcessingJobHandle.State.SUCCEEDED,
                     job.onExit().get(PROCESSING_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS), context);
             assertEquals(Stage.COMPLETE, CaseReadiness.probe(output));
+
+            // the processing recorded its installation in the home of the test, not in the one of the user
+            assertTrue(Files.isRegularFile(home.resolve(IPED_ROOT_FILE)), "the processing ran with the home " + home);
+            byte[] after = Files.isRegularFile(USER_IPED_ROOT) ? Files.readAllBytes(USER_IPED_ROOT) : null;
+            assertArrayEquals(userIpedRoot, after, USER_IPED_ROOT + " must be untouched");
 
             // after processing ends the case opens normally (static session)
             sessions.close();

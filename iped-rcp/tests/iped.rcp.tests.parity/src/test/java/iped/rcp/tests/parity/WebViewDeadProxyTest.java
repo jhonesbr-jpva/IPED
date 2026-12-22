@@ -100,12 +100,12 @@ import iped.rcp.tests.parity.webprobe.WebViewProbe;
  * arrive at the proxy. A navigation the page starts by itself (vetoed) and a
  * preconnect to a decided host go direct as well: the residual the user
  * accepted, without the network;</li>
- * <li>with the network (skipped without it): the map page of the Google mode,
- * assembled as the map part assembles it, asks only hosts of the decided list
- * when every request goes through a recording proxy that tunnels the hosts of
- * Google, and the Maps JavaScript API loads and shows the tiles of Google as
- * well with the fixed arguments, the decided hosts direct and every other
- * request refused by the recording listener.</li>
+ * <li>with the network (opt-in, {@link NetworkLegs}; also skipped without it):
+ * the map page of the Google mode, assembled as the map part assembles it, asks
+ * only hosts of the decided list when every request goes through a recording
+ * proxy that tunnels the hosts of Google, and the Maps JavaScript API loads and
+ * shows the tiles of Google as well with the fixed arguments, the decided hosts
+ * direct and every other request refused by the recording listener.</li>
  * </ul>
  * Windows only (WebKitGTK ignores those arguments: the Linux half of the task
  * is task T154); the legs that need a non-loopback address of this machine are
@@ -329,6 +329,7 @@ class WebViewDeadProxyTest {
 
     @Test
     void theMapsApiShowsTheMapOfGoogleWithTheDecidedHostsAlone() throws Exception {
+        NetworkLegs.assumeOptedIn("the hosts of Google Maps");
         assumeTrue(reachable("maps.googleapis.com", 443), //$NON-NLS-1$
                 "no network to maps.googleapis.com: the Google mode of the map needs it");
         String page = googleModePage();

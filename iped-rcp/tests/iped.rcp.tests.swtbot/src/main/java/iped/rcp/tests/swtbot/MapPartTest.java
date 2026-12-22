@@ -138,7 +138,9 @@ import iped.rcp.views.ResultsTablePart;
  * and without it the page reports the API that did not load (a WARN of the
  * part, once per page, also for a script of the API the policy refuses); a new
  * key mounts it again, another type of the same key does not, and a template
- * source takes them away (DS-06(b), D-4);</li>
+ * source takes them away (DS-06(b), D-4). Opt-in ({@value #NETWORK_PROP}): the
+ * page asks the hosts of Google, the only leg of this module that reaches a
+ * host outside this machine;</li>
  * <li>{@code n_}: a near-live reload builds the index of the new source, and a
  * case switch mounts a new page for the new session (MP-13);</li>
  * <li>{@code o_}: in the timeline view of the table, a selection by area of
@@ -157,6 +159,9 @@ public class MapPartTest {
     private static final String FX_THREAD = "JavaFX Application Thread";
     private static final long TIMEOUT_MS = 120_000;
     private static final long OPEN_TIMEOUT_MS = 300_000;
+
+    /** The system property that runs the leg that reaches a host outside this machine ({@code true}). */
+    private static final String NETWORK_PROP = "iped.rcp.tests.network";
 
     /** Items of the selection by area of {@code o_} (task T263). */
     private static final int MANY_ITEMS = 10_000;
@@ -586,6 +591,8 @@ public class MapPartTest {
 
     @Test
     public void m_googleSourcesMountTheApiWhichLoadsThroughTheBypassOfTheDeadProxy() throws Exception {
+        assumeTrue("this leg reaches the hosts of Google Maps: set -D" + NETWORK_PROP + "=true to run it",
+                Boolean.getBoolean(NETWORK_PROP));
         List<GeoItem> items = installSynthetic();
         int markers = items.stream().mapToInt(item -> item.locations().size()).sum();
         long generation = ui(() -> part.bridge().generation());

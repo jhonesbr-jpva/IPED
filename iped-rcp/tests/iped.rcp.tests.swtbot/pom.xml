@@ -54,6 +54,11 @@
              with the real user.home). -Dorg.eclipse.swt.browser.DefaultType=edge
              is the product setting of T128 (no effect outside Windows). -->
         <iped.install.dir></iped.install.dir>
+        <!-- The legs that reach a host outside this machine (the Google mode
+             of the map, MapPartTest) run only with
+             -Diped.rcp.tests.network=true, here and in the parity module
+             (NetworkLegs); the integration suites pass it. -->
+        <iped.rcp.tests.network>false</iped.rcp.tests.network>
         <!-- T048/US6 opt-in hooks (default empty = legs assumption-skipped):
              - dropins.dir: a folder whose *.jar are installed at BOOT by
                DropinBundleLoader, so the sample fragment part appears in the
@@ -261,6 +266,7 @@
                         -Diped.rcp.dropins.dir=${dropins.dir}
                         -Diped.rcp.sample.jar=${sample.jar}
                         -Diped.install.dir=${iped.install.dir}
+                        -Diped.rcp.tests.network=${iped.rcp.tests.network}
                         -Diped.rcp.test.case.dir=${case.dir}
                         -Diped.rcp.recentcases.file=${project.build.directory}/recent-cases.json
                         -Diped.rcp.bookmarkcolors.file=${project.build.directory}/bkmclr.dat
@@ -309,7 +315,7 @@
                      internet, and the legs that need tiles apply sources of
                      their own (MapPartTest). Real tile servers are reached
                      only by the network leg of MapTileServerTest (parity),
-                     which skips by assumption without them. The path differs
+                     opt-in (iped.rcp.tests.network). The path differs
                      from the source of MapPartTest.l_, which must be a new
                      source when it is applied. -->
                 <groupId>org.apache.maven.plugins</groupId>

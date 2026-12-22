@@ -391,6 +391,7 @@
                         <case.dir>${case.dir}</case.dir>
                         <case.dir2>${case.dir2}</case.dir2>
                         <iped.install.dir>${iped.install.dir}</iped.install.dir>
+                        <iped.rcp.tests.network>${iped.rcp.tests.network}</iped.rcp.tests.network>
                         <iped.rcp.toolkit.strict>${iped.rcp.toolkit.strict}</iped.rcp.toolkit.strict>
                         <iped.rcp.test.export.golden>${iped.rcp.test.export.golden}</iped.rcp.test.export.golden>
                         <iped.rcp.test.export.report>${iped.rcp.test.export.report}</iped.rcp.test.export.report>
@@ -435,6 +436,11 @@
         <case.dir></case.dir>
         <case.dir2></case.dir2>
         <iped.install.dir></iped.install.dir>
+        <!-- the legs that reach a host outside this machine (NetworkLegs: the
+             tile servers of the internet, the Google mode of the map) run only
+             with -Diped.rcp.tests.network=true, here and in the SWTBot module;
+             the integration suites pass it -->
+        <iped.rcp.tests.network>false</iped.rcp.tests.network>
         <!-- T121 toolkit guard: the strict mode rejects every migration:
              entry of toolkit-allowlist.txt; the default since T145, which
              found the allowlist without any (only -Diped.rcp.toolkit.strict=false
