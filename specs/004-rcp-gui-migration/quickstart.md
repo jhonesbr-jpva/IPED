@@ -79,9 +79,9 @@ lançar com `-clearPersistedState`.
 
 **Atualização (2026-12-07)**: no produto, até o T203, toda subida sem `-data`, com caso ou
 sem, usa a área default `~/.iped/ui-workspaces/default/` (a área por caso não é aplicada:
-defeitos T202 e T203 do [tasks.md](tasks.md); a área por caso é a divergência DV-12, a
-aprovar); o reset é apagar essa área, ou a do `-data` quando houver um, ou lançar com
-`-clearPersistedState`.
+defeitos T202 e T203 do [tasks.md](tasks.md); a área por caso é a divergência DV-12,
+aprovada pelo usuário em 2026-12-22); o reset é apagar essa área, ou a do `-data` quando
+houver um, ou lançar com `-clearPersistedState`.
 
 ## Cenários de validação (mapeiam as user stories)
 
@@ -91,10 +91,10 @@ aprovar); o reset é apagar essa área, ou a do `-data` quando houver um, ou lan
 | 2 | **US2 — galeria/filtros** | Ativar galeria; combinar categoria + faceta de metadado + bookmark; busca por imagem similar; salvar filtro | Contagens iguais à UI atual em cada passo; rolagem sem travar (SC-004) |
 | 3 | **US3 — views especializadas** | Abrir mapa e timeline no caso de referência; o grafo não existe neste release (DS-08): nenhuma aba Vínculos/Links | Mesmos dados da UI atual; seleção sincronizada com a tabela; conjunto plotado no mapa == itens geo do resultado ativo pelo Lucene, desde a primeira exibição (MP-07; D-3 corrigido, DS-06(e)); sem rede o mapa abre sem os tiles e, com fonte que não é do Google, não busca nada no Google nem no unpkg (MP-12; DS-06(a)/(b)); contagens da timeline por período == oráculo de força bruta (`java.time`) nos fusos UTC, `America/Sao_Paulo` e `Europe/Berlin` e == UI atual num fuso de offset fixo (TL-04; DS-07(a)) — achado G11 |
 | 4 | **US4 — progresso** | `iped.exe -d <evidência> -o <saída>` | Janela SWT com campos do contrato [progress-ui-events](contracts/progress-ui-events.contract.md); `--nogui` idêntico ao atual |
-| 5 | **US5 — workspace** | Rearranjar parts; trocar tema; reiniciar | Layout restaurado (SC-005); idioma segue locale; legível a 100/150/200% (fatores propostos, A6; AN-07; comportamento com dois monitores de escalas diferentes registrado); tema escuro com contraste ≥ 4,5:1 (número proposto, A6) no chrome e no conteúdo gerado pela aplicação, com o conteúdo de evidência mostrado como está (AN-06, FR-018) |
+| 5 | **US5 — workspace** | Rearranjar parts; trocar tema; reiniciar | Layout restaurado em pelo menos 20 reinícios seguidos (SC-005); idioma do caso, como na UI atual (T215); legível a 100/150/200% (AN-07; com dois monitores de escalas diferentes, comportamento registrado e comparado com o da UI atual); tema escuro com contraste ≥ 4,5:1 (números da A6, decisão do usuário de 2026-12-22) no chrome e no conteúdo gerado pela aplicação, com o conteúdo de evidência mostrado como está (AN-06, FR-018) |
 | 6 | **US6 — extensão** | Copiar `iped.rcp.sample.view.jar` para `ui/plugins-ext/`; reabrir; depois remover | View aparece com seleção funcionando (SC-007); remoção não quebra o boot |
 | 7 | **Edge — mídia RO** | Abrir caso em pasta marcada somente leitura | Abre; aviso ao gravar bookmark |
-| 8 | **Edge — concorrência** | Duas instâncias no mesmo caso (rede); duas UIs de casos diferentes abertas juntas, cada uma pelo seu `IPED-SearchApp` (atualização de 2026-12-07) | Conforme a opção do T055 (decisão U1): leitura nas duas instâncias, bookmarks visíveis após recarregar, lock de escrita atual (IB-08); casos diferentes: as duas abrem, como no legado (área por caso do T203, com a DV-12 aprovada; recusada, conforme a opção da U1) |
+| 8 | **Edge — concorrência** | Duas instâncias no mesmo caso (rede); duas UIs de casos diferentes abertas juntas, cada uma pelo seu `IPED-SearchApp` (atualização de 2026-12-07) | As duas abrem lado a lado, como no legado (decisão do usuário de 2026-12-22, U1 (i) e DV-12; depois do T203). Mesmo caso: a segunda instância numa área de workspace própria, com o layout padrão, leitura nas duas, bookmarks visíveis após recarregar e lock de escrita atual (IB-08). Casos diferentes: cada uma na área do seu caso |
 | 9 | **FR-002 — multicase** | `ui\iped-ui.exe -multicases H:\casos\lista.txt` (2+ casos) | Contagens, filtros e bookmarks com a mesma semântica da UI atual |
 | 10 | **FR-029 — quase-ao-vivo** | Durante processamento, abrir análise pela janela de progresso | Dados consolidados visíveis; atualização a cada consolidação; processamento sem atraso (FR-030, medido pelo protocolo da research R14 no T056) |
 | 11 | **FR-031 — somente SWT/JFace** | Produto com `-Djava.awt.headless=true` (padrão desde o T145); abrir todas as parts e diálogos; `mvn -f iped-rcp/pom.xml verify` | Nenhuma janela, diálogo ou thread AWT/Swing/JavaFX (sonda `ToolkitProbe`); varredura de bytecode estrita verde (AN-08) |
@@ -121,8 +121,9 @@ que achou pelo caminho relativo ao caso (`IPEDSource.java:212-213,636-718`, nas 
 UIs); e, quando o usuário relocaliza uma fonte movida, a UI grava o mapeamento do
 contêiner em `iped/data/newDataSourceLocations.txt` (T125, DS-11 (b)) ou os caminhos
 novos da imagem do Sleuthkit no `sleuth.db` (T209, CI-09 (a)) (linha CI-02 do
-inventário, decisão I1). A timeline SWT não grava no caso (sem cache persistido,
-DS-07(g)), e o grafo, que gravava em `iped/neo4j`, saiu da RCP (T206).
+inventário; escritas nomeadas no FR-004 desde a decisão do usuário de 2026-12-22, I1). A
+timeline SWT não grava no caso (sem cache persistido, DS-07(g)), e o grafo, que gravava
+em `iped/neo4j`, saiu da RCP (T206).
 
 ```bash
 mvn -B -f iped-rcp/pom.xml clean verify -DskipUiTests=false \

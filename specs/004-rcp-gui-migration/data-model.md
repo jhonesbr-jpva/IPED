@@ -25,14 +25,15 @@ regra — schema do `sleuth.db` 9.3 → 9.6 em casos do TSK 4.12, migração de 
 de imagem de casos anteriores ao merge e, a cada abertura em que um caminho de imagem
 gravado não existe, a relocalização automática dos caminhos da imagem no `sleuth.db`
 (`IPEDSource.java:212-213,636-718`, nas duas UIs; nota de 2026-12-12) — estão na linha
-CI-02 do inventário (decisão do usuário I1 pendente); o store/lock/logs do Neo4j em `iped/neo4j` saem
-com o grafo da RCP (T206, DS-08) e o `timecache` da timeline com o T140. A
-relocação de contêiner movido (CI-01) grava `iped/data/newDataSourceLocations.txt`
-como a UI atual (DS-11 (b), decisão do usuário de 2026-12-08; T125): escrita
-aprovada, fora do I1. A relocação da imagem do Sleuthkit movida (CI-09) grava os
-caminhos novos no `sleuth.db` de um caso gravável, como a UI atual
-(`SleuthkitCase.setImagePaths`; CI-09 (a), decisão do usuário de 2026-12-08; T209):
-escrita aprovada, fora do I1.
+CI-02 do inventário e, desde a decisão do usuário de 2026-12-22 (I1), nomeadas no
+FR-004, com o log da UI na pasta do caso (C5; T149); o store/lock/logs do Neo4j em
+`iped/neo4j` saem com o grafo da RCP (T206, DS-08) e o `timecache` da timeline com o
+T140. A relocação de contêiner movido (CI-01) grava
+`iped/data/newDataSourceLocations.txt` como a UI atual (DS-11 (b), decisão do usuário de
+2026-12-08; T125): escrita aprovada, fora do I1. A relocação da imagem do Sleuthkit
+movida (CI-09) grava os caminhos novos no `sleuth.db` de um caso gravável, como a UI
+atual (`SleuthkitCase.setImagePaths`; CI-09 (a), decisão do usuário de 2026-12-08;
+T209): escrita aprovada, fora do I1.
 
 ## Entidades próprias da camada RCP
 
@@ -107,7 +108,10 @@ Estado da tabela de resultados e da galeria (mesmo backing, duas projeções).
 > cancelamento, como as `SimilarityActions` (desde o T156, 2026-12-07) e a timeline
 > SWT (`TimelineActions.listAgain`, desde o T141, 2026-12-15). Recarregamentos
 > near-live mantêm a sessão e o resultado (ids estáveis) e reexecutam a última
-> consulta.
+> consulta. Com o T120 (opção (a), decisão do usuário de 2026-12-22), uma sessão já
+> usada no processo não dá lugar a outra: abrir outro caso relança a UI num processo
+> novo, e as regras do fechamento acima ficam para a saída da UI e para o que ainda
+> correr nela.
 
 ### FilterState (`iped.rcp.core`)
 
@@ -221,7 +225,7 @@ busca excluindo esse slot) e **não grava nada no caso**.
 
 | Campo | Regras |
 |---|---|
-| Modelo e4 persistido (`workbench.xmi`) | Em `~/.iped/ui-workspaces/<case-id>/`; `case-id` = hash do path canônico do caso. |
+| Modelo e4 persistido (`workbench.xmi`) | Em `~/.iped/ui-workspaces/<case-id>/`; `case-id` = hash do path canônico do caso. A segunda instância do mesmo caso usa uma área própria (`<case-id>-<n>` ou temporária), com o layout padrão (DV-12 e U1 (i), decisão do usuário de 2026-12-22; T203). |
 | Versão de layout | Incompatível ou corrompido → reset silencioso para o modelo padrão + log. |
 | Preferências | Escopo usuário (não viajam com o caso): colunas e histórico de buscas nas preferências e4 do workspace; escala em `~/.iped/UiScale.txt`, o mesmo arquivo e formato da UI Swing (WS-04; o T124 porta o leitor), e tema em `~/.iped/UiTheme.txt`, arquivo próprio da RCP no estilo do `UiScale.txt` (a UI Swing guarda o tema em `~/.iped/theme.dat`, `iped-app/src/main/java/iped/app/ui/themes/ThemeManager.java:129-130`; WS-03); configurações do Hex em `~/.iped/hexviewer.properties`, arquivo próprio da RCP em texto UTF-8 (a UI Swing guarda as dela em `~/.iped/iped.hvp`, objeto Java serializado, que a RCP não lê — DS-09 (a), VW-02); preferência da limpeza dos dados do `Browser` em `~/.iped/UiBrowserData.txt` (T208, DS-06(d)). |
 
@@ -260,7 +264,7 @@ CaseSession 1—1 IPEDMultiSource
 CaseSession 1—* ResultSetModel (tabela, galeria, tabelas auxiliares)
 ResultSetModel *—1 FilterState (resultado corrente deriva da composição)
 SelectionContext —→ ItemId* (referencia itens da CaseSession)
-WorkspaceState —(por usuário+caso)— CaseSession
+WorkspaceState —(por usuário+caso; por instância na segunda abertura do mesmo caso)— CaseSession
 ExtensionContribution —consome→ iped.rcp.api (CaseSession/Selection somente leitura)
 CaseSession 1—1 GeoIndex | TimelineState (descartados no case/CLOSED)
 SelectionContext —→ ViewerInput (uma carga por estampa) —→ ArgbImage (imagens)

@@ -2,8 +2,10 @@
 
 Este relatório reúne as medições da 004. As medições do gate de desempenho — SC-002, SC-003,
 SC-004, a leitura concorrente do FR-030 e a imutabilidade da evidência do FR-004 — são do
-**T056**, que completa este arquivo no caso escolhido pela decisão do T057 e no mesmo hardware
-da UI Swing ([tasks.md](tasks.md), linha T056). Antes dele, entram aqui as medições que outras
+**T056**, que completa este arquivo nos casos das decisões A1 e T057, do usuário, de
+2026-12-22 — a cópia descartável do caso criado em 2026-12-12 pelo File ▸ New Case do
+`rel-4`, no SC-003, e a do caso de referência, nas demais — e no mesmo hardware da UI
+Swing ([tasks.md](tasks.md), linha T056). Antes dele, entram aqui as medições que outras
 tarefas registram, cada uma na sua seção.
 
 ## T144 — tamanho do `ui/plugins` antes e depois da poda do wrapper `iped.rcp.libs`

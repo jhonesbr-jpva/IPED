@@ -104,13 +104,14 @@ base.
   fica fora desta decisão e segue distribuída até o cut-over T059 (FR-023); o processamento por CLI não muda; (7) janelas
   AWT/Swing de JVMs que a UI de análise lança (processamento, relatório, CaffViewer) ficam fora do FR-031 — as do
   processamento seguem o FR-024 e o T059 (splash e `ProgressFrame`), e o aviso de memória baixa do processamento fica na
-  linha PG-16 do inventário (**interpretação/proposta, pendente de confirmação — INT-7**); (8) o conteúdo renderizado no
-  widget `Browser` (páginas de evidência, página do mapa, visualizador de PDF) é conteúdo, não chrome: o FR-025 vale para
-  janelas, menus, diálogos, seletores de arquivo e barras das parts (**confirmado pelo usuário em 2026-12-08 —
-  INT-8 (a); Session 2026-12-08**); (9) o wrapper `iped.rcp.libs` continua embutindo as classes Swing/JavaFX dos módulos
-  de que o engine depende (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`; `iped-utils`, `iped-geo`,
-  `iped-bfac`), que a UI não carrega — garantido pela varredura e pela JVM headless —, porque tirá-las mudaria
-  dependências do upstream (FR-028) (**confirmada pelo usuário em 2026-12-08 — INT-9 (a)**; Session 2026-12-08).
+  linha PG-16 do inventário (**confirmada pelo usuário em 2026-12-22 — INT-7 (a); Session 2026-12-22**); (8) o
+  conteúdo renderizado no widget `Browser` (páginas de evidência, página do mapa, visualizador de PDF) é conteúdo, não
+  chrome: o FR-025 vale para janelas, menus, diálogos, seletores de arquivo e barras das parts (**confirmado pelo
+  usuário em 2026-12-08 — INT-8 (a); Session 2026-12-08**); (9) o wrapper `iped.rcp.libs` continua embutindo as
+  classes Swing/JavaFX dos módulos de que o engine depende (`iped-viewers-api`/`-impl`, `iped-engine/pom.xml:89,94`;
+  `iped-utils`, `iped-geo`, `iped-bfac`), que a UI não carrega — garantido pela varredura e pela JVM headless —,
+  porque tirá-las mudaria dependências do upstream (FR-028) (**confirmada pelo usuário em 2026-12-08 — INT-9 (a)**;
+  Session 2026-12-08).
 - Resolvido por esta decisão — achado I4 do `/speckit-analyze` de 2026-11-29 (FR-025/SC-010 × diálogos, menus e seletor
   de arquivos Swing abertos pelo grafo e pela timeline bridgeados): o FR-025 e o SC-010 cobrem também os diálogos, menus
   pop-up e seletores de arquivo abertos a partir dos viewers e das views especializadas; com o FR-031 todos passam a
@@ -123,11 +124,11 @@ base.
   `HtmlViewer.java:149`) — critério de aceite das tarefas de reescrita (linha AN-06 do inventário).
 - Critérios objetivos (achado A6): o SC-008 recebe os limites que já estavam no T057 e o FR-003 é qualificado por SO; os
   números novos — amostra mínima de 20 reinícios no SC-005, contraste ≥ 4,5:1 no FR-018/US5-2 (só nas superfícies do
-  FR-018) e fatores 100/150/200% no FR-019/US5-4 — são **propostas ajustáveis pelo usuário** (linha A6 de "Decisões
-  pendentes do usuário" do [tasks.md](tasks.md)). Dois monitores de escalas diferentes não viram MUST: no SWT 4.32 a
+  FR-018) e fatores 100/150/200% no FR-019/US5-4 — eram propostas ajustáveis e foram **aprovados pelo usuário em
+  2026-12-22** (linha A6; Session 2026-12-22). Dois monitores de escalas diferentes não viram MUST: no SWT 4.32 a
   re-escala por monitor em runtime só existe atrás da property `swt.autoScale.updateOnRuntime`, desligada por padrão;
-  o comportamento é registrado na inspeção AN-07 e o tratamento (ligar a property ou registrar divergência) é proposta da
-  mesma linha A6.
+  o comportamento é registrado na inspeção AN-07 e comparado com o da UI Swing: só um comportamento pior que o dela
+  vira divergência no §18 do inventário (linha A6, decidida pelo usuário em 2026-12-22).
 
 ### Session 2026-12-08
 
@@ -190,10 +191,11 @@ base.
   detalhe e a cópia é por linha (DV-107 e DV-108, a aprovar; T131).
 - Q: Contêiner de fonte de dados movido (DS-11)? → A (literal: `DS-11 - "b"`): ao abrir o caso, a UI confere as fontes,
   pergunta em SWT pelas ausentes e grava o mapeamento do engine no caso, como a UI atual
-  (`iped/data/newDataSourceLocations.txt`). Essa escrita fica aprovada (FR-004), e o I1 segue para as demais. Sem nova
-  localização, o caso não abre (DV-109; o seletor em dois passos, DV-110; as duas aprovadas pelo usuário na mesma
-  data, no último item desta sessão; T125). A imagem TSK movida, linha CI-09, ficou com a opção (a), decidida no mesmo
-  item: a mesma pergunta, com os caminhos novos gravados no `sleuth.db` (T209).
+  (`iped/data/newDataSourceLocations.txt`). Essa escrita fica aprovada (FR-004), e o I1, decidido pelo usuário em
+  2026-12-22 (Session 2026-12-22), trata das demais. Sem nova localização, o caso não abre (DV-109; o seletor em dois
+  passos, DV-110; as duas aprovadas pelo usuário na mesma data, no último item desta sessão; T125). A imagem TSK
+  movida, linha CI-09, ficou com a opção (a), decidida no mesmo item: a mesma pergunta, com os caminhos novos gravados
+  no `sleuth.db` (T209).
 - Q: Lacunas de licença anteriores ao merge (DS-12)? → A (literal: `DS-12 - "b"`): ficam fora desta feature — mplayer,
   python-jep-dlib, RegRipper, libfqlite, Bouncy Castle, Stanford CoreNLP, jars de `lib/` sem entrada e as DLLs de
   terceiros do GraphViz 2.38. A guarda do T161 pega só dependência nova, com linha de base que só encolhe, e o
@@ -439,6 +441,81 @@ base.
   próprio, "T137 (b)", as conferências dele e a metade Linux (o WebKitGTK ignora os `EdgeArgs`) seguem o plano do
   orquestrador registrado no T137 do [tasks.md](tasks.md), que não é decisão do usuário.
 
+### Session 2026-12-22
+
+- Q: O orquestrador preparou, com a onda 6, um pacote com as decisões pendentes, cada uma com o que acontece hoje e a
+  recomendação dele, em cinco blocos (A a E). A pergunta: "Posso seguir todas as minhas recomendações dos blocos A
+  (comportamento da interface nova), B (correções no processamento, no engine e nos textos, em módulos que vêm do
+  upstream) e C (critérios da validação final, que incluem criar em F: duas cópias descartáveis de caso, uma delas com
+  cerca de 76 GB)?" → A (decisão do usuário, literal: `Sim, pode seguir todas as suas recomendações`): aprovadas todas
+  as recomendações dos blocos A, B e C, listadas abaixo com a numeração do pacote; o texto de cada uma está no bloco
+  de mesma data de "Decisões pendentes do usuário" do [tasks.md](tasks.md) e na linha da tarefa. A resposta não decide
+  o bloco D (as linhas "T101/T103" e "T059", que podem esperar o T058), nem o bloco E (o que só o usuário fornece;
+  entre outras, a linha "Faces (T173/T174)"), nem as demais divergências a aprovar do §18 do
+  [inventário](parity-inventory.md).
+- Bloco A, o comportamento da UI de análise: (A1) com uma sessão já usada no processo, abrir outro caso relança a UI
+  num processo novo, no caso novo, ao custo de alguns segundos (T120, opção (a)); (A2) a área de workspace, com o
+  layout dos painéis, é por caso e, quando o mesmo caso abre duas vezes, por instância, e duas janelas, do mesmo caso
+  ou de casos diferentes, abrem lado a lado (U1, opção (i), e DV-12; T055 e T203; FR-017); (A3) o Ctrl+C da tabela
+  copia as linhas destacadas, e não uma célula só, sem travar a janela (DV-13; T184); (A4) "salvar/carregar layout de
+  painéis" e "mudar disposição" não são portados, e o modo de triagem fica sem o leiaute vertical (DV-22; T153 e
+  T191); (A5) a UI de análise sobe com um splash SWT, com a versão, a mensagem configurável e o andamento (T104;
+  FR-027); (A6) o Ctrl+Q desfoca as imagens e o Ctrl+W as deixa em cinza, como na UI Swing, e o File ▸ Exit perde o
+  Ctrl+Q (T105; FR-021); (A7) o `conf/ResultSetViewersConf.xml` mostra ou esconde as parts nativas do mapa e da
+  timeline, e uma classe desconhecida vai ao log (T111, opção (a′); FR-012); (A8) o log da UI de análise fica na pasta
+  do caso e, com o caso somente leitura, na pasta temporária (C5; T149; FR-004); (A9) os rótulos do JFace e do e4 vêm
+  dos fragmentos de idioma do Eclipse Babel (G8, opção (a); T155; FR-020); (A10) uma chave nova só pode ficar em
+  inglês num idioma em que a UI Swing também não tem o texto (G10; T157; FR-020); (A11) a UI abre no idioma do caso,
+  como a UI Swing, e, com a (A1), um caso de outro idioma abre num processo novo, no idioma dele (T215, opção (a);
+  FR-020); (A12) o que uma página de evidência pode chamar na UI só age durante um clique ou uma tecla de quem usa a
+  página (T252, opção (a); FR-011); (A13) um documento Office com uma imagem num endereço de rede não carrega sozinho:
+  a UI avisa antes e oferece o botão "abrir assim mesmo" (T274, opção (a); FR-011); (A14) as três esquisitices do menu
+  de filtro por valor de uma célula são corrigidas na RCP, cada uma com a sua divergência, aprovada por esta decisão
+  (T216, opção (a)); (A15) as janelas AWT/Swing das JVMs que a UI de análise lança ficam fora do FR-031, e o aviso de
+  memória baixa do processamento é divergência justificada (INT-7, opção (a), e PG-16); (A16) a DV-118 fica aprovada
+  (T204), a DV-101 fica como está (linha "T140 (depois de uma data)", opção (a)), e as JVMs filhas das UIs de análise
+  seguem com a pasta temporária da JVM da UI (linha "T213 (alcance na UI)", opção (a); FR-028).
+- Bloco B, as correções em módulos do upstream, exceções ao FR-028 (emendado) que não mudam o formato do caso nem o
+  índice: (B1) o PDFBox passa a ser a biblioteca padrão da conversão de PDF em imagem para o OCR, e o IcePDF fica como
+  opção, sem cópia corrigida nem troca de versão dele, com o viewer de PDF da UI Swing como está até o cut-over (T205,
+  por uma recomendação nova, no lugar da opção (a) da linha); (B2) a espera pelo `SleuthkitServer` para quando o
+  processo dele morre, com o erro no log e um limite de tentativas (T165, adiada pelo usuário em 2026-12-05); (B3) o
+  cache das expressões regulares guarda só o autômato que a busca usa (T238); (B4) a janela de erro da partida do
+  processamento vale também para um `Error` e para uma falha do `Bootstrap` (T166 e T178); (B5) depois de carregar um
+  arquivo de bookmarks, as gravações vão sempre ao caso aberto (T179); (B6) três outros defeitos de bookmarks (T167,
+  T180 e T181); (B7) o score e a memória da visão de timeline da tabela (T249); (B8) uma forma só de escrever o fuso
+  na lista em CSV do relatório (T217); (B9) os textos errados dos catálogos (T182, T218, T251 e T273); (B10) só a
+  lista completa dos segmentos de uma imagem que mudou de lugar é gravada (T275); (B11) as uniões dos bookmarks ganham
+  proteção contra a leitura por duas tarefas (T276). Recusadas pelo usuário, fecham sem código: (B12) a T219, a T237 e
+  a T250 e (B13) a T236, que só afetam a UI Swing, que sai no cut-over; e (B14) a T248, cujo problema termina com a
+  (A1).
+- Bloco C, os critérios da validação final: (C1) o caso grande do SC-003 é uma cópia descartável do caso criado em
+  2026-12-12 pelo File ▸ New Case do `rel-4`, e o original não é aberto (A1; T056); (C2) o soak e as medições rodam
+  numa cópia descartável do caso de referência (T057); (C3) as contagens de baseline seguem pelo caminho do engine,
+  sem a captura manual de um CSV na UI Swing (I2; T097; §17 do inventário e research R11); (C4) o usuário aprova cada
+  divergência do §18 no T058, nenhuma dispensa um MUST sem emenda desta spec, e antes o orquestrador prepara uma
+  tabela em linguagem simples, por tema, em que o usuário marca só o que recusa (A2; SC-001); (C5) o FR-004 nomeia as
+  escritas que a UI Swing também faz ao abrir um caso (I1; T125 e T209); (C6) valem os números da A6 — pelo menos 20
+  reinícios no SC-005, contraste de pelo menos 4,5:1 nas superfícies do FR-018 e escalas de 100%, 150% e 200% no
+  FR-019 —, e o comportamento com dois monitores de escalas diferentes é registrado e comparado com o da UI Swing;
+  (C7) ficam aprovados o re-baseline de 2026-11-29 (T090) e as linhas do Log de re-baseline de 2026-11-28 a
+  2026-12-16, e o merge do T090 é o último re-baseline antes do cut-over (LOG e I7; SC-001); (C8) o macOS aarch64 fica
+  como alvo de build, sem meta de paridade (I9; T002); (C9) a imagem raw dividida do harness basta como evidência da
+  imagem em vários segmentos, sem amostra E01 (T209).
+- Q: Os desenhos da onda 7 acharam três defeitos fora do que o bloco B cobria, conferidos no código pelo orquestrador.
+  A pergunta: "Posso incluir na onda 7 estas três correções em módulos do upstream: o item trocado com vários casos
+  abertos, o comentário e a marca de relatório no bookmark errado, e as dez linhas de texto dos catálogos?" → A
+  (decisão do usuário, literal: `Sim, pode incluir essas correções na onda 7.`): aprovadas as três, exceções ao FR-028
+  como as do bloco B, sem mudar o formato do caso nem o índice: (B15) com vários casos abertos, o item de um caso é
+  sempre lido no documento dele, também depois de uma atualização quase-ao-vivo de um caso anterior na lista (T284);
+  (B16) o comentário e a marca de relatório de um bookmark que só existe em um dos casos não aparecem em outros
+  bookmarks (T285); (B17) dez linhas quebradas dos catálogos de_DE e de categorias (T286).
+- Emendados por esta sessão: a US5, os casos de borda, o FR-004, o FR-011, o FR-012, o FR-017, o FR-018, o FR-019, o
+  FR-020, o FR-028, o FR-031, o SC-001, o SC-003, o SC-005, o SC-008, a entidade "Layout de workspace", as Assumptions
+  (plataformas e caso de referência) e o Out of Scope. As ações do orquestrador que seguem da resposta (a ordem das
+  tarefas, as lanes e um commit próprio para cada correção num módulo do upstream) são plano dele, no
+  [tasks.md](tasks.md), e não decisão do usuário.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Triage essencial em caso processado (Priority: P1)
@@ -579,16 +656,21 @@ aplicação verificando a restauração fiel do estado.
 
 **Acceptance Scenarios**:
 
-1. **Given** um layout personalizado de views, **When** a aplicação é fechada e
-   reaberta, **Then** o layout é restaurado exatamente como deixado.
+1. **Given** um layout personalizado de views, **When** a aplicação é fechada e reaberta
+   no mesmo caso, **Then** o layout é restaurado exatamente como deixado (o layout é de
+   cada caso: FR-017).
 2. **Given** o tema escuro selecionado, **When** o perito percorre todas as views,
-   **Then** todos os componentes respeitam o tema com contraste legível (texto do chrome e do conteúdo gerado pela aplicação com contraste ≥ 4,5:1, WCAG 2.1 AA — número proposto, A6; o conteúdo de evidência é mostrado como está, FR-018).
-3. **Given** o sistema em um dos idiomas suportados hoje, **When** a aplicação abre,
-   **Then** todos os textos visíveis aparecem no idioma correspondente, com fallback
-   para inglês onde faltar tradução.
+   **Then** todos os componentes respeitam o tema com contraste legível (texto do chrome
+   e do conteúdo gerado pela aplicação com contraste ≥ 4,5:1, WCAG 2.1 AA — A6, aprovado
+   pelo usuário em 2026-12-22; o conteúdo de evidência é mostrado como está, FR-018).
+3. **Given** um caso processado num dos idiomas suportados hoje (sem um caso, o sistema
+   num deles), **When** a aplicação abre, **Then** todos os textos visíveis aparecem no
+   idioma correspondente, com fallback para inglês onde faltar tradução.
 4. **Given** um monitor de alta densidade (HiDPI), **When** a aplicação abre,
    **Then** textos, ícones e miniaturas escalam de forma legível conforme a
-   configuração de escala (100%, 150% e 200% — fatores propostos, A6; dois monitores de escalas diferentes: inspeção AN-07).
+   configuração de escala (100%, 150% e 200% — A6, aprovado pelo usuário em 2026-12-22;
+   dois monitores de escalas diferentes: registrado na inspeção AN-07 e comparado com a
+   UI atual).
 
 ---
 
@@ -622,6 +704,13 @@ bancada sem alteração no produto base.
   rolagem da tabela e galeria (carregamento incremental), sem esgotar memória.
 - Análise multi-caso (vários casos abertos como fonte única): contagens, filtros e
   bookmarks devem se comportar como na UI atual.
+- Abertura de outro caso, pelo menu ou quase-ao-vivo, com uma sessão já usada no
+  processo: a UI se relança no caso novo, num processo novo, ao custo de alguns
+  segundos, e nada do primeiro caso (configuração, idioma, bancos) vale para o segundo
+  (decisão do usuário de 2026-12-22, T120 (a); Clarifications 2026-12-22).
+- Duas janelas da UI ao mesmo tempo, do mesmo caso ou de casos diferentes: abrem lado a
+  lado, cada uma com a sua área de workspace (decisão do usuário de 2026-12-22, U1 (i);
+  FR-017).
 - Caso em mídia somente leitura (DVD/pendrive protegido): a UI deve abrir o caso e
   degradar graciosamente as operações de escrita (bookmarks/layout), informando o
   usuário.
@@ -634,8 +723,8 @@ bancada sem alteração no produto base.
   abre com os marcadores, a toolbar, a seleção e a exportação KML, só sem os tiles
   (Leaflet embutido, DS-06(a)); com uma fonte que não é do Google, a página do mapa
   não faz requisição ao Google nem a CDNs (DS-06(b)).
-- Idioma do sistema sem tradução disponível: fallback para inglês, sem chaves de
-  mensagem cruas na tela.
+- Idioma do caso (sem um caso, do sistema) sem tradução disponível: fallback para
+  inglês, sem chaves de mensagem cruas na tela.
 - Abertura da UI durante um processamento em andamento (modo interativo,
   quase-ao-vivo): a UI de análise abre o caso em processamento e exibe os dados
   consolidados até o momento, atualizando-se a cada nova consolidação; itens ainda
@@ -670,7 +759,15 @@ bancada sem alteração no produto base.
   mapeamento de contêiner de fonte movido, gravado como na UI atual em
   `iped/data/newDataSourceLocations.txt`, e os caminhos novos da imagem do Sleuthkit
   movida, quando o usuário a relocaliza na abertura, gravados como na UI atual no
-  `sleuth.db` de um caso gravável; as demais escritas no caso seguem a decisão I1.
+  `sleuth.db` de um caso gravável. Exceções aprovadas pelo usuário em 2026-12-22
+  (Clarifications 2026-12-22, I1 e C5), escritas que a UI atual também faz ao abrir um
+  caso gravável: a atualização do schema do `sleuth.db` de um caso de release anterior
+  (9.3 → 9.6, do Sleuthkit 4.15); as senhas de imagem do
+  `iped/data/PasswordPerImage.txt`, gravadas no `sleuth.db`; os caminhos de uma imagem
+  do Sleuthkit que mudou de lugar e que o engine reencontra sozinho, gravados no
+  `sleuth.db`; e o log da UI de análise, na pasta do caso (com o caso somente leitura,
+  na pasta temporária). Nenhuma delas muda o índice nem os dados extraídos, e toda outra
+  escrita no caso segue proibida por este requisito.
 - **FR-005**: Bookmarks e filtros salvos gravados pela nova UI MUST permanecer no
   formato atual do caso, legíveis por qualquer ferramenta que hoje os consome (e
   vice-versa).
@@ -711,13 +808,24 @@ bancada sem alteração no produto base.
   pela opção (b) da linha "T137 (rede do modo Google)", e todo conteúdo exibido
   no `Browser`, o de evidência inclusive, pode originar acesso a esses hosts por
   navegação e por conexões especulativas, o tempo todo, com o modo Google em uso
-  ou não; no resto, o critério fica como está.
+  ou não; no resto, o critério fica como está. Decisões do usuário de 2026-12-22
+  (Clarifications 2026-12-22), que se afastam da UI atual por divergência aprovada: o
+  que a página de um item pode chamar na UI (abrir um anexo, marcar itens ou mensagens)
+  MUST agir só durante um clique ou uma tecla de quem usa a página, e uma chamada sem
+  esse gesto vai ao log e não faz nada (T252); e um documento Office com uma imagem
+  ligada a um endereço de rede (caminho UNC, ou `file:` com o nome de um host) MUST NOT
+  ser carregado antes de um aviso com esse endereço e do clique no botão "abrir assim
+  mesmo" (T274).
 - **FR-012**: As views especializadas MUST ser providas com paridade, em SWT/JFace
   (FR-031): mapa (georreferenciamento com seleção sincronizada) e timeline (zoom,
   seleção de intervalo, filtro). O grafo de comunicações (expansão, caminhos,
   exportação) fica fora deste release por decisão do usuário (Clarifications
   2026-12-08): a UI de análise não oferece a view, as ações, os diálogos nem o filtro
-  de arestas do grafo, e ele volta depois como plugin opcional da RCP.
+  de arestas do grafo, e ele volta depois como plugin opcional da RCP. O
+  `conf/ResultSetViewersConf.xml` mostra ou esconde as duas views: a classe
+  `iped.geo.impl.MapViewer` liga o mapa, a `iped.app.timelinegraph.IpedChartsPanel` liga
+  a timeline, e uma classe desconhecida vai ao log (decisão do usuário de 2026-12-22,
+  T111 (a′); Clarifications 2026-12-22).
 - **FR-013**: As buscas por similaridade atuais MUST estar disponíveis: imagens
   similares, faces similares, documentos similares e duplicatas.
 - **FR-014**: A gestão de bookmarks MUST permitir criar, renomear, colorir,
@@ -731,8 +839,10 @@ bancada sem alteração no produto base.
 **Bancada de trabalho (workspace)**
 
 - **FR-017**: Todas as views MUST ser dockáveis e reorganizáveis (arrastar, encaixar,
-  empilhar, maximizar, fechar/reabrir), com o layout persistido por usuário e
-  restaurado entre sessões.
+  empilhar, maximizar, fechar/reabrir), com o layout persistido por usuário e por caso —
+  e, quando o mesmo caso abre em duas janelas, por janela — e restaurado entre sessões;
+  duas janelas da UI, do mesmo caso ou de casos diferentes, MUST abrir lado a lado
+  (decisão do usuário de 2026-12-22, U1 (i) e DV-12; Clarifications 2026-12-22).
 - **FR-018**: A aplicação MUST oferecer temas claro e escuro (próprios ou seguindo
   o tema do sistema operacional hospedeiro), aplicados de forma consistente a todas
   as views — inclusive o chrome dos viewers e o conteúdo gerado pela aplicação
@@ -743,14 +853,20 @@ bancada sem alteração no produto base.
   sem conflitar com a aparência nativa (FR-025). O conteúdo de
   evidência (HTML, corpos de e-mail, páginas de PDF, imagens) é renderizado como está,
   como na UI atual. No tema escuro, o texto dessas superfícies mantém contraste mínimo
-  de 4,5:1 (WCAG 2.1 AA; número proposto, ajustável pelo usuário — A6), verificado na
+  de 4,5:1 (WCAG 2.1 AA; número aprovado pelo usuário em 2026-12-22, A6), verificado na
   inspeção AN-06.
 - **FR-019**: A aplicação MUST escalar corretamente em monitores de alta densidade,
   respeitando a configuração de escala do usuário — verificado a 100%, 150% e 200%
-  (fatores propostos, ajustáveis pelo usuário — A6; inspeção AN-07).
+  (fatores aprovados pelo usuário em 2026-12-22, A6; inspeção AN-07). Com dois monitores
+  de escalas diferentes, o comportamento é registrado na AN-07 e comparado com o da UI
+  atual, e só um comportamento pior que o dela vira divergência no §18 do inventário.
 - **FR-020**: Todos os textos visíveis ao usuário MUST ser localizados nos idiomas
-  hoje suportados (português do Brasil, inglês, espanhol, alemão, francês,
-  italiano), com fallback para inglês.
+  hoje suportados (português do Brasil, inglês, espanhol, alemão, francês, italiano),
+  com fallback para inglês. Decisões do usuário de 2026-12-22 (Clarifications
+  2026-12-22): a UI abre no idioma do caso, como a UI atual (T215 (a)); os rótulos do
+  JFace e do e4 (OK, Cancel, Back, Next…) vêm dos fragmentos de idioma do Eclipse Babel
+  (G8 (a), T155); e uma chave nova MUST NOT ficar em inglês num idioma em que a UI atual
+  tem o texto traduzido (G10, T157).
 - **FR-021**: Os atalhos de teclado do fluxo de triage atual MUST ser preservados ou
   mapeados de forma documentada.
 
@@ -804,6 +920,21 @@ bancada sem alteração no produto base.
   `GraphPostImport` e o `org.neo4j:neo4j-udc` excluído do `org.neo4j:neo4j` no
   `pom.xml` do módulo —, T247, também exceção ao alcance da DS-08 (variante A,
   Clarifications 2026-12-08).
+  Exceções aprovadas pelo usuário em 2026-12-22 (Clarifications 2026-12-22), cada uma
+  justificada no PR, que não mudam o formato do caso nem o índice: no `iped-engine`, a
+  espera do `SleuthkitClient` por um `SleuthkitServer` que morreu (T165), a tecla de
+  bookmark num multicaso no `MultiBookmarks` (T167), a carga de um arquivo de bookmarks
+  no `MultiBitmapBookmarks` (T179), o arquivo que o `Util.readObject` deixa aberto
+  (T180), o `filterBookmarksOrNoBookmarks` do `BitmapBookmarks` (T181), o fuso das datas
+  do `ExportCSVTask` (T217), o cache das expressões regulares do `RegexTask` (T238), o
+  score e a memória do `TimelineResults` (T249), a lista de segmentos que o
+  `IPEDSource.fixImagePathsToLocalEnvironment` grava (T275) as uniões do
+  `MultiBitmapBookmarks` e do `BitmapBookmarks` (T276), o primeiro documento de cada
+  caso no `IPEDMultiSource` (T284) e o comentário e a marca de relatório de um bookmark
+  num multicaso (T285); no `iped-app`, a janela de erro da partida do processamento, no
+  `Main` e no `Bootstrap` (T166 e T178), o PDFBox como padrão do `pdfToImgLib` no
+  `conf/OCRConfig.txt` (T205) e valores errados dos catálogos do upstream (T182, T218,
+  T251, T273 e T286).
   **Nota (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o
   T213 mudou são compartilhados com as UIs de análise — o
   `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
@@ -811,10 +942,10 @@ bancada sem alteração no produto base.
   `tsk-server-<n>` de todo `SleuthkitServer` —: as filhas que as UIs sobem (o
   servidor Bolt e a importação multicaso do grafo, na UI Swing e, até o T206, na RCP;
   os `SleuthkitServer` delas) passam a usar a pasta temporária da JVM da UI, e não a
-  do sistema. A aprovação de 2026-12-09 cita só as JVMs do processamento; esse
-  alcance espera o usuário na linha "T213 (alcance na UI)" de "Decisões pendentes do
-  usuário" do tasks.md (alternativa: o encaminhamento só com a system property
-  `iped.runTempDir`, que só a JVM de processamento recebe).
+  do sistema. A aprovação de 2026-12-09 cita só as JVMs do processamento; esse alcance
+  foi aprovado pelo usuário em 2026-12-22 (linha "T213 (alcance na UI)", opção (a);
+  Clarifications 2026-12-22), e a alternativa, o encaminhamento só com a system property
+  `iped.runTempDir`, que só a JVM de processamento recebe, não foi escolhida.
 
 **Aparência nativa e superfícies adicionais**
 
@@ -878,12 +1009,12 @@ bancada sem alteração no produto base.
   exceções que só pode encolher; (2) de runtime — no SWTBot, `java.awt.headless=true`
   e nenhuma thread `AWT-EventQueue` ou JavaFX depois de exercitar todas as parts e
   diálogos. JVMs que a UI de análise lança (processamento, relatório, CaffViewer)
-  ficam fora desta regra (interpretação/proposta, pendente de confirmação — INT-7). As
-  classes Swing/JavaFX dos módulos de que o engine depende
-  (`iped-viewers-api`/`-impl`, `iped-utils`, `iped-geo`, `iped-bfac`) seguem embutidas
-  e dormentes no wrapper `iped.rcp.libs` — no máximo carregadas, nunca inicializadas
-  nem instanciadas pela UI, o que as duas verificações garantem — (decisão do usuário
-  de 2026-12-08, INT-9 (a); Clarifications 2026-12-08).
+  ficam fora desta regra, que vale para o processo da UI (decisão do usuário de
+  2026-12-22, INT-7 (a); Clarifications 2026-12-22). As classes Swing/JavaFX dos módulos
+  de que o engine depende (`iped-viewers-api`/`-impl`, `iped-utils`, `iped-geo`,
+  `iped-bfac`) seguem embutidas e dormentes no wrapper `iped.rcp.libs` — no máximo
+  carregadas, nunca inicializadas nem instanciadas pela UI, o que as duas verificações
+  garantem — (decisão do usuário de 2026-12-08, INT-9 (a); Clarifications 2026-12-08).
 
 ### Key Entities
 
@@ -898,7 +1029,8 @@ bancada sem alteração no produto base.
 - **View de análise**: superfície funcional da bancada (tabela, galeria, viewer, mapa,
   timeline, metadados, árvores); unidade de extensão por terceiros — é por ela que o
   grafo volta, como plugin opcional (Clarifications 2026-12-08).
-- **Layout de workspace**: disposição persistida das views por usuário.
+- **Layout de workspace**: disposição persistida das views, por usuário e por caso
+  (decisão do usuário de 2026-12-22, DV-12).
 - **Bundle de localização**: conjunto de textos da UI por idioma.
 
 ## Success Criteria *(mandatory)*
@@ -908,25 +1040,33 @@ bancada sem alteração no produto base.
 - **SC-001**: 100% dos itens do inventário de paridade funcional verificados como
   presentes e equivalentes na nova UI. O inventário é derivado da UI atual e
   congelado no início da feature, com re-baseline controlado em marcos definidos
-  (mudanças relevantes da UI atual são triadas e incorporadas; ver Clarifications).
+  (mudanças relevantes da UI atual são triadas e incorporadas; ver Clarifications); o
+  merge do T090 é o último re-baseline antes do cut-over, e os merges posteriores do
+  upstream são triados depois dele (decisão do usuário de 2026-12-22, I7). Uma
+  divergência justificada só conta com a aprovação do usuário, e nenhuma dispensa um
+  requisito MUST sem emenda desta spec (decisão do usuário de 2026-12-22, A2).
 - **SC-002**: Um perito completa o fluxo padrão de triage (abrir caso → buscar →
   filtrar → visualizar → marcar → exportar) na nova UI sem erros, em tempo no máximo
   10% superior ao da UI atual no mesmo caso e hardware.
-- **SC-003**: Abertura do caso de referência (≥ 1 milhão de itens) e resposta de
-  busca na nova UI em tempo no máximo 10% superior ao da UI atual.
+- **SC-003**: Abertura do caso grande de referência (≥ 1 milhão de itens: uma cópia
+  descartável do caso criado em 2026-12-12 pelo File ▸ New Case do `rel-4`, decisão do
+  usuário de 2026-12-22, A1) e resposta de busca na nova UI em tempo no máximo 10%
+  superior ao da UI atual.
 - **SC-004**: Navegação na galeria com ≥ 100 mil imagens permanece responsiva, sem
   congelamento perceptível da interface (> 1 segundo).
 - **SC-005**: O layout personalizado é restaurado corretamente em 100% dos
-  reinícios durante o período de validação (amostra mínima proposta de 20 reinícios
-  — ajustável pelo usuário, A6 —, somando as execuções do T042 e do soak do T057).
+  reinícios durante o período de validação (amostra mínima de 20 reinícios, número
+  aprovado pelo usuário em 2026-12-22, A6, somando as execuções do T042 e do soak do
+  T057).
 - **SC-006**: 100% das mensagens visíveis localizadas em português e inglês; demais
   idiomas sem chaves cruas na tela (fallback funcionando).
 - **SC-007**: Uma view de exemplo desenvolvida como componente independente é
   instalada e utilizada sobre uma distribuição limpa sem qualquer modificação no
   produto base.
-- **SC-008**: Sessão contínua de análise de 8 horas sobre o caso de referência sem
-  travamento, crash ou degradação perceptível de desempenho: heap pós-GC e tempo de
-  resposta de busca na 8ª hora ≤ 110% dos da 1ª hora.
+- **SC-008**: Sessão contínua de análise de 8 horas sobre uma cópia descartável do caso
+  de referência (decisão do usuário de 2026-12-22, T057) sem travamento, crash ou
+  degradação perceptível de desempenho: heap pós-GC e tempo de resposta de busca na 8ª
+  hora ≤ 110% dos da 1ª hora.
 - **SC-009**: Bookmarks criados na nova UI são lidos corretamente pelas ferramentas
   atuais que consomem bookmarks do caso (e vice-versa) em 100% dos testes de
   ida-e-volta.
@@ -956,10 +1096,10 @@ bancada sem alteração no produto base.
   filtros salvos mantêm o formato atual (Princípio I da constituição).
 - **Plataformas**: Windows (com runtime embarcado) e Linux, como hoje. A aparência
   nativa (FR-025) aplica-se a cada SO suportado; suporte a macOS **não** entra no
-  escopo desta feature (fica como benefício potencial futuro da plataforma-alvo). **Proposta pendente de aprovação do usuário (I9)**: o build materializa também o
-  produto macOS aarch64 como alvo de build **sem meta de paridade**
-  ([iped-rcp/CLAUDE.md](../../iped-rcp/CLAUDE.md) §13); aprovada, registrar aqui e no
-  Out of Scope.
+  escopo desta feature (fica como benefício potencial futuro da plataforma-alvo). O
+  build materializa também o produto macOS aarch64, só como alvo de build, **sem meta de
+  paridade** ([iped-rcp/CLAUDE.md](../../iped-rcp/CLAUDE.md) §13; decisão do usuário de
+  2026-12-22, I9).
 - **Runtimes do `Browser`** (FR-031): no Windows, o runtime Microsoft Edge WebView2
   (Evergreen; parte do Windows 11 e presente na maioria das instalações de Windows 10);
   no Linux, o WebKitGTK 4.1 do sistema (`libwebkit2gtk-4.1-0`), como o Java 21 do
@@ -988,25 +1128,35 @@ bancada sem alteração no produto base.
   cut-over (T059), à UI Swing legada.
 - **Baseline de desempenho**: a UI atual, no mesmo hardware e caso de referência.
 - **Idiomas**: o conjunto atual de locales é mantido; nenhum idioma novo.
-- **Caso de referência**: existe (ou será gerado) um caso de referência com ≥ 1
-  milhão de itens contendo material georreferenciado, comunicações e eventos
-  datados, usado para todas as comparações de paridade e desempenho.
+- **Caso de referência** (decisões do usuário de 2026-12-22, A1 e T057): as comparações
+  de paridade, o soak e as medições rodam em cópias descartáveis do caso de referência
+  das suítes, e a abertura e a busca do SC-003, numa cópia descartável do caso grande (≥
+  1 milhão de itens), criado em 2026-12-12 pelo File ▸ New Case do `rel-4` a partir da
+  imagem de referência (T214); nenhum original é aberto. O perfil do material
+  (georreferenciado, comunicações, eventos datados) é o do §17 do
+  [inventário](parity-inventory.md).
 
 ## Out of Scope
 
 - Novas funcionalidades de análise (qualquer recurso que não exista na UI atual).
 - Suporte a macOS (a aparência nativa aplica-se às plataformas já suportadas:
-  Windows e Linux). Proposta pendente (I9): alvo de build macOS aarch64 sem meta de paridade.
+  Windows e Linux). O macOS aarch64 é só alvo de build, sem meta de paridade (decisão do
+  usuário de 2026-12-22, I9).
 - Mudanças no pipeline de processamento, no formato do caso ou no índice, salvo as
   correções do processamento aprovadas pelo usuário em 2026-12-09 (FR-028; T210–T213),
   a da carga da configuração do engine num `locale` da JVM sem país, aprovada em
-  2026-12-13 (FR-028; T242), e a do envio de estatísticas de uso do Neo4j no
-  `iped-graph-server`, aprovada em 2026-12-14 (FR-028; T247), que não mudam o formato
-  do caso nem o índice.
+  2026-12-13 (FR-028; T242), a do envio de estatísticas de uso do Neo4j no
+  `iped-graph-server`, aprovada em 2026-12-14 (FR-028; T247), e as dos módulos do
+  upstream aprovadas em 2026-12-22 (FR-028; T165–T167, T178–T182, T205, T217, T218,
+  T238, T249, T251, T273, T275, T276 e T284–T286), que não mudam o formato do caso nem o
+  índice.
 - Interface Web ou remota (a Web API existente não é afetada).
 - Tradução para novos idiomas.
 - Importação de layouts de workspace salvos pela UI atual (o usuário recomeça do
   layout padrão na nova UI).
+- "Salvar/carregar layout de painéis" e "mudar disposição" da UI atual, e o leiaute
+  vertical do modo de triagem dela: o layout se salva sozinho, e há "Restaurar leiaute
+  padrão" (decisão do usuário de 2026-12-22, DV-22).
 - Mecanismo de atualização/provisionamento automático de componentes (auto-update):
   o modelo de distribuição atual é mantido (release = instalação nova; casos
   autocontidos imutáveis); plugins de terceiros são instalados por drop-in manual.
@@ -1036,8 +1186,8 @@ bancada sem alteração no produto base.
 - Funcionalidades novas nos viewers e views reescritos (ex.: player de áudio/vídeo
   embutido, filtro por área no mapa, exportação de imagem da timeline).
 - Janelas AWT/Swing de JVMs lançadas pela UI de análise (processamento, relatório,
-  CaffViewer): fora do FR-031 (interpretação/proposta, pendente de confirmação —
-  INT-7); as superfícies do processamento seguem o FR-024 e o cut-over T059.
+  CaffViewer): fora do FR-031 (decisão do usuário de 2026-12-22, INT-7 (a)); as
+  superfícies do processamento seguem o FR-024 e o cut-over T059.
 - Atualizar a plataforma-alvo (Eclipse > 4.32) para obter o Edge como `Browser` padrão:
   a UI força o Edge por estilo/propriedade.
 - Redistribuir no release os runtimes do `Browser` (WebView2 Fixed Version ou
