@@ -1509,6 +1509,8 @@ public class GalleryPart {
                 gallery.setItemCount(0);
                 rendered = null;
                 pendingLink = null;
+                // a view or part made in the next case takes no selection of this one (T256)
+                ResultSelectionLink.caseClosed();
                 shared = null;
                 anchorRow = leadRow = -1;
                 // drop the part's own selection too: e4 replays a part's last

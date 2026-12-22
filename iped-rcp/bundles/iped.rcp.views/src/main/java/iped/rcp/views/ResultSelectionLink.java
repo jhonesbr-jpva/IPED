@@ -43,7 +43,11 @@ import iped.rcp.api.SelectionContext;
  * gallery the first time its tab shows, after the table may have selected
  * rows, and the legacy gallery, built with the window, always followed the
  * table. A view created later takes those rows ({@link #lastSelected}) as the
- * rows of a result set it has not listed yet.
+ * rows of a result set it has not listed yet. The related items part
+ * ({@link AuxTablesPart}) created while the shared selection is one it does not
+ * take ("Go to chat", an item of its own tables) lists the items of that last
+ * selection (task T256). The views drop it when the case closes
+ * ({@link #caseClosed}).
  */
 public final class ResultSelectionLink {
 
@@ -74,7 +78,10 @@ public final class ResultSelectionLink {
     /** The views that decide what stays highlighted in a new result set (task T168). */
     private static final List<Listener> LEADERS = new CopyOnWriteArrayList<>();
 
-    /** The last selection a view made, or {@code null} before the first one (task T233). */
+    /**
+     * The last selection a view made (task T233), or {@code null} before the
+     * first one of the open case (task T256).
+     */
     private static volatile Selection last;
 
     /**
@@ -151,10 +158,12 @@ public final class ResultSelectionLink {
      * (task T233), for a view created after it: the view selects them once it
      * lists their result set, and drops them when it lists another one, as
      * the rows of a result set it has not listed yet (task T168). A selection
-     * made by a view since disposed counts: the other views followed it.
+     * made by a view since disposed counts: the other views followed it. A
+     * part that lists no result set gives {@code null}, for the last selection
+     * of any view, and reads its items (task T256, the related items).
      *
      * @return the rows, or {@code null} when no other view has selected rows
-     *         or their item selection is gone (the case closed)
+     *         in the open case or their item selection is gone
      */
     public static LinkedRows lastSelected(Listener listener) {
         Selection selection = last;
@@ -169,5 +178,17 @@ public final class ResultSelectionLink {
             }
         }
         return new LinkedRows(selection.generation(), selection.rows().clone(), selection.lead(), items);
+    }
+
+    /**
+     * The case closed: its last selection is given no more (task T256). The
+     * item ids of a closed case name other items in the next one, and a part
+     * created there before a view selects rows would take them while something
+     * still holds that item selection, kept here weakly. Each results view
+     * calls it as it lets go of its own selection: either may be the only one
+     * created.
+     */
+    public static void caseClosed() {
+        last = null;
     }
 }

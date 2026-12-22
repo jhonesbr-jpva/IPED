@@ -2149,6 +2149,8 @@ public class ResultsTablePart {
         }
         rendered = null;
         pendingLink = null;
+        // a view or part made in the next case takes no selection of this one (T256)
+        ResultSelectionLink.caseClosed();
         // searches of the type-to-find still running find rows no longer listed (T169)
         findChain = null;
         // the list of values of a column of the closed case, and its checked values (T187)

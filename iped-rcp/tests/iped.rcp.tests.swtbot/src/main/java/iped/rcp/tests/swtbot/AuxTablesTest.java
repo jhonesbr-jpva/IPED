@@ -4,10 +4,12 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
+import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -28,6 +30,8 @@ import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.util.BytesRef;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.MElementContainer;
 import org.eclipse.e4.ui.model.application.ui.MUIElement;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
@@ -40,6 +44,7 @@ import org.eclipse.nebula.widgets.gallery.Gallery;
 import org.eclipse.nebula.widgets.gallery.GalleryItem;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CTabFolder;
+import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.ImageData;
@@ -80,6 +85,8 @@ import iped.parsers.shareaza.ShareazaLibraryDatParser;
 import iped.properties.BasicProps;
 import iped.properties.ExtraProperties;
 import iped.rcp.api.ItemId;
+import iped.rcp.api.SelectionContext;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.bookmarks.CheckedCount;
 import iped.rcp.core.i18n.Messages;
@@ -126,6 +133,11 @@ import iped.utils.LocalizedFormat;
  * legacy tables, which list each item selected from the start of the UI. The
  * part made anew is made again where the test found it made, and its stack
  * shows the part it showed before.
+ * <p>
+ * Task T256 (inventory TA-01..TA-04 and TA-06): the part made while the shared
+ * selection is one it does not take — the chat of "Go to chat", an item of its
+ * own tabs or none — lists the item the results table highlighted last, and
+ * nothing of a case closed since.
  */
 public class AuxTablesTest {
 
@@ -140,6 +152,10 @@ public class AuxTablesTest {
     private static final String RESULTS_TAB = Messages.getString("App.Table");
     private static final String GALLERY_TAB = Messages.getString("App.Gallery");
     private static final String AUX_PART_ID = ViewerPipelineTest.RELATED_PART_ID;
+    /** The origin of the selection of "Go to chat" ({@code NavigationActions}). */
+    private static final String GO_TO_CHAT_ORIGIN = "iped.rcp.views.results.goToChat";
+    /** The name of the Job that lists an item in the tabs ({@code AuxTablesPart}). */
+    private static final String REFRESH_JOB = "aux-tables-refresh";
     private static final String SWTBOT_KEY = "org.eclipse.swtbot.widget.key";
     /** Data key of a gallery cell with its row ({@code ResultGallery.ROW_KEY}). */
     private static final String ROW_KEY = "iped.rcp.views.gallery.row";
@@ -494,6 +510,101 @@ public class AuxTablesTest {
         int[] counts = assertTheTabsListTheLegacyRows(source, relation.child());
         LOGGER.info("T234 TA-01..TA-04: the related items part made by 'Restore layout' after {} was highlighted"
                 + " listed {} without another selection", relation.child(), Arrays.toString(counts));
+    }
+
+    /**
+     * Task T256 (inventory TA-01..TA-04 and TA-06): the related items part made
+     * while the shared selection is one it does not take lists the item the
+     * results table highlighted last, as the legacy tables, which list only the
+     * items of the results table ({@code ResultTableListener.java:146}) and keep
+     * them while the viewers show another item ({@code MenuListener.java:488},
+     * the chat of "Go to chat"). With the part out of the rendering, as in
+     * {@link #aPartMadeAfterAnItemWasHighlightedListsItsRelatedItems}, a parent
+     * with subitems is highlighted and one of these selections takes the place
+     * of its item as the shared one; the part comes back and lists the parent in
+     * its five tabs:
+     * <ul>
+     * <li>no selection;</li>
+     * <li>an item chosen in the tabs of the part itself;</li>
+     * <li>the chat of "Go to chat": an item with the origin the action gives it
+     * (the action itself, over a case with chats, in {@code GoToChatTest}).</li>
+     * </ul>
+     * Without the fix its tabs stay empty. The other item is a subitem of the
+     * parent, whose own related items are others.
+     */
+    @Test
+    public void aPartMadeAfterGoToChatListsTheItemHighlightedBefore() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        IPEDMultiSource source = sessions.getSession().getSource();
+        ItemId other = relation.child();
+
+        Map<String, SelectionContext> notTaken = new LinkedHashMap<>();
+        notTaken.put("no selection", null);
+        notTaken.put("an item of the related items", new SelectionContext(other, List.of(other), AUX_PART_ID));
+        notTaken.put("the chat of 'Go to chat'",
+                new SelectionContext(other, List.of(other), GO_TO_CHAT_ORIGIN));
+        for (Map.Entry<String, SelectionContext> shared : notTaken.entrySet()) {
+            // the subitem highlighted: the parent is a selection that comes while the part is gone
+            highlight(table, relation.childRow());
+            showPart(ViewerPipelineTest.HITS_PART_ID);
+            renderAuxPart(false);
+            try {
+                assertNull("the related items part out of the rendering is disposed", auxPartObject());
+                highlight(table, relation.parentRow());
+                share(shared.getValue());
+            } finally {
+                renderAuxPart(true);
+            }
+            assertNotNull("e4 makes the related items part put back", auxPartObject());
+            assertSame("the shared selection is the one the part does not take", shared.getValue(),
+                    sharedSelection());
+            int[] counts = assertTheTabsListTheLegacyRows(source, relation.parent());
+            assertTrue("the parent has subitems", counts[SUBITEMS_TAB] > 0);
+            LOGGER.info("T256 TA-01..TA-04: the related items part made with {} as the shared selection, after {}"
+                    + " was highlighted, listed it in its five tabs ({})", shared.getKey(), relation.parent(),
+                    Arrays.toString(counts));
+        }
+    }
+
+    /**
+     * Task T256, after a case switch: the related items part made in the next
+     * case lists nothing before an item is highlighted there. The last selection
+     * of the results views is one of the closed case, and its item ids name
+     * other items in the next one; the link of the views holds it weakly, so the
+     * test keeps it reachable, as anything that still held it would. The part
+     * goes out of the rendering with a parent highlighted, the case is closed
+     * and opened again, and the part comes back with its five tabs empty.
+     */
+    @Test
+    public void aPartMadeInTheNextCaseListsNothingOfTheClosedCase() throws Exception {
+        SWTBotTable table = SearchBarDriver.runSearch(mainBot(), "", SEARCH_TIMEOUT_MS);
+        assumeTrue("the case needs items", table.rowCount() > 0);
+        Table subitems = auxTable(SUBITEMS_TAB);
+        assertNotNull("the related items part must show its tables", subitems);
+        Relation relation = aChildListedUnderItsParent(table, subitems);
+        SelectionContext ofTheClosedCase = sharedSelection();
+        assertEquals("the parent is the highlighted item", relation.parent(), ofTheClosedCase.activeItem());
+
+        showPart(ViewerPipelineTest.HITS_PART_ID);
+        renderAuxPart(false);
+        try {
+            SearchBarDriver.reopenCase(mainBot(), OPEN_TIMEOUT_MS, files::restore);
+        } finally {
+            renderAuxPart(true);
+        }
+        assertNull("no item is highlighted in the case opened again", sharedSelection());
+        assertNotNull("e4 makes the related items part put back", auxPartObject());
+        assertNotNull("the related items part must show its tables", auxTable(SUBITEMS_TAB));
+        waitUntil("a refresh of the part made must end", () -> !refreshRunning(), WAIT_MS);
+        assertEquals("the part made in the case opened again lists nothing of the closed one", List.of(),
+                tabsWithRows());
+        Reference.reachabilityFence(ofTheClosedCase);
+        LOGGER.info("T256: the related items part made after the case was closed with {} highlighted and opened"
+                + " again has its five tabs empty", relation.parent());
     }
 
     /**
@@ -884,6 +995,34 @@ public class AuxTablesTest {
         return texts;
     }
 
+    /**
+     * The tabs of the related items (the ones of the folder {@link #auxTable}
+     * found last) that list rows or whose title has a count, as "title: rows".
+     */
+    private List<String> tabsWithRows() {
+        return UIThreadRunnable.syncExec((Result<List<String>>) () -> {
+            List<String> listed = new ArrayList<>();
+            for (int tab = 0; tab < TAB_TITLES.length; tab++) {
+                CTabItem item = auxFolder.getItem(tab);
+                int rows = ((Table) item.getControl()).getItemCount();
+                if (rows > 0 || !legacyTitle(tab, 0).equals(item.getText())) {
+                    listed.add(item.getText() + ": " + rows);
+                }
+            }
+            return listed;
+        });
+    }
+
+    /** Whether a refresh of the related items waits to run or runs. */
+    private static boolean refreshRunning() {
+        for (Job job : Job.getJobManager().find(null)) {
+            if (REFRESH_JOB.equals(job.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The title of a tab of the related items. */
     private String auxTitle(int tab) {
         return UIThreadRunnable.syncExec((Result<String>) () -> auxFolder == null || auxFolder.isDisposed() ? null
@@ -1086,6 +1225,23 @@ public class AuxTablesTest {
         Shell shell = UIThreadRunnable.syncExec((Result<Shell>) AuxTablesTest::mainShell);
         assertNotNull("main workbench window not found", shell);
         return new SWTBotShell(shell).bot();
+    }
+
+    /** The shared selection, which drives the viewers and the related items, or {@code null}. */
+    private static SelectionContext sharedSelection() {
+        return UIThreadRunnable.syncExec((Result<SelectionContext>) () -> (SelectionContext) application()
+                .getContext().get(UiEventTopics.SELECTION_KEY));
+    }
+
+    /** Makes {@code selection} ({@code null}: none) the shared selection, as a part or an action does. */
+    private static void share(SelectionContext selection) {
+        UIThreadRunnable.syncExec((VoidResult) () -> application().getContext().set(UiEventTopics.SELECTION_KEY,
+                selection));
+    }
+
+    /** UI thread: the application of the workbench. */
+    private static MApplication application() {
+        return window().getContext().get(MApplication.class);
     }
 
     /** UI thread: the part service of the main window. */

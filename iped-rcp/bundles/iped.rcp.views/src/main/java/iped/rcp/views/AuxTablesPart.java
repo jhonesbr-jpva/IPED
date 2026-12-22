@@ -154,7 +154,9 @@ public class AuxTablesPart {
      * before the tabs exist and then only each change of it, so a part made
      * after an item was highlighted (its tab brought to the front for the
      * first time, "Restore layout") lists that item once its tabs are made.
-     * UI thread.
+     * {@code null} there when the selection of the moment is one the part does
+     * not take: the tabs then list the last selection of a results view (task
+     * T256). UI thread.
      */
     private SelectionContext lastSelection;
 
@@ -202,8 +204,19 @@ public class AuxTablesPart {
         // T234: the item highlighted before the part was made, as the legacy
         // tables list each item selected from the start of the UI
         // (FileProcessor.java:187-198); without a selection the tabs stay empty
-        if (lastSelection != null) {
-            list(lastSelection);
+        SelectionContext highlighted = lastSelection;
+        if (highlighted == null) {
+            // T256: the shared selection is the chat of "Go to chat" or an item of
+            // these tables, or there is none: the item a results view selected
+            // last, whose related items the legacy tables keep then, because only
+            // the results table lists them (ResultTableListener.java:146; the
+            // chat, MenuListener.java:488, and the items of these tables go to the
+            // viewers alone)
+            ResultSelectionLink.LinkedRows linked = ResultSelectionLink.lastSelected(null);
+            highlighted = linked == null ? null : linked.selection();
+        }
+        if (highlighted != null) {
+            list(highlighted);
         }
     }
 
@@ -239,7 +252,8 @@ public class AuxTablesPart {
     /**
      * Selection sync: refresh all aux tables for the new active item. The
      * selection e4 gives before the tabs exist is kept and listed by
-     * {@link #createComposite} (task T234).
+     * {@link #createComposite} (task T234), which lists the last selection of a
+     * results view in place of one the part does not take (task T256).
      */
     @Inject
     @Optional
