@@ -95,7 +95,8 @@ import iped.rcp.viewers.spi.ViewerInput;
  * request before it publishes the selection anywhere.</li>
  * </ul>
  * The unit {@code UiEventsAddonTest} covers the rules of the mirror. The legs
- * write nothing in the case, and give the workbench back as they found it.
+ * write nothing in the case; each one lists the whole case again and gives the
+ * parts back as it found them.
  */
 public class SelectionServiceMirrorTest {
 
@@ -209,16 +210,26 @@ public class SelectionServiceMirrorTest {
             if (relatedTabBefore >= 0) {
                 relatedFolder().setSelection(relatedTabBefore);
             }
-            shownBefore.forEach((stack, element) -> {
-                if (stack.getChildren().contains(element)) {
-                    stack.setSelectedElement(element);
-                }
-            });
-            if (activeBefore != null && activeBefore.getContext() != null) {
-                parts.activate(activeBefore);
-            }
             return null;
         });
+        try {
+            if (table != null) {
+                activate(ViewerPipelineTest.RESULTS_PART_ID);
+                SearchBarDriver.runSearch(bot, "", WAIT_MS);
+            }
+        } finally {
+            ui(() -> {
+                shownBefore.forEach((stack, element) -> {
+                    if (stack.getChildren().contains(element)) {
+                        stack.setSelectedElement(element);
+                    }
+                });
+                if (activeBefore != null && activeBefore.getContext() != null) {
+                    parts.activate(activeBefore);
+                }
+                return null;
+            });
+        }
         for (MPart probe : probes) {
             assertTrue("the part of the test left the model", ui(() -> probe.getParent() == null));
         }
