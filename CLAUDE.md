@@ -301,9 +301,9 @@ Tudo configurável por `conf/IPEDConfig.txt`, `conf/TaskInstaller.xml`, `conf/*.
   - Onda 5 (2026-12-12/19, `w5/main`; `rel-5`, 1.140 + 333): viewers web, mapa e timeline em SWT (T133–T137, T140, T141); nenhuma part monta mais o bridge `SWT_AWT` nem sobe o JavaFX.
   - Onda 6 (2026-12-19/22, `w6/main`; 1.284 + 424 no `rel-5`; o `rel-6` fecha a integração): Office, CAD e arquivos referenciados (T095), bridge apagado (T143), wrapper sem o `iped-app` (T144), JVM da UI headless com sonda de toolkit (T145), cliente BFAC (T114), imagem do Sleuthkit movida (T209), pasta temporária própria da UI (T229), guarda de licenças (T161).
 - **003 (Java 21)**: toolchain Java 21, FST removido, Neo4j 5 out-of-process via Bolt (`iped-graph-server`), `MIN/MAX_JAVA_VER = 21`.
-- **Trabalho aberto da 004**: 119 de 283 tarefas (164 concluídas).
+- **Trabalho aberto da 004**: 120 de 284 tarefas (164 concluídas).
   - No código, à espera de pernas de teste — a maior parte da Phase 9: os smokes do `rel-6`, a fase Linux (T154) e a inspeção manual do T058. As superadas T093, T099, T113, T117, T138 e T139 fecham com as tarefas que as absorvem.
-  - Código por fazer: T277–T282 (triagem da onda 6) e T271; na fase Linux, T244–T246 e T265. Esperam uma decisão do usuário: T090, T097, T104, T105, T111, T120, T149, T155, T157, T184 (DV-13) e T203 (DV-12).
+  - Código por fazer: T277–T283 (triagem e build da onda 6) e T271; na fase Linux, T244–T246 e T265. Esperam uma decisão do usuário: T090, T097, T104, T105, T111, T120, T149, T155, T157, T184 (DV-13) e T203 (DV-12).
   - Propostas pendentes de aprovação do usuário, fora do gate (26): T165–T167, T178–T182, T205, T215–T219, T236–T238, T248–T252 e T273–T276.
   - Depois: a passada de re-evidência do inventário (T146), os gates T055–T058 (o T058 aprova também as divergências do §18 do inventário, DV-01..DV-149), o **cut-over T059** e T060, T061, T101 e T103.
   - As listas: as subseções da Phase 9 e a tabela "Decisões pendentes do usuário" do `tasks.md` (entre outras, a INT-7, o resto da A6, a I1, a U1, "T140 (depois de uma data)" e "Faces (T173/T174)").
