@@ -209,8 +209,10 @@ public class TreesTest {
         List<Throwable> failures = new ArrayList<>();
         if (treesTouched.contains(EVIDENCE_PART_ID)) {
             attempt(failures, () -> {
+                // the tree first: it shows the part, and the check box is only found in a visible one
+                SWTBotTree evidence = tree(EVIDENCE_PART_ID, EvidenceTreePart.TREE_WIDGET_ID);
                 setRecursive(recursiveBefore);
-                selectRoot(tree(EVIDENCE_PART_ID, EvidenceTreePart.TREE_WIDGET_ID));
+                selectRoot(evidence);
             });
         }
         if (treesTouched.contains(CATEGORY_PART_ID)) {
