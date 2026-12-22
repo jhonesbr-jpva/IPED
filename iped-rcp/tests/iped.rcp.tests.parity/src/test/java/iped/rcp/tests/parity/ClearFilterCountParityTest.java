@@ -60,7 +60,7 @@ import iped.viewers.api.IResultSetFilterer;
  * filters panel says "Clear Filter" or "Clear Filters" and goes without a
  * filter ({@link FilterStateService#getNumFilters}) against the legacy
  * {@code CaseSearcherFilter.getNumFilters}, the oracle
- * ({@code CaseSearcherFilter.java:101-133,186-293}; the legacy button takes
+ * ({@code CaseSearcherFilter.java:101-129,182-289}; the legacy button takes
  * it at the end of each listing, {@code UICaseSearchFilterListener.java:44}),
  * over the case copy. The legacy listing runs with a {@code FilterManager}
  * whose filterers are registered in the order {@code App} registers them

@@ -176,13 +176,13 @@ estilo T090 confere estes arquivos; mudança em qualquer um exige porte manual n
   docks de viewer e atalhos);
 - `iped-app/src/main/java/iped/app/timelinegraph/**` (em especial `IpedChartsPanel`,
   `IpedDateAxis`, `DateUtil`, `ChartTimePeriodConstraint`, `datasets/IpedTimelineDataset`,
-  `popups/*`, `dialog/IntervalDefinitionDialog`) — depois do T143, o fork mantém em
-  `timelinegraph` só a espera guardada e a população síncrona dos nomes de evento
-  (T076/T077) e as mudanças da migração Java 21 (DS-07(h), decisão do usuário de
-  2026-12-08), e o resto volta ao upstream; o `iped-app/src/main/java/iped/app/graph/**`
-  saiu deste livro-razão com a DS-08 (2026-12-08), e o plugin opcional do grafo o retoma
-  (o T206 devolve o `LoadGraphDatabaseWorker` ao texto do upstream ao desfazer a costura
-  do T082, aprovado pelo usuário na mesma data);
+  `popups/*`, `dialog/IntervalDefinitionDialog`) — desde 2026-12-22 (DS-07(h), decisão do
+  usuário de 2026-12-08; T143), o fork só mantém ali o T076 e o T077 (a espera guardada do
+  `cache/IndexTimeStampCache.java` e `IpedChartsPanel.ensureEventNamesPopulated()`) e o
+  Java 21 (`cache/{CacheTimePeriodEntry,persistance/CachePersistance}.java`); o resto é o
+  do `7af4f001a`; o `iped-app/src/main/java/iped/app/graph/**` saiu deste livro-razão com a
+  DS-08 (2026-12-08), e o plugin opcional do grafo o retoma (o T206 devolveu o
+  `LoadGraphDatabaseWorker` ao texto do upstream ao desfazer a costura do T082);
 - `iped-geo/src/main/java/iped/geo/`: `openstreet/MapCanvasOpenStreet.java`,
   `js/GetResultsJSWorker.java`, `kml/GetResultsKMLWorker.java`, `kml/KMLResult.java`,
   `impl/{MapViewer,AppMapPanel,AppMapMarkerEventListener,AppMapSelectionListener,AppMarkerCheckBoxListener,JMapOptionsPane}.java`,
@@ -1161,8 +1161,8 @@ processo — a conferir na feature do plugin; a análise jurídica fica fora, co
 JFreeChart/Swing ou alcança `App.get()`, e o `App` é um `JFrame` que lança sob headless.
 Comportamento a reproduzir: o gráfico conta itens **distintos** por (período, evento) do
 **resultado corrente menos os filtros da própria timeline**
-(`IpedTimelineDataset.java:162,333-345`); o bridge atual conta o caso inteiro
-(`CaseSearcherFilter.java:70-77,111-118,189-193,205-209`), não chega ao "limpar tudo" e
+(`IpedTimelineDataset.java:162,329-341`); o bridge atual conta o caso inteiro
+(`CaseSearcherFilter.java:70-77,111-114,185-189,201-205`), não chega ao "limpar tudo" e
 mantém o cache do primeiro caso. Agregação nova por doc values de cada campo de evento, em
 Job com `SourceSnapshot`, **sem gravar no caso** (tira a timeline do I1; o `timecache`
 legado nunca é lido). Divisão só por bookmark: a por categoria é inalcançável no legado
@@ -1195,7 +1195,7 @@ leituras mortas do `IpedTimelineDataset`, o clamp de cor do hover) e as guardas 
 `filterManager` nulo do `CaseSearcherFilter` saem com ele no T143; ficam a espera guardada
 e a população síncrona dos nomes de evento (T076/T077), que corrigem corridas do legado
 alcançáveis no Swing, e as mudanças da migração Java 21; (i) menus também no clique
-esquerdo, como no Swing (`IpedChartPanel.java:229-287`); (j) legenda como no Swing: lista
+esquerdo, como no Swing (`IpedChartPanel.java:223-281`); (j) legenda como no Swing: lista
 em fluxo horizontal com quebra sob o gráfico (`IpedChartsPanel.java:291-298`), num painel
 de peso 0,85 com Shift+clique no divisor alternando a orientação; (k) resíduo do T081 como
 no Swing — ao ligar a visão de timeline da tabela, ordenação por `timeStamp` crescente com

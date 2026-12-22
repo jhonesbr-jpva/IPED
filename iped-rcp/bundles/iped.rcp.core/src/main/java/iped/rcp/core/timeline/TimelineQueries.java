@@ -30,11 +30,11 @@ import iped.rcp.core.filters.DefinedFilter;
  * TL-10): the filter of the chart — the intervals, OR of
  * {@code timeStamp:[a TO b]}, and the events left out of the result,
  * {@code -(timeEvent:"x" || ...)}, ANDed as the legacy
- * {@code IpedChartsPanel.getQuery} ANDs them ({@code IpedChartsPanel.java:879-943})
+ * {@code IpedChartsPanel.getQuery} ANDs them ({@code IpedChartsPanel.java:880-944})
  * —, the query of the items of a period and event (legacy
- * {@code IpedTimelineDataset.getItems}, {@code IpedTimelineDataset.java:1030-1045})
+ * {@code IpedTimelineDataset.getItems}, {@code IpedTimelineDataset.java:1026-1041})
  * and the texts of the filters the list of the applied filters shows (legacy
- * {@code IpedChartsPanel.getDefinedFilters}, {@code IpedChartsPanel.java:1162-1200}).
+ * {@code IpedChartsPanel.getDefinedFilters}, {@code IpedChartsPanel.java:1104-1142}).
  * The queries go through the {@link QueryBuilder} of the engine, as the legacy
  * ones.
  *
@@ -63,7 +63,7 @@ public final class TimelineQueries {
     /** The field of the events of the time stamps ({@link BasicProps#TIME_EVENT}). */
     public static final String TIME_EVENT = BasicProps.TIME_EVENT;
 
-    /** The legacy text of an event left out of the result ({@code IpedChartsPanel.java:1197-1201}). */
+    /** The legacy text of an event left out of the result ({@code IpedChartsPanel.java:1139-1143}). */
     private static final String EXCLUDED_EVENT_PREFIX = "-eventType:";
 
     private static final DateTimeFormatter BOUND = new DateTimeFormatterBuilder()
@@ -105,7 +105,7 @@ public final class TimelineQueries {
 
     /**
      * The OR of the ranges of {@code intervals}, in parentheses, as the legacy
-     * writes it ({@code IpedChartsPanel.java:891-904}).
+     * writes it ({@code IpedChartsPanel.java:892-905}).
      */
     public static String intervalsText(List<TimelineState.Interval> intervals) {
         List<String> ranges = new ArrayList<>(intervals.size());
@@ -118,7 +118,7 @@ public final class TimelineQueries {
     /**
      * The events {@code events} left out of the result:
      * {@code -(timeEvent:"x" || timeEvent:"y")}, as the legacy writes it
-     * ({@code IpedChartsPanel.java:912-924}).
+     * ({@code IpedChartsPanel.java:913-925}).
      */
     public static String excludedEventsText(Collection<String> events) {
         List<String> terms = new ArrayList<>(events.size());
@@ -130,7 +130,7 @@ public final class TimelineQueries {
 
     /**
      * The items of one period and one event (legacy
-     * {@code IpedTimelineDataset.getItems}, {@code IpedTimelineDataset.java:1035-1042}):
+     * {@code IpedTimelineDataset.getItems}, {@code IpedTimelineDataset.java:1031-1038}):
      * {@code timeStamp:[start TO last]&& timeEvent:"event"}, the bounds the first
      * and the last millisecond of the period. The legacy then keeps the items
      * whose value of the field of the event falls in the period.

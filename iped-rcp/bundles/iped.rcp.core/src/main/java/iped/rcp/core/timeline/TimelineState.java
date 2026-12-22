@@ -47,7 +47,7 @@ import iped.rcp.core.session.ICaseSessionManager;
  * chart in the list of the applied filters (task T235), the close of the case
  * session —, the intervals and the events left out go and the filter is off,
  * as the legacy {@code clearFilter} of the chart removes them
- * ({@code IpedChartsPanel.java:1024-1029}, {@code IpedChartPanel.java:848-870}),
+ * ({@code IpedChartsPanel.java:966-971}, {@code IpedChartPanel.java:837-860}),
  * without a new listing (the one that cleared lists). The hidden series stay
  * hidden: the legacy shows every series until its chart is drawn again with the
  * listing the clear starts, which hides those of the hidden events again.

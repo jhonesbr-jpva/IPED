@@ -62,7 +62,7 @@ import jakarta.inject.Named;
  * from the core of task T140 ({@link TimelineAggregator}) in a cancelable
  * Job, only while the part shows — a listing that changes while it is hidden
  * is counted when it shows again, as the legacy chart loads only with its tab
- * visible ({@code IpedChartsPanel.java:579-606,764-787}) — and nothing is
+ * visible ({@code IpedChartsPanel.java:579-606,765-788}) — and nothing is
  * written to the case nor to the user's folder (DS-07(g), DV-103). A count
  * that fails leaves the chart without bars and without text, with the error
  * in the log, as the legacy only prints it (task T261); insufficient memory

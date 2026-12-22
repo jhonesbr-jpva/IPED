@@ -61,7 +61,7 @@ import iped.rcp.views.common.SwtImageData;
  * the tree, each with its own range axis labeled with the bookmark and the
  * same height as the others, the gap of the legacy combined plot between them,
  * over the date axis they share (legacy {@code IpedChartsPanel.createChart},
- * {@code IpedChartsPanel.java:839-866}); otherwise the single series, labeled
+ * {@code IpedChartsPanel.java:840-867}); otherwise the single series, labeled
  * "Items". A click on the range axis of a subplot, or anywhere left of the
  * subplots, opens the menu of the split ({@link TimelineMenus#seriesAxisMenu});
  * the wheel and a drag zoom the counts of the subplot under the mouse, or
@@ -164,7 +164,7 @@ public final class TimelineCanvas extends Canvas {
      * single series "Items"), with its own range axis — its own top, zoomed on
      * its own — and the same height as the others, under the date axis they
      * share (legacy {@code IpedCombinedDomainXYPlot}, one {@code IpedXYPlot}
-     * with an {@code IpedNumberAxis} each, {@code IpedChartsPanel.java:839-866}).
+     * with an {@code IpedNumberAxis} each, {@code IpedChartsPanel.java:840-867}).
      */
     private static final class Subplot {
 
@@ -1102,7 +1102,7 @@ public final class TimelineCanvas extends Canvas {
     /**
      * Opens the menu of what is under {@code (x, y)}: the items axis, or the
      * chart to the left of it, which splits the chart by bookmark (task T100;
-     * legacy {@code IpedChartPanel.java:274-285}: the {@code AxisEntity} of a
+     * legacy {@code IpedChartPanel.java:268-279}: the {@code AxisEntity} of a
      * range axis, or the chart left of the data area), the date axis, a bar,
      * an interval or the plot of a subplot; nothing in a gap between two
      * subplots.

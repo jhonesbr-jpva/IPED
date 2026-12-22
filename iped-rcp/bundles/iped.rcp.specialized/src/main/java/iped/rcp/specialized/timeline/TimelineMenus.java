@@ -30,7 +30,7 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * {@link ZoneId}, by region), the legend ({@code LegendItemPopupMenu}) and,
  * since task T100, the items axis ({@code SeriesAxisPopupMenu}: the split by
  * bookmark). The chart opens them on any click without a drag, the left one
- * too, as the legacy (DS-07(i), {@code IpedChartPanel.java:229-287}).
+ * too, as the legacy (DS-07(i), {@code IpedChartPanel.java:223-281}).
  *
  * <p>
  * Split by bookmark (task T100), the actions over bars take the items of the
@@ -40,7 +40,7 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * those of every subplot, as the legacy walks the bars of every subplot
  * ({@code HighlightWorker.java:52-73}); the events of the legend, those of
  * every subplot (the legacy reads them from the dataset of one subplot only,
- * {@code LegendItemPopupMenu.java:120-133}: DV-145).
+ * {@code LegendItemPopupMenu.java:121-134}: DV-145).
  *
  * <p>
  * Each kind has one menu, whose items are made again each time it opens. UI

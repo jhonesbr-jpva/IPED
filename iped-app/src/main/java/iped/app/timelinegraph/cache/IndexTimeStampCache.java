@@ -72,9 +72,9 @@ public class IndexTimeStampCache implements TimeStampCache {
             // Both the build path (deriving the per-event loaders) and the
             // disk-load path (mapping event ordinals back to names via
             // IpedChartsPanel.getEventName) need the time-event name tables.
-            // They are normally filled asynchronously on the first results
-            // table change; ensure they are ready here so a host that starts
-            // the cache build in the same burst (RCP bridge) does not race it.
+            // The first results table change fills them in a thread of its own,
+            // and nothing orders that thread before this build: make sure here
+            // that they are ready.
             ipedChartsPanel.ensureEventNamesPopulated();
 
             for (Class periodClasses : periodClassesToCache) {

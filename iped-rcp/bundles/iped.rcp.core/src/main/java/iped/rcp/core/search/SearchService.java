@@ -1231,7 +1231,7 @@ public class SearchService implements ISearchService {
      * {@code results/CHANGED} is posted. The time chart counts over it while
      * its own filter narrows the listing, as the legacy dataset searches the
      * case with the filters of every other filterer
-     * ({@code IpedTimelineDataset.java:333-345}). The items, never the rows of
+     * ({@code IpedTimelineDataset.java:329-341}). The items, never the rows of
      * the timeline view of the table. A run that a near-live reload overtook
      * runs again on the new source, at most {@link #MAX_RUNS} times, so the
      * result is of the source the session reads when it ends

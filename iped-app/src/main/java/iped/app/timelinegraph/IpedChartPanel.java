@@ -212,13 +212,7 @@ public class IpedChartPanel extends ChartPanel implements KeyListener {
                         bk = ipedChartsPanel.getChartPanel().getBackground();
                     }
                     int mult = bk.getRed() >= 240 ? -1 : 1;
-                    // Clamp each channel to [0,255]: mult is decided from the red channel only,
-                    // so adding +/-20 to green/blue could overflow the valid range and make
-                    // new Color(...) throw IllegalArgumentException (e.g. with the RCP theme's
-                    // background, where a near-saturated green/blue channel flooded the EDT).
-                    int delta = 20 * mult;
-                    Color bklight = new Color(clampColorChannel(bk.getRed() + delta), clampColorChannel(bk.getGreen() + delta),
-                            clampColorChannel(bk.getBlue() + delta));
+                    Color bklight = new Color(bk.getRed() + (20 * mult), bk.getGreen() + (20 * mult), bk.getBlue() + (20 * mult));
                     curMouseResponsiveChartEntity.setMouseOverPaint(bklight);
                     g2.dispose();
                     self.getChart().getPlot().notifyListeners(new PlotChangeEvent(self.getChart().getPlot()));
@@ -305,11 +299,6 @@ public class IpedChartPanel extends ChartPanel implements KeyListener {
     @Override
     public void mouseMoved(MouseEvent e) {
         super.mouseMoved(e);
-    }
-
-    /** Clamps a computed RGB component to the valid {@code [0,255]} range. */
-    private static int clampColorChannel(int value) {
-        return Math.max(0, Math.min(255, value));
     }
 
     public Date[] findDefinedFilterDates(Date date) {
@@ -865,7 +854,8 @@ public class IpedChartPanel extends ChartPanel implements KeyListener {
             }
         }
 
-        ipedChartsPanel.getGuiHost().updateFilterColors();
+        App app = (App) ipedChartsPanel.getGUIProvider();
+        app.setDockablesColors();
         this.repaint();
     }
 
@@ -924,11 +914,11 @@ public class IpedChartPanel extends ChartPanel implements KeyListener {
 
     public void filterSelection() {
         this.getIpedChartsPanel().setInternalUpdate(true);
-        IpedChartsPanel.GUIHost host = this.getIpedChartsPanel().getGuiHost();
+        App app = (App) this.getIpedChartsPanel().getResultsProvider();
         if (!isClearing) {
-            host.updateFileListing();
+            app.getAppListener().updateFileListing();
         }
-        host.updateFilterColors();
+        app.setDockablesColors();
     }
 
     public HashSet<String> getExcludedEvents() {

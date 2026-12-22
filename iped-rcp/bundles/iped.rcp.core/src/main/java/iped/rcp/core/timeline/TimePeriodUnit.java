@@ -100,7 +100,7 @@ public enum TimePeriodUnit {
     /**
      * Whether the counts of the scale cover a window around the visible range
      * instead of the whole case (task T140: Minute and Second, the windows of
-     * the legacy dataset, {@code IpedTimelineDataset.java:278-304,371-385};
+     * the legacy dataset, {@code IpedTimelineDataset.java:274-300,367-381};
      * {@link TimelineAggregator.Window}).
      */
     public boolean isWindowed() {

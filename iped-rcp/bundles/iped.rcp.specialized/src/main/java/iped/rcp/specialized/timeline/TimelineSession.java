@@ -20,7 +20,7 @@ import iped.rcp.core.timeline.TimelineState;
  * events left out and hidden), bound to the slot of the chart in the filter
  * service, the aggregator of its counts, the colors given to the series, the
  * range of the first display (the legacy "Reset zoom" goes back to it,
- * {@code IpedChartsPanel.java:835-837,871-874,1155-1159}) and whether the
+ * {@code IpedChartsPanel.java:836-838,872-875,1097-1101}) and whether the
  * chart shows the highlights of the table. One per application, kept in the
  * application context: the part of the chart can be created again (the
  * "Restore layout" of the window) without losing the filter the chart put in

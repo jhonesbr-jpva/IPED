@@ -57,9 +57,9 @@ import iped.rcp.core.session.SourceSnapshot;
  * event in that period — the bars of the chart.
  *
  * <p>
- * The legacy chart counts the same ({@code IpedTimelineDataset.java:162,247-266,333-345}):
+ * The legacy chart counts the same ({@code IpedTimelineDataset.java:162,243-262,329-341}):
  * the series are the events of the {@code timeEvent} field, each read from the
- * field whose name is the event without case ({@code IpedChartsPanel.java:708-735}),
+ * field whose name is the event without case ({@code IpedChartsPanel.java:708-736}),
  * and a bar is the items of the result in the time cache of its period and
  * event. Here the values of each field are read from its doc values over the
  * base, with no time cache: nothing is written to the case nor to the user's
@@ -75,7 +75,7 @@ import iped.rcp.core.session.SourceSnapshot;
  * query of the listings with every filter but the chart's
  * ({@link SearchService#searchExcluding}), as the legacy dataset searches the
  * case with the filters of the other filterers ({@code applyUIQueryFilters(exceptThis)},
- * {@code IpedTimelineDataset.java:333-345}). Unlike the legacy, the search of
+ * {@code IpedTimelineDataset.java:329-341}). Unlike the legacy, the search of
  * the bar is part of it (inventory divergence DV-131 (a)), so a query of the
  * bar that does not parse leaves the base without items, as the listings of
  * that query (task T257).
@@ -86,12 +86,12 @@ import iped.rcp.core.session.SourceSnapshot;
  * the base in that bookmark ({@link #count(Base, Request, List, BooleanSupplier)}):
  * the base intersected with {@code MultiBitmapBookmarks.getBookmarksUnions({name})},
  * as the legacy dataset of a bookmark filters its search with those unions
- * ({@code IpedTimelineDataset.java:180-190,337-345}, {@code CaseSearcherFilter.addBitmapFilter}).
+ * ({@code IpedTimelineDataset.java:180-190,333-341}, {@code CaseSearcherFilter.addBitmapFilter}).
  *
  * <p>
  * Minute and Second count a window of the case, two visible widths on each
  * side of the visible range ({@link Window#around}), as the legacy loads the
- * periods around the visible range ({@code IpedTimelineDataset.java:278-304,371-385});
+ * periods around the visible range ({@code IpedTimelineDataset.java:274-300,367-381});
  * the other scales count every period.
  *
  * <p>
@@ -467,7 +467,7 @@ public final class TimelineAggregator {
      * base intersected with {@code MultiBitmapBookmarks.getBookmarksUnions({name})},
      * through the engine's {@code filterBookmarks}, which reads those unions,
      * as the legacy dataset of each selected bookmark filters its search with
-     * them ({@code IpedTimelineDataset.java:180-190,337-345};
+     * them ({@code IpedTimelineDataset.java:180-190,333-341};
      * {@code CaseSearcherFilter.addBitmapFilter}, {@code FilterManager.applyFilter}).
      * An item in two of the bookmarks counts in both subplots; a bookmark the
      * source does not have, or without items in the base, gives empty counts.
@@ -669,8 +669,8 @@ public final class TimelineAggregator {
      * the items the actions of the chart highlight or check, the union of the
      * items of each bar taken, as the legacy {@code IpedTimelineDataset.getItems}
      * gives the items of a bar — those whose value of the field of the event
-     * falls in the period ({@code IpedTimelineDataset.java:1030-1110}) — and
-     * {@code bitSetItems} those of an event ({@code :1005-1028}). The periods
+     * falls in the period ({@code IpedTimelineDataset.java:1026-1106}) — and
+     * {@code bitSetItems} those of an event ({@code :1001-1024}). The periods
      * are those of {@code request}; its window, for a windowed scale, does not
      * apply: {@code bars} names the periods.
      *
@@ -1017,7 +1017,7 @@ public final class TimelineAggregator {
      * The events of the case — the terms of {@link BasicProps#TIME_EVENT}, in
      * their order — with the field of each: the field with sorted doc values
      * whose name is the event without case, as the legacy matches the indexed
-     * fields ({@code IpedChartsPanel.java:712-731}); the field named exactly as
+     * fields ({@code IpedChartsPanel.java:712-732}); the field named exactly as
      * the event first, then the others by name. An event without such a field
      * has no series, as in the legacy, whose loader of that event fails.
      */

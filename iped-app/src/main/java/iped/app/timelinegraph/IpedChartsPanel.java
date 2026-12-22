@@ -709,7 +709,8 @@ public class IpedChartsPanel extends JPanel implements ResultSetViewer, TableMod
         // populates list with timeevent column names with uppercase letters
         @Override
         public void run() {
-            String[] columnsArray = getGuiHost().getIndexedFieldNames();
+            ColumnsManager cm = (ColumnsManager) ((App) resultsProvider).getColumnsManager();
+            String[] columnsArray = cm.fieldGroups[cm.fieldGroups.length - 1];
             synchronized (timeEventColumnNamesList) {
                 LeafReader reader = resultsProvider.getIPEDSource().getLeafReader();
                 try {
@@ -748,11 +749,11 @@ public class IpedChartsPanel extends JPanel implements ResultSetViewer, TableMod
     /**
      * Synchronously populates the time-event name tables (ordToEventName,
      * eventNameToOrd, timeEventColumnNamesList) when they have not been built
-     * yet. The legacy flow fills them asynchronously on the first results table
-     * change ({@link #tableChanged}); the timeline cache build calls this as a
-     * safety net for hosts where the build can start before that async
-     * population has run (e.g. the RCP bridge kicks both off in the same burst,
-     * whereas the Swing App had populated them long before the tab was opened).
+     * yet. The first results table change fills them in a thread of its own
+     * ({@link #tableChanged}), and nothing makes the build of the timeline
+     * cache, which starts one second after the tab is first shown, wait for
+     * that thread. The build calls this method first, so that it does not start
+     * without the names of the events.
      * Idempotent and serialized by {@code populateEventNames}'s own lock.
      */
     public void ensureEventNamesPopulated() {
@@ -944,65 +945,6 @@ public class IpedChartsPanel extends JPanel implements ResultSetViewer, TableMod
 
     public IMultiSearchResultProvider getResultsProvider() {
         return this.resultsProvider;
-    }
-
-    /**
-     * Host UI integration seam. The timeline historically reached the Swing
-     * {@code App} singleton by casting its providers; this interface makes
-     * that wiring pluggable so the panel can also run hosted by the RCP UI
-     * bridge (feature 004, task T036) without behavior change on the legacy
-     * Swing path (the default implementation below reproduces the old casts
-     * verbatim).
-     */
-    public static interface GUIHost {
-        /**
-         * Re-runs the file listing applying the active query filterers
-         * (legacy wiring: {@code AppListener.updateFileListing()}).
-         */
-        void updateFileListing();
-
-        /**
-         * Visual feedback that filter state changed (legacy wiring:
-         * {@code App.setDockablesColors()}).
-         */
-        void updateFilterColors();
-
-        /**
-         * Indexed field names used to pretty-case time event names (legacy
-         * wiring: last {@code ColumnsManager} field group, which equals the
-         * indexed fields of the case).
-         */
-        String[] getIndexedFieldNames();
-    }
-
-    private GUIHost guiHost;
-
-    /** Lets an alternative host (RCP bridge) replace the App wiring. */
-    public void setGUIHost(GUIHost host) {
-        this.guiHost = host;
-    }
-
-    public GUIHost getGuiHost() {
-        if (guiHost == null) {
-            guiHost = new GUIHost() {
-                @Override
-                public void updateFileListing() {
-                    ((App) resultsProvider).getAppListener().updateFileListing();
-                }
-
-                @Override
-                public void updateFilterColors() {
-                    ((App) resultsProvider).setDockablesColors();
-                }
-
-                @Override
-                public String[] getIndexedFieldNames() {
-                    ColumnsManager cm = (ColumnsManager) ((App) resultsProvider).getColumnsManager();
-                    return cm.fieldGroups[cm.fieldGroups.length - 1];
-                }
-            };
-        }
-        return guiHost;
     }
 
     public void setTimePeriodString(String timePeriodString) {

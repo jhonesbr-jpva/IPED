@@ -559,7 +559,7 @@ public class FilterStateService {
      * The number of filters the listings apply, counted as the legacy
      * {@code CaseSearcherFilter.getNumFilters} counts them for the button
      * that clears all the filters (task T227, inventory FI-12;
-     * {@code CaseSearcherFilter.java:101-133,186-293},
+     * {@code CaseSearcherFilter.java:101-129,182-289},
      * {@code UICaseSearchFilterListener.java:44}): one for each slot with a
      * query leg, as each legacy query filterer whose query is not
      * {@code null}; one for each slot with a result-set leg that drops rows,
@@ -730,7 +730,7 @@ public class FilterStateService {
      * {@link #composeQuery} without the query filter of slot {@code slot}
      * (task T140): the legacy {@code CaseSearcherFilter.applyUIQueryFilters}
      * with the filterer of the time chart as its exception
-     * ({@code IpedTimelineDataset.java:333-336}, {@code exceptThis}), for the
+     * ({@code IpedTimelineDataset.java:329-332}, {@code exceptThis}), for the
      * searches of the chart that leave its own filter out. A {@code null}
      * slot leaves out nothing.
      */

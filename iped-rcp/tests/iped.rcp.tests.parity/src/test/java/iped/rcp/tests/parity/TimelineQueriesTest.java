@@ -76,10 +76,10 @@ import iped.utils.DateUtil;
  * which is the layout of the legacy bounds in true UTC, without the {@code +}
  * of a year above four digits (the end of "after a date" is the year 292278994,
  * as in the legacy); the texts of the queries are the legacy ones
- * ({@code IpedChartsPanel.java:879-943}, {@code IpedTimelineDataset.java:1035-1042}),
+ * ({@code IpedChartsPanel.java:880-944}, {@code IpedTimelineDataset.java:1031-1038}),
  * "before a date" with the open start {@code *}; the filters the list of the
  * applied filters shows are the legacy texts, one per interval and one per
- * event ({@code IpedChartsPanel.java:1162-1200}); the composition without a
+ * event ({@code IpedChartsPanel.java:1104-1142}); the composition without a
  * slot ({@code FilterStateService.composeQueryExcept}) is the composition of
  * the other slots.
  *

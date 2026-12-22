@@ -107,7 +107,7 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * DS-07 of 2026-12-08, corrections (a) and (g), divergences DV-100 and DV-103):
  * the counts of the time chart — per period of the scale and time event, the
  * distinct items of the base result with a time stamp of that event in that
- * period ({@code IpedTimelineDataset.java:162,247-266,333-345}).
+ * period ({@code IpedTimelineDataset.java:162,243-262,329-341}).
  *
  * <p>
  * Without a case, over an in-memory index: the counts of hand-made items (an
@@ -147,7 +147,7 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * filter on top — equal to the oracle in the three zones and to the legacy rule
  * in a child JVM in UTC and Etc/GMT+3: the base intersected with the engine's
  * {@code MultiBitmapBookmarks.getBookmarksUnions({name})} as the legacy
- * {@code FilterManager.applyFilter} filters it ({@code IpedTimelineDataset.java:180-190,337-345}),
+ * {@code FilterManager.applyFilter} filters it ({@code IpedTimelineDataset.java:180-190,333-341}),
  * the legacy math of the timeline dataset over those items, with
  * {@code iped.app.timelinegraph.DateUtil} (no {@code IpedChartsPanel}); the
  * items of the bars of a subplot are those of its bookmark, and the legend
@@ -1142,7 +1142,7 @@ class TimelineAggregatorParityTest {
      * legacy axis ({@code IpedDateAxis.getDateOnConfiguredTimePeriod}, its
      * calendar in the zone of the JVM); an item counts once per period and
      * event, as the bitmap of the cache ANDed with the result
-     * ({@code IpedTimelineDataset.java:247-266}). The values outside 1900 to
+     * ({@code IpedTimelineDataset.java:243-262}). The values outside 1900 to
      * 9999, which the legacy chart cannot draw, are left out. The windowed
      * scales write the periods of the window given only.
      *

@@ -56,7 +56,7 @@ import iped.rcp.core.timeline.TimelineState.Interval;
  * inventories TL-02, TL-05, TL-06, TL-08, TL-10 and TL-12): the filter of the
  * chart put in its slot and the listing done again, as the legacy
  * {@code filterSelection} and {@code updateFileListing}
- * ({@code IpedChartPanel.java:925-932}); the items of the bars highlighted in
+ * ({@code IpedChartPanel.java:915-922}); the items of the bars highlighted in
  * the table — a {@link SelectionContext} published with the origin
  * {@link #ORIGIN}, which the results table follows (legacy
  * {@code BitSetHighlightWorker}, {@code HighlightWorker.java:42-76}) — or
