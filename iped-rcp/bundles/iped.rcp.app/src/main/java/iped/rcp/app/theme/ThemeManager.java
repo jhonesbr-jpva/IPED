@@ -1,6 +1,7 @@
 package iped.rcp.app.theme;
 
 import java.lang.reflect.Method;
+import java.util.List;
 
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.e4.core.contexts.IEclipseContext;
@@ -107,7 +108,12 @@ public final class ThemeManager {
         return true;
     }
 
-    /** Synchronizes the selected flags of the theme radio menu items. */
+    /**
+     * Sets the selected flags of the theme radio menu items from the user's
+     * choice ({@link ThemePreferences#load()}): at startup, over the ones a
+     * previous session persisted in the model, and after a change. The mark of
+     * the menu follows them.
+     */
     public static void syncMenuSelection(MApplication application, EModelService modelService) {
         Mode mode = ThemePreferences.load();
         setSelected(application, modelService, MENU_SYSTEM_ID, mode == Mode.SYSTEM);
@@ -117,9 +123,18 @@ public final class ThemeManager {
 
     private static void setSelected(MApplication application, EModelService modelService, String id,
             boolean selected) {
-        for (MMenuItem item : modelService.findElements(application, id, MMenuItem.class, null)) {
+        for (MMenuItem item : menuItems(application, modelService, id)) {
             item.setSelected(selected);
         }
+    }
+
+    /**
+     * The theme items with the element id: they live in the main menu, which
+     * the default search scope of the model service misses (task T255).
+     */
+    static List<MMenuItem> menuItems(MApplication application, EModelService modelService, String id) {
+        return modelService.findElements(application, id, MMenuItem.class, null,
+                EModelService.ANYWHERE | EModelService.IN_MAIN_MENU);
     }
 
     // ------------------------------------------------------------------

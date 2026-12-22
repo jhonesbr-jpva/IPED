@@ -51,7 +51,7 @@ public abstract class SetThemeHandler {
     }
 
     private MMenuItem firstItem(MApplication application, EModelService modelService) {
-        var items = modelService.findElements(application, menuItemId, MMenuItem.class, null);
+        var items = ThemeManager.menuItems(application, modelService, menuItemId);
         return items.isEmpty() ? null : items.get(0);
     }
 

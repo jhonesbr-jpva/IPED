@@ -247,7 +247,14 @@
                          SWTKeyboardStrategy posts global input with
                          Display.post, SendInput on win32, which also fails on
                          a locked desktop), with the layout EN_US (SWTBot has
-                         none for the default locale of the tests, pt_BR). -->
+                         none for the default locale of the tests, pt_BR).
+                         Task T255: the theme the user chose
+                         (ThemePreferences.FILE_PROP) goes to target/ too, so
+                         no test reads or writes ~/.iped/UiTheme.txt; the
+                         execution harness-theme below writes the light theme
+                         there, so the start of the UI, and with it every leg,
+                         depends on no choice of the user nor on the theme of
+                         the system. -->
                     <argLine>-Xmx4g
                         -Dosgi.bundlefile.limit=2000
                         -Djava.security.manager=allow
@@ -274,6 +281,7 @@
                         -Dorg.eclipse.swtbot.keyboard.strategy=org.eclipse.swtbot.swt.finder.keyboard.MockKeyboardStrategy
                         -Dorg.eclipse.swtbot.keyboard.layout=EN_US
                         -Xlog:class+init=info:file=${project.build.directory}/swtbot-class-init.log::filecount=0
+                        -Diped.rcp.theme.file=${project.build.directory}/UiTheme.txt
                         --add-opens=java.base/java.util=ALL-UNNAMED
                         --add-opens=java.base/java.util.concurrent=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED
@@ -319,6 +327,24 @@
                             <target>
                                 <echo file="${project.build.directory}/last_tileserver.txt" encoding="UTF-8"
                                       message="http://127.0.0.1:1/harness/{z}/{x}/{y}.png"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- Task T255: the choice of the light theme the
+                             harness starts the workbench with, as the menu
+                             View > Theme writes it (ThemePreferences), at the
+                             file of the argLine above. -->
+                        <id>harness-theme</id>
+                        <phase>pre-integration-test</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${skipUiTests}</skip>
+                            <target>
+                                <echo file="${project.build.directory}/UiTheme.txt" encoding="ISO-8859-1"
+                                      message="theme=light"/>
                             </target>
                         </configuration>
                     </execution>

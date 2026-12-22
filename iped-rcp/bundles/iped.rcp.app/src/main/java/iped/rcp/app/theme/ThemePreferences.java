@@ -19,7 +19,12 @@ import org.slf4j.LoggerFactory;
  * legacy {@code UiScale.txt}: the theme is a user choice that applies to every
  * case, so it deliberately does NOT live in the per-case workspace area
  * (data-model {@code WorkspaceState} boundary: presentation-only, user scope).
- * The {@code iped.rcp.theme} system property overrides the file (tests).
+ *
+ * <p>
+ * Two system properties replace it, both read at each use: {@value #THEME_PROP}
+ * the mode that is read, and {@value #FILE_PROP} the file that is read and
+ * written (task T255: the SWTBot {@code <argLine>} points it into
+ * {@code target/}, so no test reads or writes the {@code ~/.iped} of the user).
  */
 public final class ThemePreferences {
 
@@ -39,8 +44,11 @@ public final class ThemePreferences {
         }
     }
 
-    /** System property override (tests/diagnostics). */
+    /** System property override of the mode that is read (tests/diagnostics); {@link #save} ignores it. */
     public static final String THEME_PROP = "iped.rcp.theme";
+
+    /** System property that replaces {@code ~/.iped/UiTheme.txt} (test harness hook). */
+    public static final String FILE_PROP = "iped.rcp.theme.file";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ThemePreferences.class);
     private static final String KEY = "theme";
@@ -48,7 +56,12 @@ public final class ThemePreferences {
     private ThemePreferences() {
     }
 
-    private static File preferenceFile() {
+    /** {@value #FILE_PROP}, else {@code <user.home>/.iped/UiTheme.txt}. */
+    public static File file() {
+        String override = System.getProperty(FILE_PROP);
+        if (override != null && !override.isBlank()) {
+            return new File(override.trim()).getAbsoluteFile();
+        }
         return new File(System.getProperty("user.home") + "/.iped", "UiTheme.txt");
     }
 
@@ -58,7 +71,7 @@ public final class ThemePreferences {
         if (override != null && !override.isBlank()) {
             return Mode.parse(override, Mode.SYSTEM);
         }
-        File file = preferenceFile();
+        File file = file();
         if (file.isFile()) {
             Properties properties = new Properties();
             try (InputStream in = Files.newInputStream(file.toPath())) {
@@ -73,7 +86,7 @@ public final class ThemePreferences {
 
     /** Persists the mode (best effort; the preference is presentation-only). */
     public static void save(Mode mode) {
-        File file = preferenceFile();
+        File file = file();
         try {
             if (file.getParentFile() != null) {
                 file.getParentFile().mkdirs();
