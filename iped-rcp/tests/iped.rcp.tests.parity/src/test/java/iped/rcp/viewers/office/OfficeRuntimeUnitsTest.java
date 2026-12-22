@@ -418,7 +418,9 @@ class OfficeRuntimeUnitsTest {
      * it takes from that jar: the JDK gives no stream of a resource of a jar in
      * a folder whose name ends with an exclamation mark). An URI made of the
      * first form throws on a space or a bracket and points at another folder
-     * for a name with {@code %20} in it.
+     * for a name with {@code %20} in it. A folder with {@code #} in its name is
+     * left out: no such URL can be made (the rest of the path would be its
+     * fragment), by Equinox neither.
      */
     @SuppressWarnings("deprecation") // the two URL forms are the subject
     @Test
@@ -428,7 +430,7 @@ class OfficeRuntimeUnitsTest {
         try (InputStream in = InTheJar.class.getClassLoader().getResourceAsStream(entry)) {
             code = in.readAllBytes();
         }
-        for (String name : List.of("plain", "with space", "case [1]", "a%20b", "50% done", "a+b", "caso!", "#1 {x}",
+        for (String name : List.of("plain", "with space", "case [1]", "a%20b", "50% done", "a+b", "caso!", "{x} ^1",
                 "evid\u00eancia \u00e7\u00e3o")) {
             File jar = Files.createDirectories(dir.resolve(name).resolve("lib")).resolve("runtime.jar").toFile();
             try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar.toPath()))) {
