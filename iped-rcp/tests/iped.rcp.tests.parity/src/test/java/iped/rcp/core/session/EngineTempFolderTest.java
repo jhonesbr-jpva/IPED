@@ -422,6 +422,11 @@ class EngineTempFolderTest {
                 launcher.destroyForcibly();
             }
             started.forEach(ProcessHandle::destroyForcibly);
+            // the folder of the test is only deleted once they let go of its files
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (started.stream().anyMatch(ProcessHandle::isAlive) && System.nanoTime() - end < 0) {
+                Thread.sleep(100);
+            }
         }
     }
 
