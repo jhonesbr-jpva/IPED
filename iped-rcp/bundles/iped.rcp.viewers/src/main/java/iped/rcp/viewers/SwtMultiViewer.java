@@ -226,6 +226,42 @@ public final class SwtMultiViewer {
     }
 
     /**
+     * Whether {@code added}, a viewer registered when {@code input} was already
+     * given to {@link #load} (the Office slot of the Preview, task T095), may
+     * change what shows for it, so that it has to be loaded again: the viewer
+     * takes the type of the input or, for an input a {@link ContentRedirect}
+     * takes (a reference), the type of the content it points at, whether
+     * another viewer shows that content or none rendered it. A reference that
+     * shows nothing yet counts as changed: its load only knows the viewers
+     * registered before it began. Everything else stays as it is, since loading
+     * it again would only blank it for a moment, and a reference the case does
+     * not have would bring the Metadata part to the front once more. UI thread.
+     */
+    public boolean mayChange(ContentViewer added, ViewerInput input) {
+        String type = typeOf(input);
+        if (disposed || type == null || !hasContent(input)) {
+            return false;
+        }
+        if (supports(added, type)) {
+            return true;
+        }
+        Page elected = elect(pages, type);
+        if (elected == null || !(elected.viewer instanceof ContentRedirect)) {
+            return false;
+        }
+        Page page = currentPage;
+        if (page == null || shownInput != input) {
+            return true;
+        }
+        // the end of the chain of references: the content shown, or the
+        // reference whose content no viewer rendered
+        String contentType = page.viewer instanceof ContentRedirect redirector
+                ? redirector.unsupportedType(shownContent)
+                : typeOf(shownContent);
+        return contentType != null && supports(added, contentType);
+    }
+
+    /**
      * Loads {@code input}: shows the blank page, elects the viewer and runs its
      * {@link ContentViewer#prepare} in a Job, then shows it if the input is
      * still current. An input without content for this multi-viewer's role

@@ -74,8 +74,8 @@ import iped.rcp.viewers.spi.ContentViewer;
  * {@code image/x-pcx}, {@code image/vnd.dxf} and {@code image/cdr} and takes
  * {@code text/csv} — else the notice of a missing office
  * ({@link OfficeMissingViewer}, inventory VW-10); a document selected before
- * the lookup ended is loaded again then. While the first lookup on Windows
- * extracts the office, the notice of the extraction
+ * the lookup ended, or a reference to one, is loaded again then. While the
+ * first lookup on Windows extracts the office, the notice of the extraction
  * ({@link OfficeLookupViewer}, the legacy label
  * {@code LOExtractor.DecompressingLO}) takes the Office types until then.</li>
  * </ol>

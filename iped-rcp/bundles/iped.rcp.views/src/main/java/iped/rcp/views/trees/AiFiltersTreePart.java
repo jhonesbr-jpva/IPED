@@ -119,7 +119,7 @@ public class AiFiltersTreePart {
                 .on(UiEventTopics.CASE_CLOSED, Object.class, this::onCaseClosed)
                 .on(UiEventTopics.CASE_RELOADED, Object.class, this::onCaseReloaded);
         if (sessionManager.getSession() != null) {
-            loadModel(null);
+            loadModel(false);
         }
     }
 
@@ -140,10 +140,11 @@ public class AiFiltersTreePart {
      * session still reads from the source it was counted on; the event that
      * invalidated it schedules the next load or clears the tree.
      *
-     * @param state the tree state to carry over to the new model (near-live
-     *              reload), or {@code null} for a fresh tree
+     * @param keepState whether the new model gets the expansion and the
+     *                  selection of the tree when it is installed (near-live
+     *                  reload) instead of those of a fresh tree
      */
-    private void loadModel(TreeViewState state) {
+    private void loadModel(boolean keepState) {
         long generation = ++loadGeneration;
         Job job = Job.create("Loading AI filters", (IProgressMonitor monitor) -> {
             SourceSnapshot snapshot = SourceSnapshot.current(sessionManager);
@@ -151,16 +152,20 @@ public class AiFiltersTreePart {
                 return Status.OK_STATUS;
             }
             AiFiltersModel newModel = new AiFiltersModel(snapshot.source());
-            uiSync.asyncExec(() -> install(generation, snapshot, newModel, state));
+            uiSync.asyncExec(() -> install(generation, snapshot, newModel, keepState));
             return Status.OK_STATUS;
         });
         job.schedule();
     }
 
-    private void install(long generation, SourceSnapshot snapshot, AiFiltersModel newModel, TreeViewState state) {
+    private void install(long generation, SourceSnapshot snapshot, AiFiltersModel newModel, boolean keepState) {
         if (viewer.getTree().isDisposed() || generation != loadGeneration || !snapshot.isCurrent(sessionManager)) {
             return;
         }
+        // what the user has open and selected now, not when the load began:
+        // meanwhile the filter may have been cleared, which takes the
+        // selection out, or another node chosen
+        TreeViewState state = keepState ? TreeViewState.capture(viewer, AiFiltersTreePart::keyOf) : null;
         model = newModel;
         restoringState = true;
         try {
@@ -263,7 +268,7 @@ public class AiFiltersTreePart {
 
     private void onCaseOpened(Object payload) {
         if (viewer != null && !viewer.getTree().isDisposed()) {
-            loadModel(null);
+            loadModel(false);
         }
     }
 
@@ -286,7 +291,7 @@ public class AiFiltersTreePart {
         if (viewer == null || viewer.getTree().isDisposed() || sessionManager.getSession() == null) {
             return;
         }
-        loadModel(model != null ? TreeViewState.capture(viewer, AiFiltersTreePart::keyOf) : null);
+        loadModel(model != null);
     }
 
     private static class NodeContentProvider implements ITreeContentProvider {

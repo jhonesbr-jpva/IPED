@@ -274,16 +274,15 @@ public abstract class AbstractViewerPart implements ViewerHost {
 
     /**
      * A viewer registered after the part was created (the Office slot of the
-     * Preview, once the lookup of LibreOffice ended, task T095): when it takes
-     * the type of the latest input, that input is loaded again, so a document
-     * selected meanwhile shows. UI thread.
+     * Preview, once the lookup of LibreOffice ended, task T095): when it may
+     * change what shows for the latest input ({@link SwtMultiViewer#mayChange}),
+     * that input is loaded again, at once or when the part is shown again, so a
+     * document selected meanwhile shows, and so does an attachment that
+     * references one. UI thread.
      */
     protected final void viewerAdded(ContentViewer viewer) {
-        if (disposed || viewers == null || latest == null || pending || latest.isEmpty()) {
-            return;
-        }
-        String type = contentRole() == SwtMultiViewer.ContentRole.PREVIEW ? latest.viewType() : latest.mediaType();
-        if (type == null || !SwtMultiViewer.supports(viewer, type)) {
+        if (disposed || viewers == null || latest == null || pending || latest.isEmpty()
+                || !viewers.mayChange(viewer, latest)) {
             return;
         }
         renderedStamp = -1;

@@ -1,7 +1,6 @@
 package iped.rcp.app.about;
 
 import java.io.File;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -261,13 +260,11 @@ public class InstallationDetailsDialog extends Dialog {
         if (area == null || area.isBlank()) {
             return null;
         }
-        try {
-            File installDir = area.startsWith("file:") ? new File(URI.create(area.replace(" ", "%20"))) : new File(area);
-            File sub = new File(installDir, name);
-            return sub.isDirectory() ? sub : null;
-        } catch (Exception e) {
-            return null;
-        }
+        // the launcher writes the area as "file:" and the path as it is, with nothing
+        // escaped: a space, a bracket or a "%20" of the folder is part of its name
+        File installDir = new File(area.startsWith("file:") ? area.substring("file:".length()) : area);
+        File sub = new File(installDir, name);
+        return sub.isDirectory() ? sub : null;
     }
 
     private static String nullToEmpty(String value) {

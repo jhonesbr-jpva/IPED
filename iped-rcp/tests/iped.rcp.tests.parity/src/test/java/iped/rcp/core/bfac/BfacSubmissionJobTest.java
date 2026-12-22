@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -412,6 +413,82 @@ class BfacSubmissionJobTest {
                 + "\"");
     }
 
+    /**
+     * Cancelling while the files are being handed to the upload threads (cross
+     * audit of wave 6): some run, some are queued and some are not handed over
+     * yet, and {@link BfacSubmissionJob#run()} still returns. The legacy
+     * cancellation ({@code shutdownNow} of the pool) threw the queued uploads
+     * away without a result, and the submission waited for them for ever: the
+     * log without an end, the Close button off and the exit question at each
+     * exit. The cancellation comes, on the thread of the submission, from the
+     * status the job reads for the fifth of the six files.
+     */
+    @Test
+    void cancellingWhileTheFilesAreHandedToTheThreadsStillEndsTheSubmission() throws Exception {
+        server.segmentSize = 1024;
+        CountDownLatch gate = new CountDownLatch(1);
+        server.segmentGate = gate;
+        int count = 6;
+        List<FileHashInfo> infos = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            infos.add(itemInfo("handed-" + i + ".bin", content(i, 8 * 1024), i));
+        }
+        AtomicReference<BfacSubmissionJob> running = new AtomicReference<>();
+        AtomicReference<Integer> readsAtTheCancellation = new AtomicReference<>();
+        BfacApiClient client = new BfacApiClient(server.baseUrl()) {
+            @Override
+            public Map<Integer, BatchFileUploadStatusItem> getUploadStatusBatch(List<Integer> fileIds) {
+                Map<Integer, BatchFileUploadStatusItem> answer = super.getUploadStatusBatch(fileIds);
+                // read once per file to group the small ones (none here) and once more to hand each file over
+                return new HashMap<>(answer) {
+                    private static final long serialVersionUID = 1L;
+                    private int reads;
+
+                    @Override
+                    public BatchFileUploadStatusItem get(Object fileId) {
+                        reads++;
+                        if (reads == count + 5) {
+                            readsAtTheCancellation.set(reads);
+                            running.get().cancel();
+                        }
+                        return super.get(fileId);
+                    }
+                };
+            }
+        };
+        Recorder recorder = new Recorder();
+        BfacSubmissionJob job = job(client, new BfacSubmissionJob.Request(true, 0, "T114 cancel queued", "", "Malware",
+                Set.of("Bookmark A"), true), infos, recorder, 2, System::currentTimeMillis, multiSource());
+        running.set(job);
+        AtomicReference<BfacSubmissionJob.Outcome> outcome = new AtomicReference<>();
+        Thread runner = new Thread(() -> outcome.set(job.run()), "t114-runner");
+        runner.setDaemon(true);
+        runner.start();
+        try {
+            waitUntil("the submission is cancelled while the files are handed over", job::isCancelled);
+            gate.countDown();
+            runner.join(TIMEOUT_MS);
+
+            assertFalse(runner.isAlive(), "run() returns although uploads were queued");
+        } finally {
+            if (runner.isAlive()) {
+                // the next tests need no active submission
+                runner.interrupt();
+                runner.join(TIMEOUT_MS);
+            }
+        }
+        assertEquals(count + 5, readsAtTheCancellation.get(), "cancelled between the files handed over");
+        assertTrue(outcome.get().cancelled(), "a cancelled submission: " + outcome.get());
+        assertFalse(BfacSubmissionJob.isAnyActive(), "no active submission after it ended");
+        assertTrue(server.segmentCount() <= 2, "only the segments in flight went: " + server.segmentCount());
+        List<String> log = recorder.lines();
+        assertEquals(text("SubmissionWorker.OperationCancelled"), log.get(log.size() - 1));
+        waitUntil("the upload threads end", () -> Thread.getAllStackTraces().keySet().stream()
+                .noneMatch(t -> t.getName().startsWith("iped-bfac-upload-") && t.isAlive()));
+        System.out.println("T114 cancel while the files are handed over: ended with " + server.segmentCount()
+                + " segments sent");
+    }
+
     /** Cancelling while the hashes go: the batch in flight is the last one, and the cancellation is told once. */
     @Test
     void cancellingWhileTheHashesGoStopsAfterTheBatchInFlight() throws Exception {
@@ -508,7 +585,12 @@ class BfacSubmissionJobTest {
     /** A logged-in client and a job over {@code infos}, with {@code source} for the uploads. */
     private BfacSubmissionJob job(BfacSubmissionJob.Request request, List<FileHashInfo> infos, Recorder recorder,
             int maxConcurrentUploads, LongSupplier clock, IIPEDSource source) {
-        BfacApiClient client = new BfacApiClient(server.baseUrl());
+        return job(new BfacApiClient(server.baseUrl()), request, infos, recorder, maxConcurrentUploads, clock, source);
+    }
+
+    /** As above with {@code client}, which logs in here. */
+    private BfacSubmissionJob job(BfacApiClient client, BfacSubmissionJob.Request request, List<FileHashInfo> infos,
+            Recorder recorder, int maxConcurrentUploads, LongSupplier clock, IIPEDSource source) {
         assertTrue(client.login(FakeBfacServer.USER, FakeBfacServer.PASSWORD).isSuccess(), "the login");
         server.requests.clear();
         server.counts.clear();

@@ -14,6 +14,7 @@ import java.io.InputStream;
 import java.lang.management.ManagementFactory;
 import java.io.StringReader;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,12 +32,14 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -46,15 +49,19 @@ import org.apache.lucene.document.SortedDocValuesField;
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.util.BytesRef;
 import org.apache.tika.mime.MediaType;
+import org.eclipse.e4.core.contexts.ContextInjectionFactory;
+import org.eclipse.e4.core.contexts.IEclipseContext;
 import org.eclipse.e4.ui.model.application.MApplication;
 import org.eclipse.e4.ui.model.application.ui.MElementContainer;
 import org.eclipse.e4.ui.model.application.ui.MUIElement;
+import org.eclipse.e4.ui.model.application.ui.basic.MBasicFactory;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.model.application.ui.basic.MPartStack;
 import org.eclipse.e4.ui.model.application.ui.basic.MWindow;
 import org.eclipse.e4.ui.workbench.modeling.EModelService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.e4.ui.workbench.modeling.EPartService.PartState;
+import org.eclipse.e4.ui.workbench.modeling.IPartListener;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.ImageLoader;
@@ -126,6 +133,7 @@ import iped.rcp.viewers.office.OfficeRuntime;
 import iped.rcp.viewers.office.OfficeView;
 import iped.rcp.viewers.part.AbstractViewerPart;
 import iped.rcp.viewers.part.PreviewViewerPart;
+import iped.rcp.viewers.pipeline.ViewerLoadCoordinator;
 import iped.rcp.viewers.reference.ReferenceResolver;
 import iped.rcp.viewers.reference.ReferencedContentViewer;
 import iped.rcp.viewers.spi.ContentViewer;
@@ -236,7 +244,10 @@ import iped.viewers.util.LibreOfficeFinder;
  * image viewer (the redirection of the multi-viewer), and the other rules of
  * the legacy viewer hold (not found, not supported, no query, UFED id, not an
  * item), with the referenced items released;</li>
- * <li>the notice of the extraction shows the legacy label.</li>
+ * <li>the notice of the extraction shows the legacy label;</li>
+ * <li>in a viewer part of the test, a reference to a document selected before
+ * the Office slot arrived is loaded again when it arrives (audit of the wave 6
+ * integration), and no other reference is.</li>
  * </ul>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -1354,6 +1365,139 @@ public class OfficeViewerTest {
     }
 
     /**
+     * A reference to a document selected before the Office slot arrived (cross
+     * audit of the wave 6 integration): in a viewer part of the test,
+     * registered as the Preview before the lookup of the office ends (the image
+     * and the referenced file viewers), over a coordinator of its own, an
+     * attachment that references a DOCX shows "not supported"; the notice of
+     * the extraction, registered later as the Preview registers it, takes it;
+     * the Office viewer, registered while the part is hidden, loads the
+     * document once the part is shown again. In another part, a reference the
+     * case does not have and one to an image stay as they are when a viewer
+     * arrives (no blank, no other search, no action of the Preview again), and
+     * a reference still being searched when the viewer arrives shows in it.
+     */
+    @Test
+    public void t_aReferenceToADocumentIsLoadedAgainWhenTheOfficeSlotArrives() throws Exception {
+        Path fixture = OfficeFixtures.folder() == null ? null
+                : OfficeFixtures.folder().resolve("evidence").resolve(OfficeFixtures.TEXT_DOCX); //$NON-NLS-1$
+        assumeTrue("the synthetic case was not made (-Diped.install.dir)", fixture != null && Files.isRegularFile(fixture));
+        Path folder = Files.createDirectories(OfficeFixtures.folder().resolve("reference-late")); //$NON-NLS-1$
+        Path docx = folder.resolve("referenced.docx"); //$NON-NLS-1$
+        Files.write(docx, Files.readAllBytes(fixture));
+        Path png = folder.resolve("referenced.png"); //$NON-NLS-1$
+        writePng(png, 64, 48);
+        // an item of its own for each search: the viewer releases the items it no longer shows
+        Map<String, Supplier<IItem>> byQuery = Map.of("hash:T095DOCX", () -> { //$NON-NLS-1$
+            TrackedItem item = new TrackedItem("referenced.docx", OfficeFixtures.DOCX); //$NON-NLS-1$
+            item.setTempFile(docx.toFile());
+            item.setLength(docx.toFile().length());
+            return item;
+        }, "hash:T095PNG", () -> { //$NON-NLS-1$
+            TrackedItem item = new TrackedItem("referenced.png", "image/png"); //$NON-NLS-1$ //$NON-NLS-2$
+            item.setViewFile(png.toFile());
+            return item;
+        });
+        List<String> queries = new CopyOnWriteArrayList<>();
+        AtomicReference<CountDownLatch> held = new AtomicReference<>();
+        ReferenceResolver.Searcher searcher = new ReferenceResolver.Searcher() {
+            @Override
+            public IItem getItem(String luceneQuery) {
+                queries.add(luceneQuery);
+                CountDownLatch latch = held.get();
+                if (latch != null) {
+                    try {
+                        latch.await(LOAD_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                Supplier<IItem> item = byQuery.get(luceneQuery);
+                return item == null ? null : item.get();
+            }
+
+            @Override
+            public String escapeQuery(String text) {
+                return QueryBuilder.escape(text);
+            }
+        };
+        String notFound = Messages.getString("iped-viewer-messages", ReferencedContentViewer.NOT_FOUND_KEY); //$NON-NLS-1$
+        String notSupported = Messages.getString("iped-viewer-messages", ReferencedContentViewer.NOT_SUPPORTED_KEY); //$NON-NLS-1$
+
+        OfficeContentViewer office = new OfficeContentViewer(installation);
+        Set<ProcessHandle> processes;
+        try (LatePart late = new LatePart("T095 late office", searcher)) { //$NON-NLS-1$
+            long stamp = late.show("hash:T095DOCX"); //$NON-NLS-1$
+            waitFor("the reference shows its label", () -> late.shownBy(stamp) == late.reference, LOAD_TIMEOUT_MS);
+            assertEquals(notSupported + OfficeFixtures.DOCX, ui(late.reference::labelText));
+            waitFor("the action of a type no viewer renders", () -> late.notShown.get() == 1, 10_000);
+            assertEquals(1, queries.size());
+
+            OfficeLookupViewer notice = new OfficeLookupViewer();
+            late.arrive(notice);
+            waitFor("the notice of the extraction takes the reference", () -> late.shownBy(stamp) == notice,
+                    LOAD_TIMEOUT_MS);
+            assertEquals("searched again, once", 2, queries.size());
+
+            // the lookup ends while the part is hidden (the Metadata part came to the front)
+            late.visible(false);
+            notice.lookupEnded();
+            late.arrive(office);
+            assertSame("a hidden part loads nothing", notice, late.shownBy(stamp));
+            assertEquals(2, queries.size());
+            late.visible(true);
+            waitFor("the Office viewer loads the referenced document", () -> office.lastLoad() != null
+                    && office.lastLoad().document().stamp() == stamp, LOAD_TIMEOUT_MS);
+            assertSame(office, late.shownBy(stamp));
+            assertEquals("the type of the referenced content", OfficeFixtures.DOCX, //$NON-NLS-1$
+                    ui(() -> late.part.multiViewer().shownContent().viewType()));
+            assertEquals(3, queries.size());
+            assertEquals("no other action of the Preview", 1, late.notShown.get());
+            processes = office.processes();
+            assertFalse("the document shows in an office", processes.isEmpty());
+        }
+        waitFor("no process of the disposed viewer runs", () -> processes.stream().noneMatch(ProcessHandle::isAlive),
+                30_000);
+
+        queries.clear();
+        try (LatePart late = new LatePart("T095 late slot", searcher)) { //$NON-NLS-1$
+            long missing = late.show("hash:T095NONE"); //$NON-NLS-1$
+            waitFor("the label of a reference not found", () -> late.shownBy(missing) == late.reference, LOAD_TIMEOUT_MS);
+            assertEquals(notFound + "hash:T095NONE", ui(late.reference::labelText)); //$NON-NLS-1$
+            waitFor("the action of a reference not found", () -> late.notShown.get() == 1, 10_000);
+            OfficeLookupViewer first = new OfficeLookupViewer();
+            // a load begins with the blank page, in the same task of the UI thread
+            assertSame("a reference not found is not loaded again", late.reference, late.arrive(first));
+
+            long image = late.show("hash:T095PNG"); //$NON-NLS-1$
+            waitFor("the image viewer shows the reference", () -> late.shownBy(image) == late.image, LOAD_TIMEOUT_MS);
+            OfficeLookupViewer second = new OfficeLookupViewer();
+            assertSame("a referenced image is not loaded again", late.image, late.arrive(second));
+            assertEquals("no other search", List.of("hash:T095NONE", "hash:T095PNG"), queries); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("no other action of the Preview", 1, late.notShown.get());
+            first.lookupEnded();
+            second.lookupEnded();
+
+            CountDownLatch search = new CountDownLatch(1);
+            held.set(search);
+            try {
+                long slow = late.show("hash:T095DOCX"); //$NON-NLS-1$
+                waitFor("the reference is being searched", () -> queries.size() == 3, LOAD_TIMEOUT_MS);
+                OfficeMissingViewer missingOffice = new OfficeMissingViewer();
+                late.arrive(missingOffice);
+                search.countDown();
+                waitFor("the viewer that arrived during the search takes the reference",
+                        () -> late.shownBy(slow) == missingOffice, LOAD_TIMEOUT_MS);
+                assertEquals("the label of a type no viewer renders never showed", 1, late.notShown.get());
+            } finally {
+                search.countDown();
+                held.set(null);
+            }
+        }
+        legsRun++;
+    }
+
+    /**
      * No class of NOA nor of the officebean was loaded, and the UNO pipe came
      * from the child-first loader over the UNO jar of the wrapper.
      */
@@ -2107,6 +2251,150 @@ public class OfficeViewerTest {
                     shell.dispose();
                 }
                 viewers.dispose();
+                return null;
+            });
+        }
+    }
+
+    /**
+     * The viewer part of the leg {@code t_}: the image and the referenced file
+     * viewers, as the Preview registers them before the lookup of the office
+     * ends, and the viewers that arrive later, as the Preview registers its
+     * Office slot.
+     */
+    private static final class LateSlotPart extends AbstractViewerPart {
+
+        private final List<ContentViewer> first;
+
+        LateSlotPart(List<ContentViewer> first) {
+            this.first = first;
+        }
+
+        @Override
+        protected void registerViewers(SwtMultiViewer multiViewer) {
+            first.forEach(multiViewer::addViewer);
+        }
+
+        @Override
+        protected SwtMultiViewer.ContentRole contentRole() {
+            return SwtMultiViewer.ContentRole.PREVIEW;
+        }
+
+        /** {@code PreviewViewerPart.registerOfficeSlot}. */
+        void arrive(ContentViewer viewer) {
+            multiViewer().addViewer(viewer);
+            viewerAdded(viewer);
+        }
+    }
+
+    /**
+     * A {@link LateSlotPart} in a shell of the test, over a context, a window
+     * element and a load coordinator of its own (the parts of the workbench get
+     * none of its inputs); whether it is the visible tab is the test's.
+     */
+    private static final class LatePart implements AutoCloseable {
+
+        final ImageContentViewer image = new ImageContentViewer();
+        final ReferencedContentViewer reference;
+        /** The action of the Preview for a reference that cannot be shown: how many times it ran. */
+        final AtomicInteger notShown = new AtomicInteger();
+        final LateSlotPart part;
+        private final Shell shell;
+        private final IEclipseContext context;
+        private final MPart element;
+        private final List<IPartListener> listeners = new CopyOnWriteArrayList<>();
+
+        LatePart(String title, ReferenceResolver.Searcher searcher) {
+            reference = new ReferencedContentViewer(searcher, notShown::incrementAndGet);
+            part = new LateSlotPart(List.of(image, reference));
+            EPartService parts = (EPartService) Proxy.newProxyInstance(OfficeViewerTest.class.getClassLoader(),
+                    new Class<?>[] { EPartService.class }, (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "isPartVisible": //$NON-NLS-1$
+                                return true;
+                            case "addPartListener": //$NON-NLS-1$
+                                listeners.add((IPartListener) args[0]);
+                                return null;
+                            case "removePartListener": //$NON-NLS-1$
+                                listeners.remove(args[0]);
+                                return null;
+                            default:
+                                throw new UnsupportedOperationException(method.toString());
+                        }
+                    });
+            IEclipseContext parent = mainWindow().getContext();
+            Shell[] made = new Shell[1];
+            MPart[] model = new MPart[1];
+            context = ui(() -> {
+                IEclipseContext child = parent.createChild(title);
+                child.set(UiEventTopics.SELECTION_KEY, null);
+                made[0] = new Shell(Display.getDefault(), SWT.SHELL_TRIM);
+                made[0].setText(title);
+                made[0].setLayout(new FillLayout());
+                made[0].setSize(900, 700);
+                made[0].setLocation(60, 60);
+                MWindow window = MBasicFactory.INSTANCE.createWindow();
+                window.setContext(child);
+                model[0] = MBasicFactory.INSTANCE.createPart();
+                model[0].setElementId("iped.rcp.tests.lateslot"); //$NON-NLS-1$
+                child.set(MWindow.class, window);
+                child.set(MPart.class, model[0]);
+                child.set(EPartService.class, parts);
+                child.set(Composite.class, new Composite(made[0], SWT.NONE));
+                made[0].open();
+                ContextInjectionFactory.inject(part, child);
+                return child;
+            });
+            shell = made[0];
+            element = model[0];
+        }
+
+        /** Gives the part an attachment that references {@code query}; the stamp of the input. */
+        long show(String query) {
+            return ui(() -> part.coordinator().showContent("attachment of " + query, //$NON-NLS-1$
+                    attachmentInput(query, null).stream(), ATTACHMENT));
+        }
+
+        /** A viewer registered now; what the part shows right after it, {@code null} while it loads. */
+        ContentViewer arrive(ContentViewer viewer) {
+            return ui(() -> {
+                part.arrive(viewer);
+                return part.multiViewer().currentViewer();
+            });
+        }
+
+        /** The part is, or is no longer, the visible tab of its stack. */
+        void visible(boolean visible) {
+            ui(() -> {
+                for (IPartListener listener : listeners) {
+                    if (visible) {
+                        listener.partVisible(element);
+                    } else {
+                        listener.partHidden(element);
+                    }
+                }
+                return null;
+            });
+        }
+
+        /** The viewer that shows the input of {@code stamp}, or {@code null}. */
+        ContentViewer shownBy(long stamp) {
+            return ui(() -> {
+                ViewerInput input = part.multiViewer().shownInput();
+                return input == null || input.stamp() != stamp ? null : part.multiViewer().currentViewer();
+            });
+        }
+
+        @Override
+        public void close() {
+            ui(() -> {
+                ViewerLoadCoordinator coordinator = part.coordinator();
+                ContextInjectionFactory.uninject(part, context);
+                if (coordinator != null) {
+                    ContextInjectionFactory.uninject(coordinator, context);
+                }
+                context.dispose();
+                shell.dispose();
                 return null;
             });
         }

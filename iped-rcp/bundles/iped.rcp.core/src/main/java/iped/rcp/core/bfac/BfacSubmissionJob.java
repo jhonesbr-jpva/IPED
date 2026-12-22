@@ -240,16 +240,20 @@ public final class BfacSubmissionJob {
 
     /**
      * Stops the submission (legacy {@code cancelOperation}): the steps stop at
-     * their next check, the uploads not started do not start, and the running
-     * ones stop after the segment in flight. Any thread.
+     * their next check, the uploads not started send nothing, and the running
+     * ones stop after the segment in flight. Any thread, any number of times.
+     *
+     * <p>
+     * Only the flags tell it: unlike the legacy method, it does not shut the
+     * upload threads down, because the uploads queued then would be thrown away
+     * without a result and {@link #run()}, which takes one result for each
+     * upload it handed over, would wait for them for ever. A queued upload
+     * looks at the flag before anything else and ends at once.
      */
     public void cancel() {
-        cancelled = true;
+        // the plain flag first: whoever sees the volatile one set sees both
         cancelledFlag[0] = true;
-        ExecutorService executor = uploadExecutor;
-        if (executor != null && !executor.isShutdown()) {
-            executor.shutdownNow();
-        }
+        cancelled = true;
     }
 
     /**
@@ -440,7 +444,7 @@ public final class BfacSubmissionJob {
         long finalTotalBytesToUpload = totalBytesToUpload;
         listener.uploadBytes(0, finalTotalBytesToUpload);
 
-        cancelledFlag[0] = cancelled;
+        // the cancelled flag is only ever set, by cancel(), which can come at any moment
         authErrorFlag[0] = false;
 
         Runnable tokenRenewalCallback = () -> renewTokenIfNeeded(false);
@@ -461,9 +465,6 @@ public final class BfacSubmissionJob {
 
         ExecutorService executor = Executors.newFixedThreadPool(maxConcurrentUploads, uploadThreads());
         uploadExecutor = executor;
-        if (cancelled) {
-            executor.shutdownNow();
-        }
 
         IPEDMultiSource multiSource = source instanceof IPEDMultiSource multi ? multi : null;
 
@@ -614,22 +615,20 @@ public final class BfacSubmissionJob {
         // the other files, each in segments, in parallel (results in the order they complete)
         CompletionService<FileUploadResult> completionService = new ExecutorCompletionService<>(executor);
         int submittedCount = 0;
-        if (!executor.isShutdown()) {
-            for (Map.Entry<Integer, FileHashInfo> entry : uploadsForTasks) {
-                BatchFileUploadStatusItem statusItem = statusByFileId.get(entry.getKey());
-                FileUploadStatus initialStatus = statusItem != null ? statusItem.getStatus() : null;
-                FileUploadTask task = new FileUploadTask(entry.getKey(), entry.getValue(), apiClient, multiSource,
-                        globalBytesUploaded, finalTotalBytesToUpload, logCallback, tokenRenewalCallback,
-                        progressCallback, initialStatus, cancelledFlag, authErrorFlag);
-                try {
-                    completionService.submit(task);
-                    submittedCount++;
-                } catch (java.util.concurrent.RejectedExecutionException e) {
-                    // cancelled meanwhile: the files left are not sent
-                    break;
-                }
+        for (Map.Entry<Integer, FileHashInfo> entry : uploadsForTasks) {
+            if (cancelled) {
+                // the files left are not sent
+                break;
             }
+            BatchFileUploadStatusItem statusItem = statusByFileId.get(entry.getKey());
+            FileUploadStatus initialStatus = statusItem != null ? statusItem.getStatus() : null;
+            FileUploadTask task = new FileUploadTask(entry.getKey(), entry.getValue(), apiClient, multiSource,
+                    globalBytesUploaded, finalTotalBytesToUpload, logCallback, tokenRenewalCallback,
+                    progressCallback, initialStatus, cancelledFlag, authErrorFlag);
+            completionService.submit(task);
+            submittedCount++;
         }
+        // no other upload; the ones handed over all run, so each gives a result
         executor.shutdown();
 
         int uploadedCount = batchUploadedCount;

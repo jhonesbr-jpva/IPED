@@ -1,8 +1,10 @@
 package iped.rcp.viewers.office;
 
+import java.io.File;
 import java.io.IOException;
-import java.net.URI;
 import java.net.URL;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -234,7 +236,8 @@ public final class OfficeRuntime implements AutoCloseable {
      * through the class loader of the wrapper
      * ({@link OfficeInstallation#wrapperClassLoader()}): a nested jar of a
      * bundle in a folder (T204) on the disk, resolved to its file; on a flat
-     * class path (the parity harness), the jar on it.
+     * class path (the parity harness), the jar on it. See {@link #jarFileOf}
+     * for the characters of the path of the installation or of the case.
      */
     static URL unoRuntimeJar() throws IOException {
         URL url = OfficeInstallation.wrapperClassLoader().getResource(UNO_RUNTIME_CLASS_FILE);
@@ -244,12 +247,44 @@ public final class OfficeRuntime implements AutoCloseable {
         if (url.getProtocol().startsWith("bundle")) { //$NON-NLS-1$
             url = OsgiUrls.resolve(url);
         }
+        return jarFileOf(url).toURI().toURL();
+    }
+
+    /**
+     * The jar file of a {@code jar:file:<path>!/<entry>} URL. The path is
+     * written in two ways: Equinox gives the one of a nested jar as it is
+     * ({@code File.toURL()}, nothing escaped), so a space or a bracket of the
+     * folder is not a valid character of an URI and a {@code %20} is part of
+     * the name of the folder; a {@code URLClassLoader} (the flat class path)
+     * gives it escaped. The file as written comes first, then the unescaped
+     * one; no URI is made of the text.
+     *
+     * @throws IOException when the URL is not one of a file in a jar, or no
+     *                     such jar exists
+     */
+    static File jarFileOf(URL url) throws IOException {
         String text = url.toString();
-        int separator = text.indexOf("!/"); //$NON-NLS-1$
-        if (!"jar".equals(url.getProtocol()) || separator < 0) { //$NON-NLS-1$
-            throw new IOException("the UNO runtime is not in a jar file: " + url); //$NON-NLS-1$
+        String prefix = "jar:file:"; //$NON-NLS-1$
+        // the last separator: a folder can have "!" at the end of its name
+        int separator = text.lastIndexOf("!/"); //$NON-NLS-1$
+        if (!text.startsWith(prefix) || separator < prefix.length()) {
+            throw new IOException("not the URL of a file in a jar: " + url); //$NON-NLS-1$
         }
-        return URI.create(text.substring("jar:".length(), separator)).toURL(); //$NON-NLS-1$
+        String path = text.substring(prefix.length(), separator);
+        File asWritten = new File(path);
+        if (asWritten.isFile()) {
+            return asWritten;
+        }
+        try {
+            // a "+" is not a space in a path
+            File unescaped = new File(URLDecoder.decode(path.replace("+", "%2B"), StandardCharsets.UTF_8)); //$NON-NLS-1$ //$NON-NLS-2$
+            if (unescaped.isFile()) {
+                return unescaped;
+            }
+        } catch (IllegalArgumentException e) {
+            LOGGER.debug("Not an escaped path: {}", path, e); //$NON-NLS-1$
+        }
+        throw new IOException("no jar file for " + url); //$NON-NLS-1$
     }
 
     /** The OSGi resolution of a bundle URL; loaded only under OSGi. */

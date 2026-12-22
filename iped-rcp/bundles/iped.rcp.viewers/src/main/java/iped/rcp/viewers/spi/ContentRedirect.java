@@ -45,6 +45,18 @@ public interface ContentRedirect {
     ViewerInput redirect(ViewerInput input, Predicate<String> supported, IProgressMonitor monitor) throws Exception;
 
     /**
+     * The view type of the content {@link #redirect} found for {@code input}
+     * and kept from the multi-viewer because none of its viewers renders it,
+     * or {@code null}: a viewer registered later that renders it changes what
+     * shows for the input ({@code SwtMultiViewer.mayChange}). UI thread.
+     *
+     * @param input an input this viewer shows itself
+     */
+    default String unsupportedType(ViewerInput input) {
+        return null;
+    }
+
+    /**
      * An input {@link #redirect} gave back is no longer shown, or was never
      * shown. Any thread; must not touch widgets.
      *

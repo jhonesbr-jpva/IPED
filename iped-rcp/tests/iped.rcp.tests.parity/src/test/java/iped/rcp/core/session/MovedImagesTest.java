@@ -41,7 +41,7 @@ import iped.rcp.tests.parity.ReadOnlyFolder;
  * and the open-time decision ({@code MovedDataSources.ImageQuestions}) asks for
  * a file only, once per image path, asks again when the answer does not exist
  * or is a folder, refuses on read-only media without asking, keeps the refusal
- * of before without a resolver, and writes nothing when it refuses. The
+ * of before without a resolver, and writes nothing of an image it refuses. The
  * {@code sleuth.db} is an in-memory map behind the {@code ImagePaths} seam; the
  * case-based legs (the processed split image, the write read back in a new
  * JVM, the reopen, the multicase) are in {@code MovedImageCaseTest}.
@@ -234,6 +234,38 @@ class MovedImagesTest {
         assertRefusal(refusal, Path.of(original).toAbsolutePath().normalize(), NotRelocated.Why.CANCELLED);
         assertEquals(1, cancel.asked.size());
         assertEquals(0, databases.writes);
+    }
+
+    /**
+     * Two images of a case, the first answered and the second cancelled: the
+     * case is refused, the first image keeps the new paths written when it was
+     * answered, as in the legacy UI, which writes each image before it asks for
+     * the next, and the second keeps the recorded one, so the next open asks
+     * for the second only (rules audit of the wave 6 integration: only the
+     * refused image has nothing written).
+     */
+    @Test
+    void anImageAnsweredBeforeARefusalStaysRelocated(@TempDir Path tmp) throws Exception {
+        Path caseDir = sleuthCase(tmp.resolve("case"));
+        String first = tmp.resolve("evidence").resolve("first.iso").toString();
+        String second = tmp.resolve("evidence").resolve("second.iso").toString();
+        Path moved = Files.createFile(tmp.resolve("first-moved.iso"));
+        FakeDatabases databases = new FakeDatabases();
+        databases.put(caseDir, 1L, List.of(first));
+        databases.put(caseDir, 2L, List.of(second));
+        Answers answers = new Answers(moved, null);
+        ImageQuestions questions = new ImageQuestions(databases);
+
+        // the engine names one missing image at each open of the case
+        questions.relocate(missing(caseDir, first), answers);
+        CaseOpenException refusal = assertThrows(CaseOpenException.class,
+                () -> questions.relocate(missing(caseDir, second), answers));
+
+        assertRefusal(refusal, Path.of(second).toAbsolutePath().normalize(), NotRelocated.Why.CANCELLED);
+        assertEquals(2, answers.asked.size());
+        assertEquals(1, databases.writes);
+        assertEquals(List.of(moved.toString()), databases.paths(caseDir, 1L));
+        assertEquals(List.of(second), databases.paths(caseDir, 2L));
     }
 
     /** An answer that does not exist, and then a folder, are asked again; the file is written. */

@@ -76,8 +76,10 @@ import iped.utils.UTF8Properties;
  * {@link NotRelocated} cause that tells the three apart (divergence DV-109,
  * approved by the user on 2026-12-08: the legacy UI opens the case, and the
  * items of the source have no content in that session). Read-only media are
- * found before anything is asked. A refused open writes nothing: the answers
- * are recorded once every missing container of the cases has one.
+ * found before anything is asked. A refused open records no container: the
+ * answers are recorded once every missing container of the cases has one. The
+ * images below, asked for before the containers, are written one by one: those
+ * already relocated in an open that is refused afterwards stay relocated.
  *
  * <p>
  * The image of a Sleuthkit data source ({@link ImageQuestions}, task T209,
@@ -798,8 +800,12 @@ public final class MovedDataSources {
      * {@link MissingImageException} itself; the question cancelled, read-only
      * media and a missing segment, the image (or the segment) with a
      * {@link NotRelocated} cause ({@code CANCELLED}, {@code NOT_RECORDABLE},
-     * {@code SEGMENT_MISSING}). A refused open writes nothing; an image still
-     * missing after its new paths were written is refused, never asked again.
+     * {@code SEGMENT_MISSING}). A refusal writes nothing of the image it
+     * refuses; the images answered before it in the same open keep their new
+     * paths, as in the legacy UI, which also writes each image before it asks
+     * for the next ({@code IPEDSource.java:636-689}), so the next open does not
+     * ask for them. An image still missing after its new paths were written is
+     * refused, never asked again.
      */
     static final class ImageQuestions {
 

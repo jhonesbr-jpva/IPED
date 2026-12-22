@@ -118,8 +118,12 @@ public final class ReferencedContentViewer implements ContentViewer, ContentRedi
      */
     static final long RELEASE_DELAY_MS = 2_000;
 
-    /** What the last redirection that kept its input here decided, for the show of the same stamp. */
-    private record Outcome(long stamp, String text, boolean showMetadata) {
+    /**
+     * What the last redirection that kept its input here decided, for the show
+     * of the same stamp; {@code unsupportedType} is the type of the referenced
+     * content no viewer rendered, or {@code null}.
+     */
+    private record Outcome(long stamp, String text, boolean showMetadata, String unsupportedType) {
     }
 
     private final ReferenceResolver.Searcher fixedSearcher;
@@ -225,18 +229,25 @@ public final class ReferencedContentViewer implements ContentViewer, ContentRedi
             case NOT_SUPPORTED:
                 // nothing shows the referenced item
                 dispose(resolution.referenced());
-                prepared = new Outcome(input.stamp(), text(NOT_SUPPORTED_KEY) + resolution.mediaType(), true);
+                prepared = new Outcome(input.stamp(), text(NOT_SUPPORTED_KEY) + resolution.mediaType(), true,
+                        resolution.mediaType());
                 return null;
             case NOT_FOUND:
-                prepared = new Outcome(input.stamp(), text(NOT_FOUND_KEY) + resolution.query(), true);
+                prepared = new Outcome(input.stamp(), text(NOT_FOUND_KEY) + resolution.query(), true, null);
                 return null;
             case NO_QUERY:
-                prepared = new Outcome(input.stamp(), null, true);
+                prepared = new Outcome(input.stamp(), null, true, null);
                 return null;
             default:
-                prepared = new Outcome(input.stamp(), null, false);
+                prepared = new Outcome(input.stamp(), null, false, null);
                 return null;
         }
+    }
+
+    @Override
+    public String unsupportedType(ViewerInput input) {
+        Outcome outcome = prepared;
+        return outcome == null || outcome.stamp() != input.stamp() ? null : outcome.unsupportedType();
     }
 
     @Override

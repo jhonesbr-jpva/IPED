@@ -258,8 +258,10 @@ public class EvidenceTreePart {
      * read through, a closed or replaced source. The event that invalidated
      * it schedules the next load or clears the tree.
      *
-     * @param state the tree state to carry over to the new model (near-live
-     *              reload), or {@code null} for a fresh tree
+     * @param state the tree state when the load began (near-live reload),
+     *              which tells what to list ahead: the new model gets the
+     *              state of the tree when it is installed; {@code null} for a
+     *              fresh tree
      */
     private void loadRoots(TreeViewState state) {
         long generation = ++loadGeneration;
@@ -285,6 +287,10 @@ public class EvidenceTreePart {
         if (viewer.getTree().isDisposed() || generation != loadGeneration || !snapshot.isCurrent(sessionManager)) {
             return;
         }
+        // what the user has open and selected now, not when the load began:
+        // meanwhile the filter may have been cleared, which takes the
+        // selection out, or another folder chosen
+        TreeViewState now = state == null ? null : TreeViewState.capture(viewer, this::keyOf);
         model = newModel;
         roots = newRoots;
         restoringState = true;
@@ -292,10 +298,10 @@ public class EvidenceTreePart {
             // input wraps the root element (it must not BE the input, see
             // CategoryTreePart.setInput)
             viewer.setInput(new Object[] { treeRoot });
-            if (state != null) {
+            if (now != null) {
                 // the evidence tree filter is built from stored item fields,
                 // so it stays valid on the reloaded source: keep it
-                state.restore(viewer);
+                now.restore(viewer);
             } else {
                 filterApplied = false;
                 viewer.expandToLevel(2);

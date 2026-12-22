@@ -18,7 +18,9 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.apache.lucene.document.Document;
@@ -52,6 +54,7 @@ import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
+import org.osgi.service.event.EventAdmin;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -68,6 +71,7 @@ import iped.engine.search.SimpleNodeFilterSearch;
 import iped.engine.task.index.IndexItem;
 import iped.properties.BasicProps;
 import iped.rcp.api.ItemId;
+import iped.rcp.api.UiEventTopics;
 import iped.rcp.core.bookmarks.BookmarkService;
 import iped.rcp.core.filters.FilterStateService;
 import iped.rcp.core.i18n.Messages;
@@ -107,7 +111,10 @@ import iped.utils.LocalizedFormat;
  * "Clear filters" of its menu, each with one listing, the one of the clear
  * ({@link FiltererClears}), and a click on the node afterwards filters again
  * with one listing; the bookmark tree also tells the chart, before the
- * listing of the clear, that no bookmark is selected (task T100).
+ * listing of the clear, that no bookmark is selected (task T100). The two
+ * trees a near-live reload rebuilds in the background keep the selection of
+ * the moment the new tree shows, also after a clear or a choice made meanwhile
+ * (audit of the wave 6 integration).
  * <p>
  * The workbench is shared by every UI test class: the trees are left with
  * their roots selected (no filter), the bookmarks the test created are deleted
@@ -741,6 +748,101 @@ public class TreesTest {
         }
         LOGGER.info("T260 FI-15: {} ({} items) lost its selection with each clear, one listing each", what,
                 filtered.size());
+    }
+
+    /**
+     * A near-live reload rebuilds the trees of the evidences and of the AI
+     * filters in the background (FR-029), and the new tree keeps what is
+     * selected when it shows, not what was selected when the reload began
+     * (audit of the wave 6 integration): after a filter cleared meanwhile no
+     * node is selected (until the audit the node came back selected over the
+     * whole case, and a click on it did not filter), and a node chosen
+     * meanwhile stays the selected one, with its filter. The event of the
+     * reload and what is done meanwhile run in one task of the UI thread: the
+     * new tree is installed by a later one, so it always comes after both.
+     */
+    @Test
+    public void aReloadKeepsTheSelectionOfTheMomentTheNewTreeShows() throws Exception {
+        listTheWholeCase();
+        SWTBotTree evidence = tree(EVIDENCE_PART_ID, EvidenceTreePart.TREE_WIDGET_ID);
+        recursiveBefore = recursive();
+        treesTouched.add(EVIDENCE_PART_ID);
+        assumeTrue("the evidence tree needs two folders side by side", twoSiblingFolders(evidence) != null);
+        assertAReloadKeepsTheSelectionOfTheMoment("the evidence tree", evidence, () -> twoSiblingFolders(evidence),
+                FilterStateService.EVIDENCE_TREE, data -> ((EvidenceTreeModel.Node) data).key());
+
+        AIFiltersConfig config = aiFiltersConfig();
+        assumeTrue("the AI filters must be configured", config != null && config.getRootAIFilter() != null);
+        assumeTrue("the case needs items of two carvers",
+                legacyDynamicChildren(sessions.getSession().getSource()).size() >= 2);
+        addTheCarversNode(config);
+        listTheWholeCase();
+        SWTBotTree ai = tree(AI_PART_ID, AiFiltersTreePart.TREE_WIDGET_ID);
+        treesTouched.add(AI_PART_ID);
+        assertAReloadKeepsTheSelectionOfTheMoment("the AI filters tree", ai, () -> expand(ai, waitForCarversNode(ai)),
+                FilterStateService.AI_FILTERS, data -> ((SimpleFilterNode) data).getValue());
+    }
+
+    /**
+     * The two cases of the test above on {@code tree}: with the first of
+     * {@code nodes} selected and filtering in {@code slot}, a reload with every
+     * filter cleared meanwhile, and a reload with the second node chosen
+     * meanwhile; {@code keyOf} tells a node of the new tree from its data.
+     */
+    private void assertAReloadKeepsTheSelectionOfTheMoment(String what, SWTBotTree tree,
+            Supplier<List<TreeItem>> nodes, String slot, Function<Object, String> keyOf) {
+        List<TreeItem> old = nodes.get();
+        long before = generation();
+        select(tree, old.subList(0, 1));
+        waitForANewListing(what + ": the first node", before);
+        assertTrue(what + ": the node filters", filters.getActiveFilters().containsKey(slot));
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            reload();
+            filters.clearAll();
+        });
+        waitUntil(what + ": the reload must rebuild the tree", () -> old.get(0).isDisposed(), WAIT_MS);
+        assertEquals(what + ": no node selected after the filters cleared during the reload", List.of(),
+                selectedKeys(tree, keyOf));
+        assertFalse(what + ": no filter", filters.getActiveFilters().containsKey(slot));
+        listTheWholeCase();
+
+        List<TreeItem> rebuilt = nodes.get();
+        String chosen = UIThreadRunnable.syncExec((Result<String>) () -> keyOf.apply(rebuilt.get(1).getData()));
+        assertNotNull(what + ": the key of the node", chosen);
+        long beforeFirst = generation();
+        // the node of the clear filters again
+        select(tree, rebuilt.subList(0, 1));
+        waitForANewListing(what + ": the first node again", beforeFirst);
+        long beforeSecond = generation();
+        UIThreadRunnable.syncExec((VoidResult) () -> {
+            reload();
+            select(tree, rebuilt.subList(1, 2));
+        });
+        waitUntil(what + ": the reload must rebuild the tree again", () -> rebuilt.get(0).isDisposed(), WAIT_MS);
+        assertEquals(what + ": the node chosen during the reload stays selected", List.of(chosen),
+                selectedKeys(tree, keyOf));
+        waitForANewListing(what + ": the node chosen during the reload", beforeSecond);
+        assertTrue(what + ": its filter stays", filters.getActiveFilters().containsKey(slot));
+        listTheWholeCase();
+        LOGGER.info("FR-029/T260: {} kept the selection of the moment its new tree showed", what);
+    }
+
+    /** UI thread: the event of a near-live reload, delivered to every subscriber before this returns. */
+    private void reload() {
+        List<String> paths = sessions.getSession().getCasePaths().stream().map(String::valueOf).toList();
+        service(EventAdmin.class).sendEvent(new org.osgi.service.event.Event(UiEventTopics.CASE_RELOADED,
+                Map.of("org.eclipse.e4.data", paths)));
+    }
+
+    /** The keys of the selected nodes of a tree. */
+    private static List<String> selectedKeys(SWTBotTree tree, Function<Object, String> keyOf) {
+        return UIThreadRunnable.syncExec((Result<List<String>>) () -> {
+            List<String> keys = new ArrayList<>();
+            for (TreeItem item : tree.widget.getSelection()) {
+                keys.add(keyOf.apply(item.getData()));
+            }
+            return keys;
+        });
     }
 
     /**

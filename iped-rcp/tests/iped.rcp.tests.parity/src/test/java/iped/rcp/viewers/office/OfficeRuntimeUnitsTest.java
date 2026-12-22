@@ -9,9 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +28,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import java.util.regex.Pattern;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -402,6 +407,45 @@ class OfficeRuntimeUnitsTest {
             assertThrows(ClassNotFoundException.class,
                     () -> child.loadClass(UnoClassLoader.BRIDGE_PACKAGE_PREFIX + "NoSuchClass"));
         }
+    }
+
+    /**
+     * The jar of the UNO runtime is found whatever the folder of the
+     * installation or of the case is called (release audit of wave 6): in the
+     * URL as Equinox gives it for a nested jar, the path as it is (nothing
+     * escaped), and in the escaped one of a flat class path; the URL the class
+     * loader of the UNO side gets opens the jar. An URI made of the first form
+     * throws on a space or a bracket and points at another folder for a name
+     * with {@code %20} in it.
+     */
+    @SuppressWarnings("deprecation") // the two URL forms are the subject
+    @Test
+    void theJarOfTheUnoRuntimeIsFoundInAnyFolder(@TempDir Path dir) throws Exception {
+        String entry = "probe/entry.txt";
+        for (String name : List.of("plain", "with space", "case [1]", "a%20b", "50% done", "a+b", "caso!", "#1 {x}",
+                "evid\u00eancia \u00e7\u00e3o")) {
+            File jar = Files.createDirectories(dir.resolve(name).resolve("lib")).resolve("runtime.jar").toFile();
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar.toPath()))) {
+                out.putNextEntry(new JarEntry(entry));
+                out.write(name.getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+            URL asIs = new URL("jar:" + jar.toURL() + "!/" + entry);
+            URL escaped = new URL("jar:" + jar.toURI().toURL() + "!/" + entry);
+            for (URL url : List.of(asIs, escaped)) {
+                File found = OfficeRuntime.jarFileOf(url);
+                assertEquals(jar.getCanonicalFile(), found.getCanonicalFile(), url::toString);
+                try (URLClassLoader loader = new URLClassLoader(new URL[] { found.toURI().toURL() }, null);
+                        InputStream in = loader.getResourceAsStream(entry)) {
+                    assertNotNull(in, "the class loader opens the jar of " + url);
+                    assertEquals(name, new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+        }
+        URL missing = new URL("jar:" + dir.resolve("with space").resolve("no.jar").toFile().toURL() + "!/" + entry);
+        assertThrows(IOException.class, () -> OfficeRuntime.jarFileOf(missing));
+        URL folder = dir.toUri().toURL();
+        assertThrows(IOException.class, () -> OfficeRuntime.jarFileOf(folder), "a class folder is no jar");
     }
 
     @Test
