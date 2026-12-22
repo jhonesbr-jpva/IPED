@@ -431,7 +431,7 @@ demais, antes espalhadas pelas entradas do Log de atualizações e pelas notas d
 aprovação do usuário no T058. As que dependem de decisão pendente (T105, T111, PG-16,
 U1, A6 e INT-7 — "Decisões pendentes do usuário" do [tasks.md](tasks.md)) entram aqui
 quando o usuário decidir (o T114, decidido pelo usuário em 2026-12-12 pela opção (a′),
-o porte, não trouxe divergência, nem a linha "T128 (rede do WebView2)", de 2026-12-14,
+o porte, não trouxe divergência — a DV-143 veio do código do porte, em 2026-12-20 —, nem a linha "T128 (rede do WebView2)", de 2026-12-14,
 decidida pelo usuário na mesma data pela opção (c), o proxy morto: a opção (d), que
 seria uma divergência, não foi escolhida); já listada antes da decisão,
 com status próprio, só a DV-22 (proposta de divergência, pendente de aprovação do
