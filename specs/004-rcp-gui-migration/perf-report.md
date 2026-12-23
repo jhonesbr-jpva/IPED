@@ -79,3 +79,40 @@ tem a raiz do bundle e os 323 jars: nenhum dos 34 arquivos que saíram e nenhum
 outro é o `jcommander` 1.82, que o `lib/` não tem. A ordem mudou: 210 dos 319 jars comuns aos dois
 releases estão noutra posição do class path. Nenhuma classe nem recurso que esteja em mais de um
 jar passou a vir com outro conteúdo, fora os das quatro trocas de versão acima.
+
+## T144 e T145 — abertura da UI e memória, `rel-5` e `rel-6`
+
+Medido no smoke B do `rel-6` (2026-12-22), para ver se a poda do wrapper (T144), a JVM headless
+(T145) e o resto da onda 6 mudaram a abertura da UI. Não é a medição do gate, que é do T056, com a
+UI Swing no mesmo hardware.
+
+**Como foi medido**: o `ui\iped-ui.exe` de cada release abriu, no mesmo Windows, a cópia
+descartável do caso de referência (502.283 itens), com uma pasta de usuário de teste: primeiro uma
+abertura de cada um, que não conta, e depois três de cada, alternadas. Os tempos são em segundos
+desde a criação do processo: a janela principal visível, a linha `Case session READY` do log, a
+primeira listagem (`Search took …`, do caso inteiro) e a contagem de itens escrita na linha de
+status. Com a área nova, a abertura cria a pasta de configuração do Equinox, como na primeira vez
+de uma instalação; com a reaproveitada, ela já existe. A memória soma o `iped-ui.exe` e o processo
+auxiliar `javaw.exe`, 30 s depois da linha `READY`, nas aberturas com a área nova. Ferramenta e
+valores: `tools/startperf.py` e `logs/perf-out.json`, em
+`.claude/worktrees/evidence/wave6-2026-12-19/int-smoke/B/`.
+
+Cada célula traz as três aberturas, na ordem, e a mediana entre parênteses.
+
+| Medida | `rel-5` | `rel-6` |
+|---|---|---|
+| janela, área nova (s) | 7,86 · 7,74 · 7,89 (7,86) | 7,73 · 7,55 · 7,73 (7,73) |
+| `READY`, área nova (s) | 6,66 · 6,55 · 6,72 (6,66) | 6,57 · 6,36 · 6,54 (6,54) |
+| primeira listagem, área nova (s) | 7,81 · 7,71 · 7,83 (7,81) | 7,67 · 7,49 · 7,70 (7,67) |
+| contagem na linha de status, área nova (s) | 8,12 · 8,10 · 7,96 (8,10) | 8,19 · 7,62 · 7,99 (7,99) |
+| janela, área reaproveitada (s) | 7,25 · 7,18 · 7,30 (7,25) | 7,28 · 7,15 · 7,35 (7,28) |
+| `READY`, área reaproveitada (s) | 6,02 · 6,01 · 6,13 (6,02) | 6,03 · 5,96 · 6,06 (6,03) |
+| primeira listagem, área reaproveitada (s) | 7,17 · 7,15 · 7,26 (7,17) | 7,20 · 7,10 · 7,26 (7,20) |
+| contagem na linha de status, área reaproveitada (s) | 7,31 · 7,57 · 7,58 (7,57) | 7,39 · 7,41 · 7,43 (7,41) |
+| conjunto de trabalho (MiB) | 622,6 · 619,3 · 612,3 (619,3) | 599,7 · 610,3 · 619,3 (610,3) |
+| memória privada (MiB) | 680,7 · 682,7 · 664,7 (680,7) | 663,1 · 680,6 · 696,3 (680,6) |
+
+Com a área nova, as medianas do `rel-6` ficam de 0,11 a 0,14 s abaixo das do `rel-5`; com a
+reaproveitada, vão de 0,16 s a menos a 0,03 s a mais. As aberturas de um mesmo release variam até
+0,57 s entre si, e três de cada não mostram ganho de tempo nem de memória. O que a poda dá é
+disco: a `ui/` do `rel-6` tem 195,8 MB a menos (43,0%), como na tabela da seção anterior.
