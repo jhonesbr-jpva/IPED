@@ -778,7 +778,11 @@ bancada sem alteração no produto base.
   do Sleuthkit que mudou de lugar e que o engine reencontra sozinho, gravados no
   `sleuth.db`; e o log da UI de análise, na pasta do caso (com o caso somente leitura,
   na pasta temporária). Nenhuma delas muda o índice nem os dados extraídos, e toda outra
-  escrita no caso segue proibida por este requisito.
+  escrita na pasta do caso, fora da `iped/ui/configuration`, segue proibida por este
+  requisito. Nessa pasta o Equinox grava o cache e o estado dele quando a UI sobe pelo
+  lançador de um caso gravável; a UI atual não faz essa escrita, e aceitá-la ou tirá-la
+  do caso espera a decisão do usuário (linha "FR-004 (configuração do Equinox)" de
+  "Decisões pendentes do usuário" do `tasks.md`).
 - **FR-005**: Bookmarks e filtros salvos gravados pela nova UI MUST permanecer no
   formato atual do caso, legíveis por qualquer ferramenta que hoje os consome (e
   vice-versa).
@@ -823,10 +827,13 @@ bancada sem alteração no produto base.
   (Clarifications 2026-12-22), que se afastam da UI atual por divergência aprovada: o
   que a página de um item pode chamar na UI (abrir um anexo, marcar itens ou mensagens)
   MUST agir só durante um clique ou uma tecla de quem usa a página, e uma chamada sem
-  esse gesto vai ao log e não faz nada (T252); e um documento Office com uma imagem
-  ligada a um endereço de rede (caminho UNC, ou `file:` com o nome de um host) MUST NOT
-  ser carregado antes de um aviso com esse endereço e do clique no botão "abrir assim
-  mesmo" (T274).
+  esse gesto vai ao log e não faz nada (T252); e um documento Office em que a procura da
+  T274 acha uma imagem ligada a um endereço de rede (caminho UNC, ou `file:` com o nome
+  de um host) MUST NOT ser carregado antes de um aviso com esse endereço e do clique no
+  botão "abrir assim mesmo"; as formas que a procura não alcança (documento com senha,
+  objeto aninhado, codificação incomum) ficam fora desta obrigação e carregam como na UI
+  atual, resíduo registrado na DV-155, a mostrar ao usuário no complemento da tabela das
+  divergências (T058).
 - **FR-012**: As views especializadas MUST ser providas com paridade, em SWT/JFace
   (FR-031): mapa (georreferenciamento com seleção sincronizada) e timeline (zoom,
   seleção de intervalo, filtro). O grafo de comunicações (expansão, caminhos,
