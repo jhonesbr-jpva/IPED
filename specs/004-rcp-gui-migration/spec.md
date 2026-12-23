@@ -485,10 +485,10 @@ base.
   arquivo de bookmarks, as gravações vão sempre ao caso aberto (T179); (B6) três outros defeitos de bookmarks (T167,
   T180 e T181); (B7) o score e a memória da visão de timeline da tabela (T249); (B8) uma forma só de escrever o fuso
   na lista em CSV do relatório (T217); (B9) os textos errados dos catálogos (T182, T218, T251 e T273); (B10) só a
-  lista completa dos segmentos de uma imagem que mudou de lugar é gravada (T275); (B11) as uniões dos bookmarks ganham
-  proteção contra a leitura por duas tarefas (T276). Recusadas pelo usuário, fecham sem código: (B12) a T219, a T237 e
-  a T250 e (B13) a T236, que só afetam a UI Swing, que sai no cut-over; e (B14) a T248, cujo problema termina com a
-  (A1).
+  lista completa dos segmentos de uma imagem que mudou de lugar é gravada (T275); (B11) o cache das uniões de
+  bookmarks do `MultiBitmapBookmarks` ganha proteção contra a leitura por duas tarefas (T276). Recusadas pelo usuário,
+  fecham sem código: (B12) a T219, a T237 e a T250 e (B13) a T236, que só afetam a UI Swing, que sai no cut-over; e
+  (B14) a T248, cujo problema termina com a (A1).
 - Bloco C, os critérios da validação final: (C1) o caso grande do SC-003 é uma cópia descartável do caso criado em
   2026-12-12 pelo File ▸ New Case do `rel-4`, e o original não é aberto (A1; T056); (C2) o soak e as medições rodam
   numa cópia descartável do caso de referência (T057); (C3) as contagens de baseline seguem pelo caminho do engine,
@@ -930,21 +930,22 @@ bancada sem alteração no produto base.
   Exceções aprovadas pelo usuário em 2026-12-22 (Clarifications 2026-12-22), cada uma
   justificada no PR, que não mudam o formato do caso nem o índice: no `iped-engine`, a
   espera do `SleuthkitClient` por um `SleuthkitServer` que morreu (T165), a tecla de
-  bookmark num multicaso no `MultiBookmarks` (T167), a carga de um arquivo de bookmarks
-  no `MultiBitmapBookmarks` (T179), o arquivo que o `Util.readObject` deixa aberto
-  (T180), o `filterBookmarksOrNoBookmarks` do `BitmapBookmarks` (T181), o fuso das datas
-  do `ExportCSVTask` (T217), o cache das expressões regulares do `RegexTask` (T238), o
-  score e a memória do `TimelineResults` (T249), a lista de segmentos que o
-  `IPEDSource.fixImagePathsToLocalEnvironment` grava (T275), as uniões do
-  `MultiBitmapBookmarks` e do `BitmapBookmarks` (T276), o primeiro documento de cada
-  caso no `IPEDMultiSource` (T284) e o comentário e a marca de relatório de um bookmark
-  num multicaso (T285); no `iped-app`, a janela de erro da partida do processamento, no
-  `Main` e no `Bootstrap` (T166 e T178), o PDFBox como padrão do `pdfToImgLib` no
-  `conf/OCRConfig.txt` (T205) e valores dos catálogos do upstream (T182, T218, T251, T273,
-  T286 e T319, este nos seis textos do pt-BR que estavam em inglês); e, no `iped-api` e no
-  `iped-utils`, o endereço de um jar numa pasta com espaço, colchete ou outro caractere que
-  não vale numa URI, no `URLUtil` e no `EmojiUtil`, com a mesma correção em outro módulo em
-  que um teste mostre o mesmo erro (T318).
+  bookmark num multicaso no `MultiBitmapBookmarks` e no `MultiBookmarks` (T167), a carga
+  de um arquivo de bookmarks no `MultiBitmapBookmarks` (T179), o arquivo que o
+  `Util.readObject` deixa aberto (T180), o `filterBookmarksOrNoBookmarks` do
+  `BitmapBookmarks` (T181), o fuso das datas do `ExportCSVTask` (T217), o cache das
+  expressões regulares do `RegexTask` (T238), o score e a memória do `TimelineResults`
+  (T249), a lista de segmentos que o `IPEDSource.fixImagePathsToLocalEnvironment` grava
+  (T275), os dois caches das uniões do `MultiBitmapBookmarks` (T276), o primeiro
+  documento de cada caso no `IPEDMultiSource` (T284) e o comentário e a marca de
+  relatório de um bookmark num multicaso no `MultiBitmapBookmarks` e no `MultiBookmarks`
+  (T285); no `iped-app`, a janela de erro da partida do processamento, no `Main` e no
+  `Bootstrap` (T166 e T178), o PDFBox como padrão do `pdfToImgLib` no
+  `conf/OCRConfig.txt` (T205) e valores dos catálogos do upstream (T182, T218, T251,
+  T273, T286 e T319, este nos seis textos do pt-BR que estavam em inglês); e, no
+  `iped-api` e no `iped-utils`, o endereço de um jar numa pasta com espaço, colchete ou
+  outro caractere que não vale numa URI, no `URLUtil` e no `EmojiUtil`, com a mesma
+  correção em outro módulo em que um teste mostre o mesmo erro (T318).
   **Nota (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o
   T213 mudou são compartilhados com as UIs de análise — o
   `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
