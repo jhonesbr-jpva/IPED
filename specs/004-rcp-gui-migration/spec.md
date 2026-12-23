@@ -817,7 +817,9 @@ bancada sem alteração no produto base.
   sistema de arquivos, categorias, bookmarks e filtros de IA, com seleção
   combinável aos demais filtros.
 - **FR-010**: O painel de metadados MUST exibir agregações por campo (contagens,
-  faixas) e permitir filtrar por valores, com resultados iguais aos da UI atual.
+  faixas) e permitir filtrar por valores, com resultados iguais aos da UI atual, salvo
+  os filtros que a UI atual muda sozinha (DV-64, DV-65 (b) e (c) e DV-75, aprovadas pelo
+  usuário em 2026-12-22).
 - **FR-011**: A visualização de conteúdo de item MUST cobrir todos os formatos
   renderizados hoje (texto extraído com realce de ocorrências, hexadecimal, imagens,
   áudio/vídeo, HTML/e-mail, documentos de escritório, CAD e demais viewers
@@ -865,7 +867,9 @@ bancada sem alteração no produto base.
   comentar, unir e excluir bookmarks, com persistência no caso.
 - **FR-015**: A exportação de itens (cópia de arquivos, com propriedades) e a
   geração de relatório MUST produzir saídas idênticas às da UI atual para a mesma
-  seleção e configuração.
+  seleção e configuração, salvo o nome do ZIP no modo de triagem (DV-117) e os itens
+  marcados depois de uma carga de bookmarks (DV-63 (d)), aprovadas pelo usuário em
+  2026-12-22.
 - **FR-016**: A combinação de filtros com operadores lógicos (E/OU/NÃO) e o
   salvamento/reuso de filtros MUST ter paridade com a UI atual.
 
@@ -879,13 +883,14 @@ bancada sem alteração no produto base.
   lado a lado (decisão do usuário de 2026-12-22, U1 (i) e DV-12; Clarifications
   2026-12-22).
 - **FR-018**: A aplicação MUST oferecer temas claro e escuro (próprios ou seguindo
-  o tema do sistema operacional hospedeiro), aplicados de forma consistente a todas
-  as views — inclusive o chrome dos viewers e o conteúdo gerado pela aplicação
-  (tabelas de metadados do item, HTML de áudio, cabeçalhos de e-mail/MSG, páginas de
-  Ajuda, elementos `.ipedtheme`, áreas de texto, hex, imagem e timeline, a moldura do
-  visualizador de PDF e o mapa, escuro no tema escuro, com as imagens de satélite sem
-  inversão — decisões DS-06(c) e DS-10 (b) e aprovação do usuário de 2026-12-08) —,
-  sem conflitar com a aparência nativa (FR-025). O conteúdo de
+  o tema do sistema operacional hospedeiro), aplicados de forma consistente a todas as
+  views (numa troca com a UI aberta, parte da janela só muda depois de reiniciar: DV-15,
+  aprovada pelo usuário em 2026-12-22) — inclusive o chrome dos viewers e o conteúdo
+  gerado pela aplicação (tabelas de metadados do item, HTML de áudio, cabeçalhos de
+  e-mail/MSG, páginas de Ajuda, elementos `.ipedtheme`, áreas de texto, hex, imagem e
+  timeline, a moldura do visualizador de PDF e o mapa, escuro no tema escuro, com as
+  imagens de satélite sem inversão — decisões DS-06(c) e DS-10 (b) e aprovação do
+  usuário de 2026-12-08) —, sem conflitar com a aparência nativa (FR-025). O conteúdo de
   evidência (HTML, corpos de e-mail, páginas de PDF, imagens) é renderizado como está,
   como na UI atual. No tema escuro, o texto dessas superfícies mantém contraste mínimo
   de 4,5:1 (WCAG 2.1 AA; número aprovado pelo usuário em 2026-12-22, A6), verificado na
@@ -967,15 +972,15 @@ bancada sem alteração no produto base.
   (T275), os dois caches das uniões do `MultiBitmapBookmarks` (T276), o primeiro
   documento de cada caso no `IPEDMultiSource` (T284) e o comentário e a marca de
   relatório de um bookmark num multicaso no `MultiBitmapBookmarks` e no `MultiBookmarks`
-  (T285); no `iped-app`, a janela de erro da partida do processamento, no `Main` e no
-  `Bootstrap` (T166 e T178), o PDFBox como padrão do `pdfToImgLib` no
-  `conf/OCRConfig.txt` (T205) e valores dos catálogos do upstream (T182, T218, T251,
-  T273, T286 e T319, este nos seis textos do pt-BR que estavam em inglês); e, no
-  `iped-api` e no `iped-utils`, o endereço de um jar numa pasta com espaço, colchete ou
-  outro caractere que não vale numa URI, no `URLUtil` e no `EmojiUtil`, com a mesma
-  correção em outro módulo em que um teste mostre o mesmo erro (T318). **Nota
-  (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o T213 mudou
-  são compartilhados com as UIs de análise — o
+  (T285); no `iped-app`, a janela de erro da partida do processamento, no `Main`, no
+  `Bootstrap` e no `SplashScreenManager`, que fecha a tela de abertura antes dela (T166
+  e T178), o PDFBox como padrão do `pdfToImgLib` no `conf/OCRConfig.txt` (T205) e
+  valores dos catálogos do upstream (T182, T218, T251, T273, T286 e T319, este nos seis
+  textos do pt-BR que estavam em inglês); e, no `iped-api` e no `iped-utils`, o endereço
+  de um jar numa pasta com espaço, colchete ou outro caractere que não vale numa URI, no
+  `URLUtil` e no `EmojiUtil`, com a mesma correção em outro módulo em que um teste
+  mostre o mesmo erro (T318). **Nota (2026-12-12, auditoria da integração da onda 4)**:
+  dois lançadores que o T213 mudou são compartilhados com as UIs de análise — o
   `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
   JVMs filhas do Neo4j, e o `SleuthkitClient.createServerTempDir` cria a
   `tsk-server-<n>` de todo `SleuthkitServer` —: as filhas que as UIs sobem (o
