@@ -225,7 +225,7 @@ busca excluindo esse slot) e **não grava nada no caso**.
 
 | Campo | Regras |
 |---|---|
-| Modelo e4 persistido (`workbench.xmi`) | Em `~/.iped/ui-workspaces/<case-id>/`; `case-id` = hash do path canônico do caso. A segunda instância do mesmo caso usa uma área própria (`<case-id>-<n>` ou temporária), com o layout padrão (DV-12 e U1 (i), decisão do usuário de 2026-12-22; T203). |
+| Modelo e4 persistido (`workbench.xmi`) | Em `~/.iped/ui-workspaces/<case-id>/`; `case-id` = hash do path canônico do caso. A segunda instância do mesmo caso usa uma área própria (`<case-id>-<n>`), com o layout padrão na primeira vez e, depois, com o que ela guardou; uma área temporária, que não guarda o layout, é só a reserva, quando nenhuma das numeradas pode ser usada (DV-12 e U1 (i), decisão do usuário de 2026-12-22; T203). Uma UI sem caso usa a área `default` e, com ela em uso por outra UI, a `default-<n>` (T203). |
 | Versão de layout | Incompatível ou corrompido → reset silencioso para o modelo padrão + log. |
 | Preferências | Escopo usuário (não viajam com o caso): colunas e histórico de buscas nas preferências e4 do workspace; escala em `~/.iped/UiScale.txt`, o mesmo arquivo e formato da UI Swing (WS-04; o T124 porta o leitor), e tema em `~/.iped/UiTheme.txt`, arquivo próprio da RCP no estilo do `UiScale.txt` (a UI Swing guarda o tema em `~/.iped/theme.dat`, `iped-app/src/main/java/iped/app/ui/themes/ThemeManager.java:129-130`; WS-03); configurações do Hex em `~/.iped/hexviewer.properties`, arquivo próprio da RCP em texto UTF-8 (a UI Swing guarda as dela em `~/.iped/iped.hvp`, objeto Java serializado, que a RCP não lê — DS-09 (a), VW-02); preferência da limpeza dos dados do `Browser` em `~/.iped/UiBrowserData.txt` (T208, DS-06(d)). |
 

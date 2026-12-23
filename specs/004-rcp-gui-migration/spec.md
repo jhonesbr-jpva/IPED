@@ -714,7 +714,11 @@ bancada sem alteração no produto base.
 - Abertura de outro caso, pelo menu ou quase-ao-vivo, com uma sessão já usada no
   processo: a UI se relança no caso novo, num processo novo, ao custo de alguns
   segundos, e nada do primeiro caso (configuração, idioma, bancos) vale para o segundo
-  (decisão do usuário de 2026-12-22, T120 (a); Clarifications 2026-12-22).
+  (decisão do usuário de 2026-12-22, T120 (a); Clarifications 2026-12-22). O primeiro
+  caso de uma UI que subiu sem caso também abre num processo novo, porque a área de
+  workspace, o log e o idioma do caso são fixados quando o processo começa —
+  consequência de engenharia das decisões A2, A8 e A11 da mesma data, e não outra
+  decisão do usuário (T120).
 - Duas janelas da UI ao mesmo tempo, do mesmo caso ou de casos diferentes: abrem lado a
   lado, cada uma com a sua área de workspace (decisão do usuário de 2026-12-22, U1 (i);
   FR-017).
@@ -847,9 +851,11 @@ bancada sem alteração no produto base.
 
 - **FR-017**: Todas as views MUST ser dockáveis e reorganizáveis (arrastar, encaixar,
   empilhar, maximizar, fechar/reabrir), com o layout persistido por usuário e por caso —
-  e, quando o mesmo caso abre em duas janelas, por janela — e restaurado entre sessões;
-  duas janelas da UI, do mesmo caso ou de casos diferentes, MUST abrir lado a lado
-  (decisão do usuário de 2026-12-22, U1 (i) e DV-12; Clarifications 2026-12-22).
+  e, quando o mesmo caso abre em duas janelas, por janela — e restaurado entre sessões,
+  salvo o de uma área temporária, que só serve de reserva quando nenhuma outra pode ser
+  usada (T203); duas janelas da UI, do mesmo caso ou de casos diferentes, MUST abrir
+  lado a lado (decisão do usuário de 2026-12-22, U1 (i) e DV-12; Clarifications
+  2026-12-22).
 - **FR-018**: A aplicação MUST oferecer temas claro e escuro (próprios ou seguindo
   o tema do sistema operacional hospedeiro), aplicados de forma consistente a todas
   as views — inclusive o chrome dos viewers e o conteúdo gerado pela aplicação

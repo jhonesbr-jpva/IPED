@@ -150,6 +150,14 @@ inexistente ou que não contém caso não fecha o caso aberto. **Casos recentes*
 SHOULD / US2) ficam num `RecentCasesStore` em `~/.iped/` (lista de caminhos + carimbo),
 exposta como submenu.
 
+**Atualização (2026-12-22)**: pela decisão do usuário de mesma data (T120 da 004, opção
+(a)), a troca de caso em runtime deixa de ser fechar e abrir no mesmo processo: com uma
+sessão já usada nele, o destino resolvido abre num processo novo da UI, e o primeiro
+caso de uma UI que subiu sem caso também, porque a área de workspace, o log e o idioma
+do caso são fixados quando o processo começa — consequência de engenharia, e não outra
+decisão do usuário. A implementar no T120 da 004; até lá vale o texto acima, como na
+invariante do contrato [case-menu-commands](contracts/case-menu-commands.contract.md).
+
 **Rationale**: Reaproveita o serviço de sessão (inclusive near-live) sem reescrever
 abertura; o estado "sem caso" é o que torna o menu a porta de entrada (Complexity
 Tracking). Mantém o caso imutável (recentes ficam fora do caso).

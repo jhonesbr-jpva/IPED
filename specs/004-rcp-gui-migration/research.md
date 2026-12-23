@@ -306,8 +306,8 @@ integração da onda 3). A diferença real é a área por caso contra o leiaute 
 usuário: a divergência DV-12 do [parity-inventory.md](parity-inventory.md), aprovada
 pelo usuário em 2026-12-22. No produto, a área por caso ainda não é aplicada (defeitos
 T202 e T203 do [tasks.md](tasks.md)); o T203 a aplica e dá à segunda instância do mesmo
-caso uma área própria, com o layout padrão (opção (i) da linha U1, decidida pelo usuário
-na mesma data; T055).
+caso uma área própria, com o layout padrão na primeira vez (opção (i) da linha U1,
+decidida pelo usuário na mesma data; T055).
 
 ## R6. Serviços e4 e API de extensão provisória
 

@@ -60,8 +60,10 @@ Documentar no mapa de keybindings da 004 se adicionados.
   (`resolveCaseFolders`); um destino inexistente ou sem caso mantém o caso aberto. Pela
   decisão do usuário de 2026-12-22 (T120 da 004, opção (a)), a troca deixa de ser
   `close()` + `open(...)` no mesmo processo: com uma sessão já usada nele, o destino
-  resolvido abre num processo novo da UI (a implementar no T120; até lá vale o texto
-  acima).
+  resolvido abre num processo novo da UI, e o primeiro caso de uma UI que subiu sem caso
+  também, porque a área de workspace, o log e o idioma do caso são fixados quando o
+  processo começa — consequência de engenharia, e não outra decisão do usuário — (a
+  implementar no T120; até lá vale o texto acima).
 - Erros de abertura são mostrados no idioma da UI, por tipo de falha
   (`CaseOpenException.Reason` → `CaseOpenMessages`); falha desconhecida mostra um texto
   genérico localizado com a causa técnica anexada. Imagem de evidência que o engine não
