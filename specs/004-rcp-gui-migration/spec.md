@@ -136,14 +136,14 @@ base.
   (decisão do usuário, literal: `DS-01 - vamos de "a"`): pdf.js (*legacy build*, Apache-2.0) no `Browser`, servido pela
   entrega local, com o raster PDFBox da primeira página como modo degradado (sem `Browser`, ou quando o pdf.js não
   carrega no motor). FR-031 ajustado; research R15.8; T136; diferenças para o IcePDF na DV-82 do §18 do
-  [inventário](parity-inventory.md), a aprovar no T058.
+  [inventário](parity-inventory.md), aprovada pelo usuário em 2026-12-22.
 - Q: Como fica a pré-visualização Office sem o `NativeView` AWT do NOA (DS-02)? → A (literal: `DS-02 - vamos de "a"`): a
   janela do LibreOffice é embutida num `Composite` SWT pelo UNO (`createSystemChild`; Win32 e X11), sem NOA nem
   officebean; a conversão headless, proposta anterior, sai do plano. Numa sessão Wayland nativa a pré-visualização
-  Office degrada (DV-83), e o processo do LibreOffice passa a ser gerido pela UI (DV-84), as duas a aprovar no T058;
-  exportar `GDK_BACKEND=x11` no shim Linux numa sessão Wayland com XWayland foi decidido pelo usuário na mesma data
-  (opção (a) da linha "DS-02 (Wayland)", último item desta sessão). FR-031 e Assumptions ajustados;
-  research R15.9; T095 e T144.
+  Office degrada (DV-83), e o processo do LibreOffice passa a ser gerido pela UI (DV-84), as duas aprovadas pelo
+  usuário em 2026-12-22; exportar `GDK_BACKEND=x11` no shim Linux numa sessão Wayland com XWayland foi decidido pelo
+  usuário em 2026-12-08 (opção (a) da linha "DS-02 (Wayland)", último item desta sessão). FR-031 e Assumptions
+  ajustados; research R15.9; T095 e T144.
 - Q: O release redistribui os runtimes do `Browser` (DS-03)? → A (literal: `DS-03 - vamos de opção "a"`): não. O
   WebView2 Evergreen (Windows) e o WebKitGTK 4.1 (Linux) são pré-requisitos documentados, e o release não traz binário
   da Microsoft além do `WebView2Loader.dll` do SWT. Sem eles, as superfícies web mostram o viewer degradado (texto,
@@ -156,17 +156,17 @@ base.
   `DS-05 - vamos de "b"`): ficam (Voltar/Avançar/Recarregar/Salvar como/Imprimir/Inspecionar e F12). O veto de navegação
   aceita só a URL que a aplicação definiu e os fragmentos do mesmo documento, para Voltar/Avançar não mostrarem a página
   de outro item fora da seleção. A página do mapa, que não é viewer de evidência, mantém a supressão (research R15.7 e
-  R15.10; DV-86, aprovada por esta decisão; DV-87 e DV-99, a aprovar). As ações do menu que saem da CSP da página,
-  frente ao FR-011, ficaram como limitação conhecida pela opção (i) da linha "DS-05 (rede)", decidida pelo usuário na
-  mesma data (parte (2) da DV-87, aprovada; último item desta sessão).
+  R15.10; DV-86, aprovada por esta decisão; a parte (1) da DV-87 e a DV-99, aprovadas pelo usuário em 2026-12-22). As
+  ações do menu que saem da CSP da página, frente ao FR-011, ficaram como limitação conhecida pela opção (i) da linha
+  "DS-05 (rede)", decidida pelo usuário em 2026-12-08 (parte (2) da DV-87, aprovada; último item desta sessão).
 - Q: Mapa (DS-06, T137)? → A (literal: `Mapa (137) - implementar suas propostas.`): (a) Leaflet 1.9.4 e GoogleMutant
   0.15.0 embutidos no produto RCP — o mapa abre sem rede, só sem os tiles; a Maps JavaScript API do Google segue no
   `maps.googleapis.com`; (b) scripts do Google só com uma fonte do Google; (c) mapa escuro no tema escuro (FR-018); (d)
   dados e cache do `Browser` em `~/.iped/webview/`, fora do caso, com limpeza opcional (T208); (e) os defeitos D-1..D-5,
-  D-8 e D-9 do mapa legado corrigidos, não reproduzidos. O D-6 vai ao log, e o D-7 segue como endurecimento (DV-23, a
-  aprovar). Divergências DV-88..DV-98, aprovadas por esta decisão. Os dois detalhes que ficaram (imagens de satélite no
-  tema escuro e pasta do `Browser` no Linux) foram aprovados pelo usuário na mesma data (item da aprovação das
-  propostas, no fim desta sessão).
+  D-8 e D-9 do mapa legado corrigidos, não reproduzidos. O D-6 vai ao log, e o D-7 segue como endurecimento (DV-23,
+  aprovada pelo usuário em 2026-12-22). Divergências DV-88..DV-98, aprovadas por esta decisão. Os dois detalhes que
+  ficaram (imagens de satélite no tema escuro e pasta do `Browser` no Linux) foram aprovados pelo usuário em
+  2026-12-08 (item da aprovação das propostas, no fim desta sessão).
 - Q: Timeline (DS-07)? → A (literal: `DS-07 - pode implementas as suas propostas`): ficam corrigidos os defeitos de
   tempo, com `java.time` no fuso do gráfico (a); o "filtrar/destacar antes" deixa de cortar em 1970, e o rótulo passa ao
   ano civil (b); sai o bug de 12 h do diálogo (f); não há cache persistido, só em memória, e um cache fora do caso só
@@ -184,11 +184,11 @@ base.
   "Até onde vai a retirada do grafo" desta sessão.
 - Q: Onde o Hex guarda as configurações (DS-09)? → A (literal: `DS-09 - "a"`): num arquivo novo, próprio da RCP,
   `~/.iped/hexviewer.properties`; o `iped.hvp` do legado não é importado (DV-105, aprovada por esta decisão; as cores do
-  Hex que seguem o tema, DV-106, a aprovar; T130).
+  Hex que seguem o tema, DV-106, aprovada pelo usuário em 2026-12-22; T130).
 - Q: Como é o visualizador de metadados do item (DS-10)? → A (literal: `DS-10 - "b"`): um `TableViewer` JFace por aba
   (Básicas, Avançadas, Metadados), não o `Browser` com o HTML legado. Critério de aceite: os mesmos campos, valores e
   formatação por aba do legado, com as abas à direita (a DV-21 fica sem objeto); o valor inteiro aparece num painel de
-  detalhe e a cópia é por linha (DV-107 e DV-108, a aprovar; T131).
+  detalhe e a cópia é por linha (DV-107 e DV-108, aprovadas pelo usuário em 2026-12-22; T131).
 - Q: Contêiner de fonte de dados movido (DS-11)? → A (literal: `DS-11 - "b"`): ao abrir o caso, a UI confere as fontes,
   pergunta em SWT pelas ausentes e grava o mapeamento do engine no caso, como a UI atual
   (`iped/data/newDataSourceLocations.txt`). Essa escrita fica aprovada (FR-004), e o I1, decidido pelo usuário em
@@ -263,17 +263,17 @@ base.
   não foi adotada, e a 004 não muda o engine pelo grafo (FR-028; T144, T206). (2) O critério de zero requisições do
   FR-011 vale para o que a página do item origina, com o DevTools fechado; o "Salvar como" da página completa, os
   downloads do menu sobre link ou imagem de rede e o DevTools aberto (mapas de fonte) podem ir à rede, como limitação
-  conhecida — parte (2) da DV-87, aprovada; a parte (1), o veto de navegação, segue a aprovar no T058, e a opção (ii),
-  esconder o menu sobre link ou mídia de fora da origem própria, não foi adotada (FR-011; T128). (3) A DV-109 (sem
-  nova localização do contêiner movido, o caso não abre) e a DV-110 (escolha em dois passos) ficam aprovadas (T125).
-  (4) O T209 estende a conferência do T125 à imagem do Sleuthkit (E01, DD…): na falha "Image not found" da abertura,
-  pergunta pelo resolvedor SWT do T125 e grava os caminhos novos no `sleuth.db` de um caso gravável, como a UI atual
-  — mais uma escrita aprovada (FR-004) —; cancelada a pergunta, a recusa de hoje (`EVIDENCE_NOT_FOUND`); o
-  comportamento em mídia somente leitura se decide no T209. (5) O `IPED-SearchApp.sh` do caso exporta
-  `GDK_BACKEND=x11` quando há `WAYLAND_DISPLAY` e `DISPLAY` e o `GDK_BACKEND` não está definido: a UI roda no
-  XWayland, como a UI Swing, e embute o LibreOffice; com escala fracionária o XWayland pode borrar a UI, e o
-  `ui/iped-ui` aberto direto não passa pelo shim; a DV-83 (Wayland nativo) segue a aprovar no T058 (T095). As quatro
-  linhas saíram de "Decisões pendentes do usuário" do [tasks.md](tasks.md).
+  conhecida — parte (2) da DV-87, aprovada; a parte (1), o veto de navegação, foi aprovada pelo usuário em 2026-12-22,
+  e a opção (ii), esconder o menu sobre link ou mídia de fora da origem própria, não foi adotada (FR-011; T128). (3) A
+  DV-109 (sem nova localização do contêiner movido, o caso não abre) e a DV-110 (escolha em dois passos) ficam
+  aprovadas (T125). (4) O T209 estende a conferência do T125 à imagem do Sleuthkit (E01, DD…): na falha "Image not
+  found" da abertura, pergunta pelo resolvedor SWT do T125 e grava os caminhos novos no `sleuth.db` de um caso
+  gravável, como a UI atual — mais uma escrita aprovada (FR-004) —; cancelada a pergunta, a recusa de hoje
+  (`EVIDENCE_NOT_FOUND`); o comportamento em mídia somente leitura se decide no T209. (5) O `IPED-SearchApp.sh` do
+  caso exporta `GDK_BACKEND=x11` quando há `WAYLAND_DISPLAY` e `DISPLAY` e o `GDK_BACKEND` não está definido: a UI
+  roda no XWayland, como a UI Swing, e embute o LibreOffice; com escala fracionária o XWayland pode borrar a UI, e o
+  `ui/iped-ui` aberto direto não passa pelo shim; a DV-83 (Wayland nativo) foi aprovada pelo usuário em 2026-12-22
+  (T095). As quatro linhas saíram de "Decisões pendentes do usuário" do [tasks.md](tasks.md).
 
 ### Session 2026-12-09
 
@@ -451,8 +451,8 @@ base.
   as recomendações dos blocos A, B e C, listadas abaixo com a numeração do pacote; o texto de cada uma está no bloco
   de mesma data de "Decisões pendentes do usuário" do [tasks.md](tasks.md) e na linha da tarefa. A resposta não decide
   o bloco D (as linhas "T101/T103" e "T059", que podem esperar o T058), nem o bloco E (o que só o usuário fornece;
-  entre outras, a linha "Faces (T173/T174)"), nem as demais divergências a aprovar do §18 do
-  [inventário](parity-inventory.md).
+  entre outras, a linha "Faces (T173/T174)"), nem as demais divergências do §18 do [inventário](parity-inventory.md),
+  que a tabela da (C4) levou ao usuário mais tarde, na mesma data (abaixo).
 - Bloco A, o comportamento da UI de análise: (A1) com uma sessão já usada no processo, abrir outro caso relança a UI
   num processo novo, no caso novo, ao custo de alguns segundos (T120, opção (a)); (A2) a área de workspace, com o
   layout dos painéis, é por caso e, quando o mesmo caso abre duas vezes, por instância, e duas janelas, do mesmo caso
@@ -494,14 +494,14 @@ base.
   numa cópia descartável do caso de referência (T057); (C3) as contagens de baseline seguem pelo caminho do engine,
   sem a captura manual de um CSV na UI Swing (I2; T097; §17 do inventário e research R11); (C4) o usuário aprova cada
   divergência do §18 no T058, nenhuma dispensa um MUST sem emenda desta spec, e antes o orquestrador prepara uma
-  tabela em linguagem simples, por tema, em que o usuário marca só o que recusa (A2; SC-001); (C5) o FR-004 nomeia as
-  escritas que a UI Swing também faz ao abrir um caso (I1; T125 e T209); (C6) valem os números da A6 — pelo menos 20
-  reinícios no SC-005, contraste de pelo menos 4,5:1 nas superfícies do FR-018 e escalas de 100%, 150% e 200% no
-  FR-019 —, e o comportamento com dois monitores de escalas diferentes é registrado e comparado com o da UI Swing;
-  (C7) ficam aprovados o re-baseline de 2026-11-29 (T090) e as linhas do Log de re-baseline de 2026-11-28 a
-  2026-12-16, e o merge do T090 é o último re-baseline antes do cut-over (LOG e I7; SC-001); (C8) o macOS aarch64 fica
-  como alvo de build, sem meta de paridade (I9; T002); (C9) a imagem raw dividida do harness basta como evidência da
-  imagem em vários segmentos, sem amostra E01 (T209).
+  tabela em linguagem simples, por tema, em que o usuário marca só o que recusa (aprovada na mesma data, abaixo; A2;
+  SC-001); (C5) o FR-004 nomeia as escritas que a UI Swing também faz ao abrir um caso (I1; T125 e T209); (C6) valem
+  os números da A6 — pelo menos 20 reinícios no SC-005, contraste de pelo menos 4,5:1 nas superfícies do FR-018 e
+  escalas de 100%, 150% e 200% no FR-019 —, e o comportamento com dois monitores de escalas diferentes é registrado e
+  comparado com o da UI Swing; (C7) ficam aprovados o re-baseline de 2026-11-29 (T090) e as linhas do Log de
+  re-baseline de 2026-11-28 a 2026-12-16, e o merge do T090 é o último re-baseline antes do cut-over (LOG e I7;
+  SC-001); (C8) o macOS aarch64 fica como alvo de build, sem meta de paridade (I9; T002); (C9) a imagem raw dividida
+  do harness basta como evidência da imagem em vários segmentos, sem amostra E01 (T209).
 - Q: Os desenhos da onda 7 acharam três defeitos fora do que o bloco B cobria, conferidos no código pelo orquestrador.
   A pergunta: "Posso incluir na onda 7 estas três correções em módulos do upstream: o item trocado com vários casos
   abertos, o comentário e a marca de relatório no bookmark errado, e as dez linhas de texto dos catálogos?" → A
@@ -517,10 +517,22 @@ base.
   aprovadas as duas, exceções ao FR-028 como as do bloco B, sem mudar o formato do caso nem o índice: (B18) a UI nova
   abre casos também quando a pasta dela tem espaço, colchete ou outro caractere que não vale numa URI (T318); (B19) seis
   textos dos catálogos pt-BR que estavam em inglês (T319).
-- Emendados por esta sessão: a US5, os casos de borda, o FR-004, o FR-011, o FR-012, o FR-017, o FR-018, o FR-019, o
-  FR-020, o FR-028, o FR-031, o SC-001, o SC-003, o SC-005, o SC-008, a entidade "Layout de workspace", as Assumptions
-  (plataformas e caso de referência) e o Out of Scope. As ações do orquestrador que seguem da resposta (a ordem das
-  tarefas, as lanes e um commit próprio para cada correção num módulo do upstream) são plano dele, no
+- Q: A tabela que a (C4) prometia, entregue pelo orquestrador mais tarde na mesma data: 113 divergências em linguagem
+  simples (112 linhas do §18 do [inventário](parity-inventory.md) e a PG-08), em três partes: 16 que valem uma leitura
+  com calma, 74 que ele recomenda aprovar e 23 que ele vai corrigir, porque a UI nova ficou pior. O pedido de
+  resposta: "Uma frase basta, com os números do que você recusa. Por exemplo: "Aprovo todas, menos: 46, 50"" e "Se
+  preferir que eu não corrija alguma da parte 3, escreva "Deixe como está: 58"." → A (decisão do usuário, literal:
+  `Aprovo todas, pode seguir suas recomendações`): as 90 das duas primeiras partes ficam aprovadas como a tabela as
+  descreve, e as 23 da terceira, na forma corrigida, que a onda 7 faz antes do gate T058; por isso o FR-007, o FR-008
+  e o FR-016 não mudam. A DV-131 muda o cenário de aceite 3 da US3, e a DV-141, o caso de borda "Caso em mídia somente
+  leitura". Seguem a aprovar, num complemento da tabela, as DV-28, DV-29, DV-53, DV-57, DV-80, DV-133, DV-134, DV-137
+  e DV-138, o que a tabela não mostrou da DV-59, as linhas da onda 7 que nenhuma decisão aprovou e as já aprovadas
+  cujo texto mudar; a inspeção do produto no T058 não muda (as linhas e as tarefas estão no bloco de mesma data de
+  "Decisões pendentes do usuário" do [tasks.md](tasks.md)).
+- Emendados por esta sessão: a US3, a US5, os casos de borda, o FR-004, o FR-011, o FR-012, o FR-017, o FR-018, o
+  FR-019, o FR-020, o FR-028, o FR-031, o SC-001, o SC-003, o SC-005, o SC-008, a entidade "Layout de workspace", as
+  Assumptions (plataformas e caso de referência) e o Out of Scope. As ações do orquestrador que seguem da resposta (a
+  ordem das tarefas, as lanes e um commit próprio para cada correção num módulo do upstream) são plano dele, no
   [tasks.md](tasks.md), e não decisão do usuário.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -616,8 +628,9 @@ eventos datados) e validar que cada view exibe os mesmos dados da UI atual.
 3. **Given** itens com eventos datados, **When** o perito abre a timeline, **Then**
    a distribuição temporal exibida corresponde à da UI atual num fuso de offset fixo
    (nos demais, à de um oráculo `java.time`, com as correções de tempo aprovadas
-   pelo usuário em 2026-12-08, DS-07(a)) e o zoom/seleção de intervalo filtra a
-   tabela de resultados.
+   pelo usuário em 2026-12-08, DS-07(a)), contando só os itens da tabela, com o texto da
+   busca incluído, e com as datas antes de 1900 no ano verdadeiro (DV-131, aprovada pelo
+   usuário em 2026-12-22), e o zoom/seleção de intervalo filtra a tabela de resultados.
 
 ---
 
@@ -724,7 +737,9 @@ bancada sem alteração no produto base.
   FR-017).
 - Caso em mídia somente leitura (DVD/pendrive protegido): a UI deve abrir o caso e
   degradar graciosamente as operações de escrita (bookmarks/layout), informando o
-  usuário.
+  usuário, salvo quando uma evidência do caso mudou de lugar: aí o caso não abre, e a
+  mensagem pede uma cópia em pasta gravável ou a evidência no local original (DV-109 e
+  DV-141, aprovadas pelo usuário em 2026-12-08 e em 2026-12-22).
 - Estado de layout corrompido ou ausente: a aplicação deve abrir com o layout padrão
   em vez de falhar.
 - Ferramentas externas de visualização indisponíveis na máquina: o viewer
@@ -944,9 +959,9 @@ bancada sem alteração no produto base.
   justificada no PR, que não mudam o formato do caso nem o índice: no `iped-engine`, a
   espera do `SleuthkitClient` por um `SleuthkitServer` que morreu (T165), a tecla de
   bookmark num multicaso no `MultiBitmapBookmarks` e no `MultiBookmarks` (T167), a carga
-  de um arquivo de bookmarks no `MultiBitmapBookmarks` (T179), o arquivo que o
-  `Util.readObject` deixa aberto (T180), o `filterBookmarksOrNoBookmarks` do
-  `BitmapBookmarks` (T181), o fuso das datas do `ExportCSVTask` (T217), o cache das
+  de um arquivo de bookmarks no `MultiBitmapBookmarks` e no `BitmapBookmarks` (T179), o
+  arquivo que o `Util.readObject` deixa aberto (T180), o `filterBookmarksOrNoBookmarks`
+  do `BitmapBookmarks` (T181), o fuso das datas do `ExportCSVTask` (T217), o cache das
   expressões regulares do `RegexTask` (T238), o score e a memória do `TimelineResults`
   (T249), a lista de segmentos que o `IPEDSource.fixImagePathsToLocalEnvironment` grava
   (T275), os dois caches das uniões do `MultiBitmapBookmarks` (T276), o primeiro
@@ -958,9 +973,9 @@ bancada sem alteração no produto base.
   T273, T286 e T319, este nos seis textos do pt-BR que estavam em inglês); e, no
   `iped-api` e no `iped-utils`, o endereço de um jar numa pasta com espaço, colchete ou
   outro caractere que não vale numa URI, no `URLUtil` e no `EmojiUtil`, com a mesma
-  correção em outro módulo em que um teste mostre o mesmo erro (T318).
-  **Nota (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o
-  T213 mudou são compartilhados com as UIs de análise — o
+  correção em outro módulo em que um teste mostre o mesmo erro (T318). **Nota
+  (2026-12-12, auditoria da integração da onda 4)**: dois lançadores que o T213 mudou
+  são compartilhados com as UIs de análise — o
   `Neo4jChildLauncher.baseCommand` passa o `java.io.tmpdir` da JVM que o chama às
   JVMs filhas do Neo4j, e o `SleuthkitClient.createServerTempDir` cria a
   `tsk-server-<n>` de todo `SleuthkitServer` —: as filhas que as UIs sobem (o

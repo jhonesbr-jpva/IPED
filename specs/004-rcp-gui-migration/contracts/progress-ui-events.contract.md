@@ -25,7 +25,7 @@ A janela SWT DEVE consumir e exibir o mesmo conjunto de propriedades que o
 | Contadores: itens encontrados, processados, carved, subitens, erros | Sim |
 | Erros e alertas não-fatais: contadores de erros de parsing, de leitura e de timeouts, com o detalhe no log (o `ProgressFrame` não tem lista própria — correção de 2026-11-30, achado I8; PG-06) | Sim |
 | Estimativa de término (ETA) | Sim |
-| Ações do usuário: pausar/continuar; abortar com confirmação | Sim — abortar com confirmação e fechar sem abortar são a divergência justificada PG-08 (o `ProgressFrame` aborta ao fechar, sem confirmação), a aprovar no T058 |
+| Ações do usuário: pausar/continuar; abortar com confirmação | Sim — abortar com confirmação e fechar sem abortar são a divergência justificada PG-08 (o `ProgressFrame` aborta ao fechar, sem confirmação), aprovada pelo usuário em 2026-12-22 |
 | Abrir a UI de análise ao final (quando habilitado) | Sim — passa a lançar o produto RCP (contrato `case-launcher-packaging`) |
 
 > O inventário item-a-item (nomes exatos das propriedades publicadas) é
@@ -45,7 +45,8 @@ A janela SWT DEVE consumir e exibir o mesmo conjunto de propriedades que o
 - **Ciclo de vida**: fechar a janela NÃO aborta o processamento; abortar é
   ação explícita com confirmação. É a **divergência justificada PG-08** em
   relação ao `ProgressFrame`, que aborta ao fechar (correção de 2026-11-30,
-  achado I8: o texto anterior dizia "paridade"); aprovação no T058.
+  achado I8: o texto anterior dizia "paridade"); aprovada pelo usuário
+  em 2026-12-22.
 - **Headless**: ausência de display (SSH/CI) não pode quebrar o processamento
   — fallback automático para `ProgressConsole` com aviso em log. A detecção é
   uma sonda SWT de display, sem AWT (T123; FR-031). A UI de análise nunca

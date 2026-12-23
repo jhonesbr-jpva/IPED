@@ -830,14 +830,15 @@ classe-âncora sem toolkit), shim `window.app` com os 8 métodos chamados pelas 
 `getMap().fireChangeTileServer()`, override de `alert`, menu de contexto e teclas de
 recarga suprimidos (a página do mapa não é viewer de evidência: o DS-05(b) não vale nela —
 no legado, o menu padrão do `WebView` JavaFX ficava ligado, salvo onde o `L.KML.js` o
-barra (`:155,212`): divergência DV-99, a aprovar —; a barra `toolbar.html` fica com a
-aparência da página (INT-8 (a))), sinal de pronto no `load`, fila de comandos Java → JS só
-com `execute` e literais em JSON, entrega por `setText` (≈ 480 KB com o Leaflet embutido,
-≈ 500 KB com o GoogleMutant; abaixo dos 2 MB do Edge; o spike S1 confere a origem que o
-`setText` dá à página no WebKitGTK, onde o SWT liga o acesso universal às URLs `file://`
-(`WebKit.java:750`); se for `file:///`, a entrega local do T128 é o plano B). **Sem** o
-script `ipedgoogletile:` do legado (`MapCanvasOpenStreet.java:259`): o Edge e o WebKitGTK
-decodificam WebP e buscam tiles pela própria pilha — o T117 fica sem objeto.
+barra (`:155,212`): divergência DV-99, aprovada pelo usuário em 2026-12-22 —; a barra
+`toolbar.html` fica com a aparência da página (INT-8 (a))), sinal de pronto no `load`,
+fila de comandos Java → JS só com `execute` e literais em JSON, entrega por `setText` (≈
+480 KB com o Leaflet embutido, ≈ 500 KB com o GoogleMutant; abaixo dos 2 MB do Edge; o
+spike S1 confere a origem que o `setText` dá à página no WebKitGTK, onde o SWT liga o
+acesso universal às URLs `file://` (`WebKit.java:750`); se for `file:///`, a entrega
+local do T128 é o plano B). **Sem** o script `ipedgoogletile:` do legado
+(`MapCanvasOpenStreet.java:259`): o Edge e o WebKitGTK decodificam WebP e buscam tiles
+pela própria pilha — o T117 fica sem objeto.
 
 - **(a) Recursos embutidos**: o legado busca no CDN unpkg, a cada exibição, o núcleo do
   Leaflet 1.9.4 (`main.html:6-8,16-18`, com SRI), os dois CSS do markercluster 1.4.1
@@ -919,11 +920,11 @@ Fora do DS-06(e): o **D-6** (exceção benigna do `applyLightTheme` na inicializ
 rótulo de ordenação entra em `innerHTML`, `main.html:189`, e o `geo:featureString` é
 concatenado como código, `MapCanvasOpenStreet.java:645`; URLs entre aspas simples,
 `:263,556`) é corrigido como endurecimento e não como paridade (divergência DV-23 do
-inventário, a aprovar no T058): o rótulo é escapado para HTML antes do `innerHTML`, o
-`geo:featureString` vai como string JSON a `JSON.parse` e todo literal Java → JS é
-codificado em JSON (a página do mapa é a única com acesso à rede e com as
-`BrowserFunction`s `__ipedMap*`). O shim de teclado do T128 vale também nela, e o veto de
-navegação deixa passar o fragmento do próprio documento (o `<a href="#">` da toolbar,
+inventário, aprovada pelo usuário em 2026-12-22): o rótulo é escapado para HTML antes do
+`innerHTML`, o `geo:featureString` vai como string JSON a `JSON.parse` e todo literal
+Java → JS é codificado em JSON (a página do mapa é a única com acesso à rede e com as
+`BrowserFunction`s `__ipedMap*`). O shim de teclado do T128 vale também nela, e o veto
+de navegação deixa passar o fragmento do próprio documento (o `<a href="#">` da toolbar,
 `toolbar.html:32`).
 
 **R15.7 — a exceção de rede do mapa (T137 passo 2/2, 2026-12-15)**: com o proxy morto do T128 (c)
@@ -998,8 +999,8 @@ externa repassados ao navegador do sistema como no legado
 `Browser` ou quando o pdf.js não carrega no motor (falha detectada pela página, repassada
 por `BrowserFunction`). As barras do pdf.js são conteúdo (INT-8 (a)), com o tema do
 `ViewerTheme` por `viewerCssTheme`; CSP própria na R15.3; as diferenças para o IcePDF são
-a DV-82 do inventário, a aprovar no T058. A (b), raster PDFBox num `Canvas` com seleção,
-sumário, miniaturas e impressão próprios, foi descartada.
+a DV-82 do inventário, aprovada pelo usuário em 2026-12-22. A (b), raster PDFBox num
+`Canvas` com seleção, sumário, miniaturas e impressão próprios, foi descartada.
 
 **R15.9 Office** — **DS-02** — decidido (a) pelo usuário em 2026-12-08 (reformula a
 decisão LibreOffice do T095): a janela do LibreOffice é embutida num `Composite` SWT pelo

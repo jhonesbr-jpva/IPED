@@ -105,8 +105,8 @@
 > mapa, as teclas de recarga ficam suprimidas (research R15.7).
 > No código desde o T137 passo 2/2 (2026-12-15): o shim da página do mapa (`ipedmap.js`) barra
 > F5, Ctrl+F5, Ctrl+R e Ctrl+Shift+R (e o menu de contexto do motor), deixa o F12 abrir o DevTools,
-> e os atalhos de janela passam pelo mesmo `BrowserKeyForwarder` dos viewers (DV-99, a aprovar no
-> T058; no smoke do `rel-5` as teclas foram só por mensagens de janela: a perna com o teclado de
+> e os atalhos de janela passam pelo mesmo `BrowserKeyForwarder` dos viewers (DV-99, aprovada em
+> 2026-12-22; no smoke do `rel-5` as teclas foram só por mensagens de janela: a perna com o teclado de
 > verdade fica para a inspeção do T058).
 
 > Com o foco na janela do LibreOffice embutida (pré-visualização Office, T095 —
